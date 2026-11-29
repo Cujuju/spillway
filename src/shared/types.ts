@@ -228,6 +228,15 @@ export function stepHasThinking(e: Pick<ActivityEvent, 'thinkingTokens' | 'hasTh
   return null;
 }
 
+export interface RequestOutcome {
+  /** Provider stop reason as sent: Anthropic stop_reason, chat finish_reason, Responses status (incomplete → incomplete_details.reason); null when unreadable. */
+  stopReason: string | null;
+  /** Tool results flagged is_error since the last assistant message; null when the route has no error flag. */
+  toolErrors: number | null;
+  /** The new user input carries Claude Code's "[Request interrupted by user" marker; null outside /v1/messages. */
+  interrupted: boolean | null;
+}
+
 /** One upstream attempt from the proxy's live event stream (GET /usage/events). */
 export interface ActivityEvent extends TransportMetadata {
   turnKey?: string | null;
@@ -240,6 +249,8 @@ export interface ActivityEvent extends TransportMetadata {
   settingsHash?: string | null;
   /** Full inbound identity; absent on historical and metadata-only client imports. */
   traceId?: string | null;
+  /** Outcome signals retained from a completed capture after body expiry. */
+  outcome?: RequestOutcome | null;
   at: string;
   requestId: string;
   upstreamId: string | null;

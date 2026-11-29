@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
 import type { ArchiveDetail } from '@shared/archive';
+import { settingKey } from '@shared/thinking';
 import type { ThinkingTest } from '@shared/thinkingTest';
 import type { ActivityEvent } from '@shared/types';
-import type { Db } from './activityDb';
+import { openActivityDb, openKeyed, type Db } from './activityDb';
 import { ActivityLog } from './activityStore';
 import { assembleResponse, exactTools, nextMove, parseJudge, responseTokens, rewriteTestBody } from './thinkingTestCodec';
 import { group } from './retainedTurns';
@@ -145,13 +146,46 @@ it('reports oversized move structure as an error without calling the judge', asy
 });
 const dir = mkdtempSync(path.join(tmpdir(), 'thinking-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-it('persists latest results across restarts and removes them with activity history', () => {
-  const config = { activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 };
-  let log = new ActivityLog(config);
-  const test = { id: 'one', setting, state: 'complete', grades: [] } as unknown as ThinkingTest;
-  log.thinkingTestSave(test); log.close(); log = new ActivityLog(config);
-  expect(Object.values(log.thinkingTests())[0]?.id).toBe('one');
-  log.clear(); expect(log.thinkingTests()).toEqual({}); log.close();
+const storageConfig = (name: string) => ({ activityDb: path.join(dir, name), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
+const firstRun: ThinkingTest = { id: 'one', setting, state: 'complete', startedAt: '2026-11-12T05:00:00.000Z', finishedAt: '2026-11-12T05:01:00.000Z', done: 1, total: 1, costUsd: 0, results: [], grades: [], error: null };
+
+it('keeps both runs across restarts, shows the latest, and clears both with activity history', () => {
+  const config = storageConfig('activity.db');
+  const secondRun = { ...firstRun, id: 'two', startedAt: '2026-11-12T05:02:00.000Z', finishedAt: '2026-11-12T05:03:00.000Z' };
+  const log = new ActivityLog(config);
+  log.thinkingTestSave(firstRun);
+  log.thinkingTestSave(secondRun);
+  log.close();
+  const db = openKeyed(config.activityDb, config.databaseKey);
+  const saved = db.prepare('SELECT id FROM thinking_test_runs ORDER BY id').all();
+  db.close();
+  expect(saved).toEqual([{ id: firstRun.id }, { id: secondRun.id }]);
+  const reopened = new ActivityLog(config);
+  try {
+    expect(reopened.thinkingTests()).toEqual({ [settingKey(setting)]: secondRun });
+    reopened.clear();
+    expect(reopened.thinkingTests()).toEqual({});
+  } finally { reopened.close(); }
+});
+
+it('migrates a legacy thinking test and its queued ClickHouse reference', () => {
+  const config = storageConfig('legacy.db');
+  const db = openActivityDb(config.activityDb, config.databaseKey);
+  const key = settingKey(setting);
+  db.exec('CREATE TABLE thinking_tests (setting_key TEXT PRIMARY KEY, test TEXT NOT NULL)');
+  db.prepare('INSERT INTO thinking_tests VALUES (?,?)').run(key, JSON.stringify(firstRun));
+  db.prepare(`INSERT INTO clickhouse_outbox(kind,record_key,trace_id,at,capture_state,record,bytes)
+    VALUES('thinking-test',?,'',?,'','',?)`).run(key, firstRun.startedAt, Buffer.byteLength(`thinking-test${key}${firstRun.startedAt}`));
+  db.close();
+  const log = new ActivityLog(config);
+  try { expect(log.thinkingTests()).toEqual({ [key]: firstRun }); }
+  finally { log.close(); }
+  const migrated = openKeyed(config.activityDb, config.databaseKey);
+  const legacy = migrated.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thinking_tests'").get();
+  const queued = migrated.prepare("SELECT record_key FROM clickhouse_outbox WHERE kind='thinking-test'").all();
+  migrated.close();
+  expect(legacy).toBeUndefined();
+  expect(queued).toEqual([{ record_key: firstRun.id }]);
 });
 
 it('plans from retained root turns, counts skips and prices cold prompts', () => {

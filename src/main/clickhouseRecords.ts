@@ -18,7 +18,7 @@ export const RECORD_SPECS: readonly RecordSpec[] = [
   { kind: 'request-settings', store: 'requests', table: 'request_settings', key: '{r}.hash', at: '{r}.first_at', trace: "''", record: `json_object('hash',{r}.hash,'firstAt',{r}.first_at,'settings',${jsonOrText('{r}.settings')})` },
   { kind: 'total', store: 'totals', table: 'activity_totals', key: '{r}.key', at: TOTAL_AT, trace: "''", record: `json_object('key',{r}.key,'total',json({r}.total))` },
   { kind: 'canary', store: 'drift', table: 'canary_results', key: '{r}.id', at: "json_extract({r}.result,'$.at')", trace: "''", record: '{r}.result' },
-  { kind: 'thinking-test', store: 'evals', table: 'thinking_tests', key: '{r}.setting_key', at: "json_extract({r}.test,'$.startedAt')", trace: "''", record: `json_object('settingKey',{r}.setting_key,'test',json({r}.test))` },
+  { kind: 'thinking-test', store: 'evals', table: 'thinking_test_runs', key: '{r}.id', at: "json_extract({r}.test,'$.startedAt')", trace: "''", record: `json_object('id',{r}.id,'settingKey',{r}.setting_key,'test',json({r}.test))` },
   { kind: 'eval-case', store: 'evals', table: 'eval_cases', key: "{r}.id||':'||{r}.revision", at: '{r}.created_at', trace: "''", record: "json_remove({r}.snapshot,'$.capture')", withContent: '{r}.snapshot', lookup: { where: '{r}.id=? AND {r}.revision=?', params: splitRevision } },
   { kind: 'usage-sample', store: 'usage', table: 'clickhouse_mirror', key: '{r}.key', at: '{r}.at', trace: "''", record: '{r}.record' },
   { kind: 'usage-window', store: 'usage', table: 'clickhouse_mirror', key: '{r}.key', at: '{r}.at', trace: "''", record: '{r}.record' },

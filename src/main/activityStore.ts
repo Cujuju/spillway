@@ -91,8 +91,14 @@ export interface ActivityConfig { activityDb: string; legacyActivityDir: string;
 export class ActivityLog {
   private retainedTurns = new RetainedTurns();
   thinkingTestPrepare(req: TestPlanRequest) { return prepareTest(this.db, this.archive, req, this.retainedTurns); }
-  thinkingTestSave(test: ThinkingTest): void { this.db.prepare('INSERT OR REPLACE INTO thinking_tests VALUES (?,?)').run(settingKey(test.setting), JSON.stringify(test)); }
-  thinkingTests(): Record<string, ThinkingTest> { return Object.fromEntries((this.db.prepare('SELECT setting_key, test FROM thinking_tests').all() as { setting_key: string; test: string }[]).map((r) => [r.setting_key, JSON.parse(r.test)])); }
+  thinkingTestSave(test: ThinkingTest): void { this.db.prepare('INSERT OR REPLACE INTO thinking_test_runs VALUES (?,?,?)').run(test.id, settingKey(test.setting), JSON.stringify(test)); }
+  thinkingTests(): Record<string, ThinkingTest> {
+    const rows = this.db.prepare(`SELECT setting_key, test FROM (
+      SELECT setting_key, test, row_number() OVER (PARTITION BY setting_key ORDER BY json_extract(test,'$.startedAt') DESC) AS rank
+      FROM thinking_test_runs
+    ) WHERE rank = 1`).all() as { setting_key: string; test: string }[];
+    return Object.fromEntries(rows.map((r) => [r.setting_key, JSON.parse(r.test)]));
+  }
   driftQuery(q: DriftQuery) { return queryDrift(this.db, q); }
   canaryLastRunAt(): string | null {
     return (this.db.prepare("SELECT max(json_extract(result, '$.at')) AS at FROM canary_results").get() as { at: string | null }).at;
@@ -540,7 +546,7 @@ export class ActivityLog {
     this.exporter?.cancelCurrent();
     this.retainedTurns.clear();
     durableTransaction(this.db, () => {
-      this.db.exec("DELETE FROM thinking_tests; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key = 'first-matchable-proxy';");
+      this.db.exec("DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key = 'first-matchable-proxy';");
       this.db.exec(ARCHIVE_CLEAR_SQL);
       this.db.exec('DELETE FROM eval_cases; DELETE FROM archive_pins; DELETE FROM archive_pieces WHERE thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)');
       this.bumpBucketWatermark();

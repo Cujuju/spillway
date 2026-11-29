@@ -26,7 +26,8 @@ function shortWindowPersistence(
   for (const sample of history) {
     const at = Date.parse(sample.at);
     const sampleReset = sample.resets?.[credentialId]?.[key];
-    if (at < start || at <= lastSampleAt || (sampleReset !== undefined && !sameReset(sampleReset, resetAt))) continue;
+    const inWindow = sampleReset !== undefined ? sameReset(sampleReset, resetAt) : at >= start;
+    if (!inWindow || at <= lastSampleAt) continue;
     const nextUsed = sample.used[credentialId]![key]!;
     if (nextUsed !== previousUsed) lastChangedAt = at;
     previousUsed = nextUsed;
@@ -102,35 +103,9 @@ export function forecastRate(
   return observed ? total : null;
 }
 
-/** Share-weighted short-window idle persistence for `key`, applied even when rate is anchored to a weekly window. */
-function poolShortWindowPersistence(
-  samples: HistorySample[], credentials: Credential[], key: string, shares: Map<string, AccountShare>, now: number, lookbackHours: number,
-): number {
-  let weighted = 0;
-  let totalShare = 0;
-  for (const c of credentials) {
-    const share = shares.get(c.id);
-    if (!share) continue;
-    const window = c.windows.find((w) => w.key === key);
-    const duration = window?.durationMs ?? 0;
-    const resetAt = window?.resetsAt ? Date.parse(window.resetsAt) : NaN;
-    const used = window?.usedPercent;
-    if (!(duration > 0 && duration < DAY_MS && Number.isFinite(resetAt) && used != null && used > 0 && used < FULL)) {
-      weighted += share.share;
-      totalShare += share.share;
-      continue;
-    }
-    const history = samples.filter((s) => Date.parse(s.at) >= now - lookbackHours * HOUR_MS
-      && Date.parse(s.at) <= now && s.used[c.id]?.[key] !== undefined);
-    weighted += share.share * shortWindowPersistence(history, c.id, key, resetAt, duration, used);
-    totalShare += share.share;
-  }
-  return totalShare > 0 ? weighted / totalShare : 1;
-}
-
 /**
  * Converts a longer account-wide window's forecast rate into `key`'s pool units when both cover
- * the same accounts with measured cost ratios, so stacked charts share one exhaustion time.
+ * the same accounts with measured cost ratios, keeping stacked charts aligned on exhaustion and outages.
  */
 export function sustainedForecastRate(
   samples: HistorySample[], summaries: WindowSummary[], credentials: Credential[], key: string,
@@ -153,9 +128,7 @@ export function sustainedForecastRate(
     }
     if (compatible && scale !== null) {
       const anchorRate = forecastRate(samples, summaries, credentials, anchorKey, anchorShares, now, lookbackHours, profile, offset);
-      if (anchorRate !== null) {
-        return anchorRate * scale * poolShortWindowPersistence(samples, credentials, key, shares, now, lookbackHours);
-      }
+      if (anchorRate !== null) return anchorRate * scale;
     }
   }
   return forecastRate(samples, summaries, credentials, key, shares, now, lookbackHours, profile, offset);

@@ -45,14 +45,29 @@ describe('rhythmProfile', () => {
     expect(profile[3]).toBeGreaterThan(1);
     expect(profile[10]).toBe(RHYTHM_FLAT_SHARE);
   });
-  it.each([0, 1000])('uses all token fields with %i unpriced requests per morning bucket', (unpricedRequests) => {
-    const morning = evidence().map((b) => ({ ...b, requests: 1000, unpricedRequests, costUsd: 0,
+  it('falls back to all token fields when any bucket has unpriced requests or total cost is zero', () => {
+    const morning = evidence().map((b) => ({ ...b, requests: 1000, unpricedRequests: 1000, costUsd: 0,
+      inputTokens: 1000, outputTokens: 2000, cachedTokens: 3000, cacheWriteTokens: 4000 }));
+    const evening = bucket(NOW - 3 * H, 0.001, { inputTokens: 1 });
+    const tokens = RHYTHM_MIN_DAYS * 10000;
+    const expected = RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * 24 * tokens / (tokens + 1);
+    const unpriced = rhythmProfile([...morning, evening], 'claude', NOW, utc);
+    expect(unpriced[10]).toBeCloseTo(expected);
+    expect(unpriced[10]).toBeGreaterThan(unpriced[20]!);
+
+    const allZeroCost = rhythmProfile(
+      [...morning.map((b) => ({ ...b, unpricedRequests: 0 })), { ...evening, costUsd: 0 }],
+      'claude', NOW, utc,
+    );
+    expect(allZeroCost[10]).toBeCloseTo(expected);
+  });
+  it('weights by cost when zero-cost and positive-cost buckets are all priced', () => {
+    const morning = evidence().map((b) => ({ ...b, requests: 1000, unpricedRequests: 0, costUsd: 0,
       inputTokens: 1000, outputTokens: 2000, cachedTokens: 3000, cacheWriteTokens: 4000 }));
     const evening = bucket(NOW - 3 * H, 0.001, { inputTokens: 1 });
     const profile = rhythmProfile([...morning, evening], 'claude', NOW, utc);
-    const tokens = RHYTHM_MIN_DAYS * 10000;
-    expect(profile[10]).toBeCloseTo(RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * 24 * tokens / (tokens + 1));
-    expect(profile[10]).toBeGreaterThan(profile[20]!);
+    expect(profile[10]).toBe(RHYTHM_FLAT_SHARE);
+    expect(profile[20]).toBeCloseTo(RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * 24);
   });
   it('counts only days with positive token evidence', () => {
     const tokenDays = evidence().map((b, i) => ({ ...b, inputTokens: i ? 0 : 1 }));

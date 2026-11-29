@@ -166,6 +166,16 @@ describe('forecastRate', () => {
     expect(f.rate([])).toBeNull();
     expect(f.rate([f.summary(0)])).toBe(0);
   });
+  it('keeps an observation slightly before nominal start when its reset matches within tolerance', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const reset = NOW + 3 * H;
+    const start = reset - 5 * H;
+    const history: HistorySample[] = [
+      { at: iso(start - 2000), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: reset - 2000 } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: reset } } },
+    ];
+    expect(f.rate([], history)).toBeCloseTo(20 * Math.exp(-(2 * H + 2000) / (1.25 * H)));
+  });
 });
 
 describe('sustainedForecastRate', () => {
@@ -197,24 +207,27 @@ describe('sustainedForecastRate', () => {
     expect(fiveZero).toBe(weekZero);
   });
 
-  it('tapers weekly-anchored short-window forecasts during observed short-window inactivity', () => {
+  it('keeps 5-hour and weekly outage projections consistent during short-window inactivity', () => {
     const credentials = [{
       id: 'a', priority: 0, weight: 1, preferred: false, cooldownUntil: null, disabled: false, plan: null,
       windows: [
-        { key: 'five_hour', usedPercent: 90, resetsAt: iso(NOW + H), durationMs: 5 * H, resetCadence: 'on_use', scoped: false, status: 'allowed' },
+        { key: 'five_hour', usedPercent: 99, resetsAt: iso(NOW + H), durationMs: 5 * H, resetCadence: 'on_use', scoped: false, status: 'allowed' },
         { key: 'seven_day', usedPercent: 30, resetsAt: iso(NOW + 138 * H), durationMs: 168 * H, resetCadence: 'fixed', scoped: false, status: 'allowed' },
       ],
     }] as Credential[];
     const samples: HistorySample[] = [
       { at: iso(NOW - 30 * H), used: { a: { five_hour: 0, seven_day: 0 } } },
-      { at: iso(NOW - 2 * H), used: { a: { five_hour: 90, seven_day: 30 } } },
-      { at: iso(NOW), used: { a: { five_hour: 90, seven_day: 30 } } },
+      { at: iso(NOW - 2 * H), used: { a: { five_hour: 99, seven_day: 30 } } },
+      { at: iso(NOW), used: { a: { five_hour: 99, seven_day: 30 } } },
     ];
     const fiveShares = poolShares(samples, credentials, 'five_hour', []);
     const weekShares = poolShares(samples, credentials, 'seven_day', []);
+    const weekRate = sustainedForecastRate(samples, [], credentials, 'seven_day', weekShares, 'seven_day', weekShares, NOW, 48)!;
     const fiveRate = sustainedForecastRate(samples, [], credentials, 'five_hour', fiveShares, 'seven_day', weekShares, NOW, 48)!;
-    const fiveProj = project(credentials, 'five_hour', fiveRate, NOW, 1, 'soonest-reset', fiveShares);
-    expect(fiveProj.accounts.get('a')?.runsOutAt).toBeNull();
+    const weekProj = project(credentials, 'seven_day', weekRate, NOW, 4, 'soonest-reset', weekShares);
+    const fiveProj = project(credentials, 'five_hour', fiveRate, NOW, 4, 'soonest-reset', fiveShares);
+    expect(fiveProj.stuck?.at).toBe(weekProj.stuck?.at);
+    expect(fiveProj.stuck?.until).toBe(weekProj.stuck?.until);
   });
 
   it('keeps scoped windows on their own forecast rate', () => {

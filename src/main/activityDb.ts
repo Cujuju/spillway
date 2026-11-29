@@ -67,7 +67,7 @@ export const SOURCE_KEY_SQL = `coalesce(json_extract(event, '$.source'), 'proxy'
 /** Rows are ordered by id, the order Spillway recorded them, which also pages the list. */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS request_settings (hash TEXT PRIMARY KEY, settings TEXT NOT NULL, first_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS thinking_tests (setting_key TEXT PRIMARY KEY, test TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS thinking_test_runs (id TEXT PRIMARY KEY, setting_key TEXT NOT NULL, test TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS canary_results (id TEXT PRIMARY KEY, day TEXT NOT NULL, result TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS canary_by_day ON canary_results(day);
 CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, day TEXT NOT NULL, failed INTEGER NOT NULL, event TEXT NOT NULL);
@@ -135,6 +135,16 @@ export function openActivityDb(file: string, hexKey: string): Db {
       db.exec(CLICKHOUSE_SCHEMA);
       db.exec(TRACE_SCHEMA);
       db.exec(EVAL_SCHEMA);
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thinking_tests'").get()) {
+        const legacyTestId = "coalesce(json_extract(test,'$.id'),setting_key)";
+        db.exec(`INSERT OR IGNORE INTO thinking_test_runs(id,setting_key,test)
+          SELECT ${legacyTestId},setting_key,test FROM thinking_tests`);
+        if (db.prepare("SELECT 1 FROM pragma_table_info('clickhouse_outbox') WHERE name='record_key'").get()) {
+          db.exec(`UPDATE clickhouse_outbox SET record_key=${legacyTestId} FROM thinking_tests
+            WHERE kind='thinking-test' AND record_key=setting_key`);
+        }
+        db.exec('DROP TABLE thinking_tests');
+      }
       installClickHouseRecords(db);
       if (!db.prepare("SELECT 1 FROM meta WHERE key = 'checkpoint-paths-normalized'").get()) {
         const rows = db.prepare('SELECT path, state FROM client_log_checkpoints ORDER BY json_extract(state, \'$.mtime\'), json_extract(state, \'$.offset\'), path').all() as { path: string; state: string }[];

@@ -30,7 +30,7 @@ function seedEveryStore(db: Db) {
   db.prepare('INSERT INTO activity_totals VALUES(?,?)').run('total-1', JSON.stringify({ day: '2026-11-12', start: Date.parse(AT), requests: 1 }));
   db.prepare("INSERT INTO clickhouse_mirror VALUES('conversation-title','claude:s1',?,'{\"title\":\"Fix bug\"}')").run(AT);
   db.prepare("INSERT INTO canary_results VALUES('canary-1','2026-11-12',?)").run(JSON.stringify({ id: 'canary-1', at: AT, outcome: 'pass' }));
-  db.prepare("INSERT INTO thinking_tests VALUES('setting-1',?)").run(JSON.stringify({ startedAt: AT }));
+  db.prepare("INSERT INTO thinking_test_runs VALUES('test-1','setting-1',?)").run(JSON.stringify({ id: 'test-1', startedAt: AT }));
   db.prepare("INSERT INTO eval_cases(id,revision,created_at,title,bytes,snapshot) VALUES('case-1',1,?,'Case',10,?)").run(AT, JSON.stringify({ id: 'case-1', annotation: { title: 'Case' }, capture: { request: 'secret body' } }));
   db.prepare("INSERT INTO clickhouse_mirror VALUES('usage-sample',?,?,'{}')").run(AT, AT);
 }
@@ -48,8 +48,12 @@ it('queues every write to an exported table and sends the current row as a keyed
 it('backfills rows written before export, for every store, then stops', () => {
   const { db, store } = setup(); seedEveryStore(db);
   store.configure(config); expect(store.status().backfilling).toBe(true);
-  const kinds = lines(store.prepare()!.facts).map((l) => l.kind);
+  const records = lines(store.prepare()!.facts);
+  const kinds = records.map((l) => l.kind);
   expect(new Set(kinds)).toEqual(new Set(['request', 'request-settings', 'total', 'canary', 'thinking-test', 'eval-case', 'usage-sample', 'conversation-title']));
+  const test = records.find((l) => l.kind === 'thinking-test')!;
+  expect(test.record_key).toBe('test-1');
+  expect(JSON.parse(test.record_json as string)).toEqual({ id: 'test-1', settingKey: 'setting-1', test: { id: 'test-1', startedAt: AT } });
   expect(store.status().backfilling).toBe(false);
 });
 

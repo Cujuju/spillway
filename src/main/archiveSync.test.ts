@@ -200,3 +200,49 @@ it('does not let a superseded refresh clear a restarted poll error', async () =>
   expect(sync.error).toBe('restarted failure');
   sync.stop();
 });
+it('skips redundant idle SQLite writes and proxy acks once the cursor is already acknowledged and settled', async () => {
+  mocks.call.mockResolvedValue(status());
+  mocks.captures.mockResolvedValue({ version: 2, epoch: 'old', dropped: 0, records: [] });
+  const sync = new ArchiveSync();
+  await sync.start();
+  expect(mocks.call).toHaveBeenCalledWith('archiveIngestBatch', [expect.anything()]);
+  expect(mocks.ack).toHaveBeenCalledTimes(1);
+  expect(mocks.ack).toHaveBeenCalledWith('old', 42);
+  mocks.call.mockClear();
+  mocks.ack.mockClear();
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(mocks.call).not.toHaveBeenCalledWith('archiveIngestBatch', expect.anything());
+  expect(mocks.ack).not.toHaveBeenCalled();
+  sync.stop();
+});
+it('retries a failed acknowledgement on the next empty poll and clears draining before going idle', async () => {
+  let cursor = 42;
+  mocks.call.mockImplementation((method: string) => method === 'archiveStatus'
+    ? Promise.resolve({ ...status(), sequence: cursor })
+    : Promise.resolve(undefined));
+  let call = 0;
+  mocks.captures.mockImplementation(() => {
+    call++;
+    if (call === 1) {
+      cursor = 46;
+      return Promise.resolve({ version: 2, epoch: 'old', dropped: 0, records: [43, 44, 45, 46].map((sequence) => ({ sequence })) });
+    }
+    return Promise.resolve({ version: 2, epoch: 'old', dropped: 0, records: [] });
+  });
+  mocks.ack.mockRejectedValueOnce(new Error('transient ack timeout')).mockResolvedValue(undefined);
+  const sync = new ArchiveSync();
+  await sync.start();
+  expect(sync.error).toBe('transient ack timeout');
+  expect(mocks.ack).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(sync.error).toBeNull();
+  expect(mocks.ack).toHaveBeenCalledTimes(2);
+  expect(mocks.ack).toHaveBeenLastCalledWith('old', 46);
+  // Once settled and acknowledged, subsequent idle polls skip redundant ingest/ack.
+  mocks.call.mockClear();
+  mocks.ack.mockClear();
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(mocks.call).not.toHaveBeenCalledWith('archiveIngestBatch', expect.anything());
+  expect(mocks.ack).not.toHaveBeenCalled();
+  sync.stop();
+});

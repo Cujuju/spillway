@@ -10,6 +10,19 @@ import type { CanaryResult } from '@shared/canary';
 export const DRIFT_CHANGE_LOOKBACK_DAYS = 7;
 /** Tiny result rows permit a year of comparable baselines. */
 export const CANARY_RETENTION_DAYS = 365;
+const CHANGE_FIELDS = [['client-version', 'clientVersion'], ['settings', 'settingsHash']] as const;
+type ChangeField = typeof CHANGE_FIELDS[number][1];
+interface Dimensions { provider: string; model: string; effort: string | null }
+interface MetadataRow extends Dimensions {
+  day: string;
+  at: string;
+  client: string | null;
+  clientVersion: string | null;
+  settingsHash: string | null;
+}
+interface Sightings { previous: string | null; seen: Set<string> }
+const seriesKey = ({ provider, model, effort }: Dimensions) => JSON.stringify([provider, model, effort]);
+
 function validate(q: { from: string; to: string }) {
   if ([q.from, q.to].some((day) => typeof day !== 'string' || !DAY_KEY.test(day) || !Number.isFinite(Date.parse(`${day}T12:00:00`)) || localDay(Date.parse(`${day}T12:00:00`)) !== day) || q.from > q.to) throw new Error('Invalid day range');
 }
@@ -48,10 +61,10 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     sum(CASE WHEN ${decode} THEN ${latencyMs} - ${ttftMs} ELSE 0 END) AS decodeMs,
     ${sum(decode)} AS decodeCount
     FROM requests WHERE day BETWEEN ? AND ? ${scopeSql}
-    GROUP BY day, provider, model, effort`).all(q.from, q.to, ...params) as (DriftDay & { provider: string; model: string; effort: string | null })[];
+    GROUP BY day, provider, model, effort`).all(q.from, q.to, ...params) as (DriftDay & Dimensions)[];
   const groups = new Map<string, DriftSeries>();
   for (const row of rows) {
-    const key = JSON.stringify([row.provider, row.model, row.effort]);
+    const key = seriesKey(row);
     let series = groups.get(key);
     if (!series) {
       series = { key, provider: row.provider, model: row.model, effort: row.effort, replies: 0,
@@ -74,25 +87,37 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     }
     return settingsCache.get(hash)!;
   };
-  for (const [kind, field] of [['client-version', 'clientVersion'], ['settings', 'settingsHash']] as const) {
-    const changes = db.prepare(`WITH values_in_range AS (
-      SELECT id, day, ${dimensions}, json_extract(event, '$.at') AS at,
-        json_extract(event, '$.client') AS client, json_extract(event, '$.${field}') AS value
-      FROM requests WHERE day BETWEEN ? AND ? ${scopeSql} AND json_extract(event, '$.${field}') IS NOT NULL
-    ), sightings AS (
-      SELECT *, lag(value) OVER (PARTITION BY provider, model, effort, client ORDER BY at, id) AS previous,
-        row_number() OVER (PARTITION BY provider, model, effort, client, value ORDER BY at, id) AS sighting FROM values_in_range
-    ) -- A change is a value's first sighting; concurrent sessions alternating known values add none.
-    SELECT * FROM sightings WHERE day >= ? AND sighting = 1 AND previous IS NOT NULL ORDER BY at, id`)
-      .all(localDay(cutoff.getTime()), q.to, ...params, q.from) as { day: string; at: string; provider: string; model: string; effort: string | null; client: string | null; value: string; previous: string | null }[];
-    for (const row of changes) {
-      const series = groups.get(JSON.stringify([row.provider, row.model, row.effort]));
-      const next = kind === 'settings' ? settings(row.value) : null;
-      series?.changes.push({ at: row.at, day: row.day, kind, client: row.client, from: row.previous, to: row.value,
-        details: next ? diffRequestSettings(settings(row.previous), next) : [] });
+  const metadata = db.prepare(`SELECT day, ${dimensions}, json_extract(event, '$.at') AS at,
+    json_extract(event, '$.client') AS client, json_extract(event, '$.clientVersion') AS clientVersion,
+    json_extract(event, '$.settingsHash') AS settingsHash
+    FROM requests WHERE day BETWEEN ? AND ? ${scopeSql}
+      AND (json_extract(event, '$.clientVersion') IS NOT NULL OR json_extract(event, '$.settingsHash') IS NOT NULL)
+    ORDER BY at, id`).iterate(localDay(cutoff.getTime()), q.to, ...params) as Iterable<MetadataRow>;
+  const timelines = new Map<DriftSeries, Map<string | null, Partial<Record<ChangeField, Sightings>>>>();
+  for (const row of metadata) {
+    const series = groups.get(seriesKey(row));
+    if (!series) continue;
+    let clients = timelines.get(series);
+    if (!clients) { clients = new Map(); timelines.set(series, clients); }
+    let fields = clients.get(row.client);
+    if (!fields) { fields = {}; clients.set(row.client, fields); }
+    for (const [kind, field] of CHANGE_FIELDS) {
+      const value = row[field];
+      if (value === null) continue;
+      const track = fields[field] ??= { previous: null, seen: new Set() };
+      const previous = track.previous;
+      track.previous = value;
+      // Only a first sighting is a change. Repeated values still establish the prior value.
+      if (track.seen.has(value)) continue;
+      track.seen.add(value);
+      if (previous === null || row.day < q.from) continue;
+      const next = kind === 'settings' ? settings(value) : null;
+      series.changes.push({ at: row.at, day: row.day, kind, client: row.client, from: previous, to: value,
+        details: next ? diffRequestSettings(settings(previous), next) : [] });
     }
   }
-  for (const series of groups.values()) series.changes.sort((a, b) => a.at.localeCompare(b.at));
+  // Keep version changes before settings changes at the same timestamp.
+  for (const series of groups.values()) series.changes.sort((a, b) => a.at.localeCompare(b.at) || a.kind.localeCompare(b.kind));
   const retained = db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null };
   return { from: q.from, to: q.to, retainedFrom: retained.day, series: [...groups.values()].filter((s) => s.days.some((d) => d.replies + d.failed > 0)).sort((a, b) => b.replies - a.replies) };
 }

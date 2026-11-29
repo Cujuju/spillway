@@ -102,7 +102,10 @@ export const RETAINED_TURNS_SQL = {
   childSessions: `SELECT DISTINCT json_extract(event, '$.sessionId') AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
   changedRows: `${ROWS_SQL} WHERE requests.id IN (SELECT value FROM json_each(?))`,
 };
-const statementsFor = connectionStatements(RETAINED_TURNS_SQL);
+const statementsFor = connectionStatements({
+  ...RETAINED_TURNS_SQL,
+  outsideWindow: 'SELECT 1 FROM requests WHERE day < ? UNION ALL SELECT 1 FROM requests WHERE day > ? LIMIT 1',
+});
 
 interface Session { rows: Set<LoadedRow>; neighbors: Map<string, number>; anchors: number }
 
@@ -117,7 +120,8 @@ class LoadedRequests {
   constructor(db: Db, readonly window: DayWindow) {
     this.statements = statementsFor(db);
     for (const row of this.statements.inWindow.all(window.from, window.to) as Row[]) this.add(this.decode(row, true));
-    this.expand();
+    if (this.statements.outsideWindow.get(window.from, window.to)) this.expand();
+    else this.pending.clear();
   }
 
   private decode(row: Row, inWindow: boolean): LoadedRow {

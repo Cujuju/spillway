@@ -111,29 +111,34 @@ interface Task extends TaskSums { rootAt: string | null; firstAt: string }
 function addTasks(db: Db, q: CompareQuery, span: DaySpan, rows: Map<string, CompareRow>, row: (model: string, effort: string) => CompareRow): void {
   const clause = scopeClause(q.scope);
   const sql = `SELECT id, event FROM requests WHERE day >= ? AND day <= ?${clause ? ` AND ${clause.sql}` : ''}`;
-  const requests = (db.prepare(sql).all(span.from, span.to, ...(clause?.params ?? [])) as { id: number; event: string }[])
-    .map((r) => ({ id: r.id, e: JSON.parse(r.event) as Request }))
-    .filter(({ e }) => { const hour = localHourStart(Date.parse(e.at)); return hour >= q.from && hour <= q.to; });
+  const stored = db.prepare(sql).all(span.from, span.to, ...(clause?.params ?? [])) as { id: number; event: string }[];
+  const requests: { id: number; e: Request; effort: string }[] = [];
   const parents = new Map<string, string>();
-  for (const { e } of requests) if (e.sessionId && e.parentSessionId && !parents.has(e.sessionId)) parents.set(e.sessionId, e.parentSessionId);
+  for (const { id, event } of stored) {
+    const e = JSON.parse(event) as Request;
+    const hour = localHourStart(Date.parse(e.at));
+    if (!(hour >= q.from && hour <= q.to)) continue;
+    if (e.sessionId && e.parentSessionId && !parents.has(e.sessionId)) parents.set(e.sessionId, e.parentSessionId);
+    if (e.reasoningEffort) requests.push({ id, e, effort: e.reasoningEffort });
+  }
   const rootOf = (session: string) => {
     let id = session;
     for (let depth = 0; depth < MAX_PARENT_DEPTH && parents.has(id) && parents.get(id) !== session; depth++) id = parents.get(id)!;
     return id;
   };
   const tasks = new Map<string, Task>();
-  for (const { id, e } of requests) {
-    if (!e.reasoningEffort) continue;
+  for (const { id, e, effort } of requests) {
     const model = e.effectiveModel ?? e.model;
-    const combo = row(model, e.reasoningEffort).key;
+    const combo = row(model, effort).key;
     const root = e.sessionId ? rootOf(e.sessionId) : null;
     const taskKey = root ? `session:${root}` : e.traceId ? `trace:${e.traceId}` : `attempt:${id}`;
     const task = tasks.get(taskKey) ?? { combo, rootAt: null, firstAt: e.at, costUsd: 0, tokens: 0, requests: 0, byCombo: new Map() };
     tasks.set(taskKey, task);
     // Failed requests count too; their cost is usually zero.
-    const cost = e.costUsd ?? tokenCost(e.provider, model, e.at, { ...e, cacheWriteTokens: e.cacheWriteTokens ?? 0 })?.usd ?? 0;
+    const counts = e.cacheWriteTokens == null ? { ...e, cacheWriteTokens: 0 } : e;
+    const cost = e.costUsd ?? tokenCost(e.provider, model, e.at, counts)?.usd ?? 0;
     task.costUsd += cost;
-    task.tokens += promptTokens(e.provider, { ...e, cacheWriteTokens: e.cacheWriteTokens ?? 0 }) + e.outputTokens;
+    task.tokens += promptTokens(e.provider, counts) + e.outputTokens;
     task.requests += 1;
     task.byCombo.set(combo, (task.byCombo.get(combo) ?? 0) + cost);
     // A task counts under its root session's first combination, else its first request's.
@@ -144,7 +149,9 @@ function addTasks(db: Db, q: CompareQuery, span: DaySpan, rows: Map<string, Comp
   }
   const started = new Map<string, Task[]>();
   for (const task of tasks.values()) {
-    started.set(task.combo, [...started.get(task.combo) ?? [], task]);
+    let list = started.get(task.combo);
+    if (!list) { list = []; started.set(task.combo, list); }
+    list.push(task);
     for (const [combo, cost] of task.byCombo) if (combo !== task.combo) rows.get(combo)!.asSubagentCostUsd += cost;
   }
   for (const [combo, list] of started) rows.get(combo)!.tasks = taskStats(combo, list);

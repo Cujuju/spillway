@@ -15,7 +15,7 @@ import { promptTokens, tokenCostBreakdown } from '@shared/modelPrices';
 import type { ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import { scopeClause } from './activityStore';
-import { dayWindow } from './retainedTurns';
+import { dayWindow, RETAINED_TURNS_SQL } from './retainedTurns';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const P90 = 0.9;
@@ -80,6 +80,17 @@ interface TimelineRow {
   effort: string | null;
 }
 
+interface WasteRow { id: number; atMs: number; e: ActivityEvent }
+
+/** Sessions whose predecessors may include a row outside the selected requests. */
+function partialSessions(db: Db, rows: readonly WasteRow[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const { e: { sessionId } } of rows) if (sessionId) counts.set(sessionId, (counts.get(sessionId) ?? 0) + 1);
+  if (!counts.size) return new Set();
+  const sizes = db.prepare(RETAINED_TURNS_SQL.sessionSizes).all(JSON.stringify([...counts.keys()])) as { id: string; requests: number }[];
+  return new Set(sizes.filter(({ id, requests }) => requests !== counts.get(id)).map(({ id }) => id));
+}
+
 /** Resolves each in-range row's true preceding retained request in the same session, unaffected by range/scope cuts. */
 function sessionPredecessors(db: Db, sessionIds: readonly string[], to: number): Map<number, SessionPredecessor> {
   const bySession = new Map<string, { id: number; atMs: number; model: string; effort: string | null }[]>();
@@ -131,6 +142,7 @@ interface SessionAcc {
   firstAt: string;
   lastAt: string;
   modelCost: Map<string, ModelCombo>;
+  previous?: SessionPredecessor;
 }
 
 function sessionDrivers(s: SessionAcc, cacheHitRate: number): WasteDriverTag[] {
@@ -149,6 +161,12 @@ function sessionDrivers(s: SessionAcc, cacheHitRate: number): WasteDriverTag[] {
 export function wasteActivity(db: Db, raw: Partial<WasteQuery> | undefined, now: number): WasteReport | null {
   const q = normalizeQuery(raw);
   if (!q) return null;
+  const report = () => readWasteActivity(db, q, now);
+  return db.inTransaction ? report() : db.transaction(report)();
+}
+
+/** Count session rows in the same snapshot used to read the report range. */
+function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
   const to = Math.min(q.to, now);
   const toDay = localDay(to);
   const oldest = (db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
@@ -191,8 +209,8 @@ export function wasteActivity(db: Db, raw: Partial<WasteQuery> | undefined, now:
       .sort((a, b) => a.atMs - b.atMs || a.id - b.id);
 
     if (rows.length > 0) earliestEligibleDay = localDay(rows[0]!.atMs);
-    const sessionIds = [...new Set(rows.flatMap((r) => (r.e.sessionId ? [r.e.sessionId] : [])))];
-    const predecessors = sessionIds.length > 0 ? sessionPredecessors(db, sessionIds, to) : new Map<number, SessionPredecessor>();
+    const partial = partialSessions(db, rows);
+    const predecessors = sessionPredecessors(db, [...partial], to);
 
     for (const { id, atMs, e } of rows) {
       requests += 1;
@@ -233,7 +251,11 @@ export function wasteActivity(db: Db, raw: Partial<WasteQuery> | undefined, now:
         }
       }
 
-      const pred = predecessors.get(id);
+      let pred = predecessors.get(id);
+      if (sess && !partial.has(sess.sessionId)) {
+        pred = sess.previous;
+        sess.previous = { atMs, model, effort: e.reasoningEffort ?? null };
+      }
       if (pred) {
         if (model !== pred.model) {
           coldMisses.modelSwitches += 1;

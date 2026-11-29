@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { addCounts, addEvent, DETAIL_KEYS, emptyCounts, localDay, localHourStart, scaleDetailCosts } from '@shared/activityCounts';
 import { readTotalRows, storedTotalKey, type ActivityTotal } from './activityTotals';
 import type { ActivityCounts, ActivityEvent } from '@shared/types';
@@ -85,6 +86,20 @@ function mergeHasThinking(a: boolean | null | undefined, b: boolean | null | und
   return null;
 }
 
+function mergeOutcome(first: ActivityEvent | undefined, second: ActivityEvent): ActivityEvent['outcome'] {
+  const a = first?.outcome;
+  const b = second.outcome;
+  if (!a || !b) return a ?? b;
+  if (a.source !== 'client-log') return a;
+  if (b.source !== 'client-log') return b;
+  return {
+    source: 'client-log',
+    stopReason: a.stopReason ?? b.stopReason,
+    toolErrors: a.toolErrors === null || b.toolErrors === null ? a.toolErrors ?? b.toolErrors : Math.max(a.toolErrors, b.toolErrors),
+    interrupted: a.interrupted === true || b.interrupted === true ? true : a.interrupted ?? b.interrupted,
+  };
+}
+
 function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, secondary: ActivityEvent): void {
   const old = ownedRequest(db, identity);
   if (!old) return;
@@ -96,6 +111,7 @@ function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, sec
     ? secondary.sessionId
     : primary.sessionId ?? secondary.sessionId ?? null;
   const hasThinking = mergeHasThinking(primary.hasThinking, secondary.hasThinking);
+  const outcome = mergeOutcome(primary, secondary);
   const fields = {
     turnKey: primary.turnKey ?? secondary.turnKey ?? null,
     thinkingTokens: primary.thinkingTokens ?? secondary.thinkingTokens ?? null,
@@ -106,8 +122,11 @@ function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, sec
     parentSessionId,
     sessionKind,
     sessionId,
+    ...(outcome ? { outcome } : {}),
   };
-  if (Object.entries(fields).some(([key, value]) => (old[key as keyof typeof fields] ?? null) !== value)) {
+  if (Object.entries(fields).some(([key, value]) => key === 'outcome'
+    ? !isDeepStrictEqual(old.outcome, value)
+    : (old[key as keyof typeof fields] ?? null) !== value)) {
     metadataStatementsFor(db).updateRequest.run(JSON.stringify({ ...old, ...fields }), identity.row_id);
   }
   Object.assign(primary, fields);
@@ -127,6 +146,8 @@ export function reconcileUsage(db: Db, e: ActivityEvent): { skip: boolean; remov
       e.upstreamId = e.upstreamId ?? old.upstreamId;
       const hasThinking = mergeHasThinking(e.hasThinking, retained?.hasThinking ?? old.hasThinking);
       if (hasThinking !== null) e.hasThinking = hasThinking;
+      const outcome = mergeOutcome(retained, e);
+      if (outcome) e.outcome = outcome;
       return { ...reconcileUsage(db, e), removeCounts: countedUsage(existing), removeKey: removalKey(existing) };
     }
     if (retained) fillMetadata(db, existing, retained, e);

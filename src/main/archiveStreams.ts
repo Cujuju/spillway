@@ -90,18 +90,45 @@ export function ingestWire(db: Db, r: CaptureRecord, sink?: ArchiveFactSink): vo
   sink?.append({ kind: r.event === 'start' ? 'capture-start' : 'capture-end', traceId: r.traceId, at: r.startedAt, captureState: r.state, record: { ...metadata(r, firstSequence), captureId: r.id, epoch: r.epoch, sequence: r.sequence, method: r.method, path: r.path, status: r.status, state: r.state, reason: r.reason }, content: null });
 }
 
-function decodedPreview(bytes: Buffer, encoding: string): { text: string; decoded: boolean; limited: boolean } {
+function decodeWireText(bytes: Buffer, encoding: string, maxOutputLength?: number): { text: string; decoded: boolean; limited: boolean } {
   try {
     let decoded = bytes;
     for (const name of encoding.toLowerCase().split(',').reverse().map((s) => s.trim())) {
-      if (name === 'gzip' || name === 'x-gzip') decoded = gunzipSync(decoded, { maxOutputLength: CAPTURE_BODY_LIMIT, finishFlush: constants.Z_SYNC_FLUSH });
-      else if (name === 'zstd') decoded = zstdDecompressSync(decoded, { maxOutputLength: CAPTURE_BODY_LIMIT });
+      if (name === 'gzip' || name === 'x-gzip') decoded = gunzipSync(decoded, { maxOutputLength, finishFlush: constants.Z_SYNC_FLUSH });
+      else if (name === 'zstd') decoded = zstdDecompressSync(decoded, { maxOutputLength });
       else if (name && name !== 'identity') throw new Error('unsupported encoding');
     }
     if (isUtf8(decoded)) return { text: decoded.toString(), decoded: true, limited: false };
-  } catch { /* Original bytes remain lossless; decoding only affects the preview. */ }
+  } catch { /* Original bytes remain lossless if decoding fails. */ }
   return { text: 'Base64 wire body:\n' + bytes.toString('base64'), decoded: false, limited: Boolean(encoding) };
 }
+
+export function readFullWireBody(db: Db, detail: WireDetail): Pick<Body, 'request' | 'response'> {
+  const select = db.prepare('SELECT piece_id,offset FROM archive_wire WHERE entry_id=? AND direction=? ORDER BY sequence');
+  const read = (direction: WireRow['direction']): string => {
+    const bytes = Buffer.alloc(detail[`${direction}Bytes`]);
+    for (const { piece_id, offset } of select.iterate(detail.entryId, direction) as Iterable<Pick<WireRow, 'piece_id' | 'offset'>>) {
+      if (piece_id !== null) pieceBytes(db, piece_id).copy(bytes, offset);
+    }
+    return decodeWireText(bytes, detail[`${direction}Encoding`]).text;
+  };
+  return { request: read('request'), response: read('response') };
+}
+
+export function* readWireMessages(db: Db, entryId: string): Generator<{ direction: WireRow['direction']; text: string }> {
+  const rows = db.prepare('SELECT piece_id,direction,frame_index,frame_end FROM archive_wire WHERE entry_id=? AND frame_index>0 ORDER BY frame_index,sequence')
+    .iterate(entryId) as Iterable<Pick<WireRow, 'piece_id' | 'direction' | 'frame_index' | 'frame_end'>>;
+  let frame = 0;
+  const pieces: Buffer[] = [];
+  for (const row of rows) {
+    if (row.frame_index !== frame) pieces.length = 0;
+    frame = row.frame_index;
+    if (row.piece_id !== null) pieces.push(pieceBytes(db, row.piece_id));
+    if (row.frame_end) yield { direction: row.direction, text: Buffer.concat(pieces).toString() };
+  }
+}
+
+const decodedPreview = (bytes: Buffer, encoding: string) => decodeWireText(bytes, encoding, CAPTURE_BODY_LIMIT);
 /** UI and search previews are bounded independently of retained wire bytes. */
 export function readWireBody(db: Db, id: string, detail: WireDetail): Body & Pick<ArchiveDetail, 'previewOnly'> {
   const buffers = { request: Buffer.alloc(Math.min(detail.requestBytes, CAPTURE_BODY_LIMIT)), response: Buffer.alloc(Math.min(detail.responseBytes, CAPTURE_BODY_LIMIT)) }, sizes = { request: 0, response: 0 };

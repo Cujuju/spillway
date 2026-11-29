@@ -229,6 +229,8 @@ export function stepHasThinking(e: Pick<ActivityEvent, 'thinkingTokens' | 'hasTh
 }
 
 export interface RequestOutcome {
+  /** Absent when read from a proxy capture, including existing #308 rows. */
+  source?: 'client-log';
   /** Provider stop reason as sent: Anthropic stop_reason, chat finish_reason, Responses status (incomplete → incomplete_details.reason); null when unreadable. */
   stopReason: string | null;
   /** Tool results flagged is_error since the last assistant message; null when the route has no error flag. */

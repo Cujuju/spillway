@@ -69,6 +69,14 @@ it('reuses the grouped object after a request outside the window and its session
   expect(changed.mock.calls).toStrictEqual([[JSON.stringify([id])]]);
 });
 
+it('expands a new out-of-window child after initially loading every request', () => {
+  insert(noon, 'root');
+  const { window } = warm();
+  const child = insert(noon + 4 * day, 'child', { sessionKind: 'subagent', parentSessionId: 'root' });
+  expect(expectFresh().turns[0]!.requests).toContainEqual(child.event);
+  expect(window).not.toHaveBeenCalled();
+});
+
 it('reuses the grouped object after unchanged request and identity updates', () => {
   const { id, event } = insert(noon, 'priced');
   const key = identityKey(event);

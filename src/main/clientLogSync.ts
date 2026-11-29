@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createZstdDecompress } from 'node:zlib';
 import { readdir, readFile, open, stat } from 'node:fs/promises';
@@ -126,13 +126,16 @@ export async function importClientFile(file: string, provider: ClientLogProvider
       && (cp.dev !== identity.dev || cp.ino !== identity.ino);
     if (cp && (replaced || (cp.ctime !== info.ctimeMs && cp.size === info.size) || info.size < cp.size || info.mtimeMs < cp.mtime || info.birthtimeMs !== cp.birthtime || (info.mtimeMs !== cp.mtime && (archived || info.size === cp.size)))) cp = undefined;
     if (cp?.complete && cp.size === info.size && cp.mtime === info.mtimeMs) return false;
-    handle = await open(file, 'r');
-    const anchorAt = async (offset: number): Promise<string> => {
-      const buffer = Buffer.alloc(Math.min(CHECKPOINT_ANCHOR_BYTES, offset));
-      await handle!.read(buffer, 0, buffer.length, offset - buffer.length);
-      return createHash('sha256').update(buffer).digest('hex');
-    };
-    if (cp && !archived && cp.anchor !== await anchorAt(cp.offset)) cp = undefined;
+    let anchorTail: Buffer = Buffer.alloc(0);
+    if (!archived) {
+      handle = await open(file, 'r');
+      if (cp) {
+        const tail = Buffer.alloc(Math.min(CHECKPOINT_ANCHOR_BYTES, cp.offset));
+        await handle.read(tail, 0, tail.length, cp.offset - tail.length);
+        if (cp.anchor === hash('sha256', tail)) anchorTail = tail;
+        else cp = undefined;
+      }
+    }
     const context = cp?.context ?? {};
     let antigravityEmail: string | null = null;
     if (provider === 'antigravity') {
@@ -191,14 +194,24 @@ export async function importClientFile(file: string, provider: ClientLogProvider
             const e = parseClientLine(line, provider, context);
             if (e) events.push(e);
           }
-          offset += end + 1;
-          pending = pending.subarray(end + 1);
-          const state: Checkpoint = { version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context, birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : await anchorAt(offset) };
+          const consumed = end + 1;
+          if (!archived) {
+            anchorTail = consumed >= CHECKPOINT_ANCHOR_BYTES
+              ? pending.subarray(consumed - CHECKPOINT_ANCHOR_BYTES, consumed)
+              : Buffer.concat([anchorTail.subarray(Math.max(0, anchorTail.length + consumed - CHECKPOINT_ANCHOR_BYTES)), pending.subarray(0, consumed)]);
+          }
+          offset += consumed;
+          pending = pending.subarray(consumed);
+          // An archive reaches EOF only after decompression finishes.
+          const complete = !archived && position === info.size && pending.length === 0;
+          const state: Checkpoint = { version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
+            birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail), ...(complete ? { complete } : {}) };
           if (stopped()) break;
           // Resolve synchronously at commit so credential maps arriving mid-scan attribute the batch.
           applyAccountAtCommit(events);
           const committed = sink.importBatch(key, JSON.stringify(state), events);
           changed = (events.length > 0 && committed !== false) || changed;
+          if (complete) return changed;
           await setImmediate();
           end = pending.lastIndexOf(10);
         }
@@ -208,7 +221,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     if (!stopped()) {
       applyAccountAtCommit([]);
       sink.importBatch(key, JSON.stringify({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
-        birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : await anchorAt(offset), complete: true } satisfies Checkpoint), []);
+        birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail), complete: true } satisfies Checkpoint), []);
     }
     return changed;
   } catch (e) { if (!missing(e)) throw e; return false; }

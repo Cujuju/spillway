@@ -88,7 +88,10 @@ export function dayWindow(from: number, to: number): DayWindow {
 }
 
 interface Row { id: number; day: string; event: string; time: number | null; cost: string | null }
-interface LoadedRow { id: number; time: number | null; inWindow: boolean; request: Request }
+/** Compare tasks price the stored event, while turns use the accounted cost. */
+export interface WindowRequest { id: number; day: string; request: Request; recordedCost: number | undefined }
+interface LoadedRow extends WindowRequest { time: number | null; inWindow: boolean }
+type InspectWindow = (rows: readonly WindowRequest[]) => void;
 // A request's identity has its key and its row. `->` keeps the cost's JSON text, so JavaScript parses the digits itself.
 const ROWS_SQL = `SELECT requests.id, requests.day, requests.event, julianday(json_extract(requests.event, '$.at')) AS time, i.event -> '$.costUsd' AS cost
   FROM requests LEFT JOIN usage_identities AS i INDEXED BY ${IDENTITY_BY_ROW_INDEX} ON i.row_id = requests.id AND i.key = ${identityKeySql('requests.event')}`;
@@ -102,7 +105,10 @@ export const RETAINED_TURNS_SQL = {
   childSessions: `SELECT DISTINCT json_extract(event, '$.sessionId') AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
   changedRows: `${ROWS_SQL} WHERE requests.id IN (SELECT value FROM json_each(?))`,
 };
-const statementsFor = connectionStatements(RETAINED_TURNS_SQL);
+const statementsFor = connectionStatements({
+  ...RETAINED_TURNS_SQL,
+  outsideWindow: 'SELECT 1 FROM requests WHERE day < ? UNION ALL SELECT 1 FROM requests WHERE day > ? LIMIT 1',
+});
 
 interface Session { rows: Set<LoadedRow>; neighbors: Map<string, number>; anchors: number }
 
@@ -117,13 +123,15 @@ class LoadedRequests {
   constructor(db: Db, readonly window: DayWindow) {
     this.statements = statementsFor(db);
     for (const row of this.statements.inWindow.all(window.from, window.to) as Row[]) this.add(this.decode(row, true));
-    this.expand();
+    if (this.statements.outsideWindow.get(window.from, window.to)) this.expand();
+    else this.pending.clear();
   }
 
   private decode(row: Row, inWindow: boolean): LoadedRow {
     const request = JSON.parse(row.event) as Request;
+    const recordedCost = request.costUsd;
     if (row.cost !== null) request.costUsd = JSON.parse(row.cost) as number;
-    return { id: row.id, time: row.time, request, inWindow };
+    return { id: row.id, day: row.day, time: row.time, request, recordedCost, inWindow };
   }
 
   private session(id: string): Session {
@@ -179,7 +187,7 @@ class LoadedRequests {
     for (const row of this.statements.changedRows.all(JSON.stringify(ids)) as Row[]) {
       const loaded = this.decode(row, row.day >= from && row.day <= to);
       const cached = this.rows.get(row.id);
-      if (cached && cached.time === loaded.time && cached.inWindow === loaded.inWindow &&
+      if (cached && cached.time === loaded.time && cached.day === loaded.day && cached.recordedCost === loaded.recordedCost &&
         JSON.stringify(cached.request) === JSON.stringify(loaded.request)) {
         previous.delete(cached);
         continue;
@@ -233,10 +241,19 @@ class LoadedRequests {
     this.ordered.sort((a, b) => a.time === b.time ? a.id - b.id : a.time === null ? -1 : b.time === null ? 1 : a.time - b.time);
     return this.ordered.map((r) => r.request);
   }
+
+  windowRequests(): WindowRequest[] {
+    return [...this.rows.values()].filter((row) => row.inWindow)
+      .sort((a, b) => a.day === b.day ? a.id - b.id : a.day < b.day ? -1 : 1);
+  }
 }
 
-export function loadRetainedTurns(db: Db, from: number, to: number): Grouped {
-  const load = () => group(new LoadedRequests(db, dayWindow(from, to)).requests());
+export function loadRetainedTurns(db: Db, from: number, to: number, inspectWindow?: InspectWindow): Grouped {
+  const load = () => {
+    const loaded = new LoadedRequests(db, dayWindow(from, to));
+    inspectWindow?.(loaded.windowRequests());
+    return group(loaded.requests());
+  };
   return db.inTransaction ? load() : db.transaction(load)();
 }
 
@@ -283,9 +300,9 @@ export class RetainedTurns {
   private release: NodeJS.Timeout | undefined;
 
   /** Every turn and excluded request that can count for a query over [from, to]; callers still filter by time. */
-  get(db: Db, from: number, to: number): Grouped {
+  get(db: Db, from: number, to: number, inspectWindow?: InspectWindow): Grouped {
     // A rollback can restore rows and the TEMP log together, but cannot roll back the JavaScript cache.
-    if (db.inTransaction) return loadRetainedTurns(db, from, to);
+    if (db.inTransaction) return loadRetainedTurns(db, from, to, inspectWindow);
     const window = dayWindow(from, to);
     if (this.held && this.held.db !== db) this.clear();
     try {
@@ -309,6 +326,7 @@ export class RetainedTurns {
     clearTimeout(this.release);
     this.release = setTimeout(() => this.clear(), IDLE_RELEASE_MS);
     this.release.unref();
+    inspectWindow?.(this.held!.loaded.windowRequests());
     return this.held!.grouped;
   }
 

@@ -6,10 +6,34 @@ import { localDay } from '@shared/activityCounts';
 import { diffRequestSettings, type RequestSettings } from '@shared/requestSettings';
 import type { DriftQuery, DriftReport, DriftDay, DriftSeries } from '@shared/drift';
 import type { CanaryResult } from '@shared/canary';
+import type { ActivityEvent } from '@shared/types';
 /** A week captures the version in use before the requested range. */
 export const DRIFT_CHANGE_LOOKBACK_DAYS = 7;
 /** Tiny result rows permit a year of comparable baselines. */
 export const CANARY_RETENTION_DAYS = 365;
+const CHANGE_FIELDS = [['client-version', 'clientVersion'], ['settings', 'settingsHash']] as const;
+type ChangeField = typeof CHANGE_FIELDS[number][1];
+type SumField = 'outputTokens' | 'thinkingTokens' | 'ttftSumMs' | 'latencySumMs' | 'decodeTokens' | 'decodeMs';
+interface Dimensions { provider: string; model: string; effort: string | null }
+interface MetadataRow {
+  id: number;
+  key: string;
+  day: string;
+  at: string;
+  client: string | null;
+  clientVersion: string | null;
+  settingsHash: string | null;
+}
+interface Sightings { previous: string | null; seen: Set<string> }
+const seriesKey = ({ provider, model, effort }: Dimensions) => JSON.stringify([provider, model, effort]);
+const emptyDay = (day: string): DriftDay => ({
+  day, replies: 0, failed: 0, observedAttempts: 0, outputTokens: 0, thinkingTokens: 0,
+  thinkingKnown: 0, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0,
+  decodeTokens: 0, decodeMs: 0, decodeCount: 0,
+});
+const sqliteTextOrder = (a: string | null, b: string | null): number =>
+  a === b ? 0 : a === null ? -1 : b === null ? 1 : Buffer.compare(Buffer.from(a), Buffer.from(b));
+
 function validate(q: { from: string; to: string }) {
   if ([q.from, q.to].some((day) => typeof day !== 'string' || !DAY_KEY.test(day) || !Number.isFinite(Date.parse(`${day}T12:00:00`)) || localDay(Date.parse(`${day}T12:00:00`)) !== day) || q.from > q.to) throw new Error('Invalid day range');
 }
@@ -21,49 +45,69 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
   const clause = scopeClause(normalizeScope(q.scope));
   const scopeSql = clause ? `AND ${clause.sql}` : '';
   const params = clause?.params ?? [];
-  const dimensions = `json_extract(event, '$.provider') AS provider,
-    coalesce(json_extract(event, '$.effectiveModel'), json_extract(event, '$.model')) AS model,
-    json_extract(event, '$.reasoningEffort') AS effort`;
-  const ok = "NOT coalesce(json_extract(event, '$.failed'), 0)";
-  // Client logs record only completed replies, so failures and timings come from the proxy alone.
-  const observed = "coalesce(json_extract(event, '$.source'), 'proxy') != 'client-log'";
-  const timing = `${ok} AND ${observed}`;
-  const ttftMs = "json_extract(event, '$.ttftMs')";
-  const latencyMs = "json_extract(event, '$.latencyMs')";
-  const decode = `${timing} AND json_type(event, '$.stream') = 'true'
-    AND json_type(event, '$.outputTokens') IN ('integer', 'real') AND json_extract(event, '$.outputTokens') > 0
-    AND json_type(event, '$.ttftMs') IN ('integer', 'real') AND ${ttftMs} > 0
-    AND json_type(event, '$.latencyMs') IN ('integer', 'real') AND ${latencyMs} > ${ttftMs}`;
-  const sum = (condition: string, field?: string) => `sum(CASE WHEN ${condition} THEN ${field ? `coalesce(json_extract(event, '$.${field}'), 0)` : '1'} ELSE 0 END)`;
-  const rows = db.prepare(`SELECT day, ${dimensions},
-    ${sum(ok)} AS replies, ${sum(`NOT (${ok})`)} AS failed, ${sum(observed)} AS observedAttempts,
-    ${sum(ok, 'outputTokens')} AS outputTokens, ${sum(ok, 'thinkingTokens')} AS thinkingTokens,
-    ${sum(`${ok} AND json_extract(event, '$.thinkingTokens') IS NOT NULL`)} AS thinkingKnown,
-    ${sum(`${ok} AND json_extract(event, '$.thinkingTokens') = 0`)} AS noThinking,
-    ${sum(timing, 'ttftMs')} AS ttftSumMs,
-    ${sum(`${timing} AND json_extract(event, '$.ttftMs') IS NOT NULL`)} AS ttftCount,
-    ${sum(timing, 'latencyMs')} AS latencySumMs,
-    ${sum(`${timing} AND json_extract(event, '$.latencyMs') IS NOT NULL`)} AS latencyCount,
-    ${sum(decode, 'outputTokens')} AS decodeTokens,
-    sum(CASE WHEN ${decode} THEN ${latencyMs} - ${ttftMs} ELSE 0 END) AS decodeMs,
-    ${sum(decode)} AS decodeCount
-    FROM requests WHERE day BETWEEN ? AND ? ${scopeSql}
-    GROUP BY day, provider, model, effort`).all(q.from, q.to, ...params) as (DriftDay & { provider: string; model: string; effort: string | null })[];
-  const groups = new Map<string, DriftSeries>();
-  for (const row of rows) {
-    const key = JSON.stringify([row.provider, row.model, row.effort]);
-    let series = groups.get(key);
-    if (!series) {
-      series = { key, provider: row.provider, model: row.model, effort: row.effort, replies: 0,
-        days: days.map((day) => ({ day, replies: 0, failed: 0, observedAttempts: 0, outputTokens: 0, thinkingTokens: 0, thinkingKnown: 0, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0, decodeTokens: 0, decodeMs: 0, decodeCount: 0 })), changes: [] };
-      groups.set(key, series);
-    }
-    const { provider: _provider, model: _model, effort: _effort, ...stats } = row;
-    Object.assign(series.days[days.indexOf(row.day)]!, stats);
-    series.replies += row.replies;
-  }
   const cutoff = new Date(`${q.from}T12:00:00`);
   cutoff.setDate(cutoff.getDate() - DRIFT_CHANGE_LOOKBACK_DAYS);
+  const dayIndices = new Map(days.map((day, index) => [day, index]));
+  const groups = new Map<string, { series: DriftSeries; firstDay: string }>();
+  const metadata: MetadataRow[] = [];
+  const corrections = new Map<DriftDay, Partial<Record<SumField, number>>>();
+  // SQLite SUM compensates for rounding when request timings or token counts are fractional.
+  const add = (stats: DriftDay, field: SumField, value: number) => {
+    const previous = stats[field];
+    const next = previous + value;
+    let errors = corrections.get(stats);
+    if (errors?.[field] !== undefined || !Number.isSafeInteger(value) || !Number.isSafeInteger(next)) {
+      if (!errors) { errors = {}; corrections.set(stats, errors); }
+      const error = Math.abs(previous) >= Math.abs(value) ? (previous - next) + value : (value - next) + previous;
+      errors[field] = (errors[field] ?? 0) + error;
+    }
+    stats[field] = next;
+  };
+  const rows = db.prepare(`SELECT id, day, event FROM requests WHERE day BETWEEN ? AND ? ${scopeSql}`)
+    .iterate(localDay(cutoff.getTime()), q.to, ...params) as Iterable<{ id: number; day: string; event: string }>;
+  for (const { id, day, event } of rows) {
+    const e = JSON.parse(event) as ActivityEvent;
+    const index = dayIndices.get(day);
+    if (index === undefined && e.clientVersion == null && e.settingsHash == null) continue;
+    const dimensions = { provider: e.provider, model: e.effectiveModel ?? e.model, effort: e.reasoningEffort ?? null };
+    const key = seriesKey(dimensions);
+    if (e.clientVersion != null || e.settingsHash != null) metadata.push({
+      id, day, key, at: e.at, client: e.client ?? null, clientVersion: e.clientVersion ?? null, settingsHash: e.settingsHash ?? null,
+    });
+    if (index === undefined) continue;
+    let group = groups.get(key);
+    if (!group) {
+      group = { series: { key, ...dimensions, replies: 0, days: days.map(emptyDay), changes: [] }, firstDay: day };
+      groups.set(key, group);
+    }
+    if (day < group.firstDay) group.firstDay = day;
+    const stats = group.series.days[index]!;
+    // Client logs record only completed replies, so observed attempts and timings come from the proxy.
+    const observed = e.source !== 'client-log';
+    if (observed) stats.observedAttempts++;
+    if (e.failed) { stats.failed++; continue; }
+    stats.replies++;
+    group.series.replies++;
+    add(stats, 'outputTokens', e.outputTokens ?? 0);
+    if (e.thinkingTokens != null) {
+      add(stats, 'thinkingTokens', e.thinkingTokens);
+      stats.thinkingKnown++;
+      if (e.thinkingTokens === 0) stats.noThinking++;
+    }
+    if (observed && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
+    if (observed && e.latencyMs != null) { add(stats, 'latencySumMs', e.latencyMs); stats.latencyCount++; }
+    if (observed && e.stream === true
+      && typeof e.outputTokens === 'number' && Number.isFinite(e.outputTokens) && e.outputTokens > 0
+      && typeof e.ttftMs === 'number' && Number.isFinite(e.ttftMs) && e.ttftMs > 0
+      && typeof e.latencyMs === 'number' && Number.isFinite(e.latencyMs) && e.latencyMs > e.ttftMs) {
+      add(stats, 'decodeTokens', e.outputTokens);
+      add(stats, 'decodeMs', e.latencyMs - e.ttftMs);
+      stats.decodeCount++;
+    }
+  }
+  for (const [stats, errors] of corrections) {
+    for (const field of Object.keys(errors) as SumField[]) stats[field] += errors[field]!;
+  }
   const settingsCache = new Map<string, RequestSettings | null>();
   const readSettings = db.prepare('SELECT settings FROM request_settings WHERE hash = ?');
   const settings = (hash: string | null): RequestSettings | null => {
@@ -74,27 +118,38 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     }
     return settingsCache.get(hash)!;
   };
-  for (const [kind, field] of [['client-version', 'clientVersion'], ['settings', 'settingsHash']] as const) {
-    const changes = db.prepare(`WITH values_in_range AS (
-      SELECT id, day, ${dimensions}, json_extract(event, '$.at') AS at,
-        json_extract(event, '$.client') AS client, json_extract(event, '$.${field}') AS value
-      FROM requests WHERE day BETWEEN ? AND ? ${scopeSql} AND json_extract(event, '$.${field}') IS NOT NULL
-    ), sightings AS (
-      SELECT *, lag(value) OVER (PARTITION BY provider, model, effort, client ORDER BY at, id) AS previous,
-        row_number() OVER (PARTITION BY provider, model, effort, client, value ORDER BY at, id) AS sighting FROM values_in_range
-    ) -- A change is a value's first sighting; concurrent sessions alternating known values add none.
-    SELECT * FROM sightings WHERE day >= ? AND sighting = 1 AND previous IS NOT NULL ORDER BY at, id`)
-      .all(localDay(cutoff.getTime()), q.to, ...params, q.from) as { day: string; at: string; provider: string; model: string; effort: string | null; client: string | null; value: string; previous: string | null }[];
-    for (const row of changes) {
-      const series = groups.get(JSON.stringify([row.provider, row.model, row.effort]));
-      const next = kind === 'settings' ? settings(row.value) : null;
-      series?.changes.push({ at: row.at, day: row.day, kind, client: row.client, from: row.previous, to: row.value,
-        details: next ? diffRequestSettings(settings(row.previous), next) : [] });
+  metadata.sort((a, b) => a.at === b.at ? a.id - b.id : a.at < b.at ? -1 : 1);
+  const timelines = new Map<DriftSeries, Map<string | null, Partial<Record<ChangeField, Sightings>>>>();
+  for (const row of metadata) {
+    const series = groups.get(row.key)?.series;
+    if (!series) continue;
+    let clients = timelines.get(series);
+    if (!clients) { clients = new Map(); timelines.set(series, clients); }
+    let fields = clients.get(row.client);
+    if (!fields) { fields = {}; clients.set(row.client, fields); }
+    for (const [kind, field] of CHANGE_FIELDS) {
+      const value = row[field];
+      if (value === null) continue;
+      const track = fields[field] ??= { previous: null, seen: new Set() };
+      const previous = track.previous;
+      track.previous = value;
+      // Only a first sighting is a change. Repeated values still establish the prior value.
+      if (track.seen.has(value)) continue;
+      track.seen.add(value);
+      if (previous === null || row.day < q.from) continue;
+      const next = kind === 'settings' ? settings(value) : null;
+      series.changes.push({ at: row.at, day: row.day, kind, client: row.client, from: previous, to: value,
+        details: next ? diffRequestSettings(settings(previous), next) : [] });
     }
   }
-  for (const series of groups.values()) series.changes.sort((a, b) => a.at.localeCompare(b.at));
+  // Keep version changes before settings changes at the same timestamp.
+  for (const { series } of groups.values()) series.changes.sort((a, b) => a.at.localeCompare(b.at) || a.kind.localeCompare(b.kind));
   const retained = db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null };
-  return { from: q.from, to: q.to, retainedFrom: retained.day, series: [...groups.values()].filter((s) => s.days.some((d) => d.replies + d.failed > 0)).sort((a, b) => b.replies - a.replies) };
+  // Preserve the original GROUP BY order when reply counts tie.
+  const series = [...groups.values()].sort((a, b) => b.series.replies - a.series.replies
+    || sqliteTextOrder(a.firstDay, b.firstDay) || sqliteTextOrder(a.series.provider, b.series.provider)
+    || sqliteTextOrder(a.series.model, b.series.model) || sqliteTextOrder(a.series.effort, b.series.effort)).map((group) => group.series);
+  return { from: q.from, to: q.to, retainedFrom: retained.day, series };
 }
 export function storeCanaryResults(db: Db, results: CanaryResult[]): void {
   db.transaction(() => {

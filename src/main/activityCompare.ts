@@ -2,12 +2,11 @@ import { addCounts, emptyCounts, localDay, localHourStart } from '@shared/activi
 import { comboKey, taskStats, turnStats, type CompareQuery, type CompareReport, type CompareRow, type DaySpan, type TaskSums } from '@shared/activityCompare';
 import { inScope, normalizeScope } from '@shared/activityScope';
 import { promptTokens, tokenCost } from '@shared/modelPrices';
-import type { ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import type { ActivityTotal } from './activityTotals';
 import { scopeClause } from './activityStore';
 import { estimateQuotaWindows, planReachForCombo, type QuotaContext } from './quotaValue';
-import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type RetainedTurns } from './retainedTurns';
+import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type Request, type RetainedTurns, type Turn, type WindowRequest } from './retainedTurns';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Longest parent chain followed to a root; deeper or cyclic chains stop at the last session reached. */
@@ -80,8 +79,14 @@ export function compareActivity(
   const oldest = (db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
   const retained = clip(oldest, range);
   if (retained) {
-    addTasks(db, q, retained, rows, row);
-    addTurns(db, q, to, rows, row, retainedTurns);
+    const clause = scopeClause(q.scope);
+    let requests: readonly WindowRequest[] | undefined;
+    const { turns } = retainedTurns.get(db, q.from, to, clause ? undefined : (window) => { requests = window; });
+    const taskRequests = requests
+      ? requests.filter(({ day }) => day >= retained.from && day <= retained.to)
+      : taskRows(db, retained, clause);
+    addTasks(taskRequests, q, rows, row);
+    addTurns(turns, q, rows, row);
   }
   const quotaSummaries = quota && quota.samples.length > 0 && quota.credentials.length > 0
     ? estimateQuotaWindows(db, quota)
@@ -104,36 +109,47 @@ export function compareActivity(
   };
 }
 
-type Request = ActivityEvent & { costUsd?: number };
 interface Task extends TaskSums { rootAt: string | null; firstAt: string }
+type TaskRow = Pick<WindowRequest, 'id' | 'request' | 'recordedCost'>;
+
+function* taskRows(db: Db, span: DaySpan, clause: ReturnType<typeof scopeClause>): Generator<TaskRow> {
+  const sql = `SELECT id, event FROM requests WHERE day >= ? AND day <= ?${clause ? ` AND ${clause.sql}` : ''}`;
+  const stored = db.prepare(sql).all(span.from, span.to, ...(clause?.params ?? [])) as { id: number; event: string }[];
+  for (const { id, event } of stored) {
+    const request = JSON.parse(event) as Request;
+    yield { id, request, recordedCost: request.costUsd };
+  }
+}
 
 /** Groups retained requests into tasks: a root session with its subagent, fork and compaction sessions; a sessionless request is its own task. */
-function addTasks(db: Db, q: CompareQuery, span: DaySpan, rows: Map<string, CompareRow>, row: (model: string, effort: string) => CompareRow): void {
-  const clause = scopeClause(q.scope);
-  const sql = `SELECT id, event FROM requests WHERE day >= ? AND day <= ?${clause ? ` AND ${clause.sql}` : ''}`;
-  const requests = (db.prepare(sql).all(span.from, span.to, ...(clause?.params ?? [])) as { id: number; event: string }[])
-    .map((r) => ({ id: r.id, e: JSON.parse(r.event) as Request }))
-    .filter(({ e }) => { const hour = localHourStart(Date.parse(e.at)); return hour >= q.from && hour <= q.to; });
+function addTasks(stored: Iterable<TaskRow>, q: CompareQuery, rows: Map<string, CompareRow>, row: (model: string, effort: string) => CompareRow): void {
+  const requests: TaskRow[] = [];
   const parents = new Map<string, string>();
-  for (const { e } of requests) if (e.sessionId && e.parentSessionId && !parents.has(e.sessionId)) parents.set(e.sessionId, e.parentSessionId);
+  for (const storedRow of stored) {
+    const e = storedRow.request;
+    const hour = localHourStart(Date.parse(e.at));
+    if (!(hour >= q.from && hour <= q.to)) continue;
+    if (e.sessionId && e.parentSessionId && !parents.has(e.sessionId)) parents.set(e.sessionId, e.parentSessionId);
+    if (e.reasoningEffort) requests.push(storedRow);
+  }
   const rootOf = (session: string) => {
     let id = session;
     for (let depth = 0; depth < MAX_PARENT_DEPTH && parents.has(id) && parents.get(id) !== session; depth++) id = parents.get(id)!;
     return id;
   };
   const tasks = new Map<string, Task>();
-  for (const { id, e } of requests) {
-    if (!e.reasoningEffort) continue;
+  for (const { id, request: e, recordedCost } of requests) {
     const model = e.effectiveModel ?? e.model;
-    const combo = row(model, e.reasoningEffort).key;
+    const combo = row(model, e.reasoningEffort!).key;
     const root = e.sessionId ? rootOf(e.sessionId) : null;
     const taskKey = root ? `session:${root}` : e.traceId ? `trace:${e.traceId}` : `attempt:${id}`;
     const task = tasks.get(taskKey) ?? { combo, rootAt: null, firstAt: e.at, costUsd: 0, tokens: 0, requests: 0, byCombo: new Map() };
     tasks.set(taskKey, task);
     // Failed requests count too; their cost is usually zero.
-    const cost = e.costUsd ?? tokenCost(e.provider, model, e.at, { ...e, cacheWriteTokens: e.cacheWriteTokens ?? 0 })?.usd ?? 0;
+    const counts = e.cacheWriteTokens == null ? { ...e, cacheWriteTokens: 0 } : e;
+    const cost = recordedCost ?? tokenCost(e.provider, model, e.at, counts)?.usd ?? 0;
     task.costUsd += cost;
-    task.tokens += promptTokens(e.provider, { ...e, cacheWriteTokens: e.cacheWriteTokens ?? 0 }) + e.outputTokens;
+    task.tokens += promptTokens(e.provider, counts) + e.outputTokens;
     task.requests += 1;
     task.byCombo.set(combo, (task.byCombo.get(combo) ?? 0) + cost);
     // A task counts under its root session's first combination, else its first request's.
@@ -144,7 +160,9 @@ function addTasks(db: Db, q: CompareQuery, span: DaySpan, rows: Map<string, Comp
   }
   const started = new Map<string, Task[]>();
   for (const task of tasks.values()) {
-    started.set(task.combo, [...started.get(task.combo) ?? [], task]);
+    let list = started.get(task.combo);
+    if (!list) { list = []; started.set(task.combo, list); }
+    list.push(task);
     for (const [combo, cost] of task.byCombo) if (combo !== task.combo) rows.get(combo)!.asSubagentCostUsd += cost;
   }
   for (const [combo, list] of started) rows.get(combo)!.tasks = taskStats(combo, list);
@@ -152,14 +170,11 @@ function addTasks(db: Db, q: CompareQuery, span: DaySpan, rows: Map<string, Comp
 
 /** Per-user-turn step and thinking-step counts via RetainedTurns so subagents roll into their parent turns. */
 function addTurns(
-  db: Db,
+  turns: Turn[],
   q: CompareQuery,
-  to: number,
   rows: Map<string, CompareRow>,
   row: (model: string, effort: string) => CompareRow,
-  retained: Pick<RetainedTurns, 'get'>,
 ): void {
-  const { turns } = retained.get(db, q.from, to);
   const byCombo = new Map<string, { steps: number; thinkingSteps: number | null }[]>();
   for (const t of turns) {
     if (!t.first.reasoningEffort) continue;

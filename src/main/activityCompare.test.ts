@@ -79,6 +79,16 @@ describe('compareActivity', () => {
     expect(log.compare({ scope: { accounts: null, clients: null }, from: now, to: now - 1 })).toBeNull();
   });
 
+  it('keeps task pricing independent of the accounted identity cost', () => {
+    const e = event(30, { sessionId: 'claude:session', turnKey: 'turn' });
+    const accountedCost = 10;
+    log.importEvents([{ ...e, costUsd: accountedCost }]);
+    const combo = report().combos.find((c) => c.key === OPUS)!;
+    expect(combo.whole.costUsd).toBe(accountedCost);
+    expect(combo.tasks?.costUsd).toBe(cost(e));
+    expect(combo.turns?.turns).toBe(1);
+  });
+
   it('attaches implied planReach when quota history is provided', () => {
     const req1 = event(40, { sessionId: 'claude:s1', inputTokens: 1_000_000, outputTokens: 100_000 });
     const req2 = event(20, { sessionId: 'claude:s2', inputTokens: 1_000_000, outputTokens: 100_000 });

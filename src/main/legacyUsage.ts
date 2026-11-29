@@ -15,6 +15,7 @@ const statementsFor = connectionStatements({
   boundary: "SELECT value FROM meta WHERE key = 'first-matchable-proxy'",
   identity: 'SELECT * FROM usage_identities WHERE key = ? AND matched = 0',
   legacy: `SELECT * FROM usage_identities WHERE matched = 0 AND ${LEGACY}`,
+  hasLegacy: `SELECT 1 FROM usage_identities INDEXED BY usage_coverage WHERE matched = 0 AND ${LEGACY} LIMIT 1`,
   candidates: `SELECT * FROM usage_identities WHERE matched = 0
     AND source = ? AND provider = ? AND ${SIGNATURE} = ?
     AND unixepoch(at, 'subsec') BETWEEN unixepoch(?, 'subsec') - ? AND unixepoch(?, 'subsec') + ?
@@ -35,13 +36,27 @@ export function matchLegacyUsage(db: Db, keys?: string[]): number {
   const statements = statementsFor(db);
   const boundary = (statements.boundary.get() as { value: string } | undefined)?.value;
   if (!boundary) return 0;
-  index(db);
-  const rows = keys ? keys.flatMap((key) => {
-    const row = statements.identity.get(key) as IdentityRow | undefined;
-    return row ? [row] : [];
-  }) : statements.legacy.all(boundary) as IdentityRow[];
   const eligible = (e: ActivityEvent) => e.source === 'client-log'
     || (e.source === 'proxy' && !e.upstreamId && !e.sessionId && e.at < boundary);
+  if (keys && !keys.length) return 0;
+  let rows: IdentityRow[];
+  if (keys && keys.length === 1) {
+    const row = statements.identity.get(keys[0]!) as IdentityRow | undefined;
+    if (!row || !eligible(identityEvent(row))) return 0;
+    if (!statements.hasLegacy.get(boundary)) return 0;
+    rows = [row];
+  } else {
+    if (!statements.hasLegacy.get(boundary)) return 0;
+    if (keys) {
+      rows = [];
+      for (const key of keys) {
+        const row = statements.identity.get(key) as IdentityRow | undefined;
+        if (row && eligible(identityEvent(row))) rows.push(row);
+      }
+      if (!rows.length) return 0;
+    } else rows = statements.legacy.all(boundary) as IdentityRow[];
+  }
+  index(db);
   const find = (e: ActivityEvent): IdentityRow[] => (statements.candidates.all(e.source === 'proxy' ? 'client-log' : 'proxy', e.provider,
     JSON.stringify([e.model, e.inputTokens, e.outputTokens, e.cachedTokens, e.cacheWriteTokens ?? 0]),
     e.at, USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND, e.at, USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND, boundary) as IdentityRow[]);

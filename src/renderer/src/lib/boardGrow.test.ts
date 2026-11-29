@@ -39,12 +39,10 @@ describe('appendRow', () => {
     expect(after.tiles.get('new')!.height).toBeCloseTo(addPx);
     expect(after.tiles.get('new')!.y).toBeCloseTo(size.height + options.gapPx);
   });
-  it('keeps a collapsed row’s come-back size when the floor stretches the board', () => {
-    const comeBackPx = 250;
-    // The board's own height: a's bar, a gap and b at its share; the 700px floor stretches b alone.
-    const contentPx = options.barPx + options.gapPx + comeBackPx;
-    const folded: TileNode = { kind: 'split', dir: 'column', sizes: [comeBackPx, comeBackPx], children: [{ kind: 'tile', id: 'a', collapsed: { edge: 'top' } }, tile('b')] };
-    const next = appendRow(folded, 'new', size, addPx, options, contentPx) as Extract<TileNode, { kind: 'split' }>;
-    expect(next.sizes[0]).toBeCloseTo(comeBackPx);
+  it('keeps a folded row’s come-back pixels through the append and a reload', () => {
+    const fold: TileNode = { kind: 'tile', id: 'a', collapsed: { edge: 'top', comeBackPx: 250 } };
+    const folded: TileNode = { kind: 'split', dir: 'column', sizes: [250, 250], children: [fold, tile('b')] };
+    const next = normalize(appendRow(folded, 'new', size, addPx, options)) as Extract<TileNode, { kind: 'split' }>;
+    expect(next.children[0]).toEqual(fold);
   });
 });

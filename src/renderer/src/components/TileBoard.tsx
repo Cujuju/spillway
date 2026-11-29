@@ -27,11 +27,22 @@ function tokenPx(token: string): number {
   return px;
 }
 
+/** The edge an open tile can fold toward, if any (none in a nested column or without an open neighbour). */
+function foldEdge(tile: TileContext): CollapseEdge | undefined {
+  return FOLD_EDGES.find((candidate) => tile.collapse.can(candidate).allowed);
+}
+
 /** Folds an open tile to its header, or reopens a folded one. */
 function toggleCollapse(tile: TileContext) {
   if (tile.collapse.edge()) return tile.collapse.set(null);
-  const edge = FOLD_EDGES.find((candidate) => tile.collapse.can(candidate).allowed);
+  const edge = foldEdge(tile);
   if (edge) tile.collapse.set(edge);
+}
+
+/** The header's tooltip: only the gestures that work on this tile now. */
+function headTitle(tile: TileContext, collapsible: boolean): string {
+  if (collapsible && tile.collapse.edge()) return 'Drag to move, double-click to reopen';
+  return collapsible && foldEdge(tile) ? 'Drag to move, double-click to collapse' : 'Drag to move';
 }
 
 /** A saved board: a tile tree in the tiling package's shape, each tile's panel, and the height once resized. */
@@ -121,8 +132,7 @@ export function TileBoard<S extends { kind: string }>(props: {
     const board = area!.querySelector(`.${props.class}`)!;
     const size = { width: board.clientWidth, height: board.getBoundingClientRect().height };
     const addPx = Math.max(NEW_ROW_PX, props.def(tile.spec.kind).minSize.height);
-    const next = appendRow(state().layout(), tile.id, size, addPx, geometryOptions(), state().heightPx() ?? size.height);
-    void state().save(next, { id: tile.id, spec: tile.spec }, size.height + tileGapPx + addPx);
+    void state().save(appendRow(state().layout(), tile.id, size, addPx, geometryOptions()), { id: tile.id, spec: tile.spec }, size.height + tileGapPx + addPx);
   };
 
   return (
@@ -167,10 +177,13 @@ export function TileBoard<S extends { kind: string }>(props: {
             });
             return (
               <Show when={specFor(tile.id)}>
-                <section class="card board-tile" classList={{ bleed: def.bleed }}>
+                {/* A folded card is all header, so a double-click anywhere on it reopens; an open card folds from its header only. */}
+                <section class="card board-tile" classList={{ bleed: def.bleed }} onDblClick={(e) => {
+                  const target = e.target as Element;
+                  if (props.collapsible && !target.closest(HEAD_CONTROLS) && (tile.collapse.edge() || target.closest('.board-tile-head'))) toggleCollapse(tile);
+                }}>
                   <header ref={disableFoldedTitle} class="chart-head board-tile-head" onPointerDown={tile.startMove}
-                    title={props.collapsible ? 'Drag to move, double-click to collapse' : 'Drag to move'}
-                    onDblClick={(e) => { if (props.collapsible && !(e.target as Element).closest(HEAD_CONTROLS)) toggleCollapse(tile); }}>
+                    title={headTitle(tile, !!props.collapsible)}>
                     {head}
                     <span class="spacer" />
                     <button type="button" class="btn ghost icon-btn" title={def.removeLabel ?? 'Remove chart'} aria-label={def.removeLabel ?? 'Remove chart'} onClick={tile.remove}>

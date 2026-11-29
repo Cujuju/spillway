@@ -55,7 +55,7 @@ function claudeOutcome(context: LogContext, message: string, rawStopReason: unkn
     context.outcome.stopReason ??= stopReason;
   }
   const { stopReason: resolvedStopReason, toolErrors, interrupted } = context.outcome;
-  return { stopReason: resolvedStopReason, toolErrors, interrupted };
+  return { source: 'client-log', stopReason: resolvedStopReason, toolErrors, interrupted };
 }
 
 /** Stateful per-file parser; context is checkpointed alongside the byte offset. No prompt or response text is retained. */

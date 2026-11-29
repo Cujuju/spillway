@@ -86,12 +86,14 @@ function mergeHasThinking(a: boolean | null | undefined, b: boolean | null | und
   return null;
 }
 
-/** Copies of one request only lose signals, never invent them. Proxy events carry no outcome; captures overwrite later (archiveStore writeOutcome). */
 function mergeOutcome(first: ActivityEvent | undefined, second: ActivityEvent): ActivityEvent['outcome'] {
   const a = first?.outcome;
   const b = second.outcome;
   if (!a || !b) return a ?? b;
+  if (a.source !== 'client-log') return a;
+  if (b.source !== 'client-log') return b;
   return {
+    source: 'client-log',
     stopReason: a.stopReason ?? b.stopReason,
     toolErrors: a.toolErrors === null || b.toolErrors === null ? a.toolErrors ?? b.toolErrors : Math.max(a.toolErrors, b.toolErrors),
     interrupted: a.interrupted === true || b.interrupted === true ? true : a.interrupted ?? b.interrupted,

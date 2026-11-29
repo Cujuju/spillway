@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { emptyCounts, addEvent, localDay } from '@shared/activityCounts';
+import { DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
 import type { ActivityEvent } from '@shared/types';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-accounting-'));
@@ -60,7 +61,7 @@ it('keeps Claude outcome signals when final usage replaces a preliminary block',
   const first = block('msg_tools', 'tool_use', 8, 'thinking');
   const final = block('msg_tools', 'tool_use', 30, 'tool_use');
   const next = block('msg_next', 'end_turn', 12, 'text');
-  const outcome = { stopReason: 'tool_use', toolErrors: 1, interrupted: true };
+  const outcome = { source: 'client-log', stopReason: 'tool_use', toolErrors: 1, interrupted: true };
   expect(first.outcome).toEqual(outcome);
   activityLog.importBatch('transcript', 'complete', [first, final, next]);
   const rows = activityLog.day(localDay(Date.now()));
@@ -68,7 +69,7 @@ it('keeps Claude outcome signals when final usage replaces a preliminary block',
   const stored = rows.find((e) => e.upstreamId === 'msg_tools');
   expect(stored?.outputTokens).toBe(30);
   expect(stored?.outcome).toEqual(outcome);
-  expect(rows.find((e) => e.upstreamId === 'msg_next')?.outcome).toEqual({ stopReason: 'end_turn', toolErrors: 0, interrupted: false });
+  expect(rows.find((e) => e.upstreamId === 'msg_next')?.outcome).toEqual({ source: 'client-log', stopReason: 'end_turn', toolErrors: 0, interrupted: false });
 });
 
 it.each([[true, null], [false, null], [true, 'end_turn'], [false, 'end_turn']] as const)(
@@ -89,7 +90,7 @@ it.each([[true, null], [false, null], [true, 'end_turn'], [false, 'end_turn']] a
     activityLog.importBatch('second-file', 'complete', [second]);
     expect(activityLog.day(localDay(Date.now()))).toMatchObject([{
       outputTokens: 30,
-      outcome: { stopReason: observedFirst ? 'tool_use' : otherStopReason ?? 'tool_use', toolErrors: 1, interrupted: true },
+      outcome: { source: 'client-log', stopReason: observedFirst ? 'tool_use' : otherStopReason ?? 'tool_use', toolErrors: 1, interrupted: true },
     }]);
   },
 );
@@ -97,17 +98,33 @@ it.each([[true, null], [false, null], [true, 'end_turn'], [false, 'end_turn']] a
 it.each([true, false])(
   'keeps client outcomes on the matched proxy row and merges later copies (client first: %s)',
   (clientFirst) => {
-    const sparse = sampleUsage({ requestId: 'local', source: 'client-log', authIndex: null, upstreamId: 'msg_match', outcome: { stopReason: null, toolErrors: 0, interrupted: false } });
+    const sparse = sampleUsage({ requestId: 'local', source: 'client-log', authIndex: null, upstreamId: 'msg_match', outcome: { source: 'client-log', stopReason: null, toolErrors: 0, interrupted: false } });
     const proxy = sampleUsage({ upstreamId: 'msg_match' });
     const [first, second] = clientFirst ? [sparse, proxy] : [proxy, sparse];
     activityLog.append(first);
     activityLog.append(second);
-    activityLog.append({ ...sparse, outcome: { stopReason: 'tool_use', toolErrors: 1, interrupted: true } });
+    activityLog.append({ ...sparse, outcome: { source: 'client-log', stopReason: 'tool_use', toolErrors: 1, interrupted: true } });
     const rows = activityLog.day(localDay(Date.now()));
     expect(rows.map((e) => e.source)).toEqual(['proxy']);
-    expect(rows[0]?.outcome).toEqual({ stopReason: 'tool_use', toolErrors: 1, interrupted: true });
+    expect(rows[0]?.outcome).toEqual({ source: 'client-log', stopReason: 'tool_use', toolErrors: 1, interrupted: true });
   },
 );
+
+it('keeps the captured outcome when a late Claude transcript matches the proxy row', () => {
+  const traceId = 'trace-match', upstreamId = 'msg_match';
+  activityLog.append(sampleUsage({ traceId, upstreamId }));
+  activityLog.archivePolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  activityLog.archiveIngest({ version: 1, epoch: 'capture-epoch', dropped: 0, records: [{
+    id: 'capture-match', traceId, epoch: 'capture-epoch', sequence: 1, startedAt: at, method: 'POST', path: '/v1/messages', status: 200,
+    state: 'complete', reason: '', request: '{}', response: '{"stop_reason":"end_turn"}',
+    requestType: 'application/json', responseType: 'application/json', requestEncoding: '', responseEncoding: '',
+  }] });
+  const transcript = parseClientLine(JSON.stringify({ type: 'assistant', timestamp: at, sessionId: 's', requestId: 'local',
+    message: { id: upstreamId, model: 'claude-opus-5-5', stop_reason: 'tool_use', usage: { input_tokens: 100, output_tokens: 30 } },
+  }), 'claude', { pendingToolErrors: 1, pendingInterrupted: true })!;
+  activityLog.importBatch('late-transcript', 'complete', [transcript]);
+  expect(activityLog.day(localDay(Date.now()))).toMatchObject([{ source: 'proxy', outcome: { stopReason: 'end_turn', toolErrors: 0, interrupted: false } }]);
+});
 
 it('reconciles an existing client row when a late upstream ID joins an already stored proxy', () => {
   const local = sampleUsage({ at, requestId: 'local', source: 'client-log', authIndex: null, upstreamId: null });

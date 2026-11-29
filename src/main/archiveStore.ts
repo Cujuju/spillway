@@ -140,7 +140,7 @@ export class ArchiveStore {
     } catch { return; }
     if (outcome) this.db.prepare("UPDATE requests SET event=json_set(event,'$.outcome',json(?)) WHERE json_extract(event,'$.traceId')=? AND failed=0").run(JSON.stringify(outcome), traceId);
     if (stopReasons.size) {
-      const requests = this.db.prepare("SELECT id,json_extract(event,'$.upstreamId') AS upstreamId FROM requests WHERE json_extract(event,'$.traceId')=? AND failed=0")
+      const requests = this.db.prepare("SELECT id,json_extract(event,'$.upstreamId') AS upstreamId FROM requests WHERE json_extract(event,'$.traceId')=?")
         .all(traceId) as { id: number; upstreamId: string | null }[];
       const update = this.db.prepare("UPDATE requests SET event=json_set(event,'$.outcome',json(?)) WHERE id=?");
       for (const { id, upstreamId } of requests) {
@@ -150,10 +150,10 @@ export class ArchiveStore {
       }
     }
   }
-  private readBeforeDrop(where: 'thread_id=?' | 'id=?', key: string): void {
+  private readBeforeDrop(where: 'thread_id=?' | 'id=?' | '1', ...args: string[]): void {
     if (this.read(OUTCOME_BACKFILL_DONE, false)) return;
     const rows = this.db.prepare(`SELECT trace_id FROM archive_entries WHERE ${where} AND ${OUTCOME_ELIGIBLE} AND bytes>0 AND rowid>?`)
-      .all(key, this.read(OUTCOME_BACKFILL_CURSOR, 0)) as { trace_id: string }[];
+      .all(...args, this.read(OUTCOME_BACKFILL_CURSOR, 0)) as { trace_id: string }[];
     for (const row of rows) this.writeOutcome(row.trace_id);
   }
   ingest(page: CapturePage): void {
@@ -326,6 +326,7 @@ export class ArchiveStore {
   clearAcknowledged(): void { durableTransaction(this.db, () => this.write('proxyClearPending', false)); }
   clear(): void {
     durableTransaction(this.db, () => {
+      this.readBeforeDrop('1');
       this.db.exec(ARCHIVE_CLEAR_SQL);
     });
     this.lastPruned = 0;

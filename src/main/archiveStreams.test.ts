@@ -80,10 +80,13 @@ it('stores WebSocket outcomes only on rows matching each terminal response ID', 
     id: 'resp_first', status: 'completed', output_text: 'x'.repeat(CAPTURE_CHUNK_BYTES),
   } }));
   const incomplete = Buffer.from('{"type":"response.incomplete","response":{"id":"resp_second","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}');
-  const records = stream(Buffer.concat([create, create]), Buffer.concat([completed, incomplete]), { messages: [
+  const failed = Buffer.from('{"type":"response.failed","response":{"id":"resp_failed","status":"failed"}}');
+  const records = stream(Buffer.concat([create, create, create]), Buffer.concat([completed, incomplete, failed]), { messages: [
     ['request', create], ['response', completed], ['request', create], ['response', incomplete],
+    ['request', create], ['response', failed],
   ] });
-  for (const id of ['resp_second', 'resp_unknown', 'resp_first']) appendRequest(db, archive, records[0]!, id);
+  for (const id of ['resp_second', 'resp_unknown', 'resp_first', 'resp_failed']) appendRequest(db, archive, records[0]!, id);
+  db.prepare("UPDATE requests SET failed=1,event=json_set(event,'$.failed',json('true')) WHERE json_extract(event,'$.upstreamId')=?").run('resp_failed');
   ingest(archive, records);
 
   const rows = db.prepare('SELECT event FROM requests ORDER BY id').all() as { event: string }[];
@@ -91,6 +94,7 @@ it('stores WebSocket outcomes only on rows matching each terminal response ID', 
     { stopReason: 'max_output_tokens', toolErrors: null, interrupted: null },
     undefined,
     { stopReason: 'completed', toolErrors: null, interrupted: null },
+    { stopReason: 'failed', toolErrors: null, interrupted: null },
   ]);
 });
 

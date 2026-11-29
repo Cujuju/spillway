@@ -158,8 +158,8 @@ function pendingSpend(events: readonly SpendEvent[], provider: string, key: stri
   };
 }
 
-function observedAtMs(sample: HistorySample, credId: string): number | null {
-  const obs = sample.observed?.[credId];
+function observedAtMs(sample: HistorySample, credId: string, windowKey: string): number | null {
+  const obs = sample.observed?.[credId]?.[windowKey];
   return typeof obs === 'number' && Number.isFinite(obs) ? obs : null;
 }
 
@@ -243,13 +243,20 @@ function estimateWindow(
   for (const entry of samples) {
     const used = entry.sample.used[cred.id]?.[windowKey];
     if (used === undefined || !Number.isFinite(used)) continue;
-    const rawObsMs = observedAtMs(entry.sample, cred.id);
+    const rawObsMs = observedAtMs(entry.sample, cred.id, windowKey);
     const hardReset = anchor !== null && resetBetween(anchor.sample, entry.sample, cred.id, windowKey);
-    // Rolled resets zero a window at fetch time without a new upstream observation; stale observedAt cannot move backward.
-    const staleObs = rawObsMs !== null && ((hardReset && anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs)
-      || (previous !== null && rawObsMs < previous.atMs));
+    const prevResetAt = hardReset ? anchor!.sample.resets?.[cred.id]?.[windowKey] : undefined;
+    // Rolled synthetic zeros keep a pre-reset observation; anchor them at the reset boundary instead.
+    const rolledSynthetic = hardReset && rawObsMs !== null
+      && ((prevResetAt !== undefined && rawObsMs < prevResetAt) || (anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs));
+    const preAnchorObs = !hardReset && anchor !== null && rawObsMs !== null && rawObsMs < anchor.atMs;
+    const staleObs = rolledSynthetic || preAnchorObs
+      || (rawObsMs !== null && previous !== null && previous.obsMs !== null && rawObsMs < previous.obsMs);
     const obsMs = staleObs ? null : rawObsMs;
-    const reading: QuotaReading = { ...readingAt(entry, obsMs), used };
+    const syntheticAtMs = rolledSynthetic && prevResetAt !== undefined ? Math.max(prevResetAt, anchor!.atMs) : null;
+    const reading: QuotaReading = syntheticAtMs !== null
+      ? { ...entry, atMs: syntheticAtMs, day: localDay(syntheticAtMs), obsMs: null, used }
+      : { ...readingAt(entry, obsMs), used };
     if (!anchor) { anchor = reading; previous = reading; peakUsed = used; continue; }
 
     // Skip duplicate cached repeats of the exact same provider observation.
@@ -346,13 +353,28 @@ function estimateClaudeSevenDayNonFable(
     const u7 = entry.sample.used[cred.id]?.seven_day;
     const uF = entry.sample.used[cred.id]?.[FABLE_WEEKLY_KEY];
     if (u7 === undefined || uF === undefined || !Number.isFinite(u7) || !Number.isFinite(uF)) continue;
-    const rawObsMs = observedAtMs(entry.sample, cred.id);
-    const hardReset = anchor !== null && (resetBetween(anchor.sample, entry.sample, cred.id, 'seven_day')
-      || resetBetween(anchor.sample, entry.sample, cred.id, FABLE_WEEKLY_KEY));
-    const staleObs = rawObsMs !== null && ((hardReset && anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs)
-      || (previous !== null && rawObsMs < previous.atMs));
+    const rawObs7 = observedAtMs(entry.sample, cred.id, 'seven_day');
+    const rawObsF = observedAtMs(entry.sample, cred.id, FABLE_WEEKLY_KEY);
+    // Coupled subtraction requires both windows from the same observation instant.
+    const rawObsMs = rawObs7 !== null && rawObsF !== null && rawObs7 === rawObsF ? rawObs7 : null;
+    const reset7 = anchor !== null && resetBetween(anchor.sample, entry.sample, cred.id, 'seven_day');
+    const resetF = anchor !== null && resetBetween(anchor.sample, entry.sample, cred.id, FABLE_WEEKLY_KEY);
+    const hardReset = reset7 || resetF;
+    const prevReset7 = reset7 ? anchor!.sample.resets?.[cred.id]?.seven_day : undefined;
+    const prevResetF = resetF ? anchor!.sample.resets?.[cred.id]?.[FABLE_WEEKLY_KEY] : undefined;
+    const prevResetAt = prevReset7 !== undefined && prevResetF !== undefined
+      ? Math.max(prevReset7, prevResetF) : (prevReset7 ?? prevResetF);
+    const rolledSynthetic = hardReset && ((prevReset7 !== undefined && rawObs7 !== null && rawObs7 < prevReset7)
+      || (prevResetF !== undefined && rawObsF !== null && rawObsF < prevResetF)
+      || (rawObsMs !== null && anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs));
+    const preAnchorObs = !hardReset && anchor !== null && rawObsMs !== null && rawObsMs < anchor.atMs;
+    const staleObs = rolledSynthetic || preAnchorObs
+      || (rawObsMs !== null && previous !== null && previous.obsMs !== null && rawObsMs < previous.obsMs);
     const obsMs = staleObs ? null : rawObsMs;
-    const reading: ClaudeWeeklyReading = { ...readingAt(entry, obsMs), u7, uF };
+    const syntheticAtMs = rolledSynthetic && prevResetAt !== undefined ? Math.max(prevResetAt, anchor!.atMs) : null;
+    const reading: ClaudeWeeklyReading = syntheticAtMs !== null
+      ? { ...entry, atMs: syntheticAtMs, day: localDay(syntheticAtMs), obsMs: null, u7, uF }
+      : { ...readingAt(entry, obsMs), u7, uF };
     if (!anchor) { anchor = reading; previous = reading; peak7 = u7; peakF = uF; continue; }
 
     if (!hardReset && previous && obsMs !== null && previous.obsMs !== null && obsMs === previous.obsMs
@@ -454,10 +476,12 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext): QuotaWindow
   let fromMs = sortedSamples[0]!.atMs, toMs = sortedSamples.at(-1)!.atMs;
   for (const { sample } of sortedSamples) {
     if (!sample.observed) continue;
-    for (const obs of Object.values(sample.observed)) {
-      if (!Number.isFinite(obs)) continue;
-      if (obs < fromMs) fromMs = obs;
-      if (obs > toMs) toMs = obs;
+    for (const windows of Object.values(sample.observed)) {
+      for (const obs of Object.values(windows)) {
+        if (!Number.isFinite(obs)) continue;
+        if (obs < fromMs) fromMs = obs;
+        if (obs > toMs) toMs = obs;
+      }
     }
   }
   if (fromMs >= toMs) return [];

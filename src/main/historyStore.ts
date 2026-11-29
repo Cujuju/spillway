@@ -11,21 +11,23 @@ const MS_PER_SECOND = 1000;
 /** The newest point changes every poll; saving at the spacing bounds writes, and quit flushes it. */
 const SAVE_DELAY_MS = HISTORY_SAMPLE_SPACING_MS;
 
+/** Providers whose proxy merges response headers with older lookups cannot share one credential timestamp across windows. */
+const MERGED_WINDOW_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
 /** Expects a snapshot rolled past its resets, so a window that reset reads zero. */
 export function toSample(snapshot: UsageSnapshot): HistorySample {
   const used: HistorySample['used'] = {};
   const resets: NonNullable<HistorySample['resets']> = {};
   const observed: NonNullable<HistorySample['observed']> = {};
   for (const c of snapshot.credentials) {
-    let hasUsed = false;
+    const credObsAt = !MERGED_WINDOW_PROVIDERS.has(c.provider) && c.observedAt ? Date.parse(c.observedAt) : NaN;
     for (const w of c.windows) {
       if (w.usedPercent === null) continue;
-      hasUsed = true;
       (used[c.id] ??= {})[w.key] = w.usedPercent;
       if (w.resetsAt) (resets[c.id] ??= {})[w.key] = Date.parse(w.resetsAt);
+      const obsAt = w.observedAt ? Date.parse(w.observedAt) : credObsAt;
+      if (Number.isFinite(obsAt)) (observed[c.id] ??= {})[w.key] = obsAt;
     }
-    const obsAt = hasUsed && c.observedAt ? Date.parse(c.observedAt) : NaN;
-    if (Number.isFinite(obsAt)) observed[c.id] = obsAt;
   }
   return Object.keys(observed).length ? { at: snapshot.fetchedAt, used, resets, observed } : { at: snapshot.fetchedAt, used, resets };
 }

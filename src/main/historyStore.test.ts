@@ -91,9 +91,17 @@ describe('appendSample', () => {
 });
 
 describe('toSample', () => {
-  it('records per-credential observation timestamps when present', () => {
-    const snap = snapshot('2026-10-25T17:05:00Z', 25, '2026-11-01T17:00:00Z');
-    snap.credentials[0]!.observedAt = '2026-10-25T17:02:30Z';
-    expect(toSample(snap).observed).toEqual({ a: Date.parse('2026-10-25T17:02:30Z') });
+  it('records per-window observation timestamps and avoids sharing credential timestamps on merged-window providers', () => {
+    const claude = snapshot('2026-10-25T17:05:00Z', 25, '2026-11-01T17:00:00Z');
+    claude.credentials[0]!.observedAt = '2026-10-25T17:05:00Z';
+    expect(toSample(claude).observed).toBeUndefined();
+
+    claude.credentials[0]!.windows[0]!.observedAt = '2026-10-25T17:02:30Z';
+    expect(toSample(claude).observed).toEqual({ a: { seven_day: Date.parse('2026-10-25T17:02:30Z') } });
+
+    const ag = snapshot('2026-10-25T17:05:00Z', 25, '2026-11-01T17:00:00Z');
+    ag.credentials[0]!.provider = 'antigravity';
+    ag.credentials[0]!.observedAt = '2026-10-25T17:02:30Z';
+    expect(toSample(ag).observed).toEqual({ a: { seven_day: Date.parse('2026-10-25T17:02:30Z') } });
   });
 });

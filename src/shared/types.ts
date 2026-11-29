@@ -20,6 +20,8 @@ export interface LimitWindow {
   scoped: boolean;
   /** After a reset: 'fixed' starts the next period at once, 'on_use' with the next request; null when unknown. */
   resetCadence: 'fixed' | 'on_use' | null;
+  /** Time this specific window reading was observed from the provider, when reported separately. */
+  observedAt?: string | null;
 }
 
 export interface CredentialPlan {
@@ -130,8 +132,8 @@ export interface HistorySample {
   used: Record<string, Record<string, number>>;
   /** credential id → window key → reset time (epoch ms), when known. Absent in samples saved before resets were stored. */
   resets?: Record<string, Record<string, number>>;
-  /** credential id → provider observation time (epoch ms), when known. Absent in older samples. */
-  observed?: Record<string, number>;
+  /** credential id → window key → provider observation time (epoch ms), when known per window. */
+  observed?: Record<string, Record<string, number>>;
 }
 
 /** A stretch in which the app read one account's window with no missed reading (epoch ms). */

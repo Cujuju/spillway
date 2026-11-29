@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { constants, zstdCompressSync } from 'node:zlib';
 import type { Db } from './activityDb';
 import { pieceBytes } from './archivePieces';
 import type { ArchiveFactSink } from './archiveStore';
 import { CLICKHOUSE_CDC_WIRE, cdcWireContent, type CdcFrameBoundary } from './clickhouseWire';
+import { connectionStatements } from './connectionStatements';
 
 // Normalized FastCDC: 2 KiB min, 8 KiB normal (13/11-bit masks), 64 KiB max.
 export const CDC_MIN_BYTES = 2 * 1024;
@@ -11,9 +12,15 @@ export const CDC_AVG_BYTES = 8 * 1024;
 export const CDC_MAX_BYTES = 64 * 1024;
 const CDC_MASK_S = (1 << 13) - 1;
 const CDC_MASK_L = (1 << 11) - 1;
-// Level 7 reduces stored capture bytes in the compression benchmark.
 const CDC_ZSTD_LEVEL = 7;
 const CDC_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: CDC_ZSTD_LEVEL } };
+const CDC_COMPACT_ZSTD_LEVEL = 12;
+const CDC_COMPACT_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: CDC_COMPACT_ZSTD_LEVEL } };
+
+// Bound the input size for higher-level compression.
+function compressCdcChunk(bytes: Buffer): Buffer {
+  return zstdCompressSync(bytes, bytes.length < CDC_AVG_BYTES ? CDC_COMPACT_ZSTD_OPTIONS : CDC_ZSTD_OPTIONS);
+}
 // Keep each capture-chunk fact well under CLICKHOUSE_BATCH_BYTES (8 MiB).
 export const CDC_MAX_REFS_PER_FACT = 2_048;
 export const CDC_MAX_FRAMES_PER_FACT = 2_048;
@@ -46,6 +53,9 @@ export class FastCdcChunker {
   private len = 0;
   private hash = 0;
 
+  /** Consume borrowed chunks before reusing the input buffer. */
+  constructor(private readonly options: { borrowInput?: boolean } = {}) {}
+
   push(data: Buffer, onChunk: (chunk: Buffer) => void): void {
     let start = 0;
     while (start < data.length) {
@@ -64,12 +74,17 @@ export class FastCdcChunker {
         }
       }
       if (cut || length === CDC_MAX_BYTES) {
-        const chunk = Buffer.allocUnsafe(length);
-        this.buf.copy(chunk, 0, 0, buffered);
-        data.copy(chunk, buffered, start, end);
         this.len = 0;
         this.hash = 0;
-        onChunk(chunk);
+        if (buffered === 0) {
+          const chunk = data.subarray(start, end);
+          onChunk(this.options.borrowInput ? chunk : Buffer.from(chunk));
+        } else {
+          const chunk = Buffer.allocUnsafe(length);
+          this.buf.copy(chunk, 0, 0, buffered);
+          data.copy(chunk, buffered, start, end);
+          onChunk(chunk);
+        }
       } else {
         data.copy(this.buf, buffered, start, end);
         this.len = length;
@@ -96,38 +111,34 @@ export function chunkBytes(data: Buffer): Buffer[] {
   return out;
 }
 
-function prepareChunkStatements(db: Db) {
-  return {
-    select: db.prepare('SELECT id,sent,bytes IS NOT NULL AS hasBytes FROM clickhouse_cdc_chunks WHERE hash=?'),
-    restore: db.prepare('UPDATE clickhouse_cdc_chunks SET bytes=? WHERE id=?'),
-    insert: db.prepare('INSERT INTO clickhouse_cdc_chunks(hash,size,first_at,bytes,sent) VALUES(?,?,?,?,0)'),
-  };
-}
-const chunkStatements = new WeakMap<Db, ReturnType<typeof prepareChunkStatements>>();
+const chunkStatements = connectionStatements({
+  select: 'SELECT id,sent,bytes IS NOT NULL AS hasBytes FROM clickhouse_cdc_chunks WHERE hash=?',
+  restore: 'UPDATE clickhouse_cdc_chunks SET bytes=? WHERE id=?',
+  insert: 'INSERT INTO clickhouse_cdc_chunks(hash,size,first_at,bytes,sent) VALUES(?,?,?,?,0)',
+});
+const captureStatements = connectionStatements({
+  detail: 'SELECT detail FROM archive_entries WHERE id=?',
+  wire: 'SELECT piece_id,offset,frame_index,frame_type,frame_at,frame_end FROM archive_wire WHERE entry_id=? AND direction=? ORDER BY sequence',
+});
 
 /** Deduplicates a raw CDC chunk by SHA-256; stores compressed bytes only until acknowledged. */
 export function internCdcChunk(db: Db, rawBytes: Buffer, at: string): [number, number] {
-  let statements = chunkStatements.get(db);
-  if (!statements) {
-    statements = prepareChunkStatements(db);
-    chunkStatements.set(db, statements);
-  }
-  const digest = createHash('sha256').update(rawBytes).digest();
+  const statements = chunkStatements(db);
+  const digest = hash('sha256', rawBytes, 'buffer');
   const existing = statements.select.get(digest) as { id: number; sent: number; hasBytes: number } | undefined;
   if (existing) {
     if (!existing.sent && !existing.hasBytes) {
-      statements.restore.run(zstdCompressSync(rawBytes, CDC_ZSTD_OPTIONS), existing.id);
+      statements.restore.run(compressCdcChunk(rawBytes), existing.id);
     }
     return [existing.id, rawBytes.length];
   }
-  const compressed = zstdCompressSync(rawBytes, CDC_ZSTD_OPTIONS);
+  const compressed = compressCdcChunk(rawBytes);
   const id = Number(statements.insert.run(digest, rawBytes.length, at, compressed).lastInsertRowid);
   return [id, rawBytes.length];
 }
 
 type WireChunkRow = {
   piece_id: number | null;
-  direction: 'request' | 'response';
   offset: number;
   frame_index: number;
   frame_type: 'text' | 'binary';
@@ -149,29 +160,29 @@ export function emitCdcCaptureChunks(db: Db, meta: CdcCaptureMeta, sink?: Archiv
   if (!sink) return 0;
   const mode = sink.cdcExportMode?.() ?? 'bodies';
   if (mode === 'off') return 0;
+  const statements = captureStatements(db);
   const includeBodies = mode === 'bodies';
   const totals = includeBodies
     ? null
-    : JSON.parse((db.prepare('SELECT detail FROM archive_entries WHERE id=?').get(meta.entryId) as { detail: string }).detail) as { requestBytes?: number; responseBytes?: number };
+    : JSON.parse((statements.detail.get(meta.entryId) as { detail: string }).detail) as { requestBytes?: number; responseBytes?: number };
   let seq = 0;
   for (const direction of ['request', 'response'] as const) {
-    const rows = db.prepare(
-      'SELECT piece_id,direction,offset,frame_index,frame_type,frame_at,frame_end FROM archive_wire WHERE entry_id=? AND direction=? ORDER BY sequence',
-    ).all(meta.entryId, direction) as WireChunkRow[];
+    const rows = statements.wire.all(meta.entryId, direction) as WireChunkRow[];
     if (!rows.length) continue;
 
     const frames: CdcFrameBoundary[] = [];
     const openFrames = new Map<number, CdcFrameBoundary>();
     const chunks: [number, number][] = [];
-    const chunker = new FastCdcChunker();
+    const chunker = includeBodies ? new FastCdcChunker({ borrowInput: true }) : null;
+    const onChunk = (chunk: Buffer) => { chunks.push(internCdcChunk(db, chunk, meta.startedAt)); };
     let totalBytes = 0;
     const dirTotalBytes = totals ? (direction === 'request' ? totals.requestBytes ?? 0 : totals.responseBytes ?? 0) : 0;
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]!;
-      let data: Buffer | null = null;
+      const data = includeBodies && row.piece_id !== null ? pieceBytes(db, row.piece_id) : null;
       const len = includeBodies
-        ? (data = row.piece_id === null ? Buffer.alloc(0) : pieceBytes(db, row.piece_id)).length
+        ? data?.length ?? 0
         : (i + 1 < rows.length ? rows[i + 1]!.offset : dirTotalBytes) - row.offset;
       if (row.frame_index) {
         let frame = openFrames.get(row.frame_index);
@@ -185,10 +196,10 @@ export function emitCdcCaptureChunks(db: Db, meta: CdcCaptureMeta, sink?: Archiv
       }
       if (len) {
         totalBytes += len;
-        if (data) chunker.push(data, (chunk) => chunks.push(internCdcChunk(db, chunk, meta.startedAt)));
+        if (data) chunker?.push(data, onChunk);
       }
     }
-    if (includeBodies) chunker.finish((chunk) => chunks.push(internCdcChunk(db, chunk, meta.startedAt)));
+    chunker?.finish(onChunk);
 
     // Emit bounded facts for both body-included and metadata-only/empty-frame streams.
     let chunkPos = 0, byteOffset = 0, framePos = 0;

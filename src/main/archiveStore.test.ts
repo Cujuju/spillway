@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { zstdDecompressSync } from 'node:zlib';
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { archiveCursor, CAPTURE_BODY_LIMIT, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
 import { openActivityDb, type Db } from './activityDb';
 import { ArchiveStore } from './archiveStore';
-import { migratePieces, pieceClosure, rebuild, type PieceDetail } from './archivePieces';
+import { migratePieces, pieceBytes, pieceClosure, rebuild, type PieceDetail } from './archivePieces';
 import { parseActivityEvent } from './sse';
 
 const dirs: string[] = [], dbs: Db[] = [];
@@ -251,20 +251,11 @@ it('migrates existing full details in batches and resumes after its persisted cu
   const at = new Date().toISOString();
   db.prepare("DELETE FROM archive_meta WHERE key='piecesMigrated'").run();
   db.transaction(() => { for (let i = 0; i < 19; i++) db.prepare("INSERT INTO archive_entries(id,trace_id,at,state,reason,session_id,model,bytes,detail) VALUES(?,?,?,'complete','','legacy','model',?,?)").run(`trace:legacy-${i.toString().padStart(2, '0')}`, `legacy-${i.toString().padStart(2, '0')}`, at, Buffer.byteLength(JSON.stringify(body)), JSON.stringify(body)); })();
-  const prepare = db.prepare.bind(db);
-  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
-    const statement = prepare(sql);
-    if (sql === 'SELECT at,session_id,model,thread_id FROM archive_entries WHERE id=?') {
-      const get = statement.get.bind(statement);
-      vi.spyOn(statement, 'get').mockImplementation((...args: unknown[]) => {
-        if (args[0] === 'trace:legacy-08') throw new Error('migration interrupted');
-        return get(...args);
-      });
-    }
-    return statement;
-  });
+  db.exec(`CREATE TEMP TRIGGER interrupt_migration BEFORE UPDATE OF thread_id ON archive_entries
+    WHEN NEW.id='trace:legacy-08' BEGIN SELECT RAISE(ABORT,'migration interrupted'); END`);
   const progress = vi.fn();
-  try { expect(() => new ArchiveStore(db, undefined, progress)).toThrow('migration interrupted'); } finally { spy.mockRestore(); }
+  expect(() => new ArchiveStore(db, undefined, progress)).toThrow('migration interrupted');
+  db.exec('DROP TRIGGER interrupt_migration');
   expect(db.prepare("SELECT value FROM archive_meta WHERE key='pieceCursor'").get()).toEqual({ value: JSON.stringify([at, 'trace:legacy-07']) });
   expect(progress.mock.calls.map(([state]) => state)).toEqual([
     { state: 'migrating', done: 0, total: 19 },
@@ -296,20 +287,30 @@ it('retains the newest complete conversation even when it exceeds the local budg
   expect(store.detail('inbound-full-2')?.request).toBe('tiny');
 });
 
-it('falls back to a verified full copy when the proposed ranges rebuild incorrectly', async () => {
-  const { zstdCompressSync } = await import('node:zlib');
+it('falls back to a verified full copy when the proposed ranges rebuild incorrectly', () => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
-  const prepare = db.prepare.bind(db); let corrupt = true;
-  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
-    const statement = prepare(sql);
-    if (sql === 'SELECT bytes,dict FROM archive_pieces WHERE id=?' && corrupt) {
-      vi.spyOn(statement, 'get').mockImplementation(() => { corrupt = false; return { bytes: zstdCompressSync(Buffer.from('incorrect bytes')), dict: null }; });
-    }
-    return statement;
-  });
-  try { store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] }); } finally { spy.mockRestore(); }
+  const badBytes = zstdCompressSync(Buffer.from('incorrect bytes')).toString('hex');
+  db.exec(`CREATE TEMP TRIGGER corrupt_first_piece AFTER INSERT ON archive_pieces
+    WHEN NOT EXISTS (SELECT 1 FROM archive_pieces WHERE id<NEW.id)
+    BEGIN UPDATE archive_pieces SET bytes=x'${badBytes}' WHERE id=NEW.id; END`);
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] });
   expect(store.status().diffFallbacks).toBe(1);
   expect(store.detail('inbound-full-1')?.request).toBe(record().request);
+});
+it('reads fresh piece bytes when a rolled-back insert leaves a reusable ID', () => {
+  const { db } = setup();
+  const insert = db.prepare('INSERT INTO archive_pieces(bytes) VALUES(?)');
+  const put = (text: string) => Number(insert.run(zstdCompressSync(Buffer.from(text))).lastInsertRowid);
+  let rolledBackId: number | undefined;
+  expect(db.transaction(() => {
+    rolledBackId = put('abandoned');
+    expect(pieceBytes(db, rolledBackId).toString()).toBe('abandoned');
+    throw new Error('roll back piece');
+  })).toThrow('roll back piece');
+
+  const id = put('persisted');
+  expect(id).toBe(rolledBackId);
+  expect(pieceBytes(db, id).toString()).toBe('persisted');
 });
 it('uses a full copy when the thread base cannot be read', () => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });

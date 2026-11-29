@@ -5,11 +5,14 @@ import type { ArchiveDetail } from '@shared/archive';
 import { archiveSearchText } from '@shared/archiveContent';
 import { readWireBody, type WireDetail } from './archiveStreams';
 import { CLICKHOUSE_WIRE_VERSION } from './clickhouseWire';
+import { connectionStatements } from './connectionStatements';
 export type Range = [number, number, number];
 export type Body = Pick<ArchiveDetail, 'requestCut' | 'responseCut' | 'request' | 'response' | 'frames' | 'requestType' | 'responseType' | 'requestEncoding' | 'responseEncoding' | 'format' | 'requestDecoded' | 'responseDecoded'>;
 export type PieceDetail = Omit<Body, 'request' | 'response' | 'frames'> & { thread: string; request: Range[]; response: Range[]; frames: Range[] };
 const MIGRATION_BATCH = 8;
 const EMPTY_BYTES = Buffer.alloc(0);
+const PIECE_ZSTD_LEVEL = 9;
+const PIECE_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: PIECE_ZSTD_LEVEL } };
 // A reused span should outweigh its range metadata and the lost zstd context.
 const MIN_REUSED_BYTES = 1024;
 // Match enough bytes to avoid anchoring on short JSON delimiters.
@@ -25,32 +28,67 @@ CREATE TABLE IF NOT EXISTS archive_pins(piece_id INTEGER NOT NULL,case_id TEXT N
 CREATE TABLE IF NOT EXISTS archive_search_keys(id INTEGER PRIMARY KEY AUTOINCREMENT,entry_id TEXT UNIQUE NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS archive_search USING fts5(text,content='',contentless_delete=1);
 `;
+const pieceStatements = connectionStatements({ select: 'SELECT bytes,dict FROM archive_pieces WHERE id=?' });
+const threadStatements = connectionStatements({
+  refresh: 'UPDATE archive_threads SET stored_bytes=(SELECT coalesce(sum(length(bytes)),0) FROM archive_pieces WHERE thread_id=?)+(SELECT coalesce(sum(stored_bytes),0) FROM archive_entries WHERE thread_id=?),logical_bytes=(SELECT coalesce(sum(bytes),0) FROM archive_entries WHERE thread_id=?) WHERE id=?',
+});
+const bodyStatements = connectionStatements({
+  entry: 'SELECT at,session_id,model,thread_id FROM archive_entries WHERE id=?',
+  upsertThread: 'INSERT INTO archive_threads(id,first_at,last_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET last_at=max(last_at,excluded.last_at)',
+  insertPiece: 'INSERT INTO archive_pieces(thread_id,bytes,dict) VALUES(?,?,?)',
+  threadBase: 'SELECT base,dict FROM archive_threads WHERE id=?',
+  saveDetail: 'UPDATE archive_entries SET detail=?,stored_bytes=?,thread_id=? WHERE id=?',
+  saveBase: 'UPDATE archive_threads SET base=?,dict=? WHERE id=?',
+  insertSearchKey: 'INSERT OR IGNORE INTO archive_search_keys(entry_id) VALUES(?)',
+  linkSearchKey: 'UPDATE archive_entries SET search_key=(SELECT id FROM archive_search_keys WHERE entry_id=?) WHERE id=?',
+  searchKey: 'SELECT search_key FROM archive_entries WHERE id=?',
+  deleteSearch: 'DELETE FROM archive_search WHERE rowid=?',
+  insertSearch: 'INSERT INTO archive_search(rowid,text) VALUES(?,?)',
+});
+
 type PieceRow = { bytes: Buffer; dict: number[] };
+function readPiece(db: Db, id: number): PieceRow {
+  const row = pieceStatements(db).select.get(id) as { bytes: Buffer; dict: string | null } | undefined;
+  if (!row) throw new Error('Archive piece unavailable');
+  const dict: number[] = row.dict === null ? [] : JSON.parse(row.dict);
+  if (dict.some((dependency) => !(dependency < id))) throw new Error('Archive piece unavailable');
+  return { bytes: row.bytes, dict };
+}
 function dependencyRows(db: Db, ids: Iterable<number>, cache: Map<number, Buffer>): Map<number, PieceRow> {
   const rows = new Map<number, PieceRow>(), pending = [...ids];
-  const select = db.prepare('SELECT bytes,dict FROM archive_pieces WHERE id=?');
   while (pending.length) {
     const id = pending.pop()!;
     if (cache.has(id) || rows.has(id)) continue;
-    const row = select.get(id) as { bytes: Buffer; dict: string | null } | undefined;
-    if (!row) throw new Error('Archive piece unavailable');
-    const dict: number[] = row.dict === null ? [] : JSON.parse(row.dict);
-    if (dict.some((dependency) => !(dependency < id))) throw new Error('Archive piece unavailable');
-    rows.set(id, { bytes: row.bytes, dict });
-    pending.push(...dict);
+    const row = readPiece(db, id);
+    rows.set(id, row);
+    pending.push(...row.dict);
   }
   return rows;
 }
-export function pieceBytes(db: Db, id: number, cache: Map<number, Buffer> = new Map()): Buffer {
-  const cached = cache.get(id);
+export function pieceBytes(db: Db, id: number, cache?: Map<number, Buffer>): Buffer {
+  const cached = cache?.get(id);
   if (cached) return cached;
-  const rows = dependencyRows(db, [id], cache);
+  const piece = readPiece(db, id);
+  if (!piece.dict.length) {
+    const bytes = zstdDecompressSync(piece.bytes);
+    cache?.set(id, bytes);
+    return bytes;
+  }
+
+  const decoded = cache ?? new Map<number, Buffer>();
+  const rows = dependencyRows(db, piece.dict, decoded);
+  rows.set(id, piece);
   for (const key of [...rows.keys()].sort((a, b) => a - b)) {
     const row = rows.get(key)!;
-    const options: NonNullable<Parameters<typeof zstdDecompressSync>[1]> & { dictionary: Buffer } = { dictionary: Buffer.concat(row.dict.map((dependency) => cache.get(dependency)!)) };
-    cache.set(key, row.dict.length ? zstdDecompressSync(row.bytes, options) : zstdDecompressSync(row.bytes));
+    if (!row.dict.length) {
+      decoded.set(key, zstdDecompressSync(row.bytes));
+      continue;
+    }
+    const dictionary = row.dict.length === 1 ? decoded.get(row.dict[0]!)! : Buffer.concat(row.dict.map((dependency) => decoded.get(dependency)!));
+    const options: NonNullable<Parameters<typeof zstdDecompressSync>[1]> & { dictionary: Buffer } = { dictionary };
+    decoded.set(key, zstdDecompressSync(row.bytes, options));
   }
-  return cache.get(id)!;
+  return decoded.get(id)!;
 }
 export function pieceClosure(db: Db, ids: Iterable<number>): number[] {
   return [...dependencyRows(db, ids, new Map()).keys()];
@@ -119,22 +157,24 @@ function reusableSpan(value: Buffer, prior: Buffer) {
   return best;
 }
 export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { detail: string; request: Buffer }>): PieceDetail {
-  const e = db.prepare('SELECT at,session_id,model,thread_id FROM archive_entries WHERE id=?').get(id) as { at: string; session_id: string | null; model: string; thread_id: string | null };
+  const statements = bodyStatements(db);
+  const e = statements.entry.get(id) as { at: string; session_id: string | null; model: string; thread_id: string | null };
   const thread = e.thread_id ?? JSON.stringify(e.session_id ? [e.session_id, e.model] : [id]);
-  db.prepare('INSERT INTO archive_threads(id,first_at,last_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET last_at=max(last_at,excluded.last_at)').run(thread, e.at, e.at);
+  statements.upsertThread.run(thread, e.at, e.at);
   const cache = new Map<number, Buffer>(), created: number[] = [];
   let dict: number[] = [], dictionary: Buffer | undefined;
   const put = (bytes: Buffer, useDictionary = false): Range[] => {
     if (!bytes.length) return [];
-    const options = { params: { [constants.ZSTD_c_compressionLevel]: 3 }, ...(useDictionary && dictionary ? { dictionary } : {}) };
-    const piece = Number(db.prepare('INSERT INTO archive_pieces(thread_id,bytes,dict) VALUES(?,?,?)').run(thread, zstdCompressSync(bytes, options), useDictionary && dictionary ? JSON.stringify(dict) : null).lastInsertRowid);
+    const dictBytes = useDictionary ? dictionary : undefined;
+    const options = dictBytes ? { ...PIECE_ZSTD_OPTIONS, dictionary: dictBytes } : PIECE_ZSTD_OPTIONS;
+    const piece = Number(statements.insertPiece.run(thread, zstdCompressSync(bytes, options), dictBytes ? JSON.stringify(dict) : null).lastInsertRowid);
     created.push(piece);
     return [[piece, 0, bytes.length]];
   };
   const request = Buffer.from(body.request), response = Buffer.from(body.response), frames = Buffer.from(JSON.stringify(body.frames));
   let base: { refs: PieceDetail; request: Buffer; response?: Buffer; frames?: Buffer } | undefined;
   try {
-    const row = db.prepare('SELECT base,dict FROM archive_threads WHERE id=?').get(thread) as { base: string | null; dict: string | null };
+    const row = statements.threadBase.get(thread) as { base: string | null; dict: string | null };
     try {
       dict = row.dict ? JSON.parse(row.dict) : [];
       if (dict.length) dictionary = Buffer.concat(dict.map((piece) => pieceBytes(db, piece, cache)));
@@ -189,21 +229,21 @@ export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { 
     db.exec(`INSERT INTO archive_meta VALUES('diffFallbacks','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1`);
   }
   const detail = JSON.stringify(refs);
-  db.prepare('UPDATE archive_entries SET detail=?,stored_bytes=?,thread_id=? WHERE id=?').run(detail, Buffer.byteLength(detail), thread, id);
-  db.prepare('UPDATE archive_threads SET base=?,dict=? WHERE id=?').run(detail, JSON.stringify(created), thread);
+  statements.saveDetail.run(detail, Buffer.byteLength(detail), thread, id);
+  statements.saveBase.run(detail, JSON.stringify(created), thread);
   refreshThread(db, thread);
-  db.prepare('INSERT OR IGNORE INTO archive_search_keys(entry_id) VALUES(?)').run(id);
-  db.prepare('UPDATE archive_entries SET search_key=(SELECT id FROM archive_search_keys WHERE entry_id=?) WHERE id=?').run(id, id);
-  const key = (db.prepare('SELECT search_key FROM archive_entries WHERE id=?').get(id) as { search_key: number }).search_key;
-  db.prepare('DELETE FROM archive_search WHERE rowid=?').run(key);
+  statements.insertSearchKey.run(id);
+  statements.linkSearchKey.run(id, id);
+  const key = (statements.searchKey.get(id) as { search_key: number }).search_key;
+  statements.deleteSearch.run(key);
   const decoded = indexRequest.toString().replace(/\\(?:u[\da-fA-F]{4}|[nrt"\\/bf])/g, (s) => JSON.parse(`"${s}"`));
-  db.prepare('INSERT INTO archive_search(rowid,text) VALUES(?,?)').run(key, archiveSearchText(decoded, body.response, body.frames));
+  statements.insertSearch.run(key, archiveSearchText(decoded, body.response, body.frames));
   bases?.clear();
   bases?.set(thread, { detail, request });
   return refs;
 }
 export function refreshThread(db: Db, thread: string): void {
-  db.prepare('UPDATE archive_threads SET stored_bytes=(SELECT coalesce(sum(length(bytes)),0) FROM archive_pieces WHERE thread_id=?)+(SELECT coalesce(sum(stored_bytes),0) FROM archive_entries WHERE thread_id=?),logical_bytes=(SELECT coalesce(sum(bytes),0) FROM archive_entries WHERE thread_id=?) WHERE id=?').run(thread, thread, thread, thread);
+  threadStatements(db).refresh.run(thread, thread, thread, thread);
 }
 export function migratePieces(db: Db, progress?: (state: ArchiveMigrationState) => void): void {
   db.exec(PIECE_SCHEMA);

@@ -15,14 +15,19 @@ const SAVE_DELAY_MS = HISTORY_SAMPLE_SPACING_MS;
 export function toSample(snapshot: UsageSnapshot): HistorySample {
   const used: HistorySample['used'] = {};
   const resets: NonNullable<HistorySample['resets']> = {};
+  const observed: NonNullable<HistorySample['observed']> = {};
   for (const c of snapshot.credentials) {
+    let hasUsed = false;
     for (const w of c.windows) {
       if (w.usedPercent === null) continue;
+      hasUsed = true;
       (used[c.id] ??= {})[w.key] = w.usedPercent;
       if (w.resetsAt) (resets[c.id] ??= {})[w.key] = Date.parse(w.resetsAt);
     }
+    const obsAt = hasUsed && c.observedAt ? Date.parse(c.observedAt) : NaN;
+    if (Number.isFinite(obsAt)) observed[c.id] = obsAt;
   }
-  return { at: snapshot.fetchedAt, used, resets };
+  return Object.keys(observed).length ? { at: snapshot.fetchedAt, used, resets, observed } : { at: snapshot.fetchedAt, used, resets };
 }
 
 /** True when any window dropped or passed its reset; both sides of it must be kept. */

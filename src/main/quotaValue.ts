@@ -47,11 +47,11 @@ export interface QuotaCredentialContext {
 export interface QuotaContext { samples: HistorySample[]; credentials: QuotaCredentialContext[] }
 interface SpendEvent { atMs: number; settledAtMs: number; provider: string; model: string; costUsd: number | null }
 interface DatedSample { atMs: number; day: string; sample: HistorySample }
-type QuotaReading = DatedSample & { used: number };
-type ClaudeWeeklyReading = DatedSample & { u7: number; uF: number };
+type QuotaReading = DatedSample & { used: number; obsMs: number | null };
+type ClaudeWeeklyReading = DatedSample & { u7: number; uF: number; obsMs: number | null };
 interface CleanInterval { delta: number; usd: number }
 /** Null separates polls that cannot be compared across a reset or incomplete attribution. */
-type QuotaEvidence = (CleanInterval & { pendingUsd: number; fresh: boolean }) | null;
+type QuotaEvidence = (CleanInterval & { pendingUsd: number }) | null;
 type SpendFilter = 'all' | 'non-fable-only' | 'fable-only';
 interface RawRequestRow {
   at: string | null; authIndex: string | null; provider: string | null; model: string | null;
@@ -158,6 +158,15 @@ function pendingSpend(events: readonly SpendEvent[], provider: string, key: stri
   };
 }
 
+function observedAtMs(sample: HistorySample, credId: string): number | null {
+  const obs = sample.observed?.[credId];
+  return typeof obs === 'number' && Number.isFinite(obs) ? obs : null;
+}
+
+function readingAt(entry: DatedSample, obsMs: number | null): DatedSample & { obsMs: number | null } {
+  return obsMs !== null ? { ...entry, atMs: obsMs, day: localDay(obsMs), obsMs } : { ...entry, obsMs: null };
+}
+
 /** Settled local consumption cannot exceed a block's observed quota gain plus endpoint rounding error. */
 function quotaValueLowerBound(evidence: readonly QuotaEvidence[], tickPercent: number, baseline: number): number {
   const fits = (quotaPerUsd: number) => {
@@ -165,8 +174,6 @@ function quotaValueLowerBound(evidence: readonly QuotaEvidence[], tickPercent: n
     for (const movement of evidence) {
       if (!movement) { residual = 0; peak = 0; continue; }
       residual += movement.delta - movement.usd * quotaPerUsd;
-      // Only assert the bound at fresh readings (changed value or flat span past proxy cache age).
-      if (!movement.fresh) continue;
       // The preceding peak starts the largest overrun. Pending spend may fall outside that block, which only weakens the bound.
       if (peak - residual - movement.pendingUsd * quotaPerUsd > tickPercent) return false;
       peak = Math.max(peak, residual);
@@ -232,16 +239,26 @@ function estimateWindow(
     runDelta = 0; runUsd = 0;
   };
 
+  let lastPendingAtMs = -Infinity;
   for (const entry of samples) {
     const used = entry.sample.used[cred.id]?.[windowKey];
     if (used === undefined || !Number.isFinite(used)) continue;
-    const reading = { ...entry, used };
+    const rawObsMs = observedAtMs(entry.sample, cred.id);
+    const hardReset = anchor !== null && resetBetween(anchor.sample, entry.sample, cred.id, windowKey);
+    // Rolled resets zero a window at fetch time without a new upstream observation; stale observedAt cannot move backward.
+    const staleObs = rawObsMs !== null && ((hardReset && anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs)
+      || (previous !== null && rawObsMs < previous.atMs));
+    const obsMs = staleObs ? null : rawObsMs;
+    const reading: QuotaReading = { ...readingAt(entry, obsMs), used };
+    if (!anchor) { anchor = reading; previous = reading; peakUsed = used; continue; }
+
+    // Skip duplicate cached repeats of the exact same provider observation.
+    if (!hardReset && previous && obsMs !== null && previous.obsMs !== null && obsMs === previous.obsMs
+      && Math.abs(used - previous.used) < MIN_ATOMIC_DELTA_PERCENT) continue;
+
     const prior = previous;
     previous = reading;
-    if (!anchor) { anchor = reading; peakUsed = used; continue; }
-
-    const hardReset = resetBetween(anchor.sample, entry.sample, cred.id, windowKey);
-    if (hardReset || untrackedResetGap(anchor, entry, cred.id, windowKey, anchor.used)) {
+    if (hardReset || untrackedResetGap(anchor, reading, cred.id, windowKey, anchor.used)) {
       evidence.push(null);
       flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
       anchor = reading; peakUsed = used; recovering = false;
@@ -270,14 +287,18 @@ function estimateWindow(
       }
       continue;
     }
-    const spend = advanced ? intervalSpend(events, cred.provider, windowKey, anchor.atMs, entry.atMs) : null;
+    const spend = advanced ? intervalSpend(events, cred.provider, windowKey, anchor.atMs, reading.atMs) : null;
     if (prior) {
-      const pollDelta = used - prior.used;
-      // Only a changed reading proves a fresh upstream poll; flat repeats can be cached snapshots.
-      const fresh = Math.abs(pollDelta) >= MIN_ATOMIC_DELTA_PERCENT;
-      const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, windowKey, prior.atMs, entry.atMs);
-      const usd = matchedSpend(pollSpend, spendFilter);
-      evidence.push(usd === null || usd < 0 ? null : { delta: pollDelta, usd, pendingUsd: pendingUsd(entry.atMs), fresh });
+      // Only assert the sharing lower bound when both endpoints carry distinct provider observation timestamps.
+      if (prior.obsMs !== null && reading.obsMs !== null && reading.obsMs > prior.obsMs && reading.obsMs >= lastPendingAtMs) {
+        const pollDelta = used - prior.used;
+        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, windowKey, prior.obsMs, reading.obsMs);
+        const usd = matchedSpend(pollSpend, spendFilter);
+        lastPendingAtMs = reading.obsMs;
+        evidence.push(usd === null || usd < 0 ? null : { delta: pollDelta, usd, pendingUsd: pendingUsd(reading.obsMs) });
+      } else {
+        evidence.push(null);
+      }
     }
     if (!spend) continue;
     anchor = reading; peakUsed = Math.max(peakUsed, used);
@@ -320,17 +341,25 @@ function estimateClaudeSevenDayNonFable(
     runD7 = 0; runDF = 0; runUsd = 0;
   };
 
+  let lastPendingAtMs = -Infinity;
   for (const entry of samples) {
     const u7 = entry.sample.used[cred.id]?.seven_day;
     const uF = entry.sample.used[cred.id]?.[FABLE_WEEKLY_KEY];
     if (u7 === undefined || uF === undefined || !Number.isFinite(u7) || !Number.isFinite(uF)) continue;
-    const reading = { ...entry, u7, uF };
+    const rawObsMs = observedAtMs(entry.sample, cred.id);
+    const hardReset = anchor !== null && (resetBetween(anchor.sample, entry.sample, cred.id, 'seven_day')
+      || resetBetween(anchor.sample, entry.sample, cred.id, FABLE_WEEKLY_KEY));
+    const staleObs = rawObsMs !== null && ((hardReset && anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs)
+      || (previous !== null && rawObsMs < previous.atMs));
+    const obsMs = staleObs ? null : rawObsMs;
+    const reading: ClaudeWeeklyReading = { ...readingAt(entry, obsMs), u7, uF };
+    if (!anchor) { anchor = reading; previous = reading; peak7 = u7; peakF = uF; continue; }
+
+    if (!hardReset && previous && obsMs !== null && previous.obsMs !== null && obsMs === previous.obsMs
+      && Math.abs(u7 - previous.u7) < MIN_ATOMIC_DELTA_PERCENT && Math.abs(uF - previous.uF) < MIN_ATOMIC_DELTA_PERCENT) continue;
+
     const prior = previous;
     previous = reading;
-    if (!anchor) { anchor = reading; peak7 = u7; peakF = uF; continue; }
-
-    const hardReset = resetBetween(anchor.sample, entry.sample, cred.id, 'seven_day')
-      || resetBetween(anchor.sample, entry.sample, cred.id, FABLE_WEEKLY_KEY);
     if (hardReset) {
       evidence.push(null);
       flushRun(MIN_INTEGER_INTERVAL_PERCENT);
@@ -362,19 +391,19 @@ function estimateClaudeSevenDayNonFable(
       }
       continue;
     }
-    const spend = advanced ? intervalSpend(events, cred.provider, 'seven_day', anchor.atMs, entry.atMs) : null;
+    const spend = advanced ? intervalSpend(events, cred.provider, 'seven_day', anchor.atMs, reading.atMs) : null;
     if (prior) {
       const unreliable = uF >= FULL_PERCENT
-        || untrackedResetGap(prior, entry, cred.id, 'seven_day', prior.u7)
-        || untrackedResetGap(prior, entry, cred.id, FABLE_WEEKLY_KEY, prior.uF);
-      if (unreliable) {
+        || untrackedResetGap(prior, reading, cred.id, 'seven_day', prior.u7)
+        || untrackedResetGap(prior, reading, cred.id, FABLE_WEEKLY_KEY, prior.uF);
+      if (unreliable || prior.obsMs === null || reading.obsMs === null || reading.obsMs <= prior.obsMs || reading.obsMs < lastPendingAtMs) {
         evidence.push(null);
       } else {
-        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, 'seven_day', prior.atMs, entry.atMs);
-        const fresh = Math.abs(u7 - prior.u7) >= MIN_ATOMIC_DELTA_PERCENT || Math.abs(uF - prior.uF) >= MIN_ATOMIC_DELTA_PERCENT;
+        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, 'seven_day', prior.obsMs, reading.obsMs);
         const delta = u7 - prior.u7 - FABLE_WEEKLY_SHARE_OF_SEVEN_DAY * (uF - prior.uF);
+        lastPendingAtMs = reading.obsMs;
         evidence.push(pollSpend.unpriced || pollSpend.nonFableUsd < 0 ? null
-          : { delta, usd: pollSpend.nonFableUsd, pendingUsd: pendingUsd(entry.atMs), fresh });
+          : { delta, usd: pollSpend.nonFableUsd, pendingUsd: pendingUsd(reading.obsMs) });
       }
     }
     if (!spend) continue;
@@ -422,7 +451,15 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext): QuotaWindow
     .sort((a, b) => a.atMs - b.atMs);
   if (sortedSamples.length < 2) return [];
 
-  const fromMs = sortedSamples[0]!.atMs, toMs = sortedSamples.at(-1)!.atMs;
+  let fromMs = sortedSamples[0]!.atMs, toMs = sortedSamples.at(-1)!.atMs;
+  for (const { sample } of sortedSamples) {
+    if (!sample.observed) continue;
+    for (const obs of Object.values(sample.observed)) {
+      if (!Number.isFinite(obs)) continue;
+      if (obs < fromMs) fromMs = obs;
+      if (obs > toMs) toMs = obs;
+    }
+  }
   if (fromMs >= toMs) return [];
 
   const authIndices = new Set(context.credentials.map((c) => c.authIndex));

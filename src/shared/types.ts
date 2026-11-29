@@ -130,6 +130,8 @@ export interface HistorySample {
   used: Record<string, Record<string, number>>;
   /** credential id → window key → reset time (epoch ms), when known. Absent in samples saved before resets were stored. */
   resets?: Record<string, Record<string, number>>;
+  /** credential id → provider observation time (epoch ms), when known. Absent in older samples. */
+  observed?: Record<string, number>;
 }
 
 /** A stretch in which the app read one account's window with no missed reading (epoch ms). */

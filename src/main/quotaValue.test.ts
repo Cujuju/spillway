@@ -55,8 +55,18 @@ function insertReq(minutes: number, patch: Partial<ActivityEvent> & { costUsd?: 
   db.prepare('INSERT INTO requests (day, failed, event) VALUES (?, ?, ?)').run(localDay(Date.parse(e.at)), e.failed ? 1 : 0, JSON.stringify(e));
 }
 
-function sample(minutes: number, used: HistorySample['used'], resets?: HistorySample['resets']): HistorySample {
-  return resets ? { at: at(minutes), used, resets } : { at: at(minutes), used };
+function sample(
+  minutes: number,
+  used: HistorySample['used'],
+  resets?: HistorySample['resets'],
+  observed?: HistorySample['observed'],
+): HistorySample {
+  return {
+    at: at(minutes),
+    used,
+    ...(resets ? { resets } : {}),
+    ...(observed ? { observed } : {}),
+  };
 }
 
 const agCred: QuotaCredentialContext = {
@@ -104,7 +114,7 @@ function telemetryFixture(provider: 'claude' | 'codex', coupled = false, pollMin
   const resets = { [cred.id]: { [windowKey]: BASE + WEEK_MS, seven_day_fable: BASE + WEEK_MS } };
   const reading = () => sample(minute, {
     [cred.id]: { [windowKey]: used, ...(coupled ? { seven_day_fable: fableUsed } : {}) },
-  }, resets);
+  }, resets, { [cred.id]: BASE + minute * MIN });
   const samples = [reading()];
   const poll = (gain: number, localPoints: number, options?: { fableGain?: number; late?: boolean; latencyMs?: number }) => {
     const { fableGain = 0, late = false, latencyMs = 10 } = options ?? {};
@@ -391,7 +401,7 @@ describe('estimateQuotaWindows', () => {
     let minutes = 0, used = 0, fable = 0;
     const reading = () => sample(minutes, {
       [cred.id]: { [windowKey]: used, ...(fableWeekly ? { seven_day_fable: fable } : {}) },
-    }, resets);
+    }, resets, { [cred.id]: BASE + minutes * MIN });
     const samples = [reading()];
     const poll = (gain: number, costUsd: number, fableGain = 0) => {
       insertReq(minutes + 5, { ...requests, costUsd });
@@ -428,19 +438,42 @@ describe('estimateQuotaWindows', () => {
   it('does not inflate a clean single-machine estimate when cached flat readings repeat', () => {
     const rw = BASE + WEEK_MS;
     const claude = claudeCred('claude-cached.json', 'c-cached', 'Pro');
-    // 5-min readings 10, 13, 13 (cached), 16, 19 with $5.40 requests at minutes 2, 6, 18 (true $180/100%).
+    // 5-min readings 10, 13, 13 (cached at min 5), 16, 19 with $5.40 requests at minutes 2, 6, 18 (true $180/100%).
     insertReq(2, { provider: 'claude', authIndex: 'c-cached', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', costUsd: 5.4 });
     insertReq(6, { provider: 'claude', authIndex: 'c-cached', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', costUsd: 5.4 });
     insertReq(18, { provider: 'claude', authIndex: 'c-cached', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', costUsd: 5.4 });
     const samples = [
-      sample(0, { [claude.id]: { seven_day: 10 } }, { [claude.id]: { seven_day: rw } }),
-      sample(5, { [claude.id]: { seven_day: 13 } }, { [claude.id]: { seven_day: rw } }),
-      sample(10, { [claude.id]: { seven_day: 13 } }, { [claude.id]: { seven_day: rw } }),
-      sample(15, { [claude.id]: { seven_day: 16 } }, { [claude.id]: { seven_day: rw } }),
-      sample(20, { [claude.id]: { seven_day: 19 } }, { [claude.id]: { seven_day: rw } }),
+      sample(0, { [claude.id]: { seven_day: 10 } }, { [claude.id]: { seven_day: rw } }, { [claude.id]: BASE }),
+      sample(5, { [claude.id]: { seven_day: 13 } }, { [claude.id]: { seven_day: rw } }, { [claude.id]: BASE + 5 * MIN }),
+      sample(10, { [claude.id]: { seven_day: 13 } }, { [claude.id]: { seven_day: rw } }, { [claude.id]: BASE + 5 * MIN }),
+      sample(15, { [claude.id]: { seven_day: 16 } }, { [claude.id]: { seven_day: rw } }, { [claude.id]: BASE + 15 * MIN }),
+      sample(20, { [claude.id]: { seven_day: 19 } }, { [claude.id]: { seven_day: rw } }, { [claude.id]: BASE + 20 * MIN }),
     ];
     const out = estimateQuotaWindows(db, { samples, credentials: [claude] });
     expect(out[0]!.estimate.usdPerFull).toBeCloseTo(180);
+  });
+
+  it.each([
+    { provider: 'claude', cred: claudeCred('claude-obs.json', 'c-obs', 'Pro'), windowKey: 'seven_day', model: 'claude-opus-5-5' },
+    { provider: 'codex', cred: { id: 'codex-obs.json', authIndex: 'cx-obs', provider: 'codex', planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }, windowKey: 'secondary', model: 'gpt-5.4' },
+    { provider: 'antigravity', cred: agCred, windowKey: 'ag_summary:gemini-weekly', model: 'gemini-4-neon' },
+  ])('judges settlement against observation time when a changed $provider reading is cached', ({ provider, cred, windowKey, model }) => {
+    const rw = BASE + WEEK_MS;
+    for (const minute of [1, 3.7, 6, 11]) {
+      insertReq(minute, { provider, authIndex: cred.authIndex, model, effectiveModel: model, costUsd: 5.4 });
+    }
+    const withObserved = [
+      sample(0, { [cred.id]: { [windowKey]: 10 } }, { [cred.id]: { [windowKey]: rw } }, { [cred.id]: BASE }),
+      // Fetched at minute 5, but observed by the proxy at minute 2.5 (before the minute-3.7 request).
+      sample(5, { [cred.id]: { [windowKey]: 13 } }, { [cred.id]: { [windowKey]: rw } }, { [cred.id]: BASE + 2.5 * MIN }),
+      sample(10, { [cred.id]: { [windowKey]: 19 } }, { [cred.id]: { [windowKey]: rw } }, { [cred.id]: BASE + 10 * MIN }),
+      sample(15, { [cred.id]: { [windowKey]: 22 } }, { [cred.id]: { [windowKey]: rw } }, { [cred.id]: BASE + 15 * MIN }),
+    ];
+    expect(estimateQuotaWindows(db, { samples: withObserved, credentials: [cred] })[0]!.estimate.usdPerFull).toBeCloseTo(180);
+
+    // Legacy samples without observation timestamps stay on the pooled estimate and do not inflate.
+    const legacy = withObserved.map(({ observed: _obs, ...rest }) => rest);
+    expect(estimateQuotaWindows(db, { samples: legacy, credentials: [cred] })[0]!.estimate.usdPerFull).toBeCloseTo(180);
   });
 
   it('bounds shared Antigravity weekly Plan Reach and single-coalesced Codex intervals', () => {
@@ -451,11 +484,11 @@ describe('estimateQuotaWindows', () => {
     insertReq(12, { costUsd: 5.4 });
     insertReq(17, { costUsd: 1.8 });
     const agSamples = [
-      sample(0, { [agCred.id]: { 'ag_summary:gemini-weekly': 10 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
-      sample(5, { [agCred.id]: { 'ag_summary:gemini-weekly': 18 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
-      sample(10, { [agCred.id]: { 'ag_summary:gemini-weekly': 21 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
-      sample(15, { [agCred.id]: { 'ag_summary:gemini-weekly': 24 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
-      sample(20, { [agCred.id]: { 'ag_summary:gemini-weekly': 32 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
+      sample(0, { [agCred.id]: { 'ag_summary:gemini-weekly': 10 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }, { [agCred.id]: BASE }),
+      sample(5, { [agCred.id]: { 'ag_summary:gemini-weekly': 18 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }, { [agCred.id]: BASE + 5 * MIN }),
+      sample(10, { [agCred.id]: { 'ag_summary:gemini-weekly': 21 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }, { [agCred.id]: BASE + 10 * MIN }),
+      sample(15, { [agCred.id]: { 'ag_summary:gemini-weekly': 24 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }, { [agCred.id]: BASE + 15 * MIN }),
+      sample(20, { [agCred.id]: { 'ag_summary:gemini-weekly': 32 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }, { [agCred.id]: BASE + 20 * MIN }),
     ];
     const agOut = estimateQuotaWindows(db, { samples: agSamples, credentials: [agCred] });
     expect(agOut[0]!.estimate.usdPerFull).toBeGreaterThan(160);
@@ -467,13 +500,13 @@ describe('estimateQuotaWindows', () => {
     insertReq(7, { provider: 'codex', authIndex: 'cx-1', model: 'gpt-5.4', effectiveModel: 'gpt-5.4', costUsd: 0.2 });
     insertReq(12, { provider: 'codex', authIndex: 'cx-1', model: 'gpt-5.4', effectiveModel: 'gpt-5.4', costUsd: 0.1 });
     const cxSamples = [
-      sample(0, { [codex.id]: { secondary: 10 } }, { [codex.id]: { secondary: rw } }),
-      sample(5, { [codex.id]: { secondary: 10 } }, { [codex.id]: { secondary: rw } }),
-      sample(10, { [codex.id]: { secondary: 11 } }, { [codex.id]: { secondary: rw } }),
-      sample(15, { [codex.id]: { secondary: 18 } }, { [codex.id]: { secondary: rw } }),
+      sample(0, { [codex.id]: { secondary: 10 } }, { [codex.id]: { secondary: rw } }, { [codex.id]: BASE }),
+      sample(5, { [codex.id]: { secondary: 10 } }, { [codex.id]: { secondary: rw } }, { [codex.id]: BASE + 5 * MIN }),
+      sample(10, { [codex.id]: { secondary: 11 } }, { [codex.id]: { secondary: rw } }, { [codex.id]: BASE + 10 * MIN }),
+      sample(15, { [codex.id]: { secondary: 18 } }, { [codex.id]: { secondary: rw } }, { [codex.id]: BASE + 15 * MIN }),
     ];
     const cxOut = estimateQuotaWindows(db, { samples: cxSamples, credentials: [codex] });
-    expect(cxOut[0]!.estimate.usdPerFull).toBeGreaterThanOrEqual(99);
+    expect(cxOut[0]!.estimate.usdPerFull).toBeGreaterThanOrEqual(100);
     expect(cxOut[0]!.estimate.usdPerFull).toBeLessThanOrEqual(180);
   });
 

@@ -57,7 +57,9 @@ const json = (res: ServerResponse, body: unknown, status = 200) => {
 export async function startDemoProxy(data: DemoData): Promise<DemoProxy> {
   const preferred = new Map<string, string>();
   const spent = new Map<string, number>();
-  const usage = () => usageWindows(data, preferred, spent);
+  /** Credential names turned off through PATCH /credentials/status. */
+  const disabled = new Set<string>();
+  const usage = () => usageWindows(data, preferred, spent, disabled);
   let replayed = false;
   let captureEnabled = false;
   const captureEpoch = 'demo-capture-epoch';
@@ -166,8 +168,15 @@ export async function startDemoProxy(data: DemoData): Promise<DemoProxy> {
       case 'POST /observability/captures/ack': return json(res, {});
       case 'DELETE /observability/captures': return json(res, {});
       case 'DELETE /server/lockouts':
+      case 'PATCH /credentials/status': {
+        const body = await readBody(req);
+        if (typeof body.name === 'string') {
+          if (body.disabled === true) disabled.add(body.name);
+          else disabled.delete(body.name);
+        }
+        return json(res, {});
+      }
       case 'POST /server/shutdown':
-      case 'PATCH /credentials/status':
       case 'PATCH /credentials/fields': return json(res, {});
       case 'POST /credentials/refresh': return json(res, { results: ACCOUNTS.filter((a) => !a.apiKey).map((a) => ({ id: a.id, success: true })) });
       case 'GET /credentials/models': {

@@ -48,3 +48,20 @@ it('does not flag one failure in thirty after a zero failure baseline', () => {
   const days = [...Array.from({ length: 5 }, () => day(0)), { ...day(0, 29), failed: 1 }];
   expect(driftPoints(days, 'failureRate')[5]?.flagged).toBeNull();
 });
+
+it.each([['up', 25], ['down', -25]] as const)('accumulates %s drift across qualified days and re-arms after a flag', (direction, change) => {
+  const baseline = Array.from({ length: 5 }, () => day(100));
+  const shifted = day(100 + change);
+  const sparse = day(100 + change, 29);
+  const points = driftPoints([...baseline, shifted, sparse, shifted, shifted, shifted], 'outputPerReply').slice(baseline.length);
+
+  expect(points.map((point) => point.flagged)).toEqual([null, null, null, direction, null]);
+  expect(points[1]?.z).toBeNull();
+  expect(points[3]?.z).toBe(change / 10);
+});
+
+it('discards sequential evidence when changes reverse', () => {
+  const baseline = Array.from({ length: 5 }, () => day(100));
+  const fluctuations = [125, 125, 75, 75, 125, 125, 75, 75].map((value) => day(value));
+  expect(driftPoints([...baseline, ...fluctuations], 'outputPerReply').every((point) => point.flagged === null)).toBe(true);
+});

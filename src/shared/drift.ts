@@ -18,6 +18,9 @@ export const DRIFT_FLAG_Z = 3.5;
 export const DRIFT_MIN_SPREAD_FRACTION = 0.05;
 /** Normal-consistent scale for median absolute deviation. */
 const MAD_SCALE = 1.4826;
+// For independent Gaussian z-scores, the reference targets a one-sigma shift and the limit gives an in-control run length near 465.
+const CUSUM_REFERENCE = 0.5;
+const CUSUM_LIMIT = 5;
 export const DRIFT_METRICS = ['thinkingPerReply', 'outputPerReply', 'noThinkingRate', 'meanTtftMs', 'decodeTokPerSec', 'failureRate'] as const;
 export type DriftMetric = typeof DRIFT_METRICS[number];
 export const DRIFT_MIN_SPREAD: Record<DriftMetric, number> = {
@@ -45,12 +48,25 @@ export interface DriftPoint { day: string; value: number | null; baseline: numbe
 const median = (values: number[]) => { const s = [...values].sort((a, b) => a - b), m = Math.floor(s.length / 2); return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
 export function driftPoints(days: DriftDay[], metric: DriftMetric): DriftPoint[] {
   const history: number[] = [];
+  let up = 0;
+  let down = 0;
   return days.map((d) => {
     const value = driftValue(d, metric), previous = history.slice(-DRIFT_BASELINE_DAYS);
     const baseline = previous.length >= DRIFT_MIN_BASELINE_DAYS ? median(previous) : null;
     const spread = baseline === null ? null : Math.max(MAD_SCALE * median(previous.map((v) => Math.abs(v - baseline))), Math.abs(baseline) * DRIFT_MIN_SPREAD_FRACTION, DRIFT_MIN_SPREAD[metric]);
     const z = value !== null && baseline !== null && spread ? (value - baseline) / spread : null;
+    let flagged: DriftPoint['flagged'] = null;
+    if (z !== null) {
+      up = Math.max(0, up + z - CUSUM_REFERENCE);
+      down = Math.max(0, down - z - CUSUM_REFERENCE);
+      if (z >= DRIFT_FLAG_Z || up >= CUSUM_LIMIT) flagged = 'up';
+      else if (z <= -DRIFT_FLAG_Z || down >= CUSUM_LIMIT) flagged = 'down';
+      if (flagged) {
+        up = 0;
+        down = 0;
+      }
+    }
     if (value !== null) history.push(value);
-    return { day: d.day, value, baseline, low: baseline !== null && spread !== null ? baseline - DRIFT_FLAG_Z * spread : null, high: baseline !== null && spread !== null ? baseline + DRIFT_FLAG_Z * spread : null, z, flagged: z !== null && Math.abs(z) >= DRIFT_FLAG_Z ? z > 0 ? 'up' : 'down' : null };
+    return { day: d.day, value, baseline, low: baseline !== null && spread !== null ? baseline - DRIFT_FLAG_Z * spread : null, high: baseline !== null && spread !== null ? baseline + DRIFT_FLAG_Z * spread : null, z, flagged };
   });
 }

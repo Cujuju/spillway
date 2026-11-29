@@ -136,11 +136,22 @@ function merge(ranges: Range[]): Range[] {
   }
   return out;
 }
+// Front probe offsets catch unchanged history right after a revised system prompt before a large trailing edit.
+const FRONT_REUSE_PROBES = [MIN_REUSED_BYTES, 4 * MIN_REUSED_BYTES] as const;
 function reusableSpan(value: Buffer, prior: Buffer) {
   if (Math.min(value.length, prior.length) < MIN_REUSED_BYTES) return;
   let best: { start: number; priorStart: number; length: number } | undefined;
-  const stride = Math.max(MIN_REUSED_BYTES, Math.ceil(prior.length / MAX_REUSE_PROBES));
-  for (let anchor = prior.length - REUSE_ANCHOR_BYTES; anchor >= 0; anchor -= stride) {
+  const last = prior.length - REUSE_ANCHOR_BYTES;
+  const probes: number[] = [];
+  for (const offset of FRONT_REUSE_PROBES) {
+    if (offset < last) probes.push(offset);
+  }
+  const start = probes.at(-1) ?? 0;
+  const tailBudget = MAX_REUSE_PROBES - probes.length;
+  const stride = Math.max(MIN_REUSED_BYTES, Math.ceil((last - start) / tailBudget));
+  for (let anchor = last; anchor > start && probes.length < MAX_REUSE_PROBES; anchor -= stride) probes.push(anchor);
+  if (!probes.length) probes.push(last);
+  for (const anchor of probes) {
     if (best && anchor >= best.priorStart && anchor + REUSE_ANCHOR_BYTES <= best.priorStart + best.length) continue;
     const match = value.indexOf(prior.subarray(anchor, anchor + REUSE_ANCHOR_BYTES));
     if (match < 0) continue;

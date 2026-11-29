@@ -399,3 +399,22 @@ it('chains request dictionaries through previous revision pieces and rebuilds ev
   const latestRequest = saved.at(-1)!.refs.request.map(([id]) => id);
   expect(pieceClosure(db, latestRequest).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7]);
 });
+
+it('reuses front unchanged history after a revised system prompt even with a large replaced tail', () => {
+  const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const history = Array.from({ length: 256 }, (_, i) => `history-line-${i.toString().padStart(3, '0')}-shared-content-`).join('');
+  const tailA = Array.from({ length: 2_500 }, (_, i) => `tool-alpha-${i.toString().padStart(4, '0')}-output-payload-`).join('');
+  const tailB = Array.from({ length: 2_500 }, (_, i) => `tool-bravo-${i.toString().padStart(4, '0')}-replaced-result-`).join('');
+  const req1 = `{"system":"prompt v1","history":"${history}","tool":"${tailA}"}`;
+  const req2 = `{"system":"prompt v2 revised","history":"${history}","tool":"${tailB}"}`;
+  observe(store, 'front-reuse-1', 'exec-1');
+  observe(store, 'front-reuse-2', 'exec-2');
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(1, { traceId: 'front-reuse-1', request: req1 })] });
+  const firstRefs = JSON.parse((db.prepare('SELECT detail FROM archive_entries WHERE trace_id=?').get('front-reuse-1') as { detail: string }).detail) as PieceDetail;
+  const firstPieceIds = new Set(firstRefs.request.map(([id]) => id));
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(2, { traceId: 'front-reuse-2', request: req2 })] });
+  const secondRefs = JSON.parse((db.prepare('SELECT detail FROM archive_entries WHERE trace_id=?').get('front-reuse-2') as { detail: string }).detail) as PieceDetail;
+  const reusedBytes = secondRefs.request.filter(([id]) => firstPieceIds.has(id)).reduce((sum, [, , len]) => sum + len, 0);
+  expect(reusedBytes).toBeGreaterThanOrEqual(Buffer.byteLength(history));
+  expect(store.detail('front-reuse-2')?.request).toBe(req2);
+});

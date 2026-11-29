@@ -12,14 +12,12 @@ export const CDC_AVG_BYTES = 8 * 1024;
 export const CDC_MAX_BYTES = 64 * 1024;
 const CDC_MASK_S = (1 << 13) - 1;
 const CDC_MASK_L = (1 << 11) - 1;
-const CDC_ZSTD_LEVEL = 7;
+// Keep CDC compression at fast zstd level 3 so synchronous ingest finalization stays low-latency.
+const CDC_ZSTD_LEVEL = 3;
 const CDC_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: CDC_ZSTD_LEVEL } };
-const CDC_COMPACT_ZSTD_LEVEL = 12;
-const CDC_COMPACT_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: CDC_COMPACT_ZSTD_LEVEL } };
 
-// Bound the input size for higher-level compression.
 function compressCdcChunk(bytes: Buffer): Buffer {
-  return zstdCompressSync(bytes, bytes.length < CDC_AVG_BYTES ? CDC_COMPACT_ZSTD_OPTIONS : CDC_ZSTD_OPTIONS);
+  return zstdCompressSync(bytes, CDC_ZSTD_OPTIONS);
 }
 // Keep each capture-chunk fact well under CLICKHOUSE_BATCH_BYTES (8 MiB).
 export const CDC_MAX_REFS_PER_FACT = 2_048;

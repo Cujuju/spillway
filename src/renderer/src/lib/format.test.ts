@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appLocale, setHourCycle } from '@shared/timeFormat';
-import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, quotaPercent, usd } from './format';
+import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, quotaPercent, timeAgo, usd } from './format';
 
 const H = 3_600_000;
 afterEach(() => setHourCycle(null));
@@ -58,6 +58,13 @@ describe('compactDuration', () => {
     expect(compactDuration(3 * H + 12 * 60_000)).toBe('3h 12m');
     expect(compactDuration(45 * 60_000)).toBe('45m');
     expect(compactDuration(1000)).toBe('now');
+  });
+});
+
+describe('timeAgo', () => {
+  it('says "just now" instead of "now ago"', () => {
+    expect(timeAgo(1000)).toBe('just now');
+    expect(timeAgo(45 * 60_000)).toBe('45m ago');
   });
 });
 

@@ -4,7 +4,7 @@ import { accountState } from '@shared/accountState';
 import type { Credential } from '@shared/types';
 import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
 import type { AccountForecast } from '../lib/forecast';
-import { compactDuration } from '../lib/format';
+import { timeAgo } from '../lib/format';
 import { isExhausted } from '../lib/quotaColor';
 import { now, proxyStatus, setPage } from '../store';
 import { LimitBar } from './LimitBar';
@@ -38,7 +38,7 @@ export function AccountRow(props: {
   /** The proxy may not report last use; the line is hidden then. */
   const lastUsed = () => {
     const at = c().lastUsedAt ? Date.parse(c().lastUsedAt!) : 0;
-    return at ? `Used ${compactDuration(now() - at)} ago` : null;
+    return at ? `Used ${timeAgo(now() - at)}` : null;
   };
   const refresh = async () => {
     setBusy(true);

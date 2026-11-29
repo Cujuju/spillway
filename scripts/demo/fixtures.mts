@@ -1,6 +1,7 @@
 /** Fake accounts, usage history and requests: a seeded simulation, the same relative to each start time. Emails use reserved example domains (RFC 2606). */
 import { CHANGE_MAX_REQUESTS } from '../../src/shared/thinking.ts';
 import type { HistorySample } from '../../src/shared/types.ts';
+import { parse } from 'yaml';
 import { demoResetCredits } from './resetCredits.mts';
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -298,12 +299,25 @@ export function userConfigYaml(): string {
   }
   return `${lines.join('\n')}\n`;
 }
+
+/** Ids of API-key accounts whose key is marked `disabled: true` in config.user.yaml (the AI Providers toggle). */
+export function disabledKeyAccounts(userConfig: string): Set<string> {
+  const groups = (parse(userConfig) as { 'api-keys'?: Record<string, { keys?: { 'api-key'?: string; disabled?: boolean }[] }[]> } | null)?.['api-keys'] ?? {};
+  const off = new Set(Object.values(groups).flat().flatMap((g) => g.keys ?? []).filter((k) => k.disabled === true).map((k) => k['api-key']));
+  return new Set(ACCOUNTS.filter((a) => a.apiKey && off.has(a.apiKey.key)).map((a) => a.id));
+}
 const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
 const status = (used: number) => (used >= FULL_PERCENT ? 'rejected' : used >= WARNING_PERCENT ? 'allowed_warning' : 'allowed');
 /** The proxy's GET /usage/windows payload (docs/desktop-api.md in the fork). */
 export function usageWindows(data: DemoData, preferred: Map<string, string>, spent = new Map<string, number>(), disabled: ReadonlySet<string> = new Set()): unknown {
+  // Like the proxy: the preferred account while it is enabled, else the first enabled one.
+  const pickable = ACCOUNTS.filter((a) => !a.apiKey && !disabled.has(a.id));
   const nextPick = new Map<string, string>();
-  for (const a of ACCOUNTS) if (!nextPick.has(a.provider) && !a.apiKey && !disabled.has(a.id)) nextPick.set(a.provider, preferred.get(a.provider) ?? a.authIndex);
+  for (const a of pickable) {
+    if (nextPick.has(a.provider)) continue;
+    const want = preferred.get(a.provider);
+    nextPick.set(a.provider, pickable.some((p) => p.provider === a.provider && p.authIndex === want) ? want! : a.authIndex);
+  }
   return {
     strategy: 'soonest-reset',
     credentials: ACCOUNTS.map((a) => ({

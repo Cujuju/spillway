@@ -4,7 +4,8 @@ import { CANARY_PROBES } from '../../src/shared/canary.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CAPTURE_BODY_LIMIT } from '../../src/shared/archive.ts';
-import { ACCOUNTS, usageWindows, type DemoData } from './fixtures.mts';
+import { readFileSync } from 'node:fs';
+import { ACCOUNTS, disabledKeyAccounts, usageWindows, type DemoData } from './fixtures.mts';
 import { demoResetCredits } from './resetCredits.mts';
 
 const MANAGEMENT_PREFIX = '/v8/management';
@@ -54,12 +55,21 @@ const json = (res: ServerResponse, body: unknown, status = 200) => {
   res.end(JSON.stringify(body));
 };
 
-export async function startDemoProxy(data: DemoData): Promise<DemoProxy> {
+/** `userConfigPath`: the profile's config.user.yaml, read on each usage answer for API keys switched off in AI Providers; without it no key is off. */
+export async function startDemoProxy(data: DemoData, userConfigPath?: string): Promise<DemoProxy> {
   const preferred = new Map<string, string>();
   const spent = new Map<string, number>();
   /** Credential names turned off through PATCH /credentials/status. */
   const disabled = new Set<string>();
-  const usage = () => usageWindows(data, preferred, spent, disabled);
+  // A missing or unparsable file switches no key off for that answer, so the demo keeps serving.
+  const offKeys = () => {
+    try {
+      return userConfigPath ? disabledKeyAccounts(readFileSync(userConfigPath, 'utf8')) : [];
+    } catch {
+      return [];
+    }
+  };
+  const usage = () => usageWindows(data, preferred, spent, new Set([...disabled, ...offKeys()]));
   let replayed = false;
   let captureEnabled = false;
   const captureEpoch = 'demo-capture-epoch';

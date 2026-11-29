@@ -124,7 +124,7 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, clickhouse
   // Electron resolves appData under the home folder; without it a dev build fails at load. It also keeps production's config unreachable.
   mkdirSync(path.join(home, ...APP_DATA_UNDER_HOME[process.platform] ?? []), { recursive: true });
   writeProfile(profile, theme, data);
-  const proxy = await startDemoProxy(data);
+  const proxy = await startDemoProxy(data, path.join(profile, 'proxy', 'config.user.yaml'));
   const clickhouse = withClickHouse ? await startDemoClickHouse() : undefined;
   clickhouse?.addRows(olderFacts(data));
 

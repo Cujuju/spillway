@@ -2,8 +2,9 @@ import { For, Show, type JSX } from 'solid-js';
 import type { CompareReport, CompareRow, DaySpan } from '@shared/activityCompare';
 import { currentRates } from '@shared/modelPrices';
 import type { PlanReach, QuotaWindowEstimate } from '@shared/quotaValue';
-import { comboName, comboRow, modelName } from '../lib/comboSelection';
-import { coverageStart, daysOf, money, multiple, points, share, spanText } from '../lib/compareFormat';
+import { Check } from '@/lib/icons';
+import { comboRow, modelName } from '../lib/comboSelection';
+import { coverageStart, daysFraction, daysOf, money, multiple, points, share, spanText } from '../lib/compareFormat';
 import { compactNumber, pct, usd } from '../lib/format';
 import { costText } from './activityFormat';
 import { ProviderGlyph } from './ui';
@@ -22,7 +23,10 @@ const WHOLE_TASKS_FROM = 10;
 /** One table row. `value` feeds the baseline comparison; without `kind` the row shows no comparison. */
 interface Row {
   label: string;
-  sub?: string;
+  /** A short visible qualifier, such as the statistic ("median"). */
+  stat?: string;
+  /** What the row measures, shown on hover so the label column stays narrow. */
+  hint?: string;
   text: (c: CompareRow) => JSX.Element;
   title?: (c: CompareRow) => string | undefined;
   value?: (c: CompareRow) => number | null;
@@ -47,46 +51,45 @@ function tierText(c: CompareRow): string {
 
 function wholeRows(r: CompareReport): Row[] {
   const tokens = (c: CompareRow) => c.whole.promptTokens + c.whole.outputTokens;
-  const sharesSub = daysOf(r.shares, r.range);
   return [
-    { label: 'List price per MTok', sub: 'input / output', text: (c) => { const p = currentRates(c.model); return p ? `${rate(p.input)} / ${rate(p.output)}` : dash; } },
-    { label: '', sub: 'cache read / 5-min write', text: (c) => { const p = currentRates(c.model); return p ? `${usd(p.cacheRead)} / ${usd(p.cacheWrite)}` : dash; } },
+    { label: 'Price per MTok', hint: 'List price per million tokens: input / output', text: (c) => { const p = currentRates(c.model); return p ? `${rate(p.input)} / ${rate(p.output)}` : dash; } },
+    { label: 'Cache price', hint: 'List price per million tokens: cache read / 5-minute write', text: (c) => { const p = currentRates(c.model); return p ? `${usd(p.cacheRead)} / ${usd(p.cacheWrite)}` : dash; } },
     { label: 'API cost', value: (c) => c.whole.costUsd, text: (c) => usd(c.whole.costUsd), kind: 'multiple' },
     { label: 'Requests', value: (c) => c.whole.requests, text: (c) => c.whole.requests.toLocaleString(appLocale()), kind: 'multiple' },
-    { label: 'Cost per request', sub: 'mean', value: (c) => (c.whole.requests ? c.whole.costUsd / c.whole.requests : null), text: (c) => shown(c.whole.requests ? c.whole.costUsd / c.whole.requests : null, (v) => usd(v, REQUEST_COST_DIGITS)), kind: 'multiple' },
-    { label: 'Cost per 1M tokens', sub: 'all token types', value: (c) => (tokens(c) ? (c.whole.costUsd / tokens(c)) * PER_MILLION : null), text: (c) => shown(tokens(c) ? (c.whole.costUsd / tokens(c)) * PER_MILLION : null, (v) => usd(v)), kind: 'multiple' },
-    { label: 'Cache hit', sub: 'share of input', value: (c) => share(c.whole.cachedTokens, c.whole.promptTokens), text: (c) => percent(share(c.whole.cachedTokens, c.whole.promptTokens)), kind: 'points' },
-    { label: 'Failed requests', sub: `share of cost · ${sharesSub}`, value: (c) => share(c.whole.failedCostUsd, c.whole.detailCostUsd), text: (c) => percent(share(c.whole.failedCostUsd, c.whole.detailCostUsd)), kind: 'points', coverage: r.shares },
-    { label: 'Thinking', sub: `share of output tokens · ${sharesSub}`, value: (c) => share(c.whole.thinkingTokens, c.whole.thinkingOutputTokens), text: (c) => percent(share(c.whole.thinkingTokens, c.whole.thinkingOutputTokens)), kind: 'points', coverage: r.shares },
-    { label: 'Fast or flex tier', sub: `share of requests · ${sharesSub}`, value: (c) => share(c.whole.fastRequests + c.whole.flexRequests, c.whole.detailRequests), text: tierText, kind: 'points', coverage: r.shares },
+    { label: 'Cost per request', hint: 'Mean API cost per request', value: (c) => (c.whole.requests ? c.whole.costUsd / c.whole.requests : null), text: (c) => shown(c.whole.requests ? c.whole.costUsd / c.whole.requests : null, (v) => usd(v, REQUEST_COST_DIGITS)), kind: 'multiple' },
+    { label: 'Cost per MTok', hint: 'API cost per million tokens, all token types', value: (c) => (tokens(c) ? (c.whole.costUsd / tokens(c)) * PER_MILLION : null), text: (c) => shown(tokens(c) ? (c.whole.costUsd / tokens(c)) * PER_MILLION : null, (v) => usd(v)), kind: 'multiple' },
+    { label: 'Cache hit', hint: 'Share of input tokens read from cache', value: (c) => share(c.whole.cachedTokens, c.whole.promptTokens), text: (c) => percent(share(c.whole.cachedTokens, c.whole.promptTokens)), kind: 'points' },
+    { label: 'Failed', hint: 'Share of cost spent on failed requests', value: (c) => share(c.whole.failedCostUsd, c.whole.detailCostUsd), text: (c) => percent(share(c.whole.failedCostUsd, c.whole.detailCostUsd)), kind: 'points', coverage: r.shares },
+    { label: 'Thinking', hint: 'Share of output tokens spent thinking', value: (c) => share(c.whole.thinkingTokens, c.whole.thinkingOutputTokens), text: (c) => percent(share(c.whole.thinkingTokens, c.whole.thinkingOutputTokens)), kind: 'points', coverage: r.shares },
+    { label: 'Fast or flex', hint: 'Share of requests on the fast or flex tier', value: (c) => share(c.whole.fastRequests + c.whole.flexRequests, c.whole.detailRequests), text: tierText, kind: 'points', coverage: r.shares },
   ];
 }
 
 function taskRows(): Row[] {
   const median = (n: number) => n.toLocaleString(appLocale(), { maximumFractionDigits: MEDIAN_DIGITS });
   return [
-    { label: 'Tasks', sub: 'by root session', value: (c) => c.tasks?.tasks ?? null, text: (c) => (c.tasks?.tasks ?? 0).toLocaleString(appLocale()), kind: 'multiple' },
-    { label: 'Cost per task', sub: 'median', value: (c) => perTask(c, (t) => t.medianCostUsd), text: (c) => <b>{shown(perTask(c, (t) => t.medianCostUsd), (v) => usd(v))}</b>, kind: 'multiple' },
-    { label: '', sub: 'mean', value: (c) => perTask(c, (t) => t.meanCostUsd), text: (c) => shown(perTask(c, (t) => t.meanCostUsd), (v) => usd(v)), kind: 'multiple' },
-    { label: '', sub: '90th percentile', value: (c) => perTask(c, (t) => t.p90CostUsd), text: (c) => shown(perTask(c, (t) => t.p90CostUsd), (v) => usd(v)), kind: 'multiple' },
-    { label: 'Tokens per task', sub: 'median', value: (c) => perTask(c, (t) => t.medianTokens), text: (c) => shown(perTask(c, (t) => t.medianTokens), compactNumber), kind: 'multiple' },
-    { label: 'Requests per task', sub: 'median', value: (c) => perTask(c, (t) => t.medianRequests), text: (c) => shown(perTask(c, (t) => t.medianRequests), median), kind: 'multiple' },
-    { label: 'Mixed tasks', sub: 'subagents on another combination', value: (c) => perTask(c, (t) => share(t.mixed, t.tasks)!),
+    { label: 'Tasks', hint: 'Tasks, counted by root session', value: (c) => c.tasks?.tasks ?? null, text: (c) => (c.tasks?.tasks ?? 0).toLocaleString(appLocale()), kind: 'multiple' },
+    { label: 'Cost per task', stat: 'median', value: (c) => perTask(c, (t) => t.medianCostUsd), text: (c) => <b>{shown(perTask(c, (t) => t.medianCostUsd), (v) => usd(v))}</b>, kind: 'multiple' },
+    { label: '', stat: 'mean', value: (c) => perTask(c, (t) => t.meanCostUsd), text: (c) => shown(perTask(c, (t) => t.meanCostUsd), (v) => usd(v)), kind: 'multiple' },
+    { label: '', stat: 'p90', hint: '90th percentile cost per task', value: (c) => perTask(c, (t) => t.p90CostUsd), text: (c) => shown(perTask(c, (t) => t.p90CostUsd), (v) => usd(v)), kind: 'multiple' },
+    { label: 'Tokens per task', stat: 'median', value: (c) => perTask(c, (t) => t.medianTokens), text: (c) => shown(perTask(c, (t) => t.medianTokens), compactNumber), kind: 'multiple' },
+    { label: 'Requests per task', stat: 'median', value: (c) => perTask(c, (t) => t.medianRequests), text: (c) => shown(perTask(c, (t) => t.medianRequests), median), kind: 'multiple' },
+    { label: 'Mixed tasks', hint: 'Tasks with subagents on another combination', value: (c) => perTask(c, (t) => share(t.mixed, t.tasks)!),
       text: (c) => shown(perTask(c, (t) => t.mixed), (m) => `${m} · ${pct(share(m, c.tasks!.tasks)!)}`), kind: 'points' },
-    { label: '', sub: 'their other-model share of task cost', value: (c) => perTask(c, (t) => share(t.otherCostUsd, t.costUsd) ?? 0),
+    { label: '', stat: 'other-model cost', hint: "Mixed tasks' cost on other combinations, and its share of task cost", value: (c) => perTask(c, (t) => share(t.otherCostUsd, t.costUsd) ?? 0),
       text: (c) => shown(perTask(c, (t) => t.otherCostUsd), (o) => `${usd(o)} · ${pct(share(o, c.tasks!.costUsd) ?? 0, SHARE_DIGITS)}`), kind: 'points' },
-    { label: 'As subagents in other tasks', sub: 'cost counted under those tasks', value: (c) => c.asSubagentCostUsd, text: (c) => `+ ${money(c.asSubagentCostUsd)}`, kind: 'multiple' },
+    { label: 'As subagent', hint: 'Cost as a subagent in other tasks, counted under those tasks', value: (c) => c.asSubagentCostUsd, text: (c) => `+ ${money(c.asSubagentCostUsd)}`, kind: 'multiple' },
   ];
 }
 
 function turnRows(): Row[] {
   const stepNum = (n: number) => n.toLocaleString(appLocale(), { maximumFractionDigits: MEDIAN_DIGITS });
   return [
-    { label: 'Turns', sub: 'by user prompt', value: (c) => c.turns?.turns ?? null, text: (c) => (c.turns?.turns ?? 0).toLocaleString(appLocale()), kind: 'multiple' },
-    { label: 'Steps per turn', sub: 'mean', value: (c) => perTurn(c, (t) => t.meanSteps), text: (c) => <b>{shown(perTurn(c, (t) => t.meanSteps), stepNum)}</b>, kind: 'multiple' },
-    { label: '', sub: 'median', value: (c) => perTurn(c, (t) => t.medianSteps), text: (c) => shown(perTurn(c, (t) => t.medianSteps), stepNum), kind: 'multiple' },
-    { label: 'Thinking steps per turn', sub: 'mean', value: (c) => perTurn(c, (t) => t.meanThinkingSteps), text: (c) => <b>{shown(perTurn(c, (t) => t.meanThinkingSteps), stepNum)}</b>, kind: 'multiple' },
-    { label: '', sub: 'median', value: (c) => perTurn(c, (t) => t.medianThinkingSteps), text: (c) => shown(perTurn(c, (t) => t.medianThinkingSteps), stepNum), kind: 'multiple' },
+    { label: 'Turns', hint: 'Turns, one per user prompt', value: (c) => c.turns?.turns ?? null, text: (c) => (c.turns?.turns ?? 0).toLocaleString(appLocale()), kind: 'multiple' },
+    { label: 'Steps per turn', stat: 'mean', value: (c) => perTurn(c, (t) => t.meanSteps), text: (c) => <b>{shown(perTurn(c, (t) => t.meanSteps), stepNum)}</b>, kind: 'multiple' },
+    { label: '', stat: 'median', value: (c) => perTurn(c, (t) => t.medianSteps), text: (c) => shown(perTurn(c, (t) => t.medianSteps), stepNum), kind: 'multiple' },
+    { label: 'Thinking steps', stat: 'mean', hint: 'Thinking steps per turn', value: (c) => perTurn(c, (t) => t.meanThinkingSteps), text: (c) => <b>{shown(perTurn(c, (t) => t.meanThinkingSteps), stepNum)}</b>, kind: 'multiple' },
+    { label: '', stat: 'median', hint: 'Thinking steps per turn', value: (c) => perTurn(c, (t) => t.medianThinkingSteps), text: (c) => shown(perTurn(c, (t) => t.medianThinkingSteps), stepNum), kind: 'multiple' },
   ];
 }
 
@@ -120,35 +123,35 @@ const tasksCountText = (v: number) => v.toLocaleString(appLocale(), { maximumFra
 function planReachRows(): Row[] {
   return [
     {
-      label: 'Est. monthly API value', sub: '30-day · per account',
+      label: 'Monthly value', hint: 'Estimated API value of a 30-day month, per account',
       value: (c) => c.planReach?.monthlyUsd ?? null,
       text: (c) => shown(c.planReach?.monthlyUsd ?? null, (v) => usd(v, 0)),
       title: (c) => estimateTitle(c.planReach, c.planReach?.weekly ?? null),
       kind: 'multiple',
     },
     {
-      label: 'Est. weekly bucket', sub: '100% weekly · per account',
+      label: 'Weekly bucket', hint: 'Estimated API value of 100% of the weekly quota, per account',
       value: (c) => c.planReach?.weekly?.usdPerFull ?? null,
       text: (c) => shown(c.planReach?.weekly?.usdPerFull ?? null, (v) => usd(v, 0)),
       title: (c) => estimateTitle(c.planReach, c.planReach?.weekly ?? null),
       kind: 'multiple',
     },
     {
-      label: 'Est. 5-hour bucket', sub: '100% 5-hour · per account',
+      label: '5-hour bucket', hint: 'Estimated API value of 100% of the 5-hour quota, per account',
       value: (c) => c.planReach?.fiveHour?.usdPerFull ?? null,
       text: (c) => shown(c.planReach?.fiveHour?.usdPerFull ?? null, (v) => usd(v, 0)),
       title: (c) => estimateTitle(c.planReach, c.planReach?.fiveHour ?? null),
       kind: 'multiple',
     },
     {
-      label: 'Weekly quota per task', sub: 'median task · % of weekly',
+      label: 'Weekly % per task', hint: "The median task's share of the weekly quota",
       value: weeklyQuotaPerTask,
       text: (c) => shown(weeklyQuotaPerTask(c), quotaPctText),
       title: (c) => estimateTitle(c.planReach, c.planReach?.weekly ?? null),
       kind: 'multiple',
     },
     {
-      label: 'Est. tasks per week', sub: 'per account · at median task',
+      label: 'Tasks per week', hint: 'Estimated median tasks per week, per account',
       value: tasksPerWeek,
       text: (c) => <b>{shown(tasksPerWeek(c), tasksCountText)}</b>,
       title: (c) => estimateTitle(c.planReach, c.planReach?.weekly ?? null),
@@ -166,7 +169,11 @@ function relative(row: Row, c: CompareRow, base: CompareRow): string | null {
   return b === 0 ? null : multiple(v / b);
 }
 
-export const Coverage = (props: { part: DaySpan | null; range: DaySpan }) => (
+/** A row label's hover text: what it measures and, for a partly covered row, which days. */
+const labelTitle = (row: Row, range: DaySpan): string | undefined =>
+  [row.hint, row.coverage !== undefined ? daysOf(row.coverage, range) : undefined].filter(Boolean).join(' · ') || undefined;
+
+export const Coverage =(props: { part: DaySpan | null; range: DaySpan }) => (
   <span class="cov" title={daysOf(props.part, props.range)}><i style={{ left: `${coverageStart(props.part, props.range)}%` }} /></span>
 );
 
@@ -177,7 +184,8 @@ export function CompareTable(props: { report: CompareReport; shown: string[]; ba
   const span = () => props.shown.length + 1;
   const RowView = (p: { row: Row }) => (
     <tr>
-      <td class="lab">{p.row.label}<Show when={p.row.sub}><small>{p.row.sub}</small></Show><Show when={p.row.coverage !== undefined}><Coverage part={p.row.coverage!} range={props.report.range} /></Show></td>
+      <td class="lab" title={labelTitle(p.row, props.report.range)}>{p.row.label}<Show when={p.row.stat}><small>{p.row.stat}</small></Show>
+        <Show when={p.row.coverage !== undefined}><small>({daysFraction(p.row.coverage ?? null, props.report.range)})</small></Show></td>
       <For each={columns()}>{(c) => {
         const rel = () => relative(p.row, c.row, base());
         const tip = () => p.row.title?.(c.row);
@@ -203,9 +211,13 @@ export function CompareTable(props: { report: CompareReport; shown: string[]; ba
       <thead><tr><th ref={corner} />
         <For each={columns()}>{(c) => { let name!: HTMLSpanElement; return (
           <th class="num combo" classList={{ base: c.key === base().key }} tabIndex={0} role="button" aria-pressed={c.key === base().key}
+            title={c.key === base().key ? 'Baseline: the other columns compare to this one' : 'Use as baseline'}
             onFocus={() => revealPastLabels(name)} onClick={() => props.onBaseline(c.key)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onBaseline(c.key); } }}>
-            <span class="n" ref={name}><Show when={c.row.provider}>{(p) => <ProviderGlyph provider={p()} size="sm" />}</Show>{comboName(c.key)}</span> <span class="x blank">0</span>
-            <small><Show when={c.key === base().key} fallback={<span class="act">use as baseline</span>}>baseline</Show> <span class="x blank">0</span></small>
+            <span class="n" ref={name}>
+              <Show when={c.key === base().key}><Check class="base-mark" aria-hidden="true" /></Show>
+              <Show when={c.row.provider}>{(p) => <ProviderGlyph provider={p()} size="sm" />}</Show>{modelName(c.row.model)}
+            </span> <span class="x blank">0</span>
+            <small>{c.row.effort} <span class="x blank">0</span></small>
           </th>
         ); }}</For>
       </tr></thead>

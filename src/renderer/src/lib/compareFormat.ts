@@ -29,6 +29,8 @@ export function spanText(span: Pick<DaySpan, 'from' | 'to'>): string {
 
 /** "9 of 25 days". */
 export const daysOf = (part: DaySpan | null, range: DaySpan): string => `${part?.days ?? 0} of ${range.days} days`;
+/** "17/90": the short form of `daysOf` for a row label. */
+export const daysFraction = (part: DaySpan | null, range: DaySpan): string => `${part?.days ?? 0}/${range.days}`;
 
 /** Where a coverage bar's filled part starts, as a percentage of the range. */
 export const coverageStart = (part: DaySpan | null, range: DaySpan): number => (part ? ((range.days - part.days) / range.days) * PERCENT : PERCENT);

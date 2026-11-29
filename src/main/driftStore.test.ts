@@ -27,3 +27,19 @@ it('tracks each metadata field and client separately, with versions first at equ
     ]);
   } finally { db.close(); }
 });
+
+it('preserves SQLite sums and series order for fractional measurements and tied reply counts', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const day = '2026-11-02';
+    for (const ttftMs of [0.1, 0.2, 0.3]) {
+      for (const model of ['sonnet', 'opus']) insert.run(day, JSON.stringify({ provider: 'claude', model, ttftMs }));
+    }
+    const expected = db.prepare("SELECT sum(json_extract(event, '$.ttftMs')) AS total FROM requests WHERE json_extract(event, '$.model') = 'opus'").get() as { total: number };
+    const { series } = queryDrift(db, { from: day, to: day, scope: EVERY_REQUEST });
+    expect(series.map(({ model }) => model)).toEqual(['opus', 'sonnet']);
+    expect(series[0]!.days[0]).toMatchObject({ ttftCount: 3, ttftSumMs: expected.total });
+  } finally { db.close(); }
+});

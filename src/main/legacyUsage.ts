@@ -15,6 +15,7 @@ const statementsFor = connectionStatements({
   boundary: "SELECT value FROM meta WHERE key = 'first-matchable-proxy'",
   identity: 'SELECT * FROM usage_identities WHERE key = ? AND matched = 0',
   legacy: `SELECT * FROM usage_identities WHERE matched = 0 AND ${LEGACY}`,
+  hasLegacy: `SELECT 1 FROM usage_identities INDEXED BY usage_coverage WHERE matched = 0 AND ${LEGACY} LIMIT 1`,
   candidates: `SELECT * FROM usage_identities WHERE matched = 0
     AND source = ? AND provider = ? AND ${SIGNATURE} = ?
     AND unixepoch(at, 'subsec') BETWEEN unixepoch(?, 'subsec') - ? AND unixepoch(?, 'subsec') + ?
@@ -34,7 +35,7 @@ function index(db: Db): void {
 export function matchLegacyUsage(db: Db, keys?: string[]): number {
   const statements = statementsFor(db);
   const boundary = (statements.boundary.get() as { value: string } | undefined)?.value;
-  if (!boundary) return 0;
+  if (!boundary || !statements.hasLegacy.get(boundary)) return 0;
   index(db);
   const rows = keys ? keys.flatMap((key) => {
     const row = statements.identity.get(key) as IdentityRow | undefined;

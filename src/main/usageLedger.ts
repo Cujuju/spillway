@@ -154,9 +154,9 @@ export function reconcileUsage(db: Db, e: ActivityEvent): { skip: boolean; remov
     return { skip: true, id: existing.row_id };
   }
   const opposite = e.source === 'proxy' ? 'client-log' : 'proxy';
-  const byUpstream = e.upstreamId ? statements.upstream.all(e.upstreamId, opposite) as IdentityRow[] : [];
-  const bySession = e.sessionId ? statements.session.all(fallbackKey(e), opposite) as IdentityRow[] : [];
-  const match = [...byUpstream, ...bySession].find((r) => sameUsage(identityEvent(r), e));
+  const matches = (row: IdentityRow) => sameUsage(identityEvent(row), e);
+  const upstream = e.upstreamId ? (statements.upstream.all(e.upstreamId, opposite) as IdentityRow[]).find(matches) : undefined;
+  const match = upstream ?? (e.sessionId ? (statements.session.all(fallbackKey(e), opposite) as IdentityRow[]).find(matches) : undefined);
   if (!match) return { skip: false };
   statements.matched.run(match.key);
   const other = ownedRequest(db, match) ?? identityEvent(match);

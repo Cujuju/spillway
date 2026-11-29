@@ -91,6 +91,11 @@ export function scopeClause(scope: ActivityScope): { sql: string; params: string
  * plus hourly totals that are kept until cleared.
  */
 export interface ActivityConfig { activityDb: string; legacyActivityDir: string; databaseKey: string; retentionDays: number; readonly?: boolean }
+interface ImportBatch {
+  totals?: Map<string, ActivityTotal>;
+  dirty: Map<string, ActivityTotal>;
+  mutations: number;
+}
 export class ActivityLog {
   private retainedTurns = new RetainedTurns();
   thinkingTestPrepare(req: TestPlanRequest) { return prepareTest(this.db, this.archive, req, this.retainedTurns); }
@@ -168,7 +173,6 @@ export class ActivityLog {
   /** Mirror of `activity_totals`; null until first read. */
   private totals: Map<string, ActivityTotal> | null = null;
   private prunedOn = '';
-  private importing = false;
   /** This worker is the sole checkpoint writer; retain reads until the connection closes. */
   private checkpoints = new Map<string, string | undefined>();
   /** Latest account per conversation and model (conversationKey), filled from the database on first sight. */
@@ -293,10 +297,16 @@ export class ActivityLog {
       const { changed, pruned } = this.db.transaction(() => {
         const changes = () => (this.statements.changes.get() as { n: number }).n;
         const before = events.length ? changes() : 0;
-        this.importing = true;
-        try { for (const e of events) this.append(e); }
-        finally { this.importing = false; }
-        if (matchLegacyUsage(this.db, events.map(identityKey))) { this.totals = null; this.revision += 1; this.bumpBucketWatermark(); }
+        const batch: ImportBatch = { dirty: new Map(), mutations: 0 };
+        for (const e of events) this.appendRequest(e, batch);
+        for (const [key, total] of batch.dirty) this.statements.saveTotal.run(key, JSON.stringify(total));
+        if (batch.mutations) {
+          const watermark = this.bumpBucketWatermark(batch.mutations);
+          if (this.appendedBuckets.length) this.appendedWatermark = watermark;
+        }
+        if (events.length && matchLegacyUsage(this.db, events.map(identityKey))) {
+          this.totals = null; this.revision += 1; this.bumpBucketWatermark();
+        }
         const pruned = events.length > 0 && this.statements.prune.run(oldestKeptDay(Date.now(), this.config.retentionDays)).changes > 0;
         const changed = events.length > 0 && changes() !== before;
         if (changed && events.some((e) => e.costUsd !== undefined || e.uncachedCostUsd !== undefined)) {
@@ -312,6 +322,8 @@ export class ActivityLog {
       this.totals = null;
       this.conversationAccounts.clear();
       this.prunedOn = '';
+      this.appendedBuckets = [];
+      this.appendedWatermark = 0;
       throw e;
     }
   }
@@ -323,6 +335,10 @@ export class ActivityLog {
   get lastAppendWatermark(): number { return this.appendedWatermark; }
 
   append(event: AccountedActivityEvent): StoredActivityEvent | null {
+    return this.appendRequest(event);
+  }
+
+  private appendRequest(event: AccountedActivityEvent, batch?: ImportBatch): StoredActivityEvent | null {
     this.appendedBuckets = [];
     this.appendedWatermark = 0;
     // A committed append can lose its reply in a worker crash; preserve its original movedFrom on replay.
@@ -346,8 +362,8 @@ export class ActivityLog {
     const day = localDay(Date.parse(e.at));
     let id: number;
     try {
-      id = this.db.transaction(() => {
-        const totals = this.loadTotals();
+      const write = () => {
+        const totals = batch ? batch.totals ??= this.loadTotals() : this.loadTotals();
         const merge = reconcileUsage(this.db, accounted);
         for (const key of ['upstreamId', 'turnKey', 'thinkingTokens', 'clientVersion', 'settingsHash', 'reasoningEffort', 'parentSessionId', 'sessionKind', 'sessionId'] as const) Object.assign(e, { [key]: accounted[key] ?? null });
         if (accounted.hasThinking !== undefined) Object.assign(e, { hasThinking: accounted.hasThinking });
@@ -359,20 +375,20 @@ export class ActivityLog {
           const total = totals.get(key);
           if (total) {
             for (const k of Object.keys(counts) as (keyof typeof counts)[]) total[k] -= counts[k];
-            this.statements.saveTotal.run(key, JSON.stringify(total));
-            this.bumpBucketWatermark();
+            this.saveAppendTotal(key, total, batch);
           }
         }
         if (merge.skip) return merge.id ?? 0;
         const row = addToTotals(totals, e);
-        if (this.importing) preserveImportedCost(row, accounted);
-        this.statements.saveTotal.run(storedTotalKey(row), JSON.stringify(row));
-        const watermark = this.bumpBucketWatermark();
+        if (batch) preserveImportedCost(row, accounted);
+        const watermark = this.saveAppendTotal(storedTotalKey(row), row, batch);
         const id = Number(this.statements.insertRequest.run(day, e.failed ? 1 : 0, JSON.stringify(e)).lastInsertRowid);
-        rememberUsage(this.db, accounted, id);
-        this.statements.linkIdentity.run(id, identityKey(e));
-        if (merge.relinkKey) this.statements.linkIdentity.run(id, merge.relinkKey);
-        if (!this.importing && matchLegacyUsage(this.db, [identityKey(e)])) {
+        if (merge.relinkKey) {
+          // Reconciliation already recorded the proxy identity with a placeholder row id.
+          this.statements.linkIdentity.run(id, identityKey(e));
+          this.statements.linkIdentity.run(id, merge.relinkKey);
+        } else rememberUsage(this.db, accounted, id, row.start, day);
+        if (!batch && matchLegacyUsage(this.db, [identityKey(e)])) {
           this.totals = null; this.revision += 1;
           this.bumpBucketWatermark();
           return (this.statements.identityRow.get(identityKey(e)) as { row_id: number }).row_id;
@@ -380,7 +396,8 @@ export class ActivityLog {
         this.appendedBuckets = [toBucket(row)];
         this.appendedWatermark = watermark;
         return id;
-      }).immediate();
+      };
+      id = batch ? write() : this.db.transaction(write).immediate();
     } catch (err) {
       // The mirror already counted it; reload from the rolled-back table.
       this.totals = null;
@@ -391,6 +408,16 @@ export class ActivityLog {
     if (this.prunedOn !== localDay(Date.now())) this.prune();
     if (e.sessionId) this.conversationAccounts.set(conversationKey(e), e.authIndex);
     return { ...e, id };
+  }
+
+  private saveAppendTotal(key: string, total: ActivityTotal, batch?: ImportBatch): number {
+    if (batch) {
+      batch.dirty.set(key, total);
+      batch.mutations++;
+      return 0;
+    }
+    this.statements.saveTotal.run(key, JSON.stringify(total));
+    return this.bumpBucketWatermark();
   }
 
   /** The conversation's previous account on this model, when this attempt went to another one. */
@@ -536,8 +563,8 @@ export class ActivityLog {
   }
 
   /** Monotonic totals mutation sequence; decoupled from `requests.id` so pruning never reuses watermarks. */
-  private bumpBucketWatermark(): number {
-    const next = this.bucketWatermark() + 1;
+  private bumpBucketWatermark(mutations = 1): number {
+    const next = this.bucketWatermark() + mutations;
     this.statements.saveWatermark.run(String(next));
     return next;
   }

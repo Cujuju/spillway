@@ -38,24 +38,29 @@ it('reuses fixed statements across events and clear, with fresh statements after
   } finally { prepare.mockRestore(); log.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-it('rolls back a failed batch with reused statements, then retries without double counting', () => {
+it.each([
+  "BEFORE INSERT ON requests WHEN json_extract(NEW.event, '$.requestId') = 'fail'",
+  "BEFORE INSERT ON client_log_checkpoints WHEN NEW.state = 'after'",
+])('rolls back a failed batch, then retries without double counting (%s)', (failure) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-statement-rollback-'));
   const file = path.join(dir, 'activity.db');
   const key = 'ab'.repeat(32);
   const log = new ActivityLog({ activityDb: file, legacyActivityDir: path.join(dir, 'legacy'), databaseKey: key, retentionDays: 30 });
   try {
     log.importBatch('log', 'before', [event(new Date(), 'original', 'client-log')]);
+    const before = log.bucketSnapshot(null);
     const db = openActivityDb(file, key);
-    try { db.exec(`CREATE TRIGGER fail_batch BEFORE INSERT ON requests WHEN json_extract(NEW.event, '$.requestId') = 'fail' BEGIN SELECT RAISE(ABORT, 'batch failed'); END`); }
+    try { db.exec(`CREATE TRIGGER fail_batch ${failure} BEGIN SELECT RAISE(ABORT, 'batch failed'); END`); }
     finally { db.close(); }
     const batch = [event(new Date(), 'first', 'client-log'), event(new Date(), 'fail', 'client-log')];
     expect(() => log.importBatch('log', 'after', batch)).toThrow('batch failed');
     expect(log.checkpoint('log')).toBe('before');
-    expect(log.totalsList().reduce((sum, t) => sum + t.requests, 0)).toBe(1);
+    expect(log.bucketSnapshot(null)).toEqual(before);
     const retryDb = openActivityDb(file, key);
     try { retryDb.exec('DROP TRIGGER fail_batch'); } finally { retryDb.close(); }
     log.importBatch('log', 'after', batch);
-    log.importBatch('log', 'replayed', batch);
+    expect(log.importBatch('log', 'replayed', batch)).toBe(false);
+    expect(log.bucketSnapshot(null).watermark).toBe(before.watermark + batch.length);
     expect(log.checkpoint('log')).toBe('replayed');
     expect(log.daySummaries().reduce((sum, d) => sum + d.requests, 0)).toBe(3);
     expect(log.totalsList().reduce((sum, t) => sum + t.requests, 0)).toBe(3);

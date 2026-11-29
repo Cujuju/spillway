@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, writeFile, appendFile, rename, rm, open, readdir, stat, utimes } from 'node:fs/promises';
+import { hash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -76,6 +77,32 @@ it.each([false, true])('does not open or decompress a completed unchanged file (
     expect(await importClientFile(file, 'claude', sink)).toBe(false);
     expect(open).not.toHaveBeenCalled();
     expect(createZstdDecompress).not.toHaveBeenCalled();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('commits the final plain-log records with the completed checkpoint and the consumed-byte anchor', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-final-batch-'));
+  const file = path.join(dir, 'session.jsonl');
+  const line = JSON.stringify({ timestamp: '2026-10-29', type: 'assistant', sessionId: 's', message: {
+    id: 'msg_1', model: 'claude-opus-5-5', usage: { input_tokens: 1 }, content: 'é',
+  } }) + '\n';
+  let state: string | undefined;
+  const importBatch = vi.fn<ImportSink['importBatch']>((_, checkpoint) => { state = checkpoint; });
+  const sink = { checkpoint: () => state, importBatch };
+  try {
+    await writeFile(file, line);
+    expect(await importClientFile(file, 'claude', sink)).toBe(true);
+    expect(importBatch).toHaveBeenCalledTimes(1);
+    expect(importBatch.mock.calls[0]![2]).toHaveLength(1);
+    expect(JSON.parse(state!)).toMatchObject({ offset: Buffer.byteLength(line), complete: true });
+
+    const next = line.replace('msg_1', 'msg_2');
+    await appendFile(file, next);
+    expect(await importClientFile(file, 'claude', sink)).toBe(true);
+    expect(importBatch).toHaveBeenCalledTimes(2);
+    expect(importBatch.mock.calls[1]![2]).toHaveLength(1);
+    const bytes = Buffer.from(line + next);
+    expect(JSON.parse(state!)).toMatchObject({ offset: bytes.length, complete: true, anchor: hash('sha256', bytes.subarray(-256)) });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

@@ -28,6 +28,12 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
   // Client logs record only completed replies, so failures and timings come from the proxy alone.
   const observed = "coalesce(json_extract(event, '$.source'), 'proxy') != 'client-log'";
   const timing = `${ok} AND ${observed}`;
+  const ttftMs = "json_extract(event, '$.ttftMs')";
+  const latencyMs = "json_extract(event, '$.latencyMs')";
+  const decode = `${timing} AND json_type(event, '$.stream') = 'true'
+    AND json_type(event, '$.outputTokens') IN ('integer', 'real') AND json_extract(event, '$.outputTokens') > 0
+    AND json_type(event, '$.ttftMs') IN ('integer', 'real') AND ${ttftMs} > 0
+    AND json_type(event, '$.latencyMs') IN ('integer', 'real') AND ${latencyMs} > ${ttftMs}`;
   const sum = (condition: string, field?: string) => `sum(CASE WHEN ${condition} THEN ${field ? `coalesce(json_extract(event, '$.${field}'), 0)` : '1'} ELSE 0 END)`;
   const rows = db.prepare(`SELECT day, ${dimensions},
     ${sum(ok)} AS replies, ${sum(`NOT (${ok})`)} AS failed, ${sum(observed)} AS observedAttempts,
@@ -37,7 +43,10 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     ${sum(timing, 'ttftMs')} AS ttftSumMs,
     ${sum(`${timing} AND json_extract(event, '$.ttftMs') IS NOT NULL`)} AS ttftCount,
     ${sum(timing, 'latencyMs')} AS latencySumMs,
-    ${sum(`${timing} AND json_extract(event, '$.latencyMs') IS NOT NULL`)} AS latencyCount
+    ${sum(`${timing} AND json_extract(event, '$.latencyMs') IS NOT NULL`)} AS latencyCount,
+    ${sum(decode, 'outputTokens')} AS decodeTokens,
+    sum(CASE WHEN ${decode} THEN ${latencyMs} - ${ttftMs} ELSE 0 END) AS decodeMs,
+    ${sum(decode)} AS decodeCount
     FROM requests WHERE day BETWEEN ? AND ? ${scopeSql}
     GROUP BY day, provider, model, effort`).all(q.from, q.to, ...params) as (DriftDay & { provider: string; model: string; effort: string | null })[];
   const groups = new Map<string, DriftSeries>();
@@ -46,7 +55,7 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     let series = groups.get(key);
     if (!series) {
       series = { key, provider: row.provider, model: row.model, effort: row.effort, replies: 0,
-        days: days.map((day) => ({ day, replies: 0, failed: 0, observedAttempts: 0, outputTokens: 0, thinkingTokens: 0, thinkingKnown: 0, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0 })), changes: [] };
+        days: days.map((day) => ({ day, replies: 0, failed: 0, observedAttempts: 0, outputTokens: 0, thinkingTokens: 0, thinkingKnown: 0, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0, decodeTokens: 0, decodeMs: 0, decodeCount: 0 })), changes: [] };
       groups.set(key, series);
     }
     const { provider: _provider, model: _model, effort: _effort, ...stats } = row;

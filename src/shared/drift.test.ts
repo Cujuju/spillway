@@ -1,14 +1,26 @@
 import { expect, it } from 'vitest';
-import { driftPoints, driftValue, type DriftDay } from './drift';
+import { DRIFT_BASELINE_DAYS, DRIFT_MIN_DAY_SAMPLES, driftPoints, driftValue, type DriftDay } from './drift';
 import { normalizeCanary, CANARY_MAX_TARGETS } from './canary';
 import { normalizeSettings } from './settings';
 import { diffRequestSettings, parseRequestSettings } from './requestSettings';
-const day = (value: number, replies = 30): DriftDay => ({ day: '2026-11-08', replies, failed: 0, observedAttempts: replies, outputTokens: value * replies, thinkingTokens: value * replies, thinkingKnown: replies, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0 });
+const day = (value: number, replies = 30): DriftDay => ({ day: '2026-11-08', replies, failed: 0, observedAttempts: replies, outputTokens: value * replies, thinkingTokens: value * replies, thinkingKnown: replies, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0, decodeTokens: 0, decodeMs: 0, decodeCount: 0 });
 it('requires samples and a prior baseline, flags shifts and handles zero spread', () => {
   expect(driftValue(day(10, 29), 'outputPerReply')).toBeNull();
   const p = driftPoints([...Array.from({ length: 5 }, () => day(10)), day(100)], 'outputPerReply');
   expect(p[4]?.baseline).toBeNull(); expect(p[5]).toMatchObject({ baseline: 10, flagged: 'up', z: 9 });
   expect(driftPoints(Array.from({ length: 6 }, () => day(0)), 'outputPerReply')[5]?.z).toBe(0);
+});
+it('flags consecutive throughput drops against the two-week baseline', () => {
+  const usual = { ...day(100), decodeTokens: 3_000, decodeMs: 30_000, decodeCount: DRIFT_MIN_DAY_SAMPLES };
+  const slow = { ...usual, decodeMs: 60_000 };
+  const days = [...Array.from({ length: DRIFT_BASELINE_DAYS }, () => usual), slow, slow];
+  const points = driftPoints(days, 'decodeTokPerSec');
+  expect(points.slice(-2)).toMatchObject([
+    { value: 50, baseline: 100, flagged: 'down' },
+    { value: 50, baseline: 100, flagged: 'down' },
+  ]);
+  expect(driftValue({ ...usual, decodeCount: DRIFT_MIN_DAY_SAMPLES - 1 }, 'decodeTokPerSec')).toBeNull();
+  expect(driftValue({ ...usual, decodeMs: 0 }, 'decodeTokPerSec')).toBeNull();
 });
 it('canonicalizes settings and describes differences', () => {
   const s = parseRequestSettings({ thinking: { type: 'adaptive' }, max_tokens: 128000, betas: ['z', 'a', 'a'] })!;

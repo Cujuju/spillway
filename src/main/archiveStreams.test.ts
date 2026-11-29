@@ -124,6 +124,19 @@ it('stores a finished WebSocket turn outcome when a journal reset orphans the ca
   expect(JSON.parse(event).outcome?.stopReason).toBe('completed');
 });
 
+it('stores finished turns of an open WebSocket before clearing bodies', () => {
+  const { db, archive } = setup(), create = Buffer.from('{"type":"response.create"}');
+  const completed = Buffer.from('{"type":"response.completed","response":{"id":"resp_finished","status":"completed"}}');
+  const records = stream(create, completed, { messages: [['request', create], ['response', completed]] }).slice(0, -1);
+  appendRequest(db, archive, records[0]!, 'resp_finished');
+  ingest(archive, records);
+  expect(archive.detail(records[0]!.traceId)?.state).toBe('pending');
+  archive.clear();
+
+  const { event } = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(JSON.parse(event).outcome?.stopReason).toBe('completed');
+});
+
 function wireBytes(db: Db, direction: string): Buffer {
   return Buffer.concat((db.prepare('SELECT piece_id FROM archive_wire WHERE direction=? ORDER BY sequence').all(direction) as { piece_id: number | null }[]).map((r) => r.piece_id === null ? Buffer.alloc(0) : pieceBytes(db, r.piece_id)));
 }

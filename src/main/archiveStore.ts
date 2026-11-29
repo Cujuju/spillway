@@ -41,6 +41,8 @@ const OUTCOME_BACKFILL_PAGE = 100;
 /** V2 reruns the backfill once: V1 skipped WebSocket, partial WebSocket and >8 MB captures. */
 const OUTCOME_BACKFILL_DONE = 'outcomeBackfillV2Done', OUTCOME_BACKFILL_CURSOR = 'outcomeBackfillV2Cursor';
 const OUTCOME_ELIGIBLE = "(state='complete' OR (state='partial' AND json_extract(detail,'$.format')='websocket'))";
+/** Open sockets: finished turns are read only when their bodies are about to be cleared; rescanning per turn would grow with the socket. */
+const OPEN_SOCKET = "(state='pending' AND json_extract(detail,'$.format')='websocket')";
 /** Grace window before an unobserved pending trace is settled as missing once caught up. */
 const CAPTURE_PENDING_TIMEOUT_MS = 10 * 60_000;
 /** Proxy spool page size (CapturePageRecords in CLIProxyAPI); a full v2 page means more backlog awaits. */
@@ -117,8 +119,8 @@ export class ArchiveStore {
       this.writeOutcome(e.traceId!);
     })();
   }
-  private writeOutcome(traceId: string): void {
-    const row = this.db.prepare(`SELECT path,detail FROM archive_entries WHERE trace_id=? AND ${OUTCOME_ELIGIBLE}`).get(traceId) as Pick<Row, 'path' | 'detail'> | undefined;
+  private writeOutcome(traceId: string, eligible = OUTCOME_ELIGIBLE): void {
+    const row = this.db.prepare(`SELECT path,detail FROM archive_entries WHERE trace_id=? AND ${eligible}`).get(traceId) as Pick<Row, 'path' | 'detail'> | undefined;
     if (!row || !TEST_ROUTES.includes(row.path)) return;
     let outcome: ReturnType<typeof readOutcome> = null;
     const stopReasons = new Map<string, string | null>();
@@ -327,6 +329,7 @@ export class ArchiveStore {
   clear(): void {
     durableTransaction(this.db, () => {
       this.readBeforeDrop('1');
+      for (const r of this.db.prepare(`SELECT trace_id FROM archive_entries WHERE ${OPEN_SOCKET}`).all() as { trace_id: string }[]) this.writeOutcome(r.trace_id, OPEN_SOCKET);
       this.db.exec(ARCHIVE_CLEAR_SQL);
     });
     this.lastPruned = 0;

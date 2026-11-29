@@ -12,7 +12,7 @@ import path from 'node:path';
 import { localNoon, withCountsFilled } from '@shared/activityCounts';
 import { NO_ACCOUNT_KEY, NO_CLIENT_KEY } from '@shared/activityScope';
 import type { ActivityDayTotal, ActivityEvent } from '@shared/types';
-import { rebuildRetainedTotals } from './activityMigration';
+import { backfillRetainedDecodeTotals, rebuildRetainedTotals } from './activityMigration';
 import { invalidateActivityPrices } from './activityReprice';
 import { totalKey } from './activityTotals';
 export { totalKey } from './activityTotals';
@@ -45,6 +45,7 @@ const LEGACY_TOTALS_FILE = 'daily-totals.json';
 const LEGACY_IMPORTED = 'legacy-files-imported';
 /** Set once whole-day baselines with retained requests have become hourly totals. */
 const RETAINED_HOURS_REBUILT = 'retained-hours-rebuilt';
+const DECODE_TOTALS_BACKFILLED = 'decode-totals-backfilled-v1';
 const COMPACT_IDENTITIES = 'compact-usage-identities';
 const DRIFT_METADATA_BACKFILL = 'client-log-drift-metadata-backfilled';
 const TURN_METADATA_BACKFILL = 'client-log-turn-parent-backfilled-v1';
@@ -202,6 +203,10 @@ export function openActivityDb(file: string, hexKey: string): Db {
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(RETAINED_HOURS_REBUILT)) {
         rebuildRetainedTotals(db);
         db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run(RETAINED_HOURS_REBUILT, new Date().toISOString());
+      }
+      if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(DECODE_TOTALS_BACKFILLED)) {
+        backfillRetainedDecodeTotals(db);
+        db.prepare('INSERT INTO meta VALUES (?, ?)').run(DECODE_TOTALS_BACKFILLED, '1');
       }
     })();
     if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(COMPACT_IDENTITIES)) {

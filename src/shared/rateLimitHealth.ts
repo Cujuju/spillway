@@ -187,19 +187,11 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
     const recentTtftMs = meanTtft(totals);
     const tpsRatio = recentDecodeCount >= HEALTH_MIN_RECENT_DECODE_SAMPLES ? ratio(recentTokPerSec, baselineTokPerSec) : null;
     const ttftRatio = totals.ttftCount >= HEALTH_MIN_RECENT_TTFT_SAMPLES ? ratio(recentTtftMs, baselineTtftMs) : null;
-    const speedDrop = tpsRatio !== null && tpsRatio <= HEALTH_SLOW_TPS_RATIO;
-    const ttftSpike = ttftRatio !== null && ttftIncreased(recentTtftMs, baselineTtftMs);
-    const status = rateLimited ? 'rate-limited' : overloaded ? 'overloaded' : speedDrop || ttftSpike ? 'slowdown' : 'ok';
-    const reasons: string[] = [];
-    if (rateLimited) reasons.push(`${rateLimited} rate limit${rateLimited === 1 ? '' : 's'}`);
-    if (overloaded) reasons.push(`${overloaded} overload${overloaded === 1 ? '' : 's'}`);
-    if (speedDrop) reasons.push(`Speed down ${Math.round((1 - tpsRatio) * 100)}% vs ${HEALTH_BASELINE_DAYS}d baseline`);
-    if (ttftSpike) reasons.push(`First token ${ttftRatio.toFixed(1)}× slower than ${HEALTH_BASELINE_DAYS}d baseline`);
+    const pooledSpeedDrop = tpsRatio !== null && tpsRatio <= HEALTH_SLOW_TPS_RATIO;
+    const pooledTtftSpike = ttftRatio !== null && ttftIncreased(recentTtftMs, baselineTtftMs);
 
-    let speedEligible = 0;
-    let speedDegraded = 0;
-    let ttftEligible = 0;
-    let ttftDegraded = 0;
+    const speed = { eligible: 0, degraded: 0, slowAccounts: 0, worstRatio: Infinity };
+    const ttft = { eligible: 0, degraded: 0, slowAccounts: 0, worstRatio: 0 };
     const accounts = [...group.accounts].map(([authIndex, a]): AccountHealthRow => {
       const { attempts, rateLimited, overloaded, failed, decodeCount, ttftCount } = a;
       const tokPerSec = throughput(a);
@@ -208,20 +200,44 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
       const ownBaseTps = ownBaseline && ownBaseline.decodeCount >= HEALTH_MIN_PEER_BASELINE_SAMPLES ? throughput(ownBaseline) : null;
       const ownBaseTtft = ownBaseline && ownBaseline.ttftCount >= HEALTH_MIN_PEER_BASELINE_SAMPLES ? meanTtft(ownBaseline) : null;
       const tpsRatio = ratio(tokPerSec, ownBaseTps);
-      if (speedDrop && decodeCount >= HEALTH_MIN_PEER_ACCOUNT_SAMPLES && tpsRatio !== null) {
-        speedEligible++;
-        if (tpsRatio <= HEALTH_SLOW_TPS_RATIO) speedDegraded++;
+      const ownTtftRatio = ratio(meanTtftMs, ownBaseTtft);
+      const speedSlowed = tpsRatio !== null && tpsRatio <= HEALTH_SLOW_TPS_RATIO;
+      const ttftSlowed = ownTtftRatio !== null && ttftIncreased(meanTtftMs, ownBaseTtft);
+      if (decodeCount >= HEALTH_MIN_PEER_ACCOUNT_SAMPLES && tpsRatio !== null) {
+        speed.eligible++;
+        if (speedSlowed) speed.degraded++;
       }
-      if (ttftSpike && ttftCount >= HEALTH_MIN_PEER_ACCOUNT_SAMPLES && meanTtftMs !== null && ownBaseTtft !== null) {
-        ttftEligible++;
-        if (ttftIncreased(meanTtftMs, ownBaseTtft)) ttftDegraded++;
+      if (ttftCount >= HEALTH_MIN_PEER_ACCOUNT_SAMPLES && ownTtftRatio !== null) {
+        ttft.eligible++;
+        if (ttftSlowed) ttft.degraded++;
+      }
+      if (speedSlowed && decodeCount >= HEALTH_MIN_RECENT_DECODE_SAMPLES) {
+        speed.slowAccounts++;
+        speed.worstRatio = Math.min(speed.worstRatio, tpsRatio);
+      }
+      if (ttftSlowed && ttftCount >= HEALTH_MIN_RECENT_TTFT_SAMPLES) {
+        ttft.slowAccounts++;
+        ttft.worstRatio = Math.max(ttft.worstRatio, ownTtftRatio);
       }
       return { authIndex, attempts, rateLimited, overloaded, failed, decodeCount, tokPerSec, ttftCount, meanTtftMs, tpsRatio };
     }).sort((a, b) => (b.rateLimited + b.overloaded) - (a.rateLimited + a.overloaded)
       || (a.tokPerSec ?? Infinity) - (b.tokPerSec ?? Infinity) || b.attempts - a.attempts);
 
-    const speedAttr = speedDrop ? slowdownAttribution(speedEligible, speedDegraded) : null;
-    const ttftAttr = ttftSpike ? slowdownAttribution(ttftEligible, ttftDegraded) : null;
+    const accountSpeedDrop = baselineDecodeCount >= HEALTH_MIN_BASELINE_DECODE_SAMPLES && speed.slowAccounts > 0;
+    const accountTtftSpike = baseline.ttftCount >= HEALTH_MIN_BASELINE_TTFT_SAMPLES && ttft.slowAccounts > 0;
+    const speedDrop = pooledSpeedDrop || accountSpeedDrop;
+    const ttftSpike = pooledTtftSpike || accountTtftSpike;
+    const status = rateLimited ? 'rate-limited' : overloaded ? 'overloaded' : speedDrop || ttftSpike ? 'slowdown' : 'ok';
+    const reasons: string[] = [];
+    if (rateLimited) reasons.push(`${rateLimited} rate limit${rateLimited === 1 ? '' : 's'}`);
+    if (overloaded) reasons.push(`${overloaded} overload${overloaded === 1 ? '' : 's'}`);
+    if (pooledSpeedDrop) reasons.push(`Speed down ${Math.round((1 - tpsRatio) * 100)}% vs ${HEALTH_BASELINE_DAYS}d baseline`);
+    else if (accountSpeedDrop) reasons.push(`${speed.slowAccounts} account${speed.slowAccounts === 1 ? '' : 's'} speed down ${Math.round((1 - speed.worstRatio) * 100)}% vs ${HEALTH_BASELINE_DAYS}d baseline`);
+    if (pooledTtftSpike) reasons.push(`First token ${ttftRatio.toFixed(1)}× slower than ${HEALTH_BASELINE_DAYS}d baseline`);
+    else if (accountTtftSpike) reasons.push(`${ttft.slowAccounts} account${ttft.slowAccounts === 1 ? '' : 's'} first token ${ttft.worstRatio.toFixed(1)}× slower than ${HEALTH_BASELINE_DAYS}d baseline`);
+
+    const speedAttr = speedDrop ? slowdownAttribution(speed.eligible, speed.degraded) : null;
+    const ttftAttr = ttftSpike ? slowdownAttribution(ttft.eligible, ttft.degraded) : null;
     const attribution = speedAttr === 'account' || ttftAttr === 'account' ? 'account'
       : speedAttr === 'fleet' || ttftAttr === 'fleet' ? 'fleet' : speedAttr ?? ttftAttr;
     return { provider, model, status, reasons, attribution,

@@ -14,6 +14,15 @@ const baseline = history('a', 10);
 const attempts = (count: number, patch: Partial<HealthAttemptInput> = {}) => Array.from({ length: count }, () => ({ ...sample, ...patch }));
 const row = (recent: HealthAttemptInput[], past = baseline) => buildRateLimitHealth(now, recent, [past]).models[0];
 
+it.each([
+  [{ outputTokens: 20 }, '1 account speed down 80% vs 7d baseline'],
+  [{ ttftMs: 3_000, latencyMs: 4_000 }, '1 account first token 3.0× slower than 7d baseline'],
+] as const)('detects an account slowdown hidden by a busier healthy peer (%j)', (patch, reason) => {
+  const recent = [...attempts(3, patch), ...attempts(20, { authIndex: 'b' })];
+  expect(buildRateLimitHealth(now, recent, [history('a', 5), history('b', 5)]).models[0])
+    .toMatchObject({ status: 'slowdown', attribution: 'account', reasons: [reason] });
+});
+
 it('does not attribute a traffic mix shift between steady accounts to an account', () => {
   const past = [history('b', 5, 20), history('a', 15)];
   const recent = [...attempts(2), ...attempts(8, { authIndex: 'b', outputTokens: 20 })];

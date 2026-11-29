@@ -1,6 +1,10 @@
 /** Usage, cost and implied quota of an explicit session set plus every descendant session (#293). */
 import type { ActivityCounts } from './types';
 
+/** Agent API discovery file in the data folder: `{ url, pid }`, rewritten each launch, removed on quit (docs/agent-api.md). */
+export const AGENT_API_FILE = 'agent-api.json';
+export const SESSION_USAGE_PATH = '/v1/session-usage';
+
 /** Bounds one query's index lookups; an A/B ledger asks for a handful of root sessions. */
 export const MAX_SESSION_SET = 256;
 

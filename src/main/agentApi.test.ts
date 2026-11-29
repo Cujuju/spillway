@@ -1,7 +1,7 @@
 import { request } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionSetQuery, SessionSetReport } from '@shared/sessionUsage';
-import { SESSION_USAGE_PATH, startAgentApi } from './agentApi';
+import { SESSION_USAGE_PATH, type SessionSetQuery, type SessionSetReport } from '@shared/sessionUsage';
+import { startAgentApi } from './agentApi';
 
 const KEY = 'k'.repeat(48);
 const REPORT = { status: 'complete' } as SessionSetReport;

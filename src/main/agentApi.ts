@@ -2,11 +2,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { normalizeSessionSetQuery, MAX_SESSION_SET, type SessionSetQuery, type SessionSetReport } from '@shared/sessionUsage';
+import { normalizeSessionSetQuery, MAX_SESSION_SET, SESSION_USAGE_PATH, type SessionSetQuery, type SessionSetReport } from '@shared/sessionUsage';
 
-/** Discovery file in the data folder: `{ url, pid }`, rewritten each launch, removed on quit. */
-export const AGENT_API_FILE = 'agent-api.json';
-export const SESSION_USAGE_PATH = '/v1/session-usage';
 /** Loopback only; the OS picks a free port, published through AGENT_API_FILE. */
 const LOOPBACK = '127.0.0.1';
 const LOOPBACK_NAMES = [LOOPBACK, 'localhost'];

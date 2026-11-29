@@ -46,6 +46,10 @@ export interface DemoApp {
   proxy: DemoProxy;
   clickhouse?: Awaited<ReturnType<typeof startDemoClickHouse>>;
   exited: Promise<void>;
+  /** The app's `--user-data-dir`. */
+  profile: string;
+  /** What the fake proxy serves. */
+  data: DemoData;
   /** Quits the app if still running, stops the fake proxy and deletes the throwaway folders. */
   close(): Promise<void>;
 }
@@ -144,6 +148,8 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, clickhouse
     proxy,
     clickhouse,
     exited,
+    profile,
+    data,
     async close() {
       if (child.exitCode === null) {
         child.kill();

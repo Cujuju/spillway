@@ -2,7 +2,7 @@ import { app } from 'electron';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { ACTIVITY_FILES, ActivityStorage } from './activityStorage';
-import { AGENT_API_FILE } from './agentApi';
+import { AGENT_API_FILE } from '@shared/sessionUsage';
 
 const userDataOverride = app.commandLine.getSwitchValue('user-data-dir');
 if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));

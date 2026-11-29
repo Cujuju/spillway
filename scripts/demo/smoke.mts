@@ -1,13 +1,34 @@
-/** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page, and fails on a crash, a missing window or an uncaught renderer error. */
+/** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page, queries the agent API; fails on a crash, missing window or renderer error. */
 
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { AGENT_API_FILE, SESSION_USAGE_PATH, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
-import { launchDemo } from './launch.mts';
+import { launchDemo, type DemoApp } from './launch.mts';
 
 /** Long enough for a page's first fetch to settle and throw if it is going to. */
 const PAGE_SETTLE_MS = 1_000;
 const NAV_LABELS_JS = `[...document.querySelectorAll('button.nav-btn[aria-label]')].map((b) => b.getAttribute('aria-label'))`;
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
+
+/** The agent API answers a live session-set query: the newest demo subagent's root, complete and with that subagent. */
+async function checkAgentApi(app: DemoApp, cdp: Cdp, exited: () => string | null): Promise<void> {
+  const root = app.data.events.findLast((e) => e.session_kind === 'subagent')?.parent_session_id;
+  if (!root) throw new Error('the demo data has no subagent session');
+  const key = await cdp.eval<string | null>('window.api.proxyKeys().then((k) => k.managementKey)');
+  const { url } = await until('the agent API file', () => readFile(path.join(app.profile, AGENT_API_FILE), 'utf8').then((t) => JSON.parse(t) as { url: string }, () => null), exited);
+  const query = `${url}${SESSION_USAGE_PATH}?session=${encodeURIComponent(root)}`;
+  // Requests reach the database while pages open; poll until the tree is in, and name the last answer on failure.
+  let last = 'none';
+  await until('a complete agent API report with the subagent', async () => {
+    const res = await fetch(query, { headers: { authorization: `Bearer ${key}` } });
+    const body = await res.json() as { report?: SessionSetReport };
+    last = `${res.status} ${JSON.stringify(body).slice(0, 500)}`;
+    const r = body.report;
+    return res.status === 200 && r?.status === 'complete' && r.total!.requests > 0 && r.sessions.some((s) => s.parentSessionId === root) ? true : null;
+  }, exited).catch((e: unknown) => { throw new Error(`${String(e)}; last answer: ${last}`); });
+}
 
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
@@ -27,6 +48,7 @@ export async function smoke(): Promise<string[]> {
       await cdp.eval(`document.querySelector('button.nav-btn[aria-label=${JSON.stringify(page)}]').click()`);
       await sleep(PAGE_SETTLE_MS);
     }
+    await checkAgentApi(app, cdp, exited);
     cdp.close();
     const crash = exited();
     if (crash) throw new Error(crash);

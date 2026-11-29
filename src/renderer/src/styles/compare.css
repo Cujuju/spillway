@@ -149,11 +149,14 @@
   font-weight: 400;
   color: var(--color-text-muted);
 }
-.cmp th.combo .act {
-  text-decoration: underline dotted var(--color-text-muted);
-  text-underline-offset: var(--spacing-0_5);
+/* The baseline's check matches the provider glyph beside it. */
+.cmp th.combo .base-mark {
+  flex-shrink: 0;
+  width: var(--glyph-size-sm);
+  height: var(--glyph-size-sm);
+  color: var(--color-green);
 }
-.cmp th.combo:hover .act { color: var(--color-text); }
+.cmp th.combo:not(.base):hover .n { text-decoration: underline dotted var(--color-text-muted); }
 .cmp th.combo:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-accent-border);
   outline-offset: calc(-1 * var(--focus-ring-width));

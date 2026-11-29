@@ -145,13 +145,15 @@ describe('sessionSetReport', () => {
     if (sessionId) expect(r.expired.costUsd).toBeCloseTo(cost(proxy), 8);
   });
 
-  it('detects an expired matched client log after its proxy row ID is reused', () => {
+  it.each([null, 'msg_new'])('detects an expired matched client log after its proxy row ID is reused (upstream ID %s)', (upstreamId) => {
     log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const proxy = log.append(event(old, { upstreamId: 'msg_x' }))!;
     log.append(event(old, { sessionId: 'claude:s1', upstreamId: 'msg_x', source: 'client-log' }));
     log.prune();
-    expect(log.append(event(30, { sessionId: 'claude:s1' }))?.id).toBe(proxy.id);
+    const recent = { sessionId: 'claude:s1', upstreamId, inputTokens: 2000 };
+    expect(log.append(event(30, recent))?.id).toBe(proxy.id);
+    if (upstreamId) expect(log.append(event(30, { ...recent, source: 'client-log' }))?.id).toBe(proxy.id);
     expect(report('claude:s1')).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
   });
 

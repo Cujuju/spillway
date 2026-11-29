@@ -22,12 +22,19 @@ export const SESSION_USAGE_SQL = {
     WHERE ${SESSION_SQL.replace('event', 'requests.event')} IN (SELECT value FROM json_each(?))`,
   children: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
   agents: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${SESSION_SQL} >= ? AND ${SESSION_SQL} < ?`,
-  // A matched client-log identity points to its proxy twin's request row.
+  // A matched client log requires its proxy twin to still own the request row.
   expired: `SELECT u.* FROM usage_identities AS u WHERE u.fallback_key >= ? AND u.fallback_key < ?
     AND CASE WHEN u.source = 'client-log' AND u.matched = 1
       THEN NOT EXISTS (SELECT 1 FROM usage_identities AS p INDEXED BY ${IDENTITY_BY_ROW_INDEX}
         JOIN requests AS r ON r.id = p.row_id
         WHERE p.row_id = u.row_id AND p.source = 'proxy' AND p.matched = 1
+          AND p.provider IS u.provider
+          AND CASE WHEN p.upstream_id IS NOT NULL AND u.upstream_id IS NOT NULL THEN p.upstream_id = u.upstream_id
+            ELSE json_extract(p.event, '$.inputTokens') IS json_extract(u.event, '$.inputTokens')
+              AND json_extract(p.event, '$.outputTokens') IS json_extract(u.event, '$.outputTokens')
+              AND json_extract(p.event, '$.cachedTokens') IS json_extract(u.event, '$.cachedTokens')
+              AND json_extract(p.event, '$.cacheWriteTokens') IS json_extract(u.event, '$.cacheWriteTokens')
+          END
           AND ${RETAINED_IDENTITY_MATCH.replaceAll('u.', 'p.')})
       ELSE NOT EXISTS (SELECT 1 FROM requests AS r WHERE ${RETAINED_IDENTITY_MATCH})
     END`,

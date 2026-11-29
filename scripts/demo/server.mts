@@ -61,7 +61,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
   const spent = new Map<string, number>();
   /** Credential names turned off through PATCH /credentials/status. */
   const disabled = new Set<string>();
-  // A missing or broken file switches no key off, like the proxy keeping its last good config.
+  // A missing or unparsable file switches no key off for that answer, so the demo keeps serving.
   const offKeys = () => {
     try {
       return userConfigPath ? disabledKeyAccounts(readFileSync(userConfigPath, 'utf8')) : [];

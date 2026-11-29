@@ -3,6 +3,7 @@ import type { ActivityCounts, ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import { addToTotals, dailyTotals, readTotalRows, storedTotalKey, totalKey, type ActivityTotal } from './activityTotals';
 import { accountedUsage, identityKey, rememberUsage } from './usageLedger';
+export { backfillRetainedDecodeTotals } from './activityDecodeBackfill';
 
 /** Exact counts that prove a day's stored requests are the whole day. Cost is excluded: prices may have changed since. */
 const USAGE_COUNTS = ['requests', 'failed', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'unpricedRequests'] as const;
@@ -57,7 +58,9 @@ function rebuildDay(db: Db, day: string, existing: ActivityTotal[], requests: Re
   if (!keepRecordedCost(hours, before, repriced)) return;
   const remove = db.prepare('DELETE FROM activity_totals WHERE key = ?');
   const insert = db.prepare('INSERT INTO activity_totals (key, total) VALUES (?, ?)');
-  const moveIdentity = db.prepare("UPDATE usage_identities SET event = json_set(event, '$.totalStart', ?, '$.totalDay', ?, '$.costUsd', ?, '$.uncachedCostUsd', ?, '$.latencyCount', ?, '$.latencySumMs', ?, '$.ttftCount', ?, '$.ttftSumMs', ?, '$.thinkingTokens', ?, '$.detail', json('true')) WHERE key = ?");
+  const moveIdentity = db.prepare(`UPDATE usage_identities SET event = json_set(event,
+    '$.totalStart', ?, '$.totalDay', ?, '$.costUsd', ?, '$.uncachedCostUsd', ?, '$.latencyCount', ?, '$.latencySumMs', ?, '$.ttftCount', ?, '$.ttftSumMs', ?,
+    '$.decodeCount', ?, '$.decodeMs', ?, '$.decodeTokens', ?, '$.thinkingTokens', ?, '$.detail', json('true')) WHERE key = ?`);
   for (const t of existing) remove.run(rawKeys.get(storedTotalKey(t))!);
   for (const t of hours.values()) insert.run(storedTotalKey(t), JSON.stringify(t));
   for (const { id, event: e } of requests) {
@@ -70,7 +73,8 @@ function rebuildDay(db: Db, day: string, existing: ActivityTotal[], requests: Re
       const total = repriced.get(key)![k];
       counts[k] = total === 0 ? 0 : counts[k] * (before.get(key)![k] / total);
     }
-    moveIdentity.run(start, day, counts.costUsd, counts.uncachedCostUsd, counts.latencyCount, counts.latencySumMs, counts.ttftCount, counts.ttftSumMs, e.thinkingTokens ?? null, identityKey(e));
+    moveIdentity.run(start, day, counts.costUsd, counts.uncachedCostUsd, counts.latencyCount, counts.latencySumMs, counts.ttftCount, counts.ttftSumMs,
+      counts.decodeCount, counts.decodeMs, counts.decodeTokens, e.thinkingTokens ?? null, identityKey(e));
   }
 }
 

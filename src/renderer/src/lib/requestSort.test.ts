@@ -65,6 +65,15 @@ describe('sortRequests', () => {
     const priced = [row(1, { outputTokens: 1 }), row(2, { model: 'unknown-model' }), row(3, { outputTokens: 1000 })];
     expect(ids(sortRequests(priced, { key: 'cost', desc: false }, labels))).toEqual([1, 3, 2]);
   });
+  it('sorts by estimated stream throughput and keeps requests without samples last', () => {
+    const durations = [
+      row(1, { outputTokens: 100, latencyMs: 1010 }),
+      row(2, { stream: false, outputTokens: 120, latencyMs: 750, ttftMs: 250 }),
+      row(3, { outputTokens: 12, latencyMs: 580, ttftMs: 500 }),
+    ];
+    expect(ids(sortRequests(durations, { key: 'speed', desc: false }, labels))).toEqual([1, 3, 2]);
+    expect(ids(sortRequests(durations, { key: 'speed', desc: true }, labels))).toEqual([3, 1, 2]);
+  });
   it('sorts accounts by name', () => {
     const named = [row(1, { authIndex: 'b' }), row(2, { authIndex: 'a' })];
     expect(ids(sortRequests(named, { key: 'account', desc: false }, labels))).toEqual([2, 1]);

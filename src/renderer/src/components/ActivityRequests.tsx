@@ -8,11 +8,13 @@ import { conversationLabel } from '../lib/conversationNames';
 import { dayLabel } from '../lib/format';
 import { OLDER_DAYS_WINDOW } from '@shared/activityOlder';
 import { createOlderDays, olderPage, OlderReadError } from '../lib/olderActivity';
+import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
 import { mergeRefreshedRows, reconcileRows, refreshedShownCount, REQUEST_RENDER_BATCH } from '../lib/requestRows';
 import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, nextSort, REQUEST_COLUMNS, sortRequests, type RequestSort } from '../lib/requestSort';
 import { now } from '../store';
 import { costText } from './activityFormat';
+import { RateLimitHealthPanel } from './RateLimitHealthPanel';
 import { REQUEST_COLUMN_COUNT, RequestRow } from './RequestRow';
 import { appLocale } from '@shared/timeFormat';
 
@@ -221,7 +223,11 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     }));
   });
 
+  const health = createHealthReport(() => props.scope);
+
   return (
+    <>
+    <RateLimitHealthPanel report={health()} account={props.account} compact />
     <div class="card table-card requests-card">
       <div class="requests-scroll">
       <table class="table dense">
@@ -318,5 +324,6 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
       </table>
       </div>
     </div>
+    </>
   );
 }

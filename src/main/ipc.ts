@@ -287,6 +287,7 @@ const handlers: Handlers = {
   },
   activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
   activityWaste: (q) => activityLog.call('waste', q),
+  activityHealth: (scope) => activityLog.call('health', scope),
   activityCoverage: () => activityLog.call('coverage'),
   traceQuery: (q) => activityLog.call('traceQuery', q ?? {}),
   traceAttempts: (q) => activityLog.call('traceAttempts', q),

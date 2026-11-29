@@ -1,11 +1,12 @@
 import { createEffect, createMemo, Show, type JSX } from 'solid-js';
+import { pooledTokPerSec } from '@shared/decodeSpeed';
 import { inScope, type ActivityScope } from '@shared/activityScope';
 import type { CompareReport } from '@shared/activityCompare';
 import {
   axisLabel, bucketStarts, bucketTitle, bucketUnit, daysToFetch, floorTo, type BucketUnit, type Range, type Span,
 } from '../lib/activityRange';
 import { byAccount, byClient, byModel, byModelEffort, series, summarize } from '../lib/activityStats';
-import { compactNumber, usd } from '../lib/format';
+import { compactNumber, tokPerSec, usd } from '../lib/format';
 import { createOlderBuckets } from '../lib/olderActivity';
 import { Notice } from './ui';
 import { activityBuckets, holdActivityDays, now, settings } from '../store';
@@ -92,6 +93,9 @@ export function ActivityOverview(props: {
         <Stat label="API cost" value={costText(total())} sub="at list prices" info={<ActivityInfo unpriced={unpriced()} />} />
         <Stat label="Tokens" value={compactNumber(total().totalTokens)} sub={`${compactNumber(total().outputTokens)} output`} />
         <Stat label="Requests" value={total().requests.toLocaleString(appLocale())} sub={`${total().failed.toLocaleString(appLocale())} failed`} />
+        <Stat label="Avg speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))}
+          sub={`${total().decodeCount.toLocaleString(appLocale())} streamed`}
+          title="Estimated stream throughput: output tokens / (total − first token). Includes pre-token wait where TTFT marks the first byte." />
         <Stat label="Cache hit" value={hitRate(total())} sub={`${compactNumber(total().cachedTokens)} from cache`} title="Prompt tokens served from the prompt cache" />
         <Stat label="Cache savings" value={usd(savings(total()))} sub="vs. no caching" title="List-price cost with every prompt token uncached, minus the estimate" />
       </div>

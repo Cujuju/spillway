@@ -15,6 +15,7 @@ import type { WasteQuery, WasteReport } from './activityWaste';
 import type { BuildInfo } from './buildInfo';
 import type { DiagnosticPreview, DiagnosticSaveResult, DiagnosticSelection } from './diagnosticBundle';
 import type { DriftQuery, DriftReport } from './drift';
+import type { RateLimitHealthReport } from './rateLimitHealth';
 import type { TestPlanRequest, TestPlan, ThinkingTest } from './thinkingTest';
 import type { CanaryResult, CanaryStatus } from './canary';
 import type { AppSettings } from './settings';
@@ -141,6 +142,7 @@ export interface DesktopApi {
   activityCompare(query: CompareQuery): Promise<CompareReport | null>;
   /** Prompt bloat, cost anatomy, cold cache misses, and top burn sessions (Waste); null for a malformed query. */
   activityWaste(query: WasteQuery): Promise<WasteReport | null>;
+  activityHealth(scope: ActivityScope): Promise<RateLimitHealthReport>;
   /** Share of local client usage that went through the proxy. */
   activityImportState(): Promise<ActivityImportState>;
   archiveMigrationState(): Promise<ArchiveMigrationState>;
@@ -270,6 +272,7 @@ export const INVOKE = {
   activityThinking: 'activity:thinking',
   activityCompare: 'activity:compare',
   activityWaste: 'activity:waste',
+  activityHealth: 'activity:health',
   activityImportState: 'activity:import-state',
   archiveMigrationState: 'archive:migration-state',
   activityCoverage: 'activity:coverage',

@@ -30,7 +30,8 @@ export const identityKey = (e: ActivityEvent): string => e.source === 'client-lo
 export const identityKeySql = (event: string): string => `CASE WHEN json_extract(${event}, '$.source') = 'client-log' THEN 'client-log:' || json_extract(${event}, '$.requestId')
   ELSE 'proxy:' || json_extract(${event}, '$.requestId') || ':' || coalesce(json_extract(${event}, '$.authIndex'), '') || ':' || json_extract(${event}, '$.at') END`;
 
-export type AccountedActivityEvent = ActivityEvent & Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd' | 'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs'>>;
+export type AccountedActivityEvent = ActivityEvent & Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'
+  | 'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs' | 'decodeCount' | 'decodeMs' | 'decodeTokens'>>;
 /** Uses the cost actually counted when available, including migration's historical price scaling. */
 export function accountedUsage(e: AccountedActivityEvent): ActivityCounts {
   const counts = emptyCounts();
@@ -52,10 +53,10 @@ export function countedUsage(row: IdentityRow): ActivityCounts {
 export function rememberUsage(db: Db, e: AccountedActivityEvent, id: number, totalStart: number | null = localHourStart(Date.parse(e.at)), totalDay = localDay(Date.parse(e.at))): void {
   const { requestId, model, authIndex, sessionId, turnKey, thinkingTokens,
     inputTokens, outputTokens, cachedTokens, cacheWriteTokens, cacheWrite1hTokens, cacheWriteLongTokens, tier, failed } = e;
-  const { costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs } = accountedUsage(e);
+  const { costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs, decodeCount, decodeMs, decodeTokens } = accountedUsage(e);
   const statements = statementsFor(db);
   statements.insert.run([identityKey(e), JSON.stringify({
-    costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs,
+    costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs, decodeCount, decodeMs, decodeTokens,
     ...(e.effectiveModel ? { effectiveModel: e.effectiveModel } : {}), ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}),
     totalStart, totalDay, requestId, model, authIndex, sessionId, turnKey, thinkingTokens, detail: true,
     inputTokens, outputTokens, cachedTokens, cacheWriteTokens, cacheWrite1hTokens, cacheWriteLongTokens, tier, failed,
@@ -137,19 +138,20 @@ export function reconcileUsage(db: Db, e: ActivityEvent): { skip: boolean; remov
   const match = [...byUpstream, ...bySession].find((r) => sameUsage(identityEvent(r), e));
   if (!match) return { skip: false };
   statements.matched.run(match.key);
+  const other = ownedRequest(db, match) ?? identityEvent(match);
+  if (e.source === 'proxy') fillMetadata(db, match, e, other);
   rememberUsage(db, e, e.source === 'proxy' ? 0 : match.row_id);
   statements.matched.run(identityKey(e));
-  const other = ownedRequest(db, match) ?? identityEvent(match);
   if (e.source === 'client-log') { fillMetadata(db, match, other, e); return { skip: true, id: match.row_id }; }
-  fillMetadata(db, match, e, other);
   statements.removeRequest.run(match.row_id, identityEvent(match).requestId);
   return { skip: false, removeCounts: countedUsage(match), removeKey: removalKey(match), relinkKey: match.key };
 }
 
 /** A legacy identity belongs to the daily baseline even if newer usage shares its hour. */
-export function removalKey(row: IdentityRow): string {
+export function removalKey(row: IdentityRow, reasoningEffort?: string | null): string {
   const e = identityEvent(row) as ActivityEvent & { totalStart?: number | null; totalDay?: string };
-  return storedTotalKey({ ...e, day: e.totalDay ?? localDay(Date.parse(e.at)), start: e.totalStart ?? undefined });
+  return storedTotalKey({ ...e, reasoningEffort: reasoningEffort ?? e.reasoningEffort,
+    day: e.totalDay ?? localDay(Date.parse(e.at)), start: e.totalStart ?? undefined });
 }
 
 /** Repair deleted transcript links only when a retained matched proxy is unambiguous. */

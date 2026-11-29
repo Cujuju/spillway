@@ -1,10 +1,11 @@
 import type { SessionKind } from '@shared/types';
+import { decodeSample } from '@shared/decodeSpeed';
 import { promptTokens } from '@shared/modelPrices';
 import { isSubagentSession, traceNodeId, type TraceAttempt, type TraceMetrics, type TraceNode } from '@shared/sessionTrace';
 
 const emptyMetrics = (): TraceMetrics => ({ attempts: 0, failed: 0, unknownOutcomes: 0, proxyAttempts: 0, importedAttempts: 0,
   usageKnown: 0, missingUsage: 0, unpriced: 0, priced: 0, tokens: null, costUsd: null,
-  accountMoves: 0, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0 });
+  accountMoves: 0, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0, decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
 
 /** Iterative strongly connected components: linear work, including long chains and cycles. */
 function components(parents: Map<string, Set<string>>): Map<string, number> {
@@ -79,6 +80,8 @@ export function traceNodes(observations: TraceAttempt[]): TraceNode[] {
       if (a.latencyMs !== null && a.latencyMs > 0) { m.latencyCount++; m.latencySumMs += a.latencyMs; }
       if (a.ttftMs !== null && a.ttftMs > 0) { m.ttftCount++; m.ttftSumMs += a.ttftMs; }
     }
+    const decode = decodeSample({ source: a.source, stream: a.stream, failed: a.failed, outputTokens: a.tokens?.outputTokens ?? null, latencyMs: a.latencyMs, ttftMs: a.ttftMs });
+    if (decode) { m.decodeCount++; m.decodeMs += decode.ms; m.decodeTokens += decode.tokens; }
   }
   const groups = components(parents);
   for (const node of nodes.values()) {

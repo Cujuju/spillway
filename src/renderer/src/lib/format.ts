@@ -75,6 +75,12 @@ export function msDuration(ms: number | null): string {
   return ms < SHOW_SECONDS_FROM_MS ? `${Math.round(ms)} ms` : `${(ms / MS_PER_SECOND).toFixed(1)} s`;
 }
 
+const WHOLE_TOKENS_PER_SECOND_FROM = 100;
+export function tokPerSec(tps: number | null): string {
+  if (tps === null || !Number.isFinite(tps) || tps <= 0) return '—';
+  return `${tps >= WHOLE_TOKENS_PER_SECOND_FROM ? Math.round(tps) : tps.toFixed(1)} tok/s`;
+}
+
 /** "1.2M", "34K", "980" for token counts. */
 export function compactNumber(v: number): string {
   return numberFormat({ notation: 'compact', maximumFractionDigits: 1 }).format(v);

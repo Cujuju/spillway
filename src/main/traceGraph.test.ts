@@ -5,7 +5,7 @@ import { traceNodes } from './traceGraph';
 function attempt(id: string, sessionId: string | null, parentSessionId: string | null = null, patch: Partial<TraceAttempt> = {}): TraceAttempt {
   return { id, at: '2026-11-05T12:00:00.000Z', requestId: id, selectionId: `selection-${id}`, traceId: `trace-${id}`,
     origin: 'activity', source: 'proxy', sessionId, parentSessionId, sessionKind: null, model: 'coding', effectiveModel: 'claude-opus-5-5', reasoningEffort: 'high', provider: 'claude', client: 'Claude Code', authIndex: 'account-a', movedFrom: null,
-    failed: false, statusCode: null, latencyMs: 1000, ttftMs: 100, tokens: { inputTokens: 1000, outputTokens: 100, cachedTokens: 500, cacheWriteTokens: 200 }, costUsd: 0.01,
+    stream: true, failed: false, statusCode: null, latencyMs: 1000, ttftMs: 100, tokens: { inputTokens: 1000, outputTokens: 100, cachedTokens: 500, cacheWriteTokens: 200 }, costUsd: 0.01,
     downstreamTransport: 'http', upstreamTransport: 'http', transportFallbackReason: null,
     captureState: 'missing', captureReason: 'metadata-only', compactionEndpoint: false, ...patch };
 }
@@ -31,6 +31,7 @@ it('replays and reorders a realistic fixture without inventing links or accumula
   const nodes = traceNodes(all);
   const review = nodes.find((n) => n.sessionId === 'claude:project:agent:review')!;
   expect(review).toMatchObject({ kind: 'subagent', exchanges: 1, parents: [{ sessionId: 'claude:project', observed: true, cycle: false }], metrics: { attempts: 2, costUsd: 0.02, tokens: 3600, accountMoves: 1, latencyCount: 1 } });
+  expect(review.metrics).toMatchObject({ decodeCount: 1, decodeMs: 900, decodeTokens: 100 });
   expect(nodes.find((n) => n.sessionId === 'claude:project')?.metrics.attempts).toBe(1);
   expect(nodes.reduce((n, x) => n + x.metrics.attempts, 0)).toBe(all.length);
   expect(nodes.find((n) => n.sessionId === 'codex:implementation')?.parents[0]?.kind).toBe('unknown');
@@ -38,6 +39,12 @@ it('replays and reorders a realistic fixture without inventing links or accumula
   expect(nodes.find((n) => n.sessionId === 'codex:ambiguous')).toMatchObject({ conflictingParents: true, parentCount: 2 });
   expect(nodes.find((n) => n.sessionId === 'claude:project:agent:unknown')).toMatchObject({ kind: 'subagent', parents: [] });
   for (const id of ['codex:cycle-a', 'codex:cycle-b', 'codex:self']) expect(nodes.find((n) => n.sessionId === id)?.parents[0]?.cycle).toBe(true);
+});
+
+it.each([{ stream: false }, { failed: null }])('excludes trace attempts from stream throughput totals with %j', (patch) => {
+  const tokens = { inputTokens: 1000, outputTokens: 120, cachedTokens: 500, cacheWriteTokens: 200 };
+  const [node] = traceNodes([attempt('request', 'claude:project', null, { tokens, latencyMs: 750, ttftMs: 250, ...patch })]);
+  expect(node?.metrics).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
 });
 
 it('keeps unassigned exchanges separate, with unknown usage/outcome instead of zero or success', () => {

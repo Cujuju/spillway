@@ -1,5 +1,7 @@
 import { queryDrift, storeCanaryResults, queryCanaryResults } from './driftStore';
 import type { DriftQuery } from '@shared/drift';
+import { queryRateLimitHealth } from './rateLimitHealth';
+import type { RateLimitHealthReport } from '@shared/rateLimitHealth';
 import { prepareTest } from './thinkingTestPlan';
 import type { TestPlanRequest, ThinkingTest } from '@shared/thinkingTest';
 import { settingKey } from '@shared/thinking';
@@ -101,6 +103,7 @@ export class ActivityLog {
     return Object.fromEntries(rows.map((r) => [r.setting_key, JSON.parse(r.test)]));
   }
   driftQuery(q: DriftQuery) { return queryDrift(this.db, q); }
+  health(scope: ActivityScope): RateLimitHealthReport { return queryRateLimitHealth(this.db, scope); }
   canaryLastRunAt(): string | null {
     return (this.db.prepare("SELECT max(json_extract(result, '$.at')) AS at FROM canary_results").get() as { at: string | null }).at;
   }
@@ -263,7 +266,8 @@ export class ActivityLog {
           for (const r of this.conn!.prepare('SELECT id, day, event FROM requests').all() as (RequestRow & { day: string })[]) {
             const e = toStored(r);
             // Old totals did not count timings; seeding identities must not manufacture subtraction samples.
-            rememberUsage(this.conn!, { ...e, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0 }, r.id, null, r.day);
+            rememberUsage(this.conn!, { ...e, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0,
+              decodeCount: 0, decodeMs: 0, decodeTokens: 0 }, r.id, null, r.day);
           }
           this.conn!.prepare("INSERT INTO meta VALUES ('usage-ledger-seeded', '1')").run();
         })();

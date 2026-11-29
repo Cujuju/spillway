@@ -1,7 +1,8 @@
 import type { ActivityScope } from './activityScope';
+import { pooledTokPerSec } from './decodeSpeed';
 export interface DriftQuery { from: string; to: string; scope: ActivityScope }
 /** `observedAttempts`: attempts from sources that see failures (the proxy); the failure-rate denominator. */
-export interface DriftDay { day: string; replies: number; failed: number; observedAttempts: number; outputTokens: number; thinkingTokens: number; thinkingKnown: number; noThinking: number; ttftSumMs: number; ttftCount: number; latencySumMs: number; latencyCount: number }
+export interface DriftDay { day: string; replies: number; failed: number; observedAttempts: number; outputTokens: number; thinkingTokens: number; thinkingKnown: number; noThinking: number; ttftSumMs: number; ttftCount: number; latencySumMs: number; latencyCount: number; decodeTokens: number; decodeMs: number; decodeCount: number }
 export interface DriftChange { at: string; day: string; kind: 'client-version' | 'settings'; client: string | null; from: string | null; to: string; details: string[] }
 export interface DriftSeries { key: string; provider: string; model: string; effort: string | null; replies: number; days: DriftDay[]; changes: DriftChange[] }
 export interface DriftReport { from: string; to: string; retainedFrom: string | null; series: DriftSeries[] }
@@ -17,7 +18,7 @@ export const DRIFT_FLAG_Z = 3.5;
 export const DRIFT_MIN_SPREAD_FRACTION = 0.05;
 /** Normal-consistent scale for median absolute deviation. */
 const MAD_SCALE = 1.4826;
-export const DRIFT_METRICS = ['thinkingPerReply', 'outputPerReply', 'noThinkingRate', 'meanTtftMs', 'failureRate'] as const;
+export const DRIFT_METRICS = ['thinkingPerReply', 'outputPerReply', 'noThinkingRate', 'meanTtftMs', 'decodeTokPerSec', 'failureRate'] as const;
 export type DriftMetric = typeof DRIFT_METRICS[number];
 export const DRIFT_MIN_SPREAD: Record<DriftMetric, number> = {
   // Ten tokens suppress negligible changes in thinking output.
@@ -30,8 +31,13 @@ export const DRIFT_MIN_SPREAD: Record<DriftMetric, number> = {
   failureRate: 0.01,
   // Fifty milliseconds suppress small timing fluctuations.
   meanTtftMs: 50,
+  // Three tok/s suppress negligible day-to-day throughput wobble.
+  decodeTokPerSec: 3,
 };
 export function driftValue(day: DriftDay, metric: DriftMetric): number | null {
+  if (metric === 'decodeTokPerSec') {
+    return day.decodeCount < DRIFT_MIN_DAY_SAMPLES ? null : pooledTokPerSec(day.decodeTokens, day.decodeMs, day.decodeCount);
+  }
   const [sum, count] = metric === 'thinkingPerReply' ? [day.thinkingTokens, day.thinkingKnown] : metric === 'outputPerReply' ? [day.outputTokens, day.replies] : metric === 'noThinkingRate' ? [day.noThinking, day.thinkingKnown] : metric === 'meanTtftMs' ? [day.ttftSumMs, day.ttftCount] : [day.failed, day.observedAttempts];
   return count < DRIFT_MIN_DAY_SAMPLES ? null : sum / count;
 }

@@ -1,8 +1,9 @@
+import { requestTokPerSec } from '@shared/decodeSpeed';
 import { tokenCost } from '@shared/modelPrices';
 import { createMemo, type Accessor } from 'solid-js';
 import type { StoredActivityEvent } from '@shared/types';
 
-export type SortKey = 'time' | 'account' | 'effort' | 'conversation' | 'client' | 'result' | 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cost' | 'firstToken' | 'totalTime';
+export type SortKey = 'time' | 'account' | 'effort' | 'conversation' | 'client' | 'result' | 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cost' | 'firstToken' | 'totalTime' | 'speed';
 export interface RequestSort {
   key: SortKey;
   desc: boolean;
@@ -38,6 +39,7 @@ export const REQUEST_COLUMNS: readonly RequestColumn[] = [
   { key: 'cost', label: 'API cost', num: true, title: 'At API list prices', value: (e) => tokenCost(e.provider, e.effectiveModel ?? e.model, e.at, e)?.usd ?? null },
   { key: 'firstToken', label: 'First token', num: true, title: 'Time to first token', value: (e) => e.ttftMs },
   { key: 'totalTime', label: 'Total time', num: true, value: (e) => e.latencyMs },
+  { key: 'speed', label: 'Speed', num: true, title: 'Estimated stream throughput: output tokens / (total − first token). Includes pre-token wait where TTFT marks the first byte.', value: (e) => requestTokPerSec(e) },
 ];
 
 export const DEFAULT_SORT: RequestSort = { key: 'time', desc: true };

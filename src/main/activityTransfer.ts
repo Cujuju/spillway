@@ -22,15 +22,18 @@ export const RETAINED_IDENTITY_MATCH = `r.id = u.row_id AND json_extract(r.event
 export function* exportActivityEvents(db: Db): Generator<AccountedActivityEvent> {
   const retained = `SELECT r.event, json_extract(u.event, '$.costUsd') AS costUsd, json_extract(u.event, '$.uncachedCostUsd') AS uncachedCostUsd,
     json_extract(u.event, '$.latencyCount') AS latencyCount, json_extract(u.event, '$.latencySumMs') AS latencySumMs,
-    json_extract(u.event, '$.ttftCount') AS ttftCount, json_extract(u.event, '$.ttftSumMs') AS ttftSumMs
+    json_extract(u.event, '$.ttftCount') AS ttftCount, json_extract(u.event, '$.ttftSumMs') AS ttftSumMs,
+    json_extract(u.event, '$.decodeCount') AS decodeCount, json_extract(u.event, '$.decodeMs') AS decodeMs, json_extract(u.event, '$.decodeTokens') AS decodeTokens
     FROM requests r LEFT JOIN usage_identities u ON ${RETAINED_IDENTITY_MATCH} ORDER BY r.id`;
   for (const r of db.prepare(retained).iterate() as Iterable<{ event: string; costUsd: number | null; uncachedCostUsd: number | null;
-    latencyCount: number | null; latencySumMs: number | null; ttftCount: number | null; ttftSumMs: number | null }>) {
+    latencyCount: number | null; latencySumMs: number | null; ttftCount: number | null; ttftSumMs: number | null;
+    decodeCount: number | null; decodeMs: number | null; decodeTokens: number | null }>) {
     const e = JSON.parse(r.event) as AccountedActivityEvent;
     // The ledger records the samples actually counted. Older hourly totals had none, even if details retain a duration.
     yield { ...e, costUsd: r.costUsd ?? e.costUsd, uncachedCostUsd: r.uncachedCostUsd ?? e.uncachedCostUsd,
       latencyCount: r.latencyCount ?? e.latencyCount ?? 0, latencySumMs: r.latencySumMs ?? e.latencySumMs ?? 0,
-      ttftCount: r.ttftCount ?? e.ttftCount ?? 0, ttftSumMs: r.ttftSumMs ?? e.ttftSumMs ?? 0 };
+      ttftCount: r.ttftCount ?? e.ttftCount ?? 0, ttftSumMs: r.ttftSumMs ?? e.ttftSumMs ?? 0,
+      decodeCount: r.decodeCount ?? e.decodeCount ?? 0, decodeMs: r.decodeMs ?? e.decodeMs ?? 0, decodeTokens: r.decodeTokens ?? e.decodeTokens ?? 0 };
   }
   // Whole-day baselines without identities cannot be deduplicated and remain local.
   const sql = `SELECT u.* FROM usage_identities u WHERE NOT EXISTS (SELECT 1 FROM requests r

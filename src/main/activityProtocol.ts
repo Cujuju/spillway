@@ -3,7 +3,7 @@ import type { conversationNames } from './conversationNames';
 import type { ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import type { CatalogPrices } from '@shared/modelPrices';
 import type { ActivityBucketDelta } from '@shared/types';
-export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'driftQuery' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'prune' | 'setRetention' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
+export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'prune' | 'setRetention' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
   names: typeof conversationNames.names;
   activityOlderBoundaries: ActivityLog['activityOlderBoundaries'];
   close(): Promise<void>;
@@ -13,7 +13,7 @@ export type Method = keyof (ActivityMethods & EvalMethods);
 /** Pure SELECT-only SQLite methods safe to run concurrently in the WAL reader worker. */
 export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
   'page', 'day', 'days', 'daySummaries', 'totalsList', 'buckets', 'bucketSnapshot',
-  'compare', 'waste', 'driftQuery', 'coverage', 'thinkingTests',
+  'compare', 'waste', 'driftQuery', 'health', 'coverage', 'thinkingTests',
   // Runs on the WAL reader; may briefly lag writes still queued on the writer worker.
   'traceQuery', 'traceAttempts',
 ]);

@@ -77,6 +77,28 @@ it('compares prior-range settings, scopes efforts/accounts/source and excludes f
   } finally { db.close(); }
 });
 
+it('pools throughput samples from successful streamed proxy attempts with valid timings', () => {
+  const db = new Database(':memory:');
+  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+  try {
+    const sample = { provider: 'claude', model: 'opus', source: 'proxy', stream: true, failed: false, outputTokens: 100, ttftMs: 10, latencyMs: 30 };
+    const insert = db.prepare('INSERT INTO requests(day,event) VALUES (?,?)');
+    for (const fields of [
+      {}, { outputTokens: 200, ttftMs: 5.5, latencyMs: 46 },
+      { stream: false }, { stream: 1 }, { failed: true }, { source: 'client-log' },
+      { latencyMs: 10 }, { latencyMs: 9 }, { ttftMs: 0 }, { outputTokens: 0 },
+      { outputTokens: '100' }, { ttftMs: '10' }, { latencyMs: '30' },
+    ]) {
+      insert.run('2026-11-08', JSON.stringify({ ...sample, ...fields }));
+    }
+    const report = queryDrift(db, { from: '2026-11-08', to: '2026-11-09', scope: EVERY_REQUEST });
+    expect(report.series[0]?.days).toMatchObject([
+      { decodeTokens: 300, decodeMs: 60.5, decodeCount: 2 },
+      { decodeTokens: 0, decodeMs: 0, decodeCount: 0 },
+    ]);
+  } finally { db.close(); }
+});
+
 it('bounds change history to the seven-day lookback', () => {
   const db = new Database(':memory:');
   db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');

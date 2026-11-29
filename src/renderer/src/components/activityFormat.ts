@@ -1,7 +1,8 @@
+import { pooledTokPerSec } from '@shared/decodeSpeed';
 import type { ActivityCounts } from '@shared/types';
 import type { Metric, Summary } from '../lib/activityStats';
 import { metricValue } from '../lib/activityStats';
-import { compactNumber, pct, usd } from '../lib/format';
+import { compactNumber, pct, tokPerSec, usd } from '../lib/format';
 import type { TipRow } from './ChartTip';
 import { appLocale } from '@shared/timeFormat';
 
@@ -18,12 +19,16 @@ export const hitRate = (s: Summary) => (s.cacheHitRate === null ? '—' : pct(s.
 export const savings = (s: Summary) => Math.max(0, s.uncachedCostUsd - s.costUsd);
 
 /** Hover readout for one bucket or cell. */
-export const countRows = (s: Summary): TipRow[] => [
-  { label: 'API cost', value: costText(s) },
-  { label: 'Requests', value: `${s.requests.toLocaleString(appLocale())}${s.failed ? ` (${s.failed} failed)` : ''}` },
-  { label: 'Input', value: compactNumber(s.inputTokens) },
-  { label: 'Output', value: compactNumber(s.outputTokens) },
-  { label: 'Cache read', value: compactNumber(s.cachedTokens) },
-  { label: 'Cache write', value: compactNumber(s.cacheWriteTokens) },
-  { label: 'Cache hit', value: hitRate(s) },
-];
+export const countRows = (s: Summary): TipRow[] => {
+  const speed = pooledTokPerSec(s.decodeTokens, s.decodeMs, s.decodeCount);
+  return [
+    { label: 'API cost', value: costText(s) },
+    { label: 'Requests', value: `${s.requests.toLocaleString(appLocale())}${s.failed ? ` (${s.failed} failed)` : ''}` },
+    { label: 'Input', value: compactNumber(s.inputTokens) },
+    { label: 'Output', value: compactNumber(s.outputTokens) },
+    { label: 'Cache read', value: compactNumber(s.cachedTokens) },
+    { label: 'Cache write', value: compactNumber(s.cacheWriteTokens) },
+    { label: 'Cache hit', value: hitRate(s) },
+    ...(speed === null ? [] : [{ label: 'Avg speed', value: tokPerSec(speed) }]),
+  ];
+};

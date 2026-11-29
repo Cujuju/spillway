@@ -29,12 +29,16 @@ const query: TraceQuery = { from: new Date(Date.parse(at) - 86_400_000).toISOStr
 
 it('reads both trace endpoints through a read-only WAL connection', () => {
   const { config, observe } = setup();
-  const e = observe(event());
+  const e = observe(event({ stream: true, outputTokens: 12, latencyMs: 580, ttftMs: 500 }));
+  const nonStreamed = observe(event({ stream: false, outputTokens: 120, latencyMs: 750, ttftMs: 250 }));
   const reader = new ActivityLog({ ...config, readonly: true });
   logs.unshift(reader);
   const nodeId = `session:${e.sessionId}`;
-  expect(reader.traceQuery(query).nodes[0]?.id).toBe(nodeId);
-  expect(reader.traceAttempts({ ...query, nodeId }).attempts[0]?.traceId).toBe(e.traceId);
+  expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, metrics: { decodeCount: 1, decodeMs: 80, decodeTokens: 12 } });
+  expect(reader.traceAttempts({ ...query, nodeId }).attempts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ traceId: e.traceId, stream: true }),
+    expect.objectContaining({ traceId: nonStreamed.traceId, stream: false }),
+  ]));
 });
 
 it('expires retained archive bodies on maintenance without trace reads pruning them', () => {

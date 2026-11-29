@@ -16,7 +16,7 @@ import { Notice, Select } from '../components/ui';
 import { poolWindowKey } from '../lib/forecast';
 import { compactDuration } from '../lib/format';
 import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
-import { durationChoices, lengthLineId } from '../lib/poolWindows';
+import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
 import { providerVar } from '../lib/providers';
 import { history, proxyStatus, setPage, settings, shownText, snapshot, updateSettings, usageError } from '../store';
 import { PageHeader } from '../components/PageHeader';
@@ -27,8 +27,6 @@ const ACCOUNT_SORTS: readonly { value: AppSettings['dashboard']['accountSort']; 
   { value: 'usage', label: 'Most left' },
   { value: 'name', label: 'Name' },
 ];
-/** Claude first: it is the provider this app was built around; the rest by account count. */
-const PRIMARY_PROVIDER = 'claude';
 /** Bounds stored early-reset dismissals in localStorage across restarts. */
 const MAX_DISMISSED_EARLY_RESETS = 50;
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
@@ -57,13 +55,7 @@ export function Dashboard() {
   // Disabled accounts take no traffic, so the page leaves them out entirely; AI Providers turns them back on.
   const creds = createMemo(() => allCreds().filter((c) => !c.disabled));
   const hiddenCount = () => allCreds().length - creds().length;
-  const providers = createMemo(() => {
-    const counts = new Map<string, number>();
-    for (const c of creds()) counts.set(c.provider, (counts.get(c.provider) ?? 0) + 1);
-    return [...counts]
-      .map(([id, count]) => ({ id, count }))
-      .sort((a, b) => Number(b.id === PRIMARY_PROVIDER) - Number(a.id === PRIMARY_PROVIDER) || b.count - a.count);
-  });
+  const providers = createMemo(() => dashboardProviders(creds()));
   const multi = () => providers().length > 1;
   // Several providers open on All, so every pool's quota and drain show at once.
   const provider = () => {

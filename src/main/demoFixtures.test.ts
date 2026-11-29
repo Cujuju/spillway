@@ -12,7 +12,7 @@ describe('demo fixtures', () => {
 
   it('parse as the proxy usage payload, every account and window kept', () => {
     const snapshot = parseUsageSnapshot(usageWindows(data, new Map()));
-    expect(snapshot.credentials.map((c) => c.id)).toEqual(ACCOUNTS.map((a) => a.id));
+    expect(snapshot.credentials.map((c) => c.id).sort()).toEqual(ACCOUNTS.map((a) => a.id).sort());
     for (const c of snapshot.credentials) {
       const spec = ACCOUNTS.find((a) => a.id === c.id)!;
       expect(c.canRefresh).toBe(spec.canRefresh);

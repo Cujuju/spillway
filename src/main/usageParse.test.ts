@@ -59,17 +59,23 @@ describe('credential label', () => {
   it('defaults to the email domain', () => expect(labelOf({ email: 'someone@example.com', label: 'someone@example.com' })).toBe('example.com'));
   it('prefers the note', () => expect(labelOf({ email: 'someone@example.com', note: 'Work' })).toBe('Work'));
   it('falls back to the proxy label without an email', () => expect(labelOf({ label: 'API key' })).toBe('API key'));
-  it('numbers labels shared within a provider, in id order', () => {
-    const labels = parseUsageSnapshot({
-      credentials: [
-        { id: 'b', provider: 'claude', email: 'two@example.org' },
-        { id: 'a', provider: 'claude', email: 'one@example.org' },
-        { id: 'c', provider: 'codex', email: 'three@example.org' },
-        { id: 'd', provider: 'claude', email: 'four@example.com' },
-      ],
-    }).credentials.map((c) => c.label);
-    expect(labels).toEqual(['example.org 2', 'example.org 1','example.org', 'example.com']);
-  });
+});
+
+it('orders credentials by normalized provider and id while preserving duplicate label numbers', () => {
+  const credentials = [
+    { id: 'a', provider: 'claude', email: 'one@example.org' },
+    { id: '0', provider: 'Codex', email: 'three@example.org' },
+    { id: 'B', provider: 'Claude', email: 'two@example.org' },
+    { id: 'd', provider: 'claude', email: 'four@example.com' },
+  ];
+  const parsed = parseUsageSnapshot({ credentials }).credentials;
+  expect(parsed.map(({ provider, id, label }) => ({ provider, id, label }))).toEqual([
+    { provider: 'claude', id: 'B', label: 'example.org 2' },
+    { provider: 'claude', id: 'a', label: 'example.org 1' },
+    { provider: 'claude', id: 'd', label: 'example.com' },
+    { provider: 'codex', id: '0', label: 'example.org' },
+  ]);
+  expect(parseUsageSnapshot({ credentials: credentials.toReversed() }).credentials).toEqual(parsed);
 });
 
 describe('credential refresh capability', () => {

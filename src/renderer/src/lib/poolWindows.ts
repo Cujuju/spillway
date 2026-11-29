@@ -6,6 +6,19 @@ import { accountsFor, blockingWindow, remainingIn } from './forecastState';
 const FULL = 100;
 const MAX_POINTS_PER_COLUMN = 4;
 const SPARSE_POINTS_PER_PIXEL = 2;
+const PRIMARY_PROVIDER = 'claude';
+
+export interface ProviderCount { id: string; count: number; }
+
+/** Claude first, then providers by descending account count and ascending id. */
+export function dashboardProviders(creds: readonly Pick<Credential, 'provider'>[]): ProviderCount[] {
+  const counts = new Map<string, number>();
+  for (const { provider } of creds) counts.set(provider, (counts.get(provider) ?? 0) + 1);
+  return [...counts]
+    .map(([id, count]) => ({ id, count }))
+    .sort((a, b) => Number(b.id === PRIMARY_PROVIDER) - Number(a.id === PRIMARY_PROVIDER)
+      || b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 
 export interface WindowChoice {
   value: string;

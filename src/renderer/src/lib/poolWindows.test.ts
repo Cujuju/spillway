@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Credential, LimitWindow } from '@shared/types';
 import type { SeriesPoint } from './poolHistory';
-import { appendLivePoint, decimateSeries, durationChoices, keyForDuration, nextResetAt, poolSegments, scopedChoices, valueAt } from './poolWindows';
+import { appendLivePoint, dashboardProviders, decimateSeries, durationChoices, keyForDuration, nextResetAt, poolSegments, scopedChoices, valueAt } from './poolWindows';
 
 const H = 3_600_000;
 const win = (key: string, label: string, durationMs: number | null, scoped = false): LimitWindow =>
@@ -10,6 +10,19 @@ const cred = (windows: LimitWindow[]) => ({ windows }) as Credential;
 
 const claude = [cred([win('five_hour', '5-hour', 5 * H), win('seven_day', 'Weekly', 168 * H), win('seven_day_fable', 'Weekly · Fable', 168 * H, true)])];
 const codex = [cred([win('primary', '5-hour', 5 * H), win('secondary', 'Weekly', 168 * H)])];
+
+it('orders providers by Claude first, then account count and id regardless of input order', () => {
+  const credentials = ['codex', 'gemini', 'antigravity', 'claude', 'gemini', 'codex', 'antigravity', 'gemini']
+    .map((provider) => ({ provider }));
+  const expected = [
+    { id: 'claude', count: 1 },
+    { id: 'gemini', count: 3 },
+    { id: 'antigravity', count: 2 },
+    { id: 'codex', count: 2 },
+  ];
+  expect(dashboardProviders(credentials)).toEqual(expected);
+  expect(dashboardProviders(credentials.toReversed())).toEqual(expected);
+});
 
 describe('window choices', () => {
   it('groups several providers by account-wide length', () => {

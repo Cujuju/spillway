@@ -68,8 +68,6 @@
   padding: 0 var(--spacing-4);
 }
 .table.cmp {
-  /* Fits "12.34×" and "−10.0 pt", so values line up whether or not a comparison follows. */
-  --multiple-width: 54px;
   /* Width the combination columns ask for together; the label column takes at least its content. */
   --combo-share: 96%;
   /* Separate borders: collapsed ones stay behind when a pinned cell moves. */
@@ -171,12 +169,13 @@
   font-size: var(--text-xxs);
   color: var(--color-text-muted);
 }
-.cmp .x {
-  display: inline-block;
-  min-width: var(--multiple-width);
+/* Each comparison has its own column, as wide as its widest figure; the baseline has none, so it is that much narrower. */
+.table.cmp :is(th, td).rel {
+  padding-left: 0;
   color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.cmp .x.blank { visibility: hidden; }
 /* Which part of the range a row's figures cover: the filled part runs from its first covered day to today. */
 .cov {
   --coverage-width: 50px;

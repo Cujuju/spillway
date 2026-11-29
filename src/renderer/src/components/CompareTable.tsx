@@ -162,7 +162,7 @@ function planReachRows(): Row[] {
 
 /** Relative to the baseline column: a multiple, or a difference in points for shares. */
 function relative(row: Row, c: CompareRow, base: CompareRow): string | null {
-  if (!row.kind || !row.value || c.key === base.key) return null;
+  if (!row.kind || !row.value) return null;
   const v = row.value(c), b = row.value(base);
   if (v === null || b === null) return null;
   if (row.kind === 'points') return points(v - b);
@@ -181,15 +181,19 @@ export const Coverage =(props: { part: DaySpan | null; range: DaySpan }) => (
 export function CompareTable(props: { report: CompareReport; shown: string[]; baseline: string | null; retentionDays: number; onBaseline: (key: string) => void }) {
   const columns = () => props.shown.map((key, i) => ({ i, key, row: comboRow(props.report, key) }));
   const base = () => columns().find((c) => c.key === props.baseline)?.row ?? columns()[0]!.row;
-  const span = () => props.shown.length + 1;
+  const isBase = (key: string) => key === base().key;
+  /** The labels, each combination's values, and a comparison column beside every combination but the baseline. */
+  const span = () => 2 * props.shown.length;
   const RowView = (p: { row: Row }) => (
     <tr>
       <td class="lab" title={labelTitle(p.row, props.report.range)}>{p.row.label}<Show when={p.row.stat}><small>{p.row.stat}</small></Show>
         <Show when={p.row.coverage !== undefined}><small>({daysFraction(p.row.coverage ?? null, props.report.range)})</small></Show></td>
       <For each={columns()}>{(c) => {
-        const rel = () => relative(p.row, c.row, base());
         const tip = () => p.row.title?.(c.row);
-        return <td class="num" classList={{ base: c.key === base().key }} title={tip()}>{p.row.text(c.row)} <span class="x" classList={{ blank: !rel() }}>{rel() ?? '0'}</span></td>;
+        return <>
+          <td class="num" classList={{ base: isBase(c.key) }} title={tip()}>{p.row.text(c.row)}</td>
+          <Show when={!isBase(c.key)}><td class="rel" title={tip()}>{relative(p.row, c.row, base())}</td></Show>
+        </>;
       }}</For>
     </tr>
   );
@@ -209,17 +213,18 @@ export function CompareTable(props: { report: CompareReport; shown: string[]; ba
   return (
     <table class="table cmp" style={{ '--combo-columns': String(props.shown.length) }}>
       <thead><tr><th ref={corner} />
-        <For each={columns()}>{(c) => { let name!: HTMLSpanElement; return (
-          <th class="num combo" classList={{ base: c.key === base().key }} tabIndex={0} role="button" aria-pressed={c.key === base().key}
-            title={c.key === base().key ? 'Baseline: the other columns compare to this one' : 'Use as baseline'}
+        <For each={columns()}>{(c) => { let name!: HTMLSpanElement; return <>
+          <th class="num combo" classList={{ base: isBase(c.key) }} tabIndex={0} role="button" aria-pressed={isBase(c.key)}
+            title={isBase(c.key) ? 'Baseline: the other columns compare to this one' : 'Use as baseline'}
             onFocus={() => revealPastLabels(name)} onClick={() => props.onBaseline(c.key)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onBaseline(c.key); } }}>
             <span class="n" ref={name}>
-              <Show when={c.key === base().key}><Check class="base-mark" aria-hidden="true" /></Show>
+              <Show when={isBase(c.key)}><Check class="base-mark" aria-hidden="true" /></Show>
               <Show when={c.row.provider}>{(p) => <ProviderGlyph provider={p()} size="sm" />}</Show>{modelName(c.row.model)}
-            </span> <span class="x blank">0</span>
-            <small>{c.row.effort} <span class="x blank">0</span></small>
+            </span>
+            <small>{c.row.effort}</small>
           </th>
-        ); }}</For>
+          <Show when={!isBase(c.key)}><th class="rel" aria-label={`${modelName(c.row.model)} ${c.row.effort} against the baseline`} /></Show>
+        </>; }}</For>
       </tr></thead>
       <tbody>
         <GroupRow>Whole range<span class="gnote">{spanText(props.report.range)} · {props.report.range.days} days · from hourly totals</span></GroupRow>

@@ -1,10 +1,9 @@
 import { DETAIL_COST_KEYS, localDay, localHourStart } from '@shared/activityCounts';
-import { decodeSample } from '@shared/decodeSpeed';
 import type { ActivityCounts, ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import { addToTotals, dailyTotals, readTotalRows, storedTotalKey, totalKey, type ActivityTotal } from './activityTotals';
-import { accountedUsage, identityEvent, identityKey, rememberUsage, removalKey, type IdentityRow } from './usageLedger';
-import { sameUsage as sameMatchedUsage } from './usageMerge';
+import { accountedUsage, identityKey, rememberUsage } from './usageLedger';
+export { backfillRetainedDecodeTotals } from './activityDecodeBackfill';
 
 /** Exact counts that prove a day's stored requests are the whole day. Cost is excluded: prices may have changed since. */
 const USAGE_COUNTS = ['requests', 'failed', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'unpricedRequests'] as const;
@@ -12,57 +11,6 @@ const USAGE_COUNTS = ['requests', 'failed', 'inputTokens', 'outputTokens', 'cach
 const RECORDED_COSTS = ['costUsd', 'uncachedCostUsd'] as const;
 
 const sameUsage = (a: ActivityCounts, b: ActivityCounts) => USAGE_COUNTS.every((k) => a[k] === b[k]);
-
-interface DecodeBackfillRow extends IdentityRow {
-  identity_rowid: number;
-  identity_effort: string | null;
-  request_event: string;
-}
-
-type MatchedClientRow = IdentityRow & { client_rowid: number };
-
-/** Backfills decode samples into their owning totals and identities. Caller owns the transaction. */
-export function backfillRetainedDecodeTotals(db: Db): void {
-  const retained = db.prepare(`SELECT i.key, i.event, i.row_id, i.matched, i.source, i.at, i.provider, i.client, i.upstream_id,
-    i.rowid AS identity_rowid, json_extract(i.event, '$.reasoningEffort') AS identity_effort,
-    r.event AS request_event FROM usage_identities AS i JOIN requests AS r ON r.id = i.row_id
-    WHERE i.source = 'proxy' AND json_extract(i.event, '$.decodeCount') IS NULL
-    AND r.failed = 0 AND json_type(r.event, '$.stream') = 'true'`).all() as DecodeBackfillRow[];
-  if (!retained.length) return;
-  const totals = new Map(readTotalRows(db).map((row) => [storedTotalKey(row.total), row]));
-  const dirty = new Map<string, ActivityTotal>();
-  const matchedClients = db.prepare(`SELECT rowid AS client_rowid, key, event, row_id, matched, source, at, provider, client, upstream_id
-    FROM usage_identities WHERE row_id = ? AND source = 'client-log' AND matched = 1`);
-  const updateIdentity = db.prepare(`UPDATE usage_identities SET event = json_set(
-    CASE WHEN @effort IS NULL THEN event ELSE json_set(event, '$.reasoningEffort', @effort) END,
-    '$.decodeCount', 1, '$.decodeMs', @ms, '$.decodeTokens', @tokens) WHERE key = @key`);
-  for (const row of retained) {
-    const request = JSON.parse(row.request_event) as ActivityEvent;
-    request.source ??= 'proxy';
-    if (identityKey(request) !== row.key) continue;
-    const sample = decodeSample(request);
-    if (!sample) continue;
-    // Only client-first matches could inherit effort before the proxy total was incremented.
-    let effort: string | null = null;
-    if (row.matched === 1 && !row.identity_effort && request.reasoningEffort) {
-      const proxyEvent = identityEvent(row);
-      const clients = matchedClients.all(row.row_id) as MatchedClientRow[];
-      if (clients.some((c) => c.client_rowid < row.identity_rowid && sameMatchedUsage(identityEvent(c), proxyEvent))) {
-        effort = request.reasoningEffort;
-      }
-    }
-    const entry = totals.get(removalKey(row, effort));
-    if (!entry) continue;
-    const { key: dbKey, total } = entry;
-    total.decodeCount++;
-    total.decodeMs += sample.ms;
-    total.decodeTokens += sample.tokens;
-    dirty.set(dbKey, total);
-    updateIdentity.run({ ...sample, effort, key: row.key });
-  }
-  const updateTotal = db.prepare('UPDATE activity_totals SET total = ? WHERE key = ?');
-  for (const [dbKey, total] of dirty) updateTotal.run(JSON.stringify(total), dbKey);
-}
 
 /** Rebuilds each whole-day baseline as hourly totals when the day's stored requests account for all of it. Caller owns the transaction. */
 export function rebuildRetainedTotals(db: Db): void {

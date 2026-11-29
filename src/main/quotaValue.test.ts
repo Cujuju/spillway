@@ -418,10 +418,63 @@ describe('estimateQuotaWindows', () => {
     expect(weekly.observedPercent).toBe(76);
     expect(weekly.observedUsd).toBeCloseTo(25.6);
     expect(weekly.unmatchedIntervals).toBe(0);
-    expect(weekly.usdPerFull).toBeGreaterThan(190);
+    // Changed-only fresh observations bound 12 ticks of $24 local spend within 1% (1.5% coupled) tick tolerance.
+    expect(weekly.usdPerFull).toBeGreaterThan(fableWeekly ? 175 : 184);
     expect(weekly.usdPerFull).toBeLessThanOrEqual(200);
     expect(weekly.medianUsdPerFull).toBeCloseTo(weekly.usdPerFull);
     expect(weekly.iqr[1]).toBeGreaterThanOrEqual(weekly.medianUsdPerFull);
+  });
+
+  it('does not inflate a clean single-machine estimate when cached flat readings repeat', () => {
+    const rw = BASE + WEEK_MS;
+    const claude = claudeCred('claude-cached.json', 'c-cached', 'Pro');
+    // 5-min readings 10, 13, 13 (cached), 16, 19 with $5.40 requests at minutes 2, 6, 18 (true $180/100%).
+    insertReq(2, { provider: 'claude', authIndex: 'c-cached', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', costUsd: 5.4 });
+    insertReq(6, { provider: 'claude', authIndex: 'c-cached', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', costUsd: 5.4 });
+    insertReq(18, { provider: 'claude', authIndex: 'c-cached', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', costUsd: 5.4 });
+    const samples = [
+      sample(0, { [claude.id]: { seven_day: 10 } }, { [claude.id]: { seven_day: rw } }),
+      sample(5, { [claude.id]: { seven_day: 13 } }, { [claude.id]: { seven_day: rw } }),
+      sample(10, { [claude.id]: { seven_day: 13 } }, { [claude.id]: { seven_day: rw } }),
+      sample(15, { [claude.id]: { seven_day: 16 } }, { [claude.id]: { seven_day: rw } }),
+      sample(20, { [claude.id]: { seven_day: 19 } }, { [claude.id]: { seven_day: rw } }),
+    ];
+    const out = estimateQuotaWindows(db, { samples, credentials: [claude] });
+    expect(out[0]!.estimate.usdPerFull).toBeCloseTo(180);
+  });
+
+  it('bounds shared Antigravity weekly Plan Reach and single-coalesced Codex intervals', () => {
+    const rw = BASE + WEEK_MS;
+    // Antigravity shared weekly: gains 8, 3, 3, 8 with local spend $1.80, $5.40, $5.40, $1.80 (true $180/100%).
+    insertReq(2, { costUsd: 1.8 });
+    insertReq(7, { costUsd: 5.4 });
+    insertReq(12, { costUsd: 5.4 });
+    insertReq(17, { costUsd: 1.8 });
+    const agSamples = [
+      sample(0, { [agCred.id]: { 'ag_summary:gemini-weekly': 10 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
+      sample(5, { [agCred.id]: { 'ag_summary:gemini-weekly': 18 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
+      sample(10, { [agCred.id]: { 'ag_summary:gemini-weekly': 21 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
+      sample(15, { [agCred.id]: { 'ag_summary:gemini-weekly': 24 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
+      sample(20, { [agCred.id]: { 'ag_summary:gemini-weekly': 32 } }, { [agCred.id]: { 'ag_summary:gemini-weekly': rw } }),
+    ];
+    const agOut = estimateQuotaWindows(db, { samples: agSamples, credentials: [agCred] });
+    expect(agOut[0]!.estimate.usdPerFull).toBeGreaterThan(160);
+    expect(agOut[0]!.estimate.usdPerFull).toBeLessThanOrEqual(180);
+
+    // Single coalesced Codex interval (10, 10, 11, 18 with $1.80, $0.20, $0.10) still applies fresh-reading bound.
+    const codex: QuotaCredentialContext = { id: 'codex-1.json', authIndex: 'cx-1', provider: 'codex', planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] };
+    insertReq(2, { provider: 'codex', authIndex: 'cx-1', model: 'gpt-5.4', effectiveModel: 'gpt-5.4', costUsd: 1.8 });
+    insertReq(7, { provider: 'codex', authIndex: 'cx-1', model: 'gpt-5.4', effectiveModel: 'gpt-5.4', costUsd: 0.2 });
+    insertReq(12, { provider: 'codex', authIndex: 'cx-1', model: 'gpt-5.4', effectiveModel: 'gpt-5.4', costUsd: 0.1 });
+    const cxSamples = [
+      sample(0, { [codex.id]: { secondary: 10 } }, { [codex.id]: { secondary: rw } }),
+      sample(5, { [codex.id]: { secondary: 10 } }, { [codex.id]: { secondary: rw } }),
+      sample(10, { [codex.id]: { secondary: 11 } }, { [codex.id]: { secondary: rw } }),
+      sample(15, { [codex.id]: { secondary: 18 } }, { [codex.id]: { secondary: rw } }),
+    ];
+    const cxOut = estimateQuotaWindows(db, { samples: cxSamples, credentials: [codex] });
+    expect(cxOut[0]!.estimate.usdPerFull).toBeGreaterThanOrEqual(99);
+    expect(cxOut[0]!.estimate.usdPerFull).toBeLessThanOrEqual(180);
   });
 
   it('keeps an idle 0% on_use window waking up after more than 2 hours', () => {

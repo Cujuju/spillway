@@ -33,8 +33,6 @@ const CREDIT_RESET_MIN_DROP_PERCENT = 20;
 const INTEGER_TICK_PERCENT = 1;
 /** Allow one minute after a request finishes for quota telemetry to reflect its usage. */
 const QUOTA_REPORTING_LAG_MS = 60_000;
-/** Multiple matched intervals are needed to distinguish shared usage from a single timing discrepancy. */
-const MIN_INTERVALS_FOR_SHARING_ADJUSTMENT = 2;
 const RATE_BOUND_RELATIVE_TOLERANCE = 1e-6;
 const Q25 = 0.25;
 const Q50 = 0.5;
@@ -53,7 +51,7 @@ type QuotaReading = DatedSample & { used: number };
 type ClaudeWeeklyReading = DatedSample & { u7: number; uF: number };
 interface CleanInterval { delta: number; usd: number }
 /** Null separates polls that cannot be compared across a reset or incomplete attribution. */
-type QuotaEvidence = (CleanInterval & { pendingUsd: number }) | null;
+type QuotaEvidence = (CleanInterval & { pendingUsd: number; fresh: boolean }) | null;
 type SpendFilter = 'all' | 'non-fable-only' | 'fable-only';
 interface RawRequestRow {
   at: string | null; authIndex: string | null; provider: string | null; model: string | null;
@@ -167,6 +165,8 @@ function quotaValueLowerBound(evidence: readonly QuotaEvidence[], tickPercent: n
     for (const movement of evidence) {
       if (!movement) { residual = 0; peak = 0; continue; }
       residual += movement.delta - movement.usd * quotaPerUsd;
+      // Only assert the bound at fresh readings (changed value or flat span past proxy cache age).
+      if (!movement.fresh) continue;
       // The preceding peak starts the largest overrun. Pending spend may fall outside that block, which only weakens the bound.
       if (peak - residual - movement.pendingUsd * quotaPerUsd > tickPercent) return false;
       peak = Math.max(peak, residual);
@@ -198,9 +198,7 @@ function summarizeIntervals(
   const rates = intervals.map((iv) => (iv.usd / iv.delta) * PERCENT_SCALE).sort((a, b) => a - b);
   const pooled = (observedUsd / observedPercent) * PERCENT_SCALE;
   const median = quantile(rates, Q50);
-  const lowerBound = intervals.length >= MIN_INTERVALS_FOR_SHARING_ADJUSTMENT
-    ? quotaValueLowerBound(evidence, tickPercent, Math.min(pooled, median))
-    : 0;
+  const lowerBound = quotaValueLowerBound(evidence, tickPercent, Math.min(pooled, median));
   return {
     usdPerFull: Math.max(pooled, lowerBound),
     medianUsdPerFull: Math.max(median, lowerBound),
@@ -219,7 +217,8 @@ function estimateWindow(
   spendFilter: SpendFilter = 'all',
 ): QuotaWindowEstimate | null {
   const integerTicks = cred.provider === 'claude' || cred.provider === 'codex';
-  const pendingUsd = integerTicks ? pendingSpend(events, cred.provider, windowKey, spendFilter) : null;
+  const tickPercent = integerTicks ? INTEGER_TICK_PERCENT : MIN_FRACTIONAL_INTERVAL_PERCENT;
+  const pendingUsd = pendingSpend(events, cred.provider, windowKey, spendFilter);
   const evidence: QuotaEvidence[] = [];
   let anchor: QuotaReading | null = null;
   let previous: QuotaReading | null = null;
@@ -272,10 +271,13 @@ function estimateWindow(
       continue;
     }
     const spend = advanced ? intervalSpend(events, cred.provider, windowKey, anchor.atMs, entry.atMs) : null;
-    if (pendingUsd && prior) {
+    if (prior) {
+      const pollDelta = used - prior.used;
+      // Only a changed reading proves a fresh upstream poll; flat repeats can be cached snapshots.
+      const fresh = Math.abs(pollDelta) >= MIN_ATOMIC_DELTA_PERCENT;
       const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, windowKey, prior.atMs, entry.atMs);
       const usd = matchedSpend(pollSpend, spendFilter);
-      evidence.push(usd === null || usd < 0 ? null : { delta: used - prior.used, usd, pendingUsd: pendingUsd(entry.atMs) });
+      evidence.push(usd === null || usd < 0 ? null : { delta: pollDelta, usd, pendingUsd: pendingUsd(entry.atMs), fresh });
     }
     if (!spend) continue;
     anchor = reading; peakUsed = Math.max(peakUsed, used);
@@ -291,7 +293,7 @@ function estimateWindow(
     if (runDelta >= targetDelta) flushRun(targetDelta);
   }
   flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
-  return summarizeIntervals(intervals, unmatchedIntervals, evidence, INTEGER_TICK_PERCENT);
+  return summarizeIntervals(intervals, unmatchedIntervals, evidence, tickPercent);
 }
 
 /**
@@ -369,9 +371,10 @@ function estimateClaudeSevenDayNonFable(
         evidence.push(null);
       } else {
         const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, 'seven_day', prior.atMs, entry.atMs);
+        const fresh = Math.abs(u7 - prior.u7) >= MIN_ATOMIC_DELTA_PERCENT || Math.abs(uF - prior.uF) >= MIN_ATOMIC_DELTA_PERCENT;
         const delta = u7 - prior.u7 - FABLE_WEEKLY_SHARE_OF_SEVEN_DAY * (uF - prior.uF);
         evidence.push(pollSpend.unpriced || pollSpend.nonFableUsd < 0 ? null
-          : { delta, usd: pollSpend.nonFableUsd, pendingUsd: pendingUsd(entry.atMs) });
+          : { delta, usd: pollSpend.nonFableUsd, pendingUsd: pendingUsd(entry.atMs), fresh });
       }
     }
     if (!spend) continue;

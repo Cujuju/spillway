@@ -102,6 +102,22 @@ describe('forecastRate', () => {
     expect(f.rate([], history)).toBeCloseTo((40 + 5 * 0.5) / (1 / 6 + 0.5));
     expect(f.rate([f.summary(50)], history)).toBeCloseTo((40 + 10 * 0.5) / (1 / 6 + 0.5));
   });
+  it('weights finished-window rates by exposure through exhaustion', () => {
+    const f = fixture(5 * H, 0, 0);
+    const burst = { ...f.summary(100), exhaustedAt: NOW - 4.5 * H };
+    const steady = fixture(5 * H, 5 * H, 50).summary(50);
+    expect(f.rate([burst, steady])).toBeCloseTo(150 / 5.5);
+  });
+  it.each([{ duration: 5 * H, elapsed: 2 * H }, { duration: 168 * H, elapsed: 48 * H }])(
+    'uses live-window samples as the fallback only without a current pace ($duration ms)',
+    ({ duration, elapsed }) => {
+      const f = fixture(duration, elapsed, 42);
+      const history = [{ at: iso(NOW - H), used: { a: { [KEY]: 30 } } }, f.samples[1]!];
+      expect(f.rate([], history)).toBeCloseTo(42 / (elapsed / H));
+      f.credentials[0]!.windows[0]!.usedPercent = null;
+      expect(f.rate([], history)).toBeCloseTo(12);
+    },
+  );
   it('counts consumption across resets in the history prior', () => {
     const f = fixture(5 * H, H / 6, 40);
     const history = [

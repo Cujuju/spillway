@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { CAPTURE_CHUNK_BYTES, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
+import { CAPTURE_CHUNK_BYTES, DEFAULT_ARCHIVE_POLICY, type CapturePage, type CaptureRecord } from '@shared/archive';
 import { CLICKHOUSE_BATCH_BYTES, DEFAULT_CLICKHOUSE_CONFIG } from '@shared/clickhouse';
 import { startDemoClickHouse } from '../../scripts/demo/clickhouse.mts';
 import { openActivityDb, type Db } from './activityDb';
@@ -87,10 +87,15 @@ function wireStream(
   return out;
 }
 
-function ingest(archive: ArchiveStore, records: CaptureRecord[]): void {
-  for (let i = 0; i < records.length; i += 4) {
-    archive.ingest({ version: 2, epoch: records[i]!.epoch, dropped: 0, records: records.slice(i, i + 4) });
+function* capturePages(records: CaptureRecord[]): IterableIterator<CapturePage> {
+  const recordsPerPage = 4;
+  for (let i = 0; i < records.length; i += recordsPerPage) {
+    yield { version: 2, epoch: records[i]!.epoch, dropped: 0, records: records.slice(i, i + recordsPerPage) };
   }
+}
+
+function ingest(archive: ArchiveStore, records: CaptureRecord[]): void {
+  for (const page of capturePages(records)) archive.ingest(page);
 }
 
 function makeUploader(exporter: ClickHouseStore) {
@@ -120,6 +125,17 @@ it('streams FastCDC identically to one-shot chunking regardless of slice boundar
     expect(streamed.map((b) => b.length)).toEqual(expected.map((b) => b.length));
     expect(Buffer.concat(streamed).equals(payload)).toBe(true);
   }
+});
+
+it('keeps streamed chunks intact when the caller reuses its input buffer', () => {
+  const input = Buffer.alloc(CDC_MAX_BYTES + CDC_MIN_BYTES, 0x5a);
+  const expected = Buffer.from(input);
+  const chunks: Buffer[] = [];
+  const chunker = new FastCdcChunker();
+  chunker.push(input, (chunk) => chunks.push(chunk));
+  input.fill(0);
+  chunker.finish((chunk) => chunks.push(chunk));
+  expect(Buffer.concat(chunks).equals(expected)).toBe(true);
 });
 
 it('reserves a bit-62 namespace for CDC chunks disjoint from v3 and v4 piece IDs', () => {
@@ -315,7 +331,8 @@ it('achieves ~8 KiB average chunk size with normalized FastCDC (S4) and bounds f
   const { archive, exporter } = setup();
   exporter.configure({ ...DEFAULT_CLICKHOUSE_CONFIG, enabled: true, includeBodies: false, endpoint: 'http://127.0.0.1:8123' });
   exporter.prepare();
-  ingest(archive, wireStream('cap-ws-meta', 'trace-cdc-ws-meta', 1, Buffer.from('hi'), randomBytes(2_500 * 4), { messages: 2_500 }));
+  const records = wireStream('cap-ws-meta', 'trace-cdc-ws-meta', 1, Buffer.from('hi'), randomBytes(2_500 * 4), { messages: 2_500 });
+  archive.ingestBatch([...capturePages(records)]);
   const facts: { kind: string; schema_version: number; record_json: string }[] = [];
   for (;;) {
     const batch = exporter.prepare();

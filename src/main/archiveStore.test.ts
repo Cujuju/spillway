@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { zstdDecompressSync } from 'node:zlib';
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { archiveCursor, CAPTURE_BODY_LIMIT, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
 import { openActivityDb, type Db } from './activityDb';
 import { ArchiveStore } from './archiveStore';
-import { migratePieces, pieceClosure, rebuild, type PieceDetail } from './archivePieces';
+import { migratePieces, pieceBytes, pieceClosure, rebuild, type PieceDetail } from './archivePieces';
 import { parseActivityEvent } from './sse';
 
 const dirs: string[] = [], dbs: Db[] = [];
@@ -216,6 +216,24 @@ it('round trips thread diffs across gaps, revisions, truncation and UTF-8 cut po
   const refs = db.prepare('SELECT detail FROM archive_entries WHERE bytes>0').all() as { detail: string }[];
   for (const r of refs) expect(Array.isArray(JSON.parse(r.detail).request)).toBe(true);
 });
+it('reuses conversation history between two request edits and preserves both bodies', () => {
+  const { store, db } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const history = Array.from({ length: 120 }, (_, i) => `Message ${i} contains 海 and 🌊.\n`).join('');
+  const first = JSON.stringify({ system: 'first prompt', history, input: 'original tail' });
+  const second = JSON.stringify({ system: 'revised prompt', history, input: 'newtail' });
+  observe(store); observe(store, 'inbound-full-2');
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(1, { request: first }), record(2, { request: second })] });
+  expect(store.detail('inbound-full-1')?.request).toBe(first);
+  expect(store.detail('inbound-full-2')?.request).toBe(second);
+  expect(store.status().diffFallbacks).toBe(0);
+
+  const detail = db.prepare('SELECT detail FROM archive_entries WHERE trace_id=?');
+  const requestRanges = (trace: string) => (JSON.parse((detail.get(trace) as { detail: string }).detail) as PieceDetail).request;
+  const original = new Set(requestRanges('inbound-full-1').map(([id]) => id));
+  const reused = requestRanges('inbound-full-2').reduce((bytes, [id, , length]) => bytes + (original.has(id) ? length : 0), 0);
+  expect(reused).toBeGreaterThanOrEqual(Buffer.byteLength(history));
+});
 it('indexes only new request text and keeps thread ownership fixed after observe changes', () => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
   observe(store); observe(store, 'inbound-full-2');
@@ -233,20 +251,11 @@ it('migrates existing full details in batches and resumes after its persisted cu
   const at = new Date().toISOString();
   db.prepare("DELETE FROM archive_meta WHERE key='piecesMigrated'").run();
   db.transaction(() => { for (let i = 0; i < 19; i++) db.prepare("INSERT INTO archive_entries(id,trace_id,at,state,reason,session_id,model,bytes,detail) VALUES(?,?,?,'complete','','legacy','model',?,?)").run(`trace:legacy-${i.toString().padStart(2, '0')}`, `legacy-${i.toString().padStart(2, '0')}`, at, Buffer.byteLength(JSON.stringify(body)), JSON.stringify(body)); })();
-  const prepare = db.prepare.bind(db);
-  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
-    const statement = prepare(sql);
-    if (sql === 'SELECT at,session_id,model,thread_id FROM archive_entries WHERE id=?') {
-      const get = statement.get.bind(statement);
-      vi.spyOn(statement, 'get').mockImplementation((...args: unknown[]) => {
-        if (args[0] === 'trace:legacy-08') throw new Error('migration interrupted');
-        return get(...args);
-      });
-    }
-    return statement;
-  });
+  db.exec(`CREATE TEMP TRIGGER interrupt_migration BEFORE UPDATE OF thread_id ON archive_entries
+    WHEN NEW.id='trace:legacy-08' BEGIN SELECT RAISE(ABORT,'migration interrupted'); END`);
   const progress = vi.fn();
-  try { expect(() => new ArchiveStore(db, undefined, progress)).toThrow('migration interrupted'); } finally { spy.mockRestore(); }
+  expect(() => new ArchiveStore(db, undefined, progress)).toThrow('migration interrupted');
+  db.exec('DROP TRIGGER interrupt_migration');
   expect(db.prepare("SELECT value FROM archive_meta WHERE key='pieceCursor'").get()).toEqual({ value: JSON.stringify([at, 'trace:legacy-07']) });
   expect(progress.mock.calls.map(([state]) => state)).toEqual([
     { state: 'migrating', done: 0, total: 19 },
@@ -278,20 +287,30 @@ it('retains the newest complete conversation even when it exceeds the local budg
   expect(store.detail('inbound-full-2')?.request).toBe('tiny');
 });
 
-it('falls back to a verified full copy when the proposed ranges rebuild incorrectly', async () => {
-  const { zstdCompressSync } = await import('node:zlib');
+it('falls back to a verified full copy when the proposed ranges rebuild incorrectly', () => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
-  const prepare = db.prepare.bind(db); let corrupt = true;
-  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
-    const statement = prepare(sql);
-    if (sql === 'SELECT bytes,dict FROM archive_pieces WHERE id=?' && corrupt) {
-      vi.spyOn(statement, 'get').mockImplementation(() => { corrupt = false; return { bytes: zstdCompressSync(Buffer.from('incorrect bytes')), dict: null }; });
-    }
-    return statement;
-  });
-  try { store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] }); } finally { spy.mockRestore(); }
+  const badBytes = zstdCompressSync(Buffer.from('incorrect bytes')).toString('hex');
+  db.exec(`CREATE TEMP TRIGGER corrupt_first_piece AFTER INSERT ON archive_pieces
+    WHEN NOT EXISTS (SELECT 1 FROM archive_pieces WHERE id<NEW.id)
+    BEGIN UPDATE archive_pieces SET bytes=x'${badBytes}' WHERE id=NEW.id; END`);
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] });
   expect(store.status().diffFallbacks).toBe(1);
   expect(store.detail('inbound-full-1')?.request).toBe(record().request);
+});
+it('reads fresh piece bytes when a rolled-back insert leaves a reusable ID', () => {
+  const { db } = setup();
+  const insert = db.prepare('INSERT INTO archive_pieces(bytes) VALUES(?)');
+  const put = (text: string) => Number(insert.run(zstdCompressSync(Buffer.from(text))).lastInsertRowid);
+  let rolledBackId: number | undefined;
+  expect(db.transaction(() => {
+    rolledBackId = put('abandoned');
+    expect(pieceBytes(db, rolledBackId).toString()).toBe('abandoned');
+    throw new Error('roll back piece');
+  })).toThrow('roll back piece');
+
+  const id = put('persisted');
+  expect(id).toBe(rolledBackId);
+  expect(pieceBytes(db, id).toString()).toBe('persisted');
 });
 it('uses a full copy when the thread base cannot be read', () => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
@@ -379,4 +398,25 @@ it('chains request dictionaries through previous revision pieces and rebuilds ev
   for (const { refs, request, response } of saved) expect(rebuild(db, refs)).toMatchObject({ request, response, frames: [] });
   const latestRequest = saved.at(-1)!.refs.request.map(([id]) => id);
   expect(pieceClosure(db, latestRequest).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+});
+
+it.each([0, 6 * 1024])('reuses front unchanged history after a %i-byte revised system prompt with a large replaced tail', (promptBytes) => {
+  const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const padA = 'a'.repeat(promptBytes);
+  const padB = 'b'.repeat(promptBytes);
+  const history = Array.from({ length: 256 }, (_, i) => `history-line-${i.toString().padStart(3, '0')}-shared-content-`).join('');
+  const tailA = Array.from({ length: 2_500 }, (_, i) => `tool-alpha-${i.toString().padStart(4, '0')}-output-payload-`).join('');
+  const tailB = Array.from({ length: 2_500 }, (_, i) => `tool-bravo-${i.toString().padStart(4, '0')}-replaced-result-`).join('');
+  const req1 = `{"system":"prompt v1 ${padA}","history":"${history}","tool":"${tailA}"}`;
+  const req2 = `{"system":"prompt v2 ${padB}","history":"${history}","tool":"${tailB}"}`;
+  observe(store, 'front-reuse-1', 'exec-1');
+  observe(store, 'front-reuse-2', 'exec-2');
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(1, { traceId: 'front-reuse-1', request: req1 })] });
+  const firstRefs = JSON.parse((db.prepare('SELECT detail FROM archive_entries WHERE trace_id=?').get('front-reuse-1') as { detail: string }).detail) as PieceDetail;
+  const firstPieceIds = new Set(firstRefs.request.map(([id]) => id));
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(2, { traceId: 'front-reuse-2', request: req2 })] });
+  const secondRefs = JSON.parse((db.prepare('SELECT detail FROM archive_entries WHERE trace_id=?').get('front-reuse-2') as { detail: string }).detail) as PieceDetail;
+  const reusedBytes = secondRefs.request.filter(([id]) => firstPieceIds.has(id)).reduce((sum, [, , len]) => sum + len, 0);
+  expect(reusedBytes).toBeGreaterThanOrEqual(Buffer.byteLength(history));
+  expect(store.detail('front-reuse-2')?.request).toBe(req2);
 });

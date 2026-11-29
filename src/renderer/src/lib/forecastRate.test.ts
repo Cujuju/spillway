@@ -52,6 +52,32 @@ describe('forecastRate', () => {
     f.credentials[0]!.windows[0]!.resetsAt = null;
     expect(f.rate([])).toBe(0);
   });
+  it('uses the historical pace before a short window first burns, independent of its age', () => {
+    const early = fixture(5 * H, H, 0);
+    const late = fixture(5 * H, 4 * H, 0);
+    expect(early.rate([early.summary(60)], early.samples)).toBeCloseTo(12);
+    expect(late.rate([late.summary(60)], late.samples)).toBeCloseTo(12);
+  });
+  it('tapers the short-window pace after observed inactivity and restores it when burn resumes', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const history = [
+      { at: iso(NOW - 2 * H), used: { a: { [KEY]: 0 } } },
+      { at: iso(NOW - H), used: { a: { [KEY]: 40 } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } } },
+    ];
+    expect(f.rate([], history)).toBeLessThan(f.rate([], [])!);
+    history[1]!.used.a[KEY] = 30;
+    expect(f.rate([], history)).toBeCloseTo(f.rate([], [])!);
+  });
+  it('ignores observations from a different reset when inferring inactivity', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const history = [
+      { at: iso(NOW - 2 * H), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: NOW + H } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: NOW + 3 * H } } },
+    ];
+    const prior = [f.summary(60)];
+    expect(f.rate(prior, history)).toBeCloseTo(f.rate(prior)!);
+  });
   it('uses the current window without any history', () => {
     const f = fixture(5 * H, H / 6, 40);
     expect(f.rate([])).toBeCloseTo(240);

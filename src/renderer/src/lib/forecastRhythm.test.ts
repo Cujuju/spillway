@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Credential, HistorySample, WindowSummary } from '@shared/types';
+import type { ActivityBucket, Credential, HistorySample, WindowSummary } from '@shared/types';
 import { project } from './forecast';
 import { forecastRate } from './forecastRate';
-import { FLAT_RHYTHM } from './rhythmProfile';
+import { FLAT_RHYTHM, RHYTHM_MIN_DAYS, rhythmProfile } from './rhythmProfile';
 
 const H = 3_600_000;
 const NOW = Date.parse('2026-10-25T00:00:00Z');
@@ -20,6 +20,29 @@ function credential(key: string, used: number, reset: number | null, duration: n
 }
 // Eight working hours carry almost all demand; the other sixteen retain a small floor.
 const sessionProfile: number[] = Array.from({ length: 24 }, (_, h) => h >= 9 && h < 17 ? 2.9 : 0.05);
+
+describe('rhythmProfile', () => {
+  const buckets = Array.from({ length: RHYTHM_MIN_DAYS }, (_, day) => {
+    const start = NOW - day * 24 * H;
+    const bucket = { provider: 'claude', wholeDay: false, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, unpricedRequests: 0 };
+    return [
+      { ...bucket, start: start - 15 * H, inputTokens: 200, costUsd: 1 },
+      { ...bucket, start: start - 7 * H, inputTokens: 100, costUsd: 2 },
+    ] as ActivityBucket[];
+  }).flat();
+
+  it('weights clock hours by priced usage and preserves an average weight of one', () => {
+    const profile = rhythmProfile(buckets, 'claude', NOW, utc);
+    expect(profile[17]).toBeGreaterThan(profile[9]!);
+    expect(profile.reduce((total, weight) => total + weight, 0)).toBeCloseTo(24);
+  });
+
+  it('uses token weights when priced usage is incomplete', () => {
+    const partial = buckets.map((bucket) => bucket.start === NOW - 7 * H ? { ...bucket, unpricedRequests: 1 } : bucket);
+    const profile = rhythmProfile(partial, 'claude', NOW, utc);
+    expect(profile[9]).toBeGreaterThan(profile[17]!);
+  });
+});
 
 describe('rhythmic forecast', () => {
   it('delays overnight run-out, keeping single-account row and stuck times equal', () => {

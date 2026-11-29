@@ -400,13 +400,15 @@ it('chains request dictionaries through previous revision pieces and rebuilds ev
   expect(pieceClosure(db, latestRequest).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7]);
 });
 
-it('reuses front unchanged history after a revised system prompt even with a large replaced tail', () => {
+it.each([0, 6 * 1024])('reuses front unchanged history after a %i-byte revised system prompt with a large replaced tail', (promptBytes) => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const padA = 'a'.repeat(promptBytes);
+  const padB = 'b'.repeat(promptBytes);
   const history = Array.from({ length: 256 }, (_, i) => `history-line-${i.toString().padStart(3, '0')}-shared-content-`).join('');
   const tailA = Array.from({ length: 2_500 }, (_, i) => `tool-alpha-${i.toString().padStart(4, '0')}-output-payload-`).join('');
   const tailB = Array.from({ length: 2_500 }, (_, i) => `tool-bravo-${i.toString().padStart(4, '0')}-replaced-result-`).join('');
-  const req1 = `{"system":"prompt v1","history":"${history}","tool":"${tailA}"}`;
-  const req2 = `{"system":"prompt v2 revised","history":"${history}","tool":"${tailB}"}`;
+  const req1 = `{"system":"prompt v1 ${padA}","history":"${history}","tool":"${tailA}"}`;
+  const req2 = `{"system":"prompt v2 ${padB}","history":"${history}","tool":"${tailB}"}`;
   observe(store, 'front-reuse-1', 'exec-1');
   observe(store, 'front-reuse-2', 'exec-2');
   store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(1, { traceId: 'front-reuse-1', request: req1 })] });

@@ -17,8 +17,8 @@ const PIECE_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: PIEC
 const MIN_REUSED_BYTES = 1024;
 // Match enough bytes to avoid anchoring on short JSON delimiters.
 const REUSE_ANCHOR_BYTES = 32;
-// Bound full-buffer searches when a revision has several edits.
-const MAX_REUSE_PROBES = 8;
+// Bound full-buffer searches while keeping probe spacing under 8 KiB across ~100 KiB revisions.
+const MAX_REUSE_PROBES = 16;
 export const PIECE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS archive_threads(id TEXT PRIMARY KEY,first_at TEXT NOT NULL,last_at TEXT NOT NULL,over_budget INTEGER NOT NULL DEFAULT 0,stored_bytes INTEGER NOT NULL DEFAULT 0,logical_bytes INTEGER NOT NULL DEFAULT 0,base TEXT,dict TEXT,clickhouse_wire_version INTEGER NOT NULL DEFAULT ${CLICKHOUSE_WIRE_VERSION});
 CREATE INDEX IF NOT EXISTS archive_threads_last_at ON archive_threads(last_at,id);
@@ -136,22 +136,14 @@ function merge(ranges: Range[]): Range[] {
   }
   return out;
 }
-// Front probe offsets catch unchanged history right after a revised system prompt before a large trailing edit.
-const FRONT_REUSE_PROBES = [MIN_REUSED_BYTES, 4 * MIN_REUSED_BYTES] as const;
 function reusableSpan(value: Buffer, prior: Buffer) {
   if (Math.min(value.length, prior.length) < MIN_REUSED_BYTES) return;
   let best: { start: number; priorStart: number; length: number } | undefined;
   const last = prior.length - REUSE_ANCHOR_BYTES;
-  const probes: number[] = [];
-  for (const offset of FRONT_REUSE_PROBES) {
-    if (offset < last) probes.push(offset);
-  }
-  const start = probes.at(-1) ?? 0;
-  const tailBudget = MAX_REUSE_PROBES - probes.length;
-  const stride = Math.max(MIN_REUSED_BYTES, Math.ceil((last - start) / tailBudget));
-  for (let anchor = last; anchor > start && probes.length < MAX_REUSE_PROBES; anchor -= stride) probes.push(anchor);
-  if (!probes.length) probes.push(last);
-  for (const anchor of probes) {
+  // Center probes in equal buckets across the changed span so neither the front nor interior has a blind spot.
+  const count = Math.min(MAX_REUSE_PROBES, Math.max(1, Math.ceil(prior.length / MIN_REUSED_BYTES)));
+  for (let i = 0; i < count; i++) {
+    const anchor = Math.floor(((i + 0.5) * last) / count);
     if (best && anchor >= best.priorStart && anchor + REUSE_ANCHOR_BYTES <= best.priorStart + best.length) continue;
     const match = value.indexOf(prior.subarray(anchor, anchor + REUSE_ANCHOR_BYTES));
     if (match < 0) continue;

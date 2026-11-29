@@ -10,6 +10,7 @@ import { getSecrets, getSettings } from './settingsStore';
 import { management } from './managementClient';
 import { LogBuffer } from './logBuffer';
 import { CrashWindow } from './crashWindow';
+import { userPath, withPath } from './userPath';
 
 /** Proxy startup reads config, auth files and model catalogs; well under this on a normal machine. */
 const READY_TIMEOUT_MS = 30_000;
@@ -107,8 +108,9 @@ class ProxySupervisor extends EventEmitter {
       return;
     }
     this.stopping = false;
-    const inUse = await portInUse(port, settings.proxy.allowLan);
+    const [inUse, path] = await Promise.all([portInUse(port, settings.proxy.allowLan), userPath()]);
     if (this.stopping || this.proc) return;
+    if (path.error) this.log('app', `using the inherited PATH; could not read the current one: ${path.error}`);
     if (inUse) {
       // Not a crash: restarting cannot help until the other program exits or the port changes.
       const lastError = `Port ${port} is already in use by another program`;
@@ -136,7 +138,7 @@ class ProxySupervisor extends EventEmitter {
       cwd: appPaths.proxyDir,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, [SUPERVISOR_PASSWORD_ENV]: password, SPILLWAY_CAPTURE_DIR: appPaths.captureDir, SPILLWAY_CAPTURE_KEY: captureJournalKey(getSecrets().databaseKey) },
+      env: { ...withPath(process.env, path.value), [SUPERVISOR_PASSWORD_ENV]: password, SPILLWAY_CAPTURE_DIR: appPaths.captureDir, SPILLWAY_CAPTURE_KEY: captureJournalKey(getSecrets().databaseKey) },
     });
     this.proc = child;
     child.stdout?.on('data', (d: Buffer) => this.log('stdout', d.toString('utf8')));

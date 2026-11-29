@@ -167,7 +167,6 @@ export async function startDemoProxy(data: DemoData): Promise<DemoProxy> {
       case 'GET /observability/captures': return json(res, { version: 1, epoch: captureEpoch, dropped: 0, records: captureEnabled && data.events.length ? [demoCapture(), ...thinkingCaptures].filter((c) => c.sequence > Number(url.searchParams.get('after') ?? 0)).slice(0, DEMO_CAPTURE_PAGE_SIZE) : [] });
       case 'POST /observability/captures/ack': return json(res, {});
       case 'DELETE /observability/captures': return json(res, {});
-      case 'DELETE /server/lockouts':
       case 'PATCH /credentials/status': {
         const body = await readBody(req);
         if (typeof body.name === 'string') {
@@ -176,6 +175,7 @@ export async function startDemoProxy(data: DemoData): Promise<DemoProxy> {
         }
         return json(res, {});
       }
+      case 'DELETE /server/lockouts':
       case 'POST /server/shutdown':
       case 'PATCH /credentials/fields': return json(res, {});
       case 'POST /credentials/refresh': return json(res, { results: ACCOUNTS.filter((a) => !a.apiKey).map((a) => ({ id: a.id, success: true })) });

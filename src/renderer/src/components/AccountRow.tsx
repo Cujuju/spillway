@@ -58,7 +58,7 @@ export function AccountRow(props: {
   };
 
   return (
-    <div class="account-row" classList={{ disabled: c().disabled, pickable: !!props.onSelect, selected: props.selected }} onClick={pick}>
+    <div class="account-row" classList={{ pickable: !!props.onSelect, selected: props.selected }} onClick={pick}>
       <div class="shrink">
         <div class="account-name">
           <ProviderGlyph provider={c().provider} />
@@ -108,9 +108,6 @@ export function AccountRow(props: {
                 />
               </Show>
             </div>
-          </Show>
-          <Show when={state() === 'disabled'}>
-            <div>Disabled</div>
           </Show>
           <Show when={limitedUnshown()}>
             <div class="back">Limited · <ResetTime at={c().cooldownUntil!} now={now()} /></div>

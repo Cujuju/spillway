@@ -53,7 +53,10 @@ export function Dashboard() {
   const [rowNotice, setRowNotice] = createSignal<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [dismissedEarly, setDismissedEarly] = persistedSignal<string[]>('dashboard.dismissedEarlyResets', [], isStringArray);
 
-  const creds = () => snapshot()?.credentials ?? [];
+  const allCreds = () => snapshot()?.credentials ?? [];
+  // Disabled accounts take no traffic, so the page leaves them out entirely; AI Providers turns them back on.
+  const creds = createMemo(() => allCreds().filter((c) => !c.disabled));
+  const hiddenCount = () => allCreds().length - creds().length;
   const providers = createMemo(() => {
     const counts = new Map<string, number>();
     for (const c of creds()) counts.set(c.provider, (counts.get(c.provider) ?? 0) + 1);
@@ -171,7 +174,6 @@ export function Dashboard() {
         return { c, used: used(c, key) ?? Infinity, resetAt: resetAt(c, key) };
       });
     list.sort((a, b) => {
-      if (a.c.disabled !== b.c.disabled) return Number(a.c.disabled) - Number(b.c.disabled);
       if (sort === 'name') return a.c.label.localeCompare(b.c.label);
       return sort === 'usage' ? a.used - b.used : a.resetAt - b.resetAt;
     });
@@ -195,7 +197,8 @@ export function Dashboard() {
       <PageHeader class="single-row">
         <div class="title-line">
           <h1 class="dash-title">Quota Management</h1>
-          <span class="dash-meta">{creds().length} credentials · <span class="loaded">{loaded()} with quota data</span></span>
+          <span class="dash-meta">{creds().length} credentials · <span class="loaded">{loaded()} with quota data</span>
+            <Show when={hiddenCount() > 0}> · {hiddenCount()} disabled, not shown</Show></span>
         </div>
         <div class="dash-actions">
           <ShowEmailsButton class="btn ghost icon-btn" iconOnly />
@@ -245,13 +248,24 @@ export function Dashboard() {
       <Show
         when={creds().length > 0}
         fallback={
-          <div class="empty-state">
-            <h3>No credentials yet</h3>
-            <p>Add a subscription login or an API key in AI Providers to start routing requests.</p>
-            <button class="btn primary" onClick={() => setPage('providers')}>
-              <Plus size={ICON_PX} /> Add account
-            </button>
-          </div>
+          <Show
+            when={hiddenCount() > 0}
+            fallback={
+              <div class="empty-state">
+                <h3>No credentials yet</h3>
+                <p>Add a subscription login or an API key in AI Providers to start routing requests.</p>
+                <button class="btn primary" onClick={() => setPage('providers')}>
+                  <Plus size={ICON_PX} /> Add account
+                </button>
+              </div>
+            }
+          >
+            <div class="empty-state">
+              <h3>Every account is disabled</h3>
+              <p>Turn an account on in AI Providers to see its quota here.</p>
+              <button class="btn primary" onClick={() => setPage('providers')}>Open AI Providers</button>
+            </div>
+          </Show>
         }
       >
         <ProviderCards

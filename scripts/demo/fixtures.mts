@@ -301,16 +301,16 @@ export function userConfigYaml(): string {
 const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
 const status = (used: number) => (used >= FULL_PERCENT ? 'rejected' : used >= WARNING_PERCENT ? 'allowed_warning' : 'allowed');
 /** The proxy's GET /usage/windows payload (docs/desktop-api.md in the fork). */
-export function usageWindows(data: DemoData, preferred: Map<string, string>, spent = new Map<string, number>()): unknown {
+export function usageWindows(data: DemoData, preferred: Map<string, string>, spent = new Map<string, number>(), disabled: ReadonlySet<string> = new Set()): unknown {
   const nextPick = new Map<string, string>();
-  for (const a of ACCOUNTS) if (!nextPick.has(a.provider) && !a.apiKey) nextPick.set(a.provider, preferred.get(a.provider) ?? a.authIndex);
+  for (const a of ACCOUNTS) if (!nextPick.has(a.provider) && !a.apiKey && !disabled.has(a.id)) nextPick.set(a.provider, preferred.get(a.provider) ?? a.authIndex);
   return {
     strategy: 'soonest-reset',
     credentials: ACCOUNTS.map((a) => ({
       id: a.id, auth_index: a.authIndex, name: a.id, provider: a.provider, label: a.note, note: a.note,
       ...(a.email ? { email: a.email } : {}),
       ...(a.apiKey ? { api_key: { masked: a.apiKey.masked, success: 412, failed: 3 } } : {}),
-      disabled: false, status: 'active', status_message: '', priority: 0, cooldown_until: null, weight: 1, plan: a.plan,
+      disabled: disabled.has(a.id), status: 'active', status_message: '', priority: 0, cooldown_until: null, weight: 1, plan: a.plan,
       can_refresh: a.canRefresh,
       reset_credits: demoResetCredits(a.provider, a.authIndex, data.now, spent),
       observed_at: iso(data.now), last_used_at: iso(data.lastUsed.get(a.authIndex)),

@@ -251,9 +251,6 @@
 .account-row:last-child {
   border-bottom: 0;
 }
-.account-row.disabled {
-  opacity: var(--opacity-off);
-}
 .account-name {
   display: flex;
   align-items: center;

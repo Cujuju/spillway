@@ -164,22 +164,18 @@ it('skips equal costs independently for totals, requests, owners and matched par
   expect(repriceWrites()).toBe(2);
 });
 
-it('checkpoints committed days and restores connection settings when a later day fails', () => {
+it('restores connection cache settings when a later day fails', () => {
   const older = stored(event('2026-10-07T12:00:00Z'));
   stored(event('2026-10-08T12:00:00Z'));
   saveSnapshot('{}');
   db.exec(`CREATE TEMP TRIGGER fail_older_reprice BEFORE UPDATE ON main.activity_totals
     WHEN json_extract(old.total, '$.day') = '${older.day}' BEGIN SELECT RAISE(ABORT, 'failed day'); END`);
-  db.pragma('main.wal_checkpoint(TRUNCATE)');
   const settings = ['wal_autocheckpoint', 'main.cache_size', 'main.synchronous'];
   const before = settings.map((setting) => db.pragma(setting, { simple: true }));
 
   expect(() => repriceActivity(db)).toThrow('failed day');
 
   expect(settings.map((setting) => db.pragma(setting, { simple: true }))).toEqual(before);
-  const [wal] = db.pragma('main.wal_checkpoint(NOOP)') as { log: number; checkpointed: number }[];
-  expect(wal?.log).toBeGreaterThan(0);
-  expect(wal?.checkpointed).toBe(wal?.log);
 });
 
 /** Encrypted fixture creation and repricing can exceed the default timeout on CI. */

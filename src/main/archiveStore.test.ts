@@ -97,6 +97,27 @@ it('backfills an archived outcome before pruning the expired capture', () => {
   expect(db.prepare("SELECT value FROM archive_meta WHERE key='outcomeBackfillDone'").get()).toEqual({ value: 'true' });
   expect(store.detail(capture.traceId)?.state).toBe('expired');
 });
+it('reads an expired capture beyond the first outcome backfill page before dropping its body', () => {
+  const { store, db } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const firstPageSize = 100;
+  const ingest = (capture: CaptureRecord) => store.ingest({ version: 1, epoch: capture.epoch, dropped: 0, records: [capture] });
+  for (let sequence = 1; sequence <= firstPageSize; sequence++) ingest(record(sequence));
+  const startedAt = new Date();
+  startedAt.setUTCDate(startedAt.getUTCDate() - DEFAULT_ARCHIVE_POLICY.retentionDays - 1);
+  const capture = record(firstPageSize + 1, { startedAt: startedAt.toISOString(), response: '{"status":"completed"}' });
+  ingest(capture);
+  const event = parseActivityEvent(JSON.stringify({ at: capture.startedAt, request_id: capture.id, trace_id: capture.traceId }))!;
+  db.prepare('INSERT INTO requests(day,failed,event) VALUES(?,0,?)').run(capture.startedAt.slice(0, 10), JSON.stringify(event));
+  db.prepare("DELETE FROM archive_meta WHERE key='outcomeBackfillDone'").run();
+
+  store.prune(Date.now(), true);
+
+  const row = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(db.prepare("SELECT value FROM archive_meta WHERE key='outcomeBackfillCursor'").get()).toEqual({ value: String(firstPageSize) });
+  expect(JSON.parse(row.event).outcome).toEqual({ stopReason: 'completed', toolErrors: null, interrupted: null });
+  expect(store.detail(capture.traceId)).toMatchObject({ state: 'expired', request: '', response: '', bytes: 0 });
+});
 it('stores the outcome when a v2 wire capture completes', () => {
   const { store, db } = setup();
   store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });

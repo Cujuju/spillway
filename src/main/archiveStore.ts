@@ -35,7 +35,7 @@ const TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
 const MAX_METADATA = 20_000;
 /** Minimum interval between automatic retention/eviction passes during normal polling and ingest. */
 const PRUNE_INTERVAL_MS = 60_000;
-/** Bounds body rebuilds per prune pass (automatic passes are spaced by PRUNE_INTERVAL_MS) to keep the Activity worker responsive. */
+/** Captures the backfill cursor scans per prune pass (spaced by PRUNE_INTERVAL_MS); bodies about to be dropped are read beyond it. */
 const OUTCOME_BACKFILL_PAGE = 100;
 /** Grace window before an unobserved pending trace is settled as missing once caught up. */
 const CAPTURE_PENDING_TIMEOUT_MS = 10 * 60_000;
@@ -124,6 +124,12 @@ export class ArchiveStore {
     } catch { return; }
     if (outcome) this.db.prepare("UPDATE requests SET event=json_set(event,'$.outcome',json(?)) WHERE json_extract(event,'$.traceId')=? AND failed=0").run(JSON.stringify(outcome), traceId);
   }
+  private readBeforeDrop(where: 'thread_id=?' | 'id=?', key: string): void {
+    if (this.read('outcomeBackfillDone', false)) return;
+    const rows = this.db.prepare(`SELECT trace_id FROM archive_entries WHERE ${where} AND state='complete' AND bytes>0 AND rowid>?`)
+      .all(key, this.read('outcomeBackfillCursor', 0)) as { trace_id: string }[];
+    for (const row of rows) this.writeOutcome(row.trace_id);
+  }
   ingest(page: CapturePage): void {
     this.ingestBatch([page]);
   }
@@ -191,6 +197,7 @@ export class ArchiveStore {
             while (refs && storedBytes(this.db) > this.policy.maxBytes) {
               const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE id<>? AND ${EVICTABLE_THREAD} ORDER BY last_at,id LIMIT 1`).get(thread) as { id: string } | undefined;
               if (!oldest) break;
+              this.readBeforeDrop('thread_id=?', oldest.id);
               expireThread(this.db, oldest.id);
             }
           } else {
@@ -226,16 +233,21 @@ export class ArchiveStore {
         if (last) this.write('outcomeBackfillCursor', last.rowid);
         if (rows.length < OUTCOME_BACKFILL_PAGE) this.write('outcomeBackfillDone', true);
       }
-      for (const r of this.db.prepare(`SELECT id FROM archive_threads WHERE last_at < ? AND ${EVICTABLE_THREAD}`).all(cutoff) as { id: string }[]) expireThread(this.db, r.id);
+      for (const r of this.db.prepare(`SELECT id FROM archive_threads WHERE last_at < ? AND ${EVICTABLE_THREAD}`).all(cutoff) as { id: string }[]) {
+        this.readBeforeDrop('thread_id=?', r.id);
+        expireThread(this.db, r.id);
+      }
       while (storedBytes(this.db) > this.policy.maxBytes) {
         const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE ${EVICTABLE_THREAD} AND id<>(SELECT id FROM archive_threads ORDER BY last_at DESC,id DESC LIMIT 1) ORDER BY last_at,id LIMIT 1`).get() as { id: string } | undefined;
         if (!oldest) break;
+        this.readBeforeDrop('thread_id=?', oldest.id);
         expireThread(this.db, oldest.id);
       }
       if (!this.draining) this.settle('capture-unavailable-or-interrupted', new Date(now - CAPTURE_PENDING_TIMEOUT_MS).toISOString());
       const count = (this.db.prepare('SELECT count(*) AS n FROM archive_entries').get() as { n: number }).n;
       const obsolete = count > MAX_METADATA ? this.db.prepare("SELECT id,trace_id,thread_id,stored_bytes,bytes FROM archive_entries WHERE state<>'pending' AND NOT EXISTS(SELECT 1 FROM clickhouse_export WHERE backfill_cursor IS NOT NULL AND json_extract(config,'$.includeBodies')=1) AND NOT EXISTS(SELECT 1 FROM clickhouse_outbox q WHERE q.trace_id=archive_entries.trace_id AND q.content IS NOT NULL) ORDER BY at,id LIMIT ?").all(count - MAX_METADATA) as { id: string; trace_id: string; thread_id: string | null; stored_bytes: number; bytes: number }[] : [];
       for (const r of obsolete) {
+        this.readBeforeDrop('id=?', r.id);
         this.db.prepare('UPDATE archive_threads SET stored_bytes=stored_bytes-?,logical_bytes=logical_bytes-? WHERE id=?').run(r.stored_bytes, r.bytes, r.thread_id);
         this.db.prepare('DELETE FROM archive_attempts WHERE trace_id=?').run(r.trace_id);
         this.db.prepare('DELETE FROM archive_search WHERE rowid=(SELECT search_key FROM archive_entries WHERE id=?)').run(r.id);

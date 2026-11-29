@@ -66,6 +66,12 @@ describe('sessionSetReport', () => {
     expect(report('claude:p')).toMatchObject({ status: 'complete', roots: [{ found: true, descendants: 1 }], total: { requests: 1 } });
   });
 
+  it('finds an ancestor even when its only retained descendant is also a root', () => {
+    log.append(event(30, { sessionId: 'claude:p:agent:x', parentSessionId: 'claude:p' }));
+    expect(report('claude:p:agent:x', 'claude:p')).toMatchObject({ status: 'complete', roots: [{ found: true }, { found: true }], total: { requests: 1 } });
+    expect(report('claude:p', 'claude:p:agent:x')).toMatchObject({ status: 'complete', roots: [{ found: true }, { found: true }], total: { requests: 1 } });
+  });
+
   it('counts a child whose parent link arrived after its requests', () => {
     log.append(event(30, { sessionId: 'claude:s1' }));
     log.append(event(20, { sessionId: 'claude:late', source: 'client-log' }));
@@ -139,6 +145,16 @@ describe('sessionSetReport', () => {
     if (sessionId) expect(r.expired.costUsd).toBeCloseTo(cost(proxy), 8);
   });
 
+  it('detects an expired matched client log after its proxy row ID is reused', () => {
+    log.prune();
+    const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
+    const proxy = log.append(event(old, { upstreamId: 'msg_x' }))!;
+    log.append(event(old, { sessionId: 'claude:s1', upstreamId: 'msg_x', source: 'client-log' }));
+    log.prune();
+    expect(log.append(event(30, { sessionId: 'claude:s1' }))?.id).toBe(proxy.id);
+    expect(report('claude:s1')).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
+  });
+
   it('rejects malformed queries', () => {
     expect(log.sessionUsage({ sessions: [] })).toBeNull();
     expect(log.sessionUsage({ sessions: [42] })).toBeNull();
@@ -169,7 +185,8 @@ describe('SESSION_USAGE_SQL', () => {
       expect(plans.children).toContain('requests_by_parent');
       expect(plans.agents).toMatch(/SEARCH requests USING (COVERING )?INDEX \w+ \(<expr>>\? AND <expr><\?\)/);
       expect(plans.expired).toContain('usage_identity_session');
-      for (const p of Object.values(plans)) expect(p).not.toMatch(/SCAN (requests|u)\b/);
+      expect(plans.expired).toMatch(/SEARCH p USING INDEX usage_identity_by_row \(row_id=\?\)/);
+      for (const p of Object.values(plans)) expect(p).not.toMatch(/SCAN (requests|u|r|p)\b/);
     } finally { db.close(); }
   });
 });

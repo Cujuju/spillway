@@ -25,7 +25,10 @@ export const SESSION_USAGE_SQL = {
   // A matched client-log identity points to its proxy twin's request row.
   expired: `SELECT u.* FROM usage_identities AS u WHERE u.fallback_key >= ? AND u.fallback_key < ?
     AND CASE WHEN u.source = 'client-log' AND u.matched = 1
-      THEN NOT EXISTS (SELECT 1 FROM requests WHERE id = u.row_id)
+      THEN NOT EXISTS (SELECT 1 FROM usage_identities AS p INDEXED BY ${IDENTITY_BY_ROW_INDEX}
+        JOIN requests AS r ON r.id = p.row_id
+        WHERE p.row_id = u.row_id AND p.source = 'proxy' AND p.matched = 1
+          AND ${RETAINED_IDENTITY_MATCH.replaceAll('u.', 'p.')})
       ELSE NOT EXISTS (SELECT 1 FROM requests AS r WHERE ${RETAINED_IDENTITY_MATCH})
     END`,
   oldest: 'SELECT min(day) AS day FROM requests',
@@ -38,19 +41,21 @@ const ledgerNumber = (json: string | null): number | null => { const v: unknown 
 const ids = (rows: unknown[]) => (rows as { id: string | null }[]).flatMap((r) => (r.id ? [r.id] : []));
 
 /** Each root's descendants by recorded parent links and the `:agent:` form; the first root to reach a session claims it. */
-function closure(s: Statements, roots: string[]): Map<string, string> {
+function closure(s: Statements, roots: string[]) {
   const rootOf = new Map<string, string>();
+  const rootsWithDescendants = new Set<string>();
   for (const root of roots) {
     if (rootOf.has(root)) continue;
     rootOf.set(root, root);
     let frontier = [root];
     while (frontier.length) {
       const found = [...ids(s.children.all(JSON.stringify(frontier))), ...frontier.flatMap((id) => ids(s.agents.all(...agentRange(id))))];
+      if (frontier[0] === root && found.length > 0) rootsWithDescendants.add(root);
       frontier = [...new Set(found)].filter((id) => !rootOf.has(id));
       for (const id of frontier) rootOf.set(id, root);
     }
   }
-  return rootOf;
+  return { rootOf, rootsWithDescendants };
 }
 
 /** True when `session` is in the set or is an `:agent:` subagent of a member. */
@@ -101,7 +106,7 @@ export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: Quot
   const q = normalizeSessionSetQuery(raw);
   if (!q) return null;
   const s = statementsFor(db);
-  const rootOf = closure(s, q.sessions);
+  const { rootOf, rootsWithDescendants } = closure(s, q.sessions);
   const sessions = new Map<string, SessionUsage>();
   const byModel = new Map<string, ModelUsage>();
   const spend = new Map<string, { authIndex: string | null; provider: string; model: string; costUsd: number }>();
@@ -131,7 +136,7 @@ export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: Quot
   const expired = expiredUsage(s, rootOf);
   const roots = q.sessions.map((id) => ({
     sessionId: id,
-    found: sessions.has(id) || [...rootOf].some(([child, root]) => root === id && child !== id)
+    found: sessions.has(id) || rootsWithDescendants.has(id)
       || expired.sessions.some((x) => x === id || x.startsWith(`${id}${AGENT_INFIX}`)),
     descendants: [...sessions.values()].filter((x) => x.root === id && x.sessionId !== id).length,
   }));

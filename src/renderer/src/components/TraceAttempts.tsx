@@ -1,10 +1,11 @@
 import { createEffect, createMemo, For, Show, type JSX } from 'solid-js';
 import { transportRows } from '@shared/activityTransport';
+import { requestTokPerSec } from '@shared/decodeSpeed';
 import { promptTokens } from '@shared/modelPrices';
 import type { TraceAttempt } from '@shared/sessionTrace';
 import { DIAGNOSTIC_LIMITS } from '@shared/diagnosticBundle';
 import { shownText } from '../store';
-import { compactNumber, dateTime, msDuration } from '../lib/format';
+import { compactNumber, dateTime, msDuration, tokPerSec } from '../lib/format';
 import { attemptStatus, CAPTURE_LABEL, CAPTURE_TONE, captureReasonText, costText, SESSION_KIND_LABEL } from '../lib/traceFormat';
 import { onRowActivate, REVEAL_ROW } from '../lib/exchangeNav';
 import { HoverTip, type TipRow } from './ChartTip';
@@ -91,12 +92,13 @@ function AttemptRow(props: { a: TraceAttempt; account: (id: string | null) => st
       <td class="num tabular">{costText(a().costUsd)}</td>
       <td class="num tabular">{msDuration(a().ttftMs)}</td>
       <td class="num tabular">{msDuration(a().latencyMs)}</td>
+      <td class="num tabular">{tokPerSec(requestTokPerSec({ source: a().source, stream: a().stream, failed: a().failed, outputTokens: tokens()?.outputTokens ?? null, latencyMs: a().latencyMs, ttftMs: a().ttftMs }))}</td>
     </tr>
   );
 }
 
 /** Columns in an attempt row without Capture; an inline exchange spans them all. */
-const BASE_COLUMNS = 10;
+const BASE_COLUMNS = 11;
 
 /** A node's attempts, newest first. A row click opens its exchange, inline under its newest attempt when `exchange` is set. Capture shows only when some attempt kept text. */
 export function TraceAttempts(props: {
@@ -117,7 +119,7 @@ export function TraceAttempts(props: {
         <thead>
           <tr>
             <th class="col-check" /><th>Time</th><th>Model</th><th>Effort</th><th>Account</th><th>Status</th><Show when={capture()}><th>Capture</th></Show>
-            <th class="num" title="Prompt / output tokens">Tokens</th><th class="num">Cost</th><th class="num">TTFT</th><th class="num">Total</th>
+            <th class="num" title="Prompt / output tokens">Tokens</th><th class="num">Cost</th><th class="num">TTFT</th><th class="num">Total</th><th class="num" title="Estimated stream throughput: output tokens / (total − first token). Includes pre-token wait where TTFT marks the first byte.">Speed</th>
           </tr>
         </thead>
         <tbody aria-busy={props.busy}>

@@ -22,7 +22,7 @@ export interface TraceAttempt extends Required<TransportMetadata> {
   sessionId: string | null; parentSessionId: string | null; sessionKind: SessionKind | null;
   model: string | null; effectiveModel: string | null; reasoningEffort: string | null; provider: string | null; client: string | null;
   authIndex: string | null; movedFrom: string | null;
-  failed: boolean | null; statusCode: number | null; latencyMs: number | null; ttftMs: number | null;
+  stream: boolean | null; failed: boolean | null; statusCode: number | null; latencyMs: number | null; ttftMs: number | null;
   tokens: TokenCounts | null; costUsd: number | null;
   captureState: CaptureState; captureReason: string; compactionEndpoint: boolean;
 }
@@ -32,6 +32,7 @@ export interface TraceMetrics {
   /** Subtotals of observed usage only; null when none is known. */
   tokens: number | null; costUsd: number | null;
   accountMoves: number; latencyCount: number; latencySumMs: number; ttftCount: number; ttftSumMs: number;
+  decodeCount: number; decodeMs: number; decodeTokens: number;
 }
 export interface TraceParent {
   sessionId: string; observed: boolean; cycle: boolean;

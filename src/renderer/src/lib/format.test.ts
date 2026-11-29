@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appLocale, setHourCycle } from '@shared/timeFormat';
-import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, quotaPercent, timeAgo, usd } from './format';
+import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, quotaPercent, timeAgo, tokPerSec, usd } from './format';
 
 const H = 3_600_000;
 afterEach(() => setHourCycle(null));
@@ -93,4 +93,12 @@ describe('byteSize', () => {
     const bytes = 1_572_864;
     expect(byteSize(bytes)).toBe(`${(bytes / (1024 * 1024)).toLocaleString(appLocale(), { maximumFractionDigits: 1 })} MiB`);
   });
+});
+
+it.each([[4, '4.0 tok/s'], [99.94, '99.9 tok/s'], [100, '100 tok/s'], [100.6, '101 tok/s']])(
+  'formats decode speed %s', (speed, expected) => expect(tokPerSec(speed)).toBe(expected),
+);
+
+it.each([null, NaN, Infinity, 0, -1])('shows no decode speed for %s', (speed) => {
+  expect(tokPerSec(speed)).toBe('—');
 });

@@ -1,9 +1,10 @@
 import { CornerLeftUp, FileArchive, FileDown, ListTree } from '@/lib/icons';
 import { For, Show, type JSX } from 'solid-js';
+import { pooledTokPerSec } from '@shared/decodeSpeed';
 import type { TraceAttempt, TraceNode } from '@shared/sessionTrace';
 import { DIAGNOSTIC_LIMITS } from '@shared/diagnosticBundle';
 import { shownText } from '../store';
-import { compactNumber, dateTime } from '../lib/format';
+import { compactNumber, dateTime, tokPerSec } from '../lib/format';
 import { conversationLabel } from '../lib/conversationNames';
 import { costText, EXCHANGE_LAYOUT_OPTIONS, KIND_BADGE, meanText, modelLabel, nodeLabel, ORIGIN_BADGE, PARENT_LINK, type ExchangeLayout } from '../lib/traceFormat';
 import { HoverTip, InfoTip } from './ChartTip';
@@ -36,8 +37,13 @@ function Stats(props: { n: TraceNode }) {
       <HoverTip layout="block" title="Tokens" rows={[{ label: 'With usage', value: m().usageKnown.toLocaleString(appLocale()) }, { label: 'Without usage', value: m().missingUsage.toLocaleString(appLocale()) }]}>
         <div class="stat-cell"><div class="stat-label">Tokens</div><div class="stat-value">{m().tokens === null ? '—' : compactNumber(m().tokens!)}</div><div class="stat-sub">{m().missingUsage ? `${m().missingUsage} without usage` : 'all reported'}</div></div>
       </HoverTip>
-      <HoverTip layout="block" title="Latency" rows={[{ label: 'Samples', value: m().latencyCount.toLocaleString(appLocale()) }, { label: 'TTFT samples', value: m().ttftCount.toLocaleString(appLocale()) }]}>
-        <div class="stat-cell"><div class="stat-label">Avg latency</div><div class="stat-value">{meanText(m().latencySumMs, m().latencyCount)}</div><div class="stat-sub">TTFT {meanText(m().ttftSumMs, m().ttftCount)}</div></div>
+      <HoverTip layout="block" title="Latency" rows={[
+        { label: 'Samples', value: m().latencyCount.toLocaleString(appLocale()) },
+        { label: 'TTFT samples', value: m().ttftCount.toLocaleString(appLocale()) },
+        { label: 'Avg speed', value: tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount)) },
+        { label: 'Speed samples', value: m().decodeCount.toLocaleString(appLocale()) },
+      ]}>
+        <div class="stat-cell"><div class="stat-label">Avg latency</div><div class="stat-value">{meanText(m().latencySumMs, m().latencyCount)}</div><div class="stat-sub">TTFT {meanText(m().ttftSumMs, m().ttftCount)}{m().decodeCount > 0 ? ` · ${tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount))}` : ''}</div></div>
       </HoverTip>
       <div class="stat-cell"><div class="stat-label">Active</div><div class="stat-value">{dateTime(props.n.lastAt)}</div><div class="stat-sub">since {dateTime(props.n.firstAt)}</div></div>
     </div>

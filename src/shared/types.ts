@@ -346,6 +346,9 @@ export interface ActivityCounts {
   latencySumMs: number;
   ttftCount: number;
   ttftSumMs: number;
+  decodeCount: number;
+  decodeMs: number;
+  decodeTokens: number;
   /** Requests counted with the share fields below; totals recorded before they existed have none. */
   detailRequests: number;
   /** Cost of the `detailRequests`: the denominator for failed and tier cost shares. */

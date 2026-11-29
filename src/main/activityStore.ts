@@ -263,7 +263,8 @@ export class ActivityLog {
           for (const r of this.conn!.prepare('SELECT id, day, event FROM requests').all() as (RequestRow & { day: string })[]) {
             const e = toStored(r);
             // Old totals did not count timings; seeding identities must not manufacture subtraction samples.
-            rememberUsage(this.conn!, { ...e, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0 }, r.id, null, r.day);
+            rememberUsage(this.conn!, { ...e, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0,
+              decodeCount: 0, decodeMs: 0, decodeTokens: 0 }, r.id, null, r.day);
           }
           this.conn!.prepare("INSERT INTO meta VALUES ('usage-ledger-seeded', '1')").run();
         })();

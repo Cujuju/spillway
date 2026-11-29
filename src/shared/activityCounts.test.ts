@@ -71,4 +71,23 @@ describe('activity counts', () => {
     expect(merged).toEqual(c);
     expect(withCountsFilled({ provider: 'x', model: 'y', requests: 9 }, '2026-10-26T12:00:00Z')).toMatchObject({ latencyCount: 0, latencySumMs: 0 });
   });
+
+  it('merges decode samples and preserves the timings already accounted for', () => {
+    const row = emptyCounts();
+    const measured = event({ outputTokens: 25, latencyMs: 900, ttftMs: 500 });
+    addEvent(row, measured);
+    addEvent(row, { ...measured, latencyMs: 500 });
+    addEvent(row, { ...measured, decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
+    const retained = emptyCounts();
+    addEvent(retained, { ...event({ outputTokens: 100 }), decodeCount: 1, decodeMs: 1_600, decodeTokens: 75 });
+    addCounts(row, retained);
+    expect(row).toMatchObject({ requests: 4, decodeCount: 2, decodeMs: 2_000, decodeTokens: 100 });
+    expect(withCountsFilled({ provider: 'x', model: 'y' }, measured.at)).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
+  });
+
+  it('excludes non-streaming responses from stream throughput totals', () => {
+    const row = emptyCounts();
+    addEvent(row, event({ stream: false, outputTokens: 120, latencyMs: 750, ttftMs: 250 }));
+    expect(row).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
+  });
 });

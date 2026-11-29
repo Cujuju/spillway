@@ -20,14 +20,16 @@ type Raw = { id: string; at: string; origin: 'activity' | 'archive'; event: stri
   trace_id: string | null; capture_state: TraceAttempt['captureState'] | null; capture_reason: string | null; path: string | null; identity: string | null };
 const DAY = 86_400_000;
 const TEXT_FIELDS = ['turnKey', 'source', 'sessionId', 'parentSessionId', 'sessionKind', 'model', 'effectiveModel', 'reasoningEffort', 'tier', 'provider', 'client', 'downstreamTransport', 'upstreamTransport', 'transportFallbackReason'];
-function metadata(column: string, archive: boolean): string {
+function metadata(column: string, origin: 'activity' | 'archive' | 'provenance'): string {
+  const archive = origin === 'archive';
   const strings = (fields: string[]) => fields.flatMap((k) => [`'${k}'`, `CASE WHEN json_type(${column},'$.${k}')='text' THEN substr(json_extract(${column},'$.${k}'),1,513) END`]);
   const numbers = (fields: string[]) => fields.flatMap((k) => [`'${k}'`, `CASE ${k === 'cacheWriteTokens' ? `WHEN json_type(${column},'$.${k}') IS NULL OR json_type(${column},'$.${k}')='null' THEN 0 ` : ''}WHEN json_type(${column},'$.${k}') IN ('integer','real') THEN json_extract(${column},'$.${k}') END`]);
   const values = [...strings(archive ? ['at', 'requestId', 'selectionId'] : [...TEXT_FIELDS, 'at', 'requestId', 'selectionId', 'authIndex', 'movedFrom']),
     ...numbers(archive ? [] : ['statusCode', 'latencyMs', 'ttftMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'cacheWrite1hTokens', 'cacheWriteLongTokens'])];
-  const failure = (col: string) => `json(CASE json_type(${col},'$.failed') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`;
-  if (archive) values.push("'provenance'", metadata(`${column} -> '$.provenance'`, false));
-  else values.push("'failed'", failure(column));
+  const boolean = (k: string) => `json(CASE json_type(${column},'$.${k}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`;
+  if (archive) values.push("'provenance'", metadata(`${column} -> '$.provenance'`, 'provenance'));
+  else values.push("'failed'", boolean('failed'));
+  if (origin === 'activity') values.push("'stream'", boolean('stream'));
   return `json_object(${values.join(',')})`;
 }
 const text = (v: unknown): string | null => typeof v === 'string' && v.length > 0 && Array.from(v).length <= 512 ? v : null;
@@ -73,7 +75,7 @@ function observation(r: Raw): TraceAttempt | null {
     sessionKind: sessionKind(p.sessionKind),
     model, effectiveModel, reasoningEffort: text(p.reasoningEffort), provider, client: text(p.client),
     authIndex, movedFrom: r.origin === 'activity' ? text(e.movedFrom) : null,
-    failed: typeof p.failed === 'boolean' ? p.failed : null, statusCode: number(p.statusCode),
+    stream: typeof p.stream === 'boolean' ? p.stream : null, failed: typeof p.failed === 'boolean' ? p.failed : null, statusCode: number(p.statusCode),
     latencyMs: source === 'proxy' ? number(p.latencyMs) : null, ttftMs: source === 'proxy' ? number(p.ttftMs) : null,
     tokens, costUsd, ...normalizeTransport(p), captureState: r.capture_state ?? 'unknown', captureReason: r.capture_reason ?? '',
     compactionEndpoint: /(?:^|\/)responses\/compact\/?$/.test(r.path ?? '') };
@@ -123,13 +125,13 @@ export class TraceStore {
       if (after) { clauses.push(`(json_extract(${col},'$.at'),${id})<(?,?)`); args.push(...after); }
       if (!activity) clauses.push(`NOT EXISTS (SELECT 1 FROM requests WHERE ${REQUEST_IDENTITY}=(${ARCHIVE_IDENTITY.replaceAll('identity', 'aa.identity')}))`);
       const rows = activity
-        ? `SELECT substr(${id},1,2049) AS id,substr(json_extract(event,'$.at'),1,513) AS at,'activity' AS origin,${metadata('event', false)} AS event,
+        ? `SELECT substr(${id},1,2049) AS id,substr(json_extract(event,'$.at'),1,513) AS at,'activity' AS origin,${metadata('event', 'activity')} AS event,
             (SELECT u.event FROM usage_identities u WHERE u.key=(${id.replaceAll('event', 'requests.event')})) AS accounting,
             json_extract(event,'$.traceId') AS trace_id,NULL AS identity,
             (SELECT state FROM archive_entries a WHERE a.trace_id=json_extract(event,'$.traceId')) AS capture_state,
             (SELECT reason FROM archive_entries a WHERE a.trace_id=json_extract(event,'$.traceId')) AS capture_reason,
             (SELECT path FROM archive_entries a WHERE a.trace_id=json_extract(event,'$.traceId')) AS path FROM requests`
-        : `SELECT substr(${id},1,2049) AS id,substr(json_extract(${ARCHIVE_DETAIL},'$.at'),1,513) AS at,'archive' AS origin,${metadata(ARCHIVE_DETAIL, true)} AS event,
+        : `SELECT substr(${id},1,2049) AS id,substr(json_extract(${ARCHIVE_DETAIL},'$.at'),1,513) AS at,'archive' AS origin,${metadata(ARCHIVE_DETAIL, 'archive')} AS event,
             (SELECT json_set(u.event,'$.provider',u.provider) FROM usage_identities u WHERE u.key=(${ARCHIVE_IDENTITY.replaceAll('identity', 'aa.identity')})) AS accounting,trace_id,substr(identity,1,8193) AS identity,
             (SELECT state FROM archive_entries a WHERE a.trace_id=aa.trace_id) AS capture_state,
             (SELECT reason FROM archive_entries a WHERE a.trace_id=aa.trace_id) AS capture_reason,

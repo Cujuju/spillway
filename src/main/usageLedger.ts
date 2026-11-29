@@ -30,7 +30,8 @@ export const identityKey = (e: ActivityEvent): string => e.source === 'client-lo
 export const identityKeySql = (event: string): string => `CASE WHEN json_extract(${event}, '$.source') = 'client-log' THEN 'client-log:' || json_extract(${event}, '$.requestId')
   ELSE 'proxy:' || json_extract(${event}, '$.requestId') || ':' || coalesce(json_extract(${event}, '$.authIndex'), '') || ':' || json_extract(${event}, '$.at') END`;
 
-export type AccountedActivityEvent = ActivityEvent & Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd' | 'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs'>>;
+export type AccountedActivityEvent = ActivityEvent & Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'
+  | 'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs' | 'decodeCount' | 'decodeMs' | 'decodeTokens'>>;
 /** Uses the cost actually counted when available, including migration's historical price scaling. */
 export function accountedUsage(e: AccountedActivityEvent): ActivityCounts {
   const counts = emptyCounts();
@@ -52,10 +53,10 @@ export function countedUsage(row: IdentityRow): ActivityCounts {
 export function rememberUsage(db: Db, e: AccountedActivityEvent, id: number, totalStart: number | null = localHourStart(Date.parse(e.at)), totalDay = localDay(Date.parse(e.at))): void {
   const { requestId, model, authIndex, sessionId, turnKey, thinkingTokens,
     inputTokens, outputTokens, cachedTokens, cacheWriteTokens, cacheWrite1hTokens, cacheWriteLongTokens, tier, failed } = e;
-  const { costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs } = accountedUsage(e);
+  const { costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs, decodeCount, decodeMs, decodeTokens } = accountedUsage(e);
   const statements = statementsFor(db);
   statements.insert.run([identityKey(e), JSON.stringify({
-    costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs,
+    costUsd, uncachedCostUsd, latencyCount, latencySumMs, ttftCount, ttftSumMs, decodeCount, decodeMs, decodeTokens,
     ...(e.effectiveModel ? { effectiveModel: e.effectiveModel } : {}), ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}),
     totalStart, totalDay, requestId, model, authIndex, sessionId, turnKey, thinkingTokens, detail: true,
     inputTokens, outputTokens, cachedTokens, cacheWriteTokens, cacheWrite1hTokens, cacheWriteLongTokens, tier, failed,

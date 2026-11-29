@@ -29,6 +29,11 @@ const MIN_OBSERVED_PERCENT = 1;
 const MAX_UNTRACKED_RESET_GAP_MS = 2 * 3_600_000;
 /** Drops this large with the same reset timestamp are mid-window reset credits (e.g. Fable 100%→0%, 7d 100%→50%); smaller dips are transient poll jitter. */
 const CREDIT_RESET_MIN_DROP_PERCENT = 20;
+/** One-point quota ticks bound the error in a difference of two readings. */
+const INTEGER_TICK_PERCENT = 1;
+/** Multiple matched intervals are needed to distinguish shared usage from a single timing discrepancy. */
+const MIN_INTERVALS_FOR_SHARING_ADJUSTMENT = 2;
+const RATE_BOUND_RELATIVE_TOLERANCE = 1e-6;
 const Q25 = 0.25;
 const Q50 = 0.5;
 const Q75 = 0.75;
@@ -42,7 +47,12 @@ export interface QuotaCredentialContext {
 export interface QuotaContext { samples: HistorySample[]; credentials: QuotaCredentialContext[] }
 interface SpendEvent { atMs: number; provider: string; model: string; costUsd: number | null }
 interface DatedSample { atMs: number; day: string; sample: HistorySample }
+type QuotaReading = DatedSample & { used: number };
+type ClaudeWeeklyReading = DatedSample & { u7: number; uF: number };
 interface CleanInterval { delta: number; usd: number }
+/** Null separates polls that cannot be compared across a reset or incomplete attribution. */
+type QuotaEvidence = CleanInterval | null;
+type SpendFilter = 'all' | 'non-fable-only' | 'fable-only';
 interface RawRequestRow {
   at: string | null; authIndex: string | null; provider: string | null; model: string | null;
   costUsd: number | null; inputTokens: number | null; outputTokens: number | null;
@@ -118,20 +128,65 @@ function intervalSpend(
   return { usd, fableUsd, nonFableUsd, unpriced };
 }
 
-function summarizeIntervals(intervals: readonly CleanInterval[], unmatchedIntervals: number): QuotaWindowEstimate | null {
+function untrackedResetGap(from: DatedSample, to: DatedSample, id: string, key: string, used: number): boolean {
+  return used > 0 && from.sample.resets?.[id]?.[key] === undefined && to.atMs - from.atMs > MAX_UNTRACKED_RESET_GAP_MS;
+}
+
+function matchedSpend(spend: ReturnType<typeof intervalSpend>, filter: SpendFilter): number | null {
+  if (spend.unpriced) return null;
+  if (filter === 'non-fable-only') return spend.fableUsd > 0 ? null : spend.nonFableUsd;
+  if (filter === 'fable-only') return spend.nonFableUsd > 0 ? null : spend.fableUsd;
+  return spend.usd;
+}
+
+/** Local consumption cannot exceed a block's observed quota gain plus endpoint rounding error. */
+function quotaValueLowerBound(evidence: readonly QuotaEvidence[], tickPercent: number, baseline: number): number {
+  const fits = (quotaPerUsd: number) => {
+    let residual = 0, peak = 0;
+    for (const movement of evidence) {
+      if (!movement) { residual = 0; peak = 0; continue; }
+      residual += movement.delta - movement.usd * quotaPerUsd;
+      // The preceding peak starts the block with the largest local overrun.
+      if (peak - residual > tickPercent) return false;
+      peak = Math.max(peak, residual);
+    }
+    return true;
+  };
+  // Find the largest %/$ consistent with nonnegative foreign usage.
+  let high = PERCENT_SCALE / baseline;
+  if (!Number.isFinite(high) || fits(high) || !fits(0)) return 0;
+  let low = 0;
+  const tolerance = high * RATE_BOUND_RELATIVE_TOLERANCE;
+  while (high - low > tolerance) {
+    const middle = (high + low) / 2;
+    if (fits(middle)) low = middle;
+    else high = middle;
+  }
+  return PERCENT_SCALE / high;
+}
+
+function summarizeIntervals(
+  intervals: readonly CleanInterval[],
+  unmatchedIntervals: number,
+  evidence: readonly QuotaEvidence[],
+  tickPercent: number,
+): QuotaWindowEstimate | null {
   const observedPercent = intervals.reduce((s, iv) => s + iv.delta, 0);
   const observedUsd = intervals.reduce((s, iv) => s + iv.usd, 0);
   if (!intervals.length || observedPercent < MIN_OBSERVED_PERCENT || observedUsd <= 0) return null;
   const rates = intervals.map((iv) => (iv.usd / iv.delta) * PERCENT_SCALE).sort((a, b) => a - b);
+  const pooled = (observedUsd / observedPercent) * PERCENT_SCALE;
+  const median = quantile(rates, Q50);
+  const lowerBound = intervals.length >= MIN_INTERVALS_FOR_SHARING_ADJUSTMENT
+    ? quotaValueLowerBound(evidence, tickPercent, Math.min(pooled, median))
+    : 0;
   return {
-    usdPerFull: (observedUsd / observedPercent) * PERCENT_SCALE,
-    medianUsdPerFull: quantile(rates, Q50),
-    iqr: [quantile(rates, Q25), quantile(rates, Q75)],
+    usdPerFull: Math.max(pooled, lowerBound),
+    medianUsdPerFull: Math.max(median, lowerBound),
+    iqr: [Math.max(quantile(rates, Q25), lowerBound), Math.max(quantile(rates, Q75), lowerBound)],
     intervals: intervals.length, observedPercent, observedUsd, unmatchedIntervals,
   };
 }
-
-type SpendFilter = 'all' | 'non-fable-only' | 'fable-only';
 
 /** Estimates one credential window's $/100% from clean, no-reset transitions, ignoring transient poll dips. */
 function estimateWindow(
@@ -142,7 +197,10 @@ function estimateWindow(
   oldestDay: string,
   spendFilter: SpendFilter = 'all',
 ): QuotaWindowEstimate | null {
-  let anchor: (DatedSample & { used: number }) | null = null;
+  const integerTicks = cred.provider === 'claude' || cred.provider === 'codex';
+  const evidence: QuotaEvidence[] = [];
+  let anchor: QuotaReading | null = null;
+  let previous: QuotaReading | null = null;
   let peakUsed = 0;
   let recovering = false;
   let runDelta = 0, runUsd = 0, unmatchedIntervals = 0;
@@ -156,21 +214,25 @@ function estimateWindow(
   for (const entry of samples) {
     const used = entry.sample.used[cred.id]?.[windowKey];
     if (used === undefined || !Number.isFinite(used)) continue;
-    if (!anchor) { anchor = { ...entry, used }; peakUsed = used; continue; }
+    const reading = { ...entry, used };
+    const prior = previous;
+    previous = reading;
+    if (!anchor) { anchor = reading; peakUsed = used; continue; }
 
     const hardReset = resetBetween(anchor.sample, entry.sample, cred.id, windowKey);
-    const untrackedWideGap = anchor.used > 0 && anchor.sample.resets?.[cred.id]?.[windowKey] === undefined && entry.atMs - anchor.atMs > MAX_UNTRACKED_RESET_GAP_MS;
-    if (hardReset || untrackedWideGap) {
+    if (hardReset || untrackedResetGap(anchor, entry, cred.id, windowKey, anchor.used)) {
+      evidence.push(null);
       flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
-      anchor = { ...entry, used }; peakUsed = used; recovering = false;
+      anchor = reading; peakUsed = used; recovering = false;
       continue;
     }
     if (used < anchor.used || recovering) {
+      evidence.push(null);
       if (peakUsed - used >= CREDIT_RESET_MIN_DROP_PERCENT) {
         flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
-        anchor = { ...entry, used }; peakUsed = used; recovering = false;
+        anchor = reading; peakUsed = used; recovering = false;
       } else if (used >= peakUsed) {
-        anchor = { ...entry, used }; peakUsed = used; recovering = false;
+        anchor = reading; peakUsed = used; recovering = false;
       } else {
         flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
         recovering = true;
@@ -178,27 +240,37 @@ function estimateWindow(
       continue;
     }
     const delta = used - anchor.used;
-    if (delta < MIN_ATOMIC_DELTA_PERCENT) continue;
+    const advanced = delta >= MIN_ATOMIC_DELTA_PERCENT;
     if (anchor.day < oldestDay || used >= FULL_PERCENT) {
-      flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
-      anchor = { ...entry, used }; peakUsed = used;
+      evidence.push(null);
+      if (advanced) {
+        flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
+        anchor = reading; peakUsed = used;
+      }
       continue;
     }
-    const spend = intervalSpend(events, cred.provider, windowKey, anchor.atMs, entry.atMs);
-    anchor = { ...entry, used }; peakUsed = Math.max(peakUsed, used);
-    if (spend.unpriced) { flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT); continue; }
-    if (spend.usd <= 0) { unmatchedIntervals += 1; flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT); continue; }
-    if (spendFilter === 'non-fable-only' && spend.fableUsd > 0) { flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT); continue; }
-    if (spendFilter === 'fable-only' && spend.nonFableUsd > 0) { flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT); continue; }
-    const matchedUsd = spendFilter === 'fable-only' ? spend.fableUsd : spendFilter === 'non-fable-only' ? spend.nonFableUsd : spend.usd;
-    if (matchedUsd <= 0) { flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT); continue; }
+    const spend = advanced ? intervalSpend(events, cred.provider, windowKey, anchor.atMs, entry.atMs) : null;
+    if (integerTicks && prior) {
+      // Flat polls constrain local spend even before the next whole-percent tick.
+      const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, windowKey, prior.atMs, entry.atMs);
+      const usd = matchedSpend(pollSpend, spendFilter);
+      evidence.push(usd === null || usd < 0 ? null : { delta: used - prior.used, usd });
+    }
+    if (!spend) continue;
+    anchor = reading; peakUsed = Math.max(peakUsed, used);
+    const matchedUsd = matchedSpend(spend, spendFilter);
+    if (matchedUsd === null || matchedUsd <= 0) {
+      if (!spend.unpriced && spend.usd <= 0) unmatchedIntervals += 1;
+      flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
+      continue;
+    }
 
     runDelta += delta; runUsd += matchedUsd;
     const targetDelta = Number.isInteger(used) && Number.isInteger(delta) ? MIN_INTEGER_INTERVAL_PERCENT : MIN_FRACTIONAL_INTERVAL_PERCENT;
     if (runDelta >= targetDelta) flushRun(targetDelta);
   }
   flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
-  return summarizeIntervals(intervals, unmatchedIntervals);
+  return summarizeIntervals(intervals, unmatchedIntervals, evidence, INTEGER_TICK_PERCENT);
 }
 
 /**
@@ -211,7 +283,9 @@ function estimateClaudeSevenDayNonFable(
   events: readonly SpendEvent[],
   oldestDay: string,
 ): QuotaWindowEstimate | null {
-  let anchor: (DatedSample & { u7: number; uF: number }) | null = null;
+  const evidence: QuotaEvidence[] = [];
+  let anchor: ClaudeWeeklyReading | null = null;
+  let previous: ClaudeWeeklyReading | null = null;
   let peak7 = 0, peakF = 0, recovering = false;
   let runD7 = 0, runDF = 0, runUsd = 0, unmatchedIntervals = 0;
   const intervals: CleanInterval[] = [];
@@ -226,21 +300,26 @@ function estimateClaudeSevenDayNonFable(
     const u7 = entry.sample.used[cred.id]?.seven_day;
     const uF = entry.sample.used[cred.id]?.[FABLE_WEEKLY_KEY];
     if (u7 === undefined || uF === undefined || !Number.isFinite(u7) || !Number.isFinite(uF)) continue;
-    if (!anchor) { anchor = { ...entry, u7, uF }; peak7 = u7; peakF = uF; continue; }
+    const reading = { ...entry, u7, uF };
+    const prior = previous;
+    previous = reading;
+    if (!anchor) { anchor = reading; peak7 = u7; peakF = uF; continue; }
 
     const hardReset = resetBetween(anchor.sample, entry.sample, cred.id, 'seven_day')
       || resetBetween(anchor.sample, entry.sample, cred.id, FABLE_WEEKLY_KEY);
     if (hardReset) {
+      evidence.push(null);
       flushRun(MIN_INTEGER_INTERVAL_PERCENT);
-      anchor = { ...entry, u7, uF }; peak7 = u7; peakF = uF; recovering = false;
+      anchor = reading; peak7 = u7; peakF = uF; recovering = false;
       continue;
     }
     if (u7 < anchor.u7 || uF < anchor.uF || recovering) {
+      evidence.push(null);
       if (peak7 - u7 >= CREDIT_RESET_MIN_DROP_PERCENT || peakF - uF >= CREDIT_RESET_MIN_DROP_PERCENT) {
         flushRun(MIN_INTEGER_INTERVAL_PERCENT);
-        anchor = { ...entry, u7, uF }; peak7 = u7; peakF = uF; recovering = false;
+        anchor = reading; peak7 = u7; peakF = uF; recovering = false;
       } else if (u7 >= peak7 && uF >= peakF) {
-        anchor = { ...entry, u7, uF }; peak7 = u7; peakF = uF; recovering = false;
+        anchor = reading; peak7 = u7; peakF = uF; recovering = false;
       } else {
         flushRun(MIN_INTEGER_INTERVAL_PERCENT);
         recovering = true;
@@ -249,15 +328,31 @@ function estimateClaudeSevenDayNonFable(
     }
     const d7 = u7 - anchor.u7;
     const dF = uF - anchor.uF;
-    if (d7 < MIN_ATOMIC_DELTA_PERCENT && dF < MIN_ATOMIC_DELTA_PERCENT) continue;
+    const advanced = d7 >= MIN_ATOMIC_DELTA_PERCENT || dF >= MIN_ATOMIC_DELTA_PERCENT;
     const fableCapped = anchor.uF < FULL_PERCENT && uF >= FULL_PERCENT;
     if (anchor.day < oldestDay || u7 >= FULL_PERCENT || fableCapped) {
-      flushRun(MIN_INTEGER_INTERVAL_PERCENT);
-      anchor = { ...entry, u7, uF }; peak7 = u7; peakF = uF;
+      evidence.push(null);
+      if (advanced) {
+        flushRun(MIN_INTEGER_INTERVAL_PERCENT);
+        anchor = reading; peak7 = u7; peakF = uF;
+      }
       continue;
     }
-    const spend = intervalSpend(events, cred.provider, 'seven_day', anchor.atMs, entry.atMs);
-    anchor = { ...entry, u7, uF }; peak7 = Math.max(peak7, u7); peakF = Math.max(peakF, uF);
+    const spend = advanced ? intervalSpend(events, cred.provider, 'seven_day', anchor.atMs, entry.atMs) : null;
+    if (prior) {
+      const unreliable = uF >= FULL_PERCENT
+        || untrackedResetGap(prior, entry, cred.id, 'seven_day', prior.u7)
+        || untrackedResetGap(prior, entry, cred.id, FABLE_WEEKLY_KEY, prior.uF);
+      if (unreliable) {
+        evidence.push(null);
+      } else {
+        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, 'seven_day', prior.atMs, entry.atMs);
+        const delta = u7 - prior.u7 - FABLE_WEEKLY_SHARE_OF_SEVEN_DAY * (uF - prior.uF);
+        evidence.push(pollSpend.unpriced || pollSpend.nonFableUsd < 0 ? null : { delta, usd: pollSpend.nonFableUsd });
+      }
+    }
+    if (!spend) continue;
+    anchor = reading; peak7 = Math.max(peak7, u7); peakF = Math.max(peakF, uF);
     if (spend.unpriced) { flushRun(MIN_INTEGER_INTERVAL_PERCENT); continue; }
     if (d7 > 0 && spend.usd <= 0) { unmatchedIntervals += 1; flushRun(MIN_INTEGER_INTERVAL_PERCENT); continue; }
 
@@ -267,7 +362,8 @@ function estimateClaudeSevenDayNonFable(
     }
   }
   flushRun(MIN_INTEGER_INTERVAL_PERCENT);
-  return summarizeIntervals(intervals, unmatchedIntervals);
+  return summarizeIntervals(intervals, unmatchedIntervals, evidence,
+    INTEGER_TICK_PERCENT * (1 + FABLE_WEEKLY_SHARE_OF_SEVEN_DAY));
 }
 
 /** Merges live `cred.windows` with keys observed in `samples` so expired or not-yet-polled accounts still compute Plan Reach. */

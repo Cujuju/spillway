@@ -291,6 +291,55 @@ describe('estimateQuotaWindows', () => {
     expect(only20.accounts).toBe(1);
   });
 
+  it.each([
+    { provider: 'claude', windowKey: 'seven_day', fableWeekly: false },
+    { provider: 'claude', windowKey: 'seven_day', fableWeekly: true },
+    { provider: 'codex', windowKey: 'secondary', fableWeekly: false },
+  ])('recovers shared $provider quota across flat polls (Fable weekly: $fableWeekly)', ({ provider, windowKey, fableWeekly }) => {
+    const cred: QuotaCredentialContext = {
+      id: 'shared.json', authIndex: 'shared', provider, planLabel: null,
+      windows: [{ key: windowKey, durationMs: WEEK_MS, scoped: false }],
+    };
+    const usdPerPoint = 2;
+    const resets = { [cred.id]: { [windowKey]: BASE + WEEK_MS, seven_day_fable: BASE + WEEK_MS } };
+    const model = provider === 'claude' ? 'claude-opus-5-5' : 'gpt-5.4';
+    const requests = { provider, model, effectiveModel: model, authIndex: cred.authIndex };
+    let minutes = 0, used = 0, fable = 0;
+    const reading = () => sample(minutes, {
+      [cred.id]: { [windowKey]: used, ...(fableWeekly ? { seven_day_fable: fable } : {}) },
+    }, resets);
+    const samples = [reading()];
+    const poll = (gain: number, costUsd: number, fableGain = 0) => {
+      insertReq(minutes + 5, { ...requests, costUsd });
+      minutes += 10;
+      used += gain;
+      fable += fableGain;
+      samples.push(reading());
+    };
+
+    // Remote usage overlaps a small local request. On the coupled window Fable adds 2%.
+    const remotePoll = () => poll(fableWeekly ? 10 : 8, 0.2, fableWeekly ? 4 : 0);
+    const remotePollsPerSide = 4;
+    for (let i = 0; i < remotePollsPerSide; i++) remotePoll();
+    for (let tick = 0; tick < 12; tick++) {
+      // Most local consumption happens before the next whole-percent tick is visible.
+      poll(0, 1.9);
+      poll(1, usdPerPoint - 1.9);
+    }
+    for (let i = 0; i < remotePollsPerSide; i++) remotePoll();
+
+    const summaries = estimateQuotaWindows(db, { samples, credentials: [cred] });
+    const reach = planReachForCombo(summaries, provider, model, new Map([[cred.authIndex, 25.6]]), null);
+    const weekly = reach!.weekly!;
+    expect(weekly.observedPercent).toBe(76);
+    expect(weekly.observedUsd).toBeCloseTo(25.6);
+    expect(weekly.unmatchedIntervals).toBe(0);
+    expect(weekly.usdPerFull).toBeGreaterThan(190);
+    expect(weekly.usdPerFull).toBeLessThanOrEqual(200);
+    expect(weekly.medianUsdPerFull).toBeCloseTo(weekly.usdPerFull);
+    expect(weekly.iqr[1]).toBeGreaterThanOrEqual(weekly.medianUsdPerFull);
+  });
+
   it('keeps an idle 0% on_use window waking up after more than 2 hours', () => {
     const r5 = BASE + 9 * HOUR;
     insertReq(230, { costUsd: 14 });

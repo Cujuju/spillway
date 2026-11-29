@@ -137,7 +137,7 @@ export function Activity() {
         <WasteView report={waste()} retentionDays={settings().activity.retentionDays} />
       </Show>
       <Show when={view() === 'traces'}><SessionTraces account={accountName} source={source()} filters={traceFilters()} onFilters={filterTraces} onLimit={setTraceLimit} onEval={startEval} window={{ range: traceRange(), custom: traceCustom() }} /></Show>
-      <Show when={view() === 'drift'}><DriftView scope={scope()} from={driftFrom()} to={driftTo()} /></Show>
+      <Show when={view() === 'drift'}><DriftView scope={scope()} from={driftFrom()} to={driftTo()} account={accountName} /></Show>
       <Show when={view() === 'totals'}>
         <ActivityTotals account={accountName} scope={scope()} period={period()} />
       </Show>

@@ -1,5 +1,7 @@
 import { queryDrift, storeCanaryResults, queryCanaryResults } from './driftStore';
 import type { DriftQuery } from '@shared/drift';
+import { queryRateLimitHealth } from './rateLimitHealth';
+import type { RateLimitHealthReport } from '@shared/rateLimitHealth';
 import { prepareTest } from './thinkingTestPlan';
 import type { TestPlanRequest, ThinkingTest } from '@shared/thinkingTest';
 import { settingKey } from '@shared/thinking';
@@ -101,6 +103,7 @@ export class ActivityLog {
     return Object.fromEntries(rows.map((r) => [r.setting_key, JSON.parse(r.test)]));
   }
   driftQuery(q: DriftQuery) { return queryDrift(this.db, q); }
+  health(scope: ActivityScope): RateLimitHealthReport { return queryRateLimitHealth(this.db, scope); }
   canaryLastRunAt(): string | null {
     return (this.db.prepare("SELECT max(json_extract(result, '$.at')) AS at FROM canary_results").get() as { at: string | null }).at;
   }

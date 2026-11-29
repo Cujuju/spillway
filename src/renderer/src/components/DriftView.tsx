@@ -7,10 +7,12 @@ import { dayLabel } from '../lib/format';
 import { persistedSignal, isStringOrNull } from '../lib/persisted';
 import { seriesLabel, summarizeSeries, verdict } from '../lib/driftView';
 import { rangeDays } from '../lib/canaryView';
+import { createHealthReport } from '../lib/healthReport';
 import { settings } from '../store';
 import { CanaryPanel } from './CanaryPanel';
 import { DriftChanges } from './DriftChanges';
 import { DriftMetric } from './DriftMetric';
+import { RateLimitHealthPanel } from './RateLimitHealthPanel';
 import { Notice, ProviderGlyph } from './ui';
 import { appLocale } from '@shared/timeFormat';
 
@@ -31,9 +33,10 @@ function SeriesChip(props: { s: DriftSeries; selected: boolean; flagged: number;
 }
 
 /** Activity → Drift: is a model behaving differently than it did, and did the client change at the same time? */
-export function DriftView(props: { scope: ActivityScope; from: string; to: string }) {
+export function DriftView(props: { scope: ActivityScope; from: string; to: string; account: (authIndex: string | null) => string }) {
   const [revision, setRevision] = createSignal(0);
   onCleanup(window.api.onActivityReset(() => setRevision((n) => n + 1)));
+  const health = createHealthReport(() => props.scope);
   const [report] = createResource(() => (revision(), { from: props.from, to: props.to, scope: props.scope }), (q) => window.api.driftQuery(q));
   const [picked, setPicked] = persistedSignal<string | null>('activity.driftSeries', null, isStringOrNull);
   const list = () => (report.latest?.series ?? []).slice(0, MAX_SERIES_CHIPS);
@@ -47,6 +50,7 @@ export function DriftView(props: { scope: ActivityScope; from: string; to: strin
 
   return (
     <div class="drift">
+      <RateLimitHealthPanel report={health()} account={props.account} />
       <Show when={report.error}><Notice tone="error">Couldn’t load drift: {String(report.error?.message ?? report.error)}</Notice></Show>
       <Show when={retentionCut()}>
         <Notice tone="info">Activity keeps requests for {settings().activity.retentionDays} days, so this range starts empty. Raise Activity retention in Settings for a longer baseline.</Notice>

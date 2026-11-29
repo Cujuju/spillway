@@ -85,7 +85,91 @@ const claudeCred = (id: string, authIndex: string, planLabel: string): QuotaCred
   ],
 });
 
+const TELEMETRY_USD_PER_FULL = 180;
+const MAX_TELEMETRY_RELATIVE_ERROR = 0.05;
+
+function expectTelemetryValue(value: number): void {
+  const error = Math.abs(value / TELEMETRY_USD_PER_FULL - 1);
+  expect(error).toBeLessThanOrEqual(MAX_TELEMETRY_RELATIVE_ERROR);
+}
+
+function telemetryFixture(provider: 'claude' | 'codex', coupled = false, pollMinutes = 1) {
+  const windowKey = provider === 'claude' ? 'seven_day' : 'secondary';
+  const model = provider === 'claude' ? 'claude-opus-5-5' : 'gpt-5.4';
+  const cred: QuotaCredentialContext = {
+    id: 'telemetry.json', authIndex: 'telemetry', provider, planLabel: 'Pro',
+    windows: [{ key: windowKey, durationMs: WEEK_MS, scoped: false }],
+  };
+  let minute = 0, used = 10, fableUsed = 0, totalUsd = 0;
+  const resets = { [cred.id]: { [windowKey]: BASE + WEEK_MS, seven_day_fable: BASE + WEEK_MS } };
+  const reading = () => sample(minute, {
+    [cred.id]: { [windowKey]: used, ...(coupled ? { seven_day_fable: fableUsed } : {}) },
+  }, resets);
+  const samples = [reading()];
+  const poll = (gain: number, localPoints: number, options?: { fableGain?: number; late?: boolean; latencyMs?: number }) => {
+    const { fableGain = 0, late = false, latencyMs = 10 } = options ?? {};
+    const requestMinute = minute + (late ? pollMinutes - 5 / 60 : pollMinutes / 2);
+    const costUsd = localPoints * TELEMETRY_USD_PER_FULL / 100;
+    if (costUsd > 0) {
+      insertReq(requestMinute, { provider, model, effectiveModel: model, authIndex: cred.authIndex, costUsd, latencyMs });
+    }
+    totalUsd += costUsd;
+    minute += pollMinutes;
+    used += gain;
+    fableUsed += fableGain;
+    samples.push(reading());
+  };
+  const reach = () => planReachForCombo(estimateQuotaWindows(db, { samples, credentials: [cred] }),
+    provider, model, new Map([[cred.authIndex, totalUsd]]), null)!;
+  return { poll, reach };
+}
+
 describe('estimateQuotaWindows', () => {
+  it.each([1, 2, 3])('keeps a clean account accurate through consecutive reporting delays (count %i)', (delays) => {
+    const { poll, reach } = telemetryFixture('claude');
+    poll(3, 3);
+    for (let i = 0; i < delays; i++) {
+      poll(i === 0 ? 0 : 3, 3, { late: true });
+    }
+    poll(6, 3);
+    poll(3, 3);
+    expectTelemetryValue(reach().weekly!.usdPerFull);
+  });
+
+  it.each([
+    ['codex', false],
+    ['claude', false],
+    ['claude', true],
+  ] as const)('recovers shared %s Plan Reach with remote bursts and lag (coupled: %s)', (provider, coupled) => {
+    const { poll, reach } = telemetryFixture(provider, coupled, 5);
+    const remoteBurst = () => poll(coupled ? 10 : 8, 1, { fableGain: coupled ? 4 : 0 });
+    for (let i = 0; i < 3; i++) remoteBurst();
+    for (let i = 0; i < 7; i++) {
+      if (i % 3 === 0) {
+        poll(1, 4, { late: true });
+        poll(6, 3);
+      } else {
+        poll(3, 3);
+      }
+    }
+    for (let i = 0; i < 3; i++) remoteBurst();
+    const plan = reach();
+    expectTelemetryValue(plan.weekly!.usdPerFull);
+    expect(plan.monthlyUsd).toBeCloseTo(plan.weekly!.usdPerFull * MONTH_FROM_WEEK);
+  });
+
+  it.each([1, 2])('keeps a request spanning quota polls from inflating Plan Reach (boundaries %i)', (boundaries) => {
+    const pollMinutes = 5;
+    const { poll, reach } = telemetryFixture('codex', false, pollMinutes);
+    poll(3, 3);
+    // It starts halfway through the first poll interval and finishes after the last boundary.
+    poll(0, 3, { latencyMs: (boundaries - 0.5) * pollMinutes * MIN + MIN / 2 });
+    for (let i = 1; i < boundaries; i++) poll(0, 0);
+    poll(3, 0);
+    poll(3, 3);
+    expectTelemetryValue(reach().weekly!.usdPerFull);
+  });
+
   it('computes $/100%, median, IQR and excludes early provider resets', () => {
     const r5A = BASE + 5 * HOUR;
     const rwA = BASE + 7 * 24 * HOUR;

@@ -31,6 +31,8 @@ const MAX_UNTRACKED_RESET_GAP_MS = 2 * 3_600_000;
 const CREDIT_RESET_MIN_DROP_PERCENT = 20;
 /** One-point quota ticks bound the error in a difference of two readings. */
 const INTEGER_TICK_PERCENT = 1;
+/** Allow one minute after a request finishes for quota telemetry to reflect its usage. */
+const QUOTA_REPORTING_LAG_MS = 60_000;
 /** Multiple matched intervals are needed to distinguish shared usage from a single timing discrepancy. */
 const MIN_INTERVALS_FOR_SHARING_ADJUSTMENT = 2;
 const RATE_BOUND_RELATIVE_TOLERANCE = 1e-6;
@@ -45,16 +47,17 @@ export interface QuotaCredentialContext {
   windows: { key: string; durationMs: number | null; scoped: boolean }[];
 }
 export interface QuotaContext { samples: HistorySample[]; credentials: QuotaCredentialContext[] }
-interface SpendEvent { atMs: number; provider: string; model: string; costUsd: number | null }
+interface SpendEvent { atMs: number; settledAtMs: number; provider: string; model: string; costUsd: number | null }
 interface DatedSample { atMs: number; day: string; sample: HistorySample }
 type QuotaReading = DatedSample & { used: number };
 type ClaudeWeeklyReading = DatedSample & { u7: number; uF: number };
 interface CleanInterval { delta: number; usd: number }
 /** Null separates polls that cannot be compared across a reset or incomplete attribution. */
-type QuotaEvidence = CleanInterval | null;
+type QuotaEvidence = (CleanInterval & { pendingUsd: number }) | null;
 type SpendFilter = 'all' | 'non-fable-only' | 'fable-only';
 interface RawRequestRow {
   at: string | null; authIndex: string | null; provider: string | null; model: string | null;
+  latencyMs: number | null;
   costUsd: number | null; inputTokens: number | null; outputTokens: number | null;
   cachedTokens: number | null; cacheWriteTokens: number | null; cacheWrite1hTokens: number | null;
   cacheWriteLongTokens: number | null; tier: string | null;
@@ -82,6 +85,7 @@ function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndices: Read
   if (authIndices.size === 0 || fromMs > toMs) return byAuth;
   const sql = `SELECT json_extract(event, '$.at') AS at, json_extract(event, '$.authIndex') AS authIndex,
     json_extract(event, '$.provider') AS provider, coalesce(json_extract(event, '$.effectiveModel'), json_extract(event, '$.model')) AS model,
+    json_extract(event, '$.latencyMs') AS latencyMs,
     json_extract(event, '$.costUsd') AS costUsd, json_extract(event, '$.inputTokens') AS inputTokens,
     json_extract(event, '$.outputTokens') AS outputTokens, json_extract(event, '$.cachedTokens') AS cachedTokens,
     json_extract(event, '$.cacheWriteTokens') AS cacheWriteTokens, json_extract(event, '$.cacheWrite1hTokens') AS cacheWrite1hTokens,
@@ -101,7 +105,8 @@ function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndices: Read
         })?.usd ?? null;
     let list = byAuth.get(r.authIndex);
     if (!list) { list = []; byAuth.set(r.authIndex, list); }
-    list.push({ atMs, provider: r.provider, model: r.model, costUsd });
+    const durationMs = Number.isFinite(r.latencyMs) && r.latencyMs! > 0 ? r.latencyMs! : 0;
+    list.push({ atMs, settledAtMs: atMs + durationMs + QUOTA_REPORTING_LAG_MS, provider: r.provider, model: r.model, costUsd });
   }
   for (const list of byAuth.values()) list.sort((a, b) => a.atMs - b.atMs);
   return byAuth;
@@ -139,15 +144,31 @@ function matchedSpend(spend: ReturnType<typeof intervalSpend>, filter: SpendFilt
   return spend.usd;
 }
 
-/** Local consumption cannot exceed a block's observed quota gain plus endpoint rounding error. */
+/** Tracks local spend that may still be missing from a reading. Readings arrive in time order. */
+function pendingSpend(events: readonly SpendEvent[], provider: string, key: string, filter: SpendFilter) {
+  const starts = events.filter((e): e is SpendEvent & { costUsd: number } => {
+    if (e.costUsd === null || e.costUsd <= 0 || e.provider !== provider || !windowAppliesToModel(provider, key, e.model)) return false;
+    const fable = provider === 'claude' && isFableModel(e.model);
+    return filter === 'all' || (filter === 'fable-only' ? fable : !fable);
+  });
+  const settlements = [...starts].sort((a, b) => a.settledAtMs - b.settledAtMs);
+  let start = 0, settlement = 0, pending = 0;
+  return (atMs: number) => {
+    while (start < starts.length && starts[start]!.atMs <= atMs) pending += starts[start++]!.costUsd;
+    while (settlement < settlements.length && settlements[settlement]!.settledAtMs <= atMs) pending -= settlements[settlement++]!.costUsd;
+    return Math.max(0, pending);
+  };
+}
+
+/** Settled local consumption cannot exceed a block's observed quota gain plus endpoint rounding error. */
 function quotaValueLowerBound(evidence: readonly QuotaEvidence[], tickPercent: number, baseline: number): number {
   const fits = (quotaPerUsd: number) => {
     let residual = 0, peak = 0;
     for (const movement of evidence) {
       if (!movement) { residual = 0; peak = 0; continue; }
       residual += movement.delta - movement.usd * quotaPerUsd;
-      // The preceding peak starts the block with the largest local overrun.
-      if (peak - residual > tickPercent) return false;
+      // The preceding peak starts the largest overrun. Pending spend may fall outside that block, which only weakens the bound.
+      if (peak - residual - movement.pendingUsd * quotaPerUsd > tickPercent) return false;
       peak = Math.max(peak, residual);
     }
     return true;
@@ -198,6 +219,7 @@ function estimateWindow(
   spendFilter: SpendFilter = 'all',
 ): QuotaWindowEstimate | null {
   const integerTicks = cred.provider === 'claude' || cred.provider === 'codex';
+  const pendingUsd = integerTicks ? pendingSpend(events, cred.provider, windowKey, spendFilter) : null;
   const evidence: QuotaEvidence[] = [];
   let anchor: QuotaReading | null = null;
   let previous: QuotaReading | null = null;
@@ -250,11 +272,10 @@ function estimateWindow(
       continue;
     }
     const spend = advanced ? intervalSpend(events, cred.provider, windowKey, anchor.atMs, entry.atMs) : null;
-    if (integerTicks && prior) {
-      // Flat polls constrain local spend even before the next whole-percent tick.
+    if (pendingUsd && prior) {
       const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, windowKey, prior.atMs, entry.atMs);
       const usd = matchedSpend(pollSpend, spendFilter);
-      evidence.push(usd === null || usd < 0 ? null : { delta: used - prior.used, usd });
+      evidence.push(usd === null || usd < 0 ? null : { delta: used - prior.used, usd, pendingUsd: pendingUsd(entry.atMs) });
     }
     if (!spend) continue;
     anchor = reading; peakUsed = Math.max(peakUsed, used);
@@ -284,6 +305,7 @@ function estimateClaudeSevenDayNonFable(
   oldestDay: string,
 ): QuotaWindowEstimate | null {
   const evidence: QuotaEvidence[] = [];
+  const pendingUsd = pendingSpend(events, cred.provider, 'seven_day', 'non-fable-only');
   let anchor: ClaudeWeeklyReading | null = null;
   let previous: ClaudeWeeklyReading | null = null;
   let peak7 = 0, peakF = 0, recovering = false;
@@ -348,7 +370,8 @@ function estimateClaudeSevenDayNonFable(
       } else {
         const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, 'seven_day', prior.atMs, entry.atMs);
         const delta = u7 - prior.u7 - FABLE_WEEKLY_SHARE_OF_SEVEN_DAY * (uF - prior.uF);
-        evidence.push(pollSpend.unpriced || pollSpend.nonFableUsd < 0 ? null : { delta, usd: pollSpend.nonFableUsd });
+        evidence.push(pollSpend.unpriced || pollSpend.nonFableUsd < 0 ? null
+          : { delta, usd: pollSpend.nonFableUsd, pendingUsd: pendingUsd(entry.atMs) });
       }
     }
     if (!spend) continue;

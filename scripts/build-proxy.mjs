@@ -16,6 +16,7 @@ import { isUpToDate, sourceState, writeStamp } from './proxyBuildStamp.mts';
 const ALL_TARGETS = ['win32-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64'];
 const GOOS = { win32: 'windows', darwin: 'darwin', linux: 'linux' };
 const GOARCH = { x64: 'amd64', arm64: 'arm64' };
+const PLUGIN_CGO_PLATFORMS = new Set(['darwin', 'linux']);
 const DEV = '--dev';
 /** Collects the Go dependencies' license files. Pinned; installed into the fork's dist/, so the build needs only Go. */
 const GO_LICENSES = 'github.com/google/go-licenses/v2@v2.0.1';
@@ -38,6 +39,12 @@ const forkPresent = existsSync(path.join(src, 'go.mod'));
 const binaryName = (target) => (target.startsWith('win32-') ? 'cli-proxy-api.exe' : 'cli-proxy-api');
 const destFor = (target) => path.join(root, 'resources', 'bin', target, binaryName(target));
 
+// macOS and Linux plugin loaders require cgo. Cross-OS builds use pure Go.
+function cgoFor(target) {
+  const [platform] = target.split('-');
+  return PLUGIN_CGO_PLATFORMS.has(platform) && platform === process.platform ? '1' : '0';
+}
+
 /** A build's inputs besides its target: the fork's content, the Go toolchain and this script. Every build stamps it; only --dev skips. */
 function readBuildKey() {
   if (!forkPresent) return null;
@@ -54,7 +61,7 @@ function readBuildKey() {
   }
 }
 const buildKey = readBuildKey();
-const keyFor = (target) => `${buildKey}|${target}`;
+const keyFor = (target) => `${buildKey}|${target}|cgo=${cgoFor(target)}`;
 const pending = targets.filter((target) => {
   if (!dev || !buildKey || !isUpToDate(destFor(target), keyFor(target))) return true;
   console.log(`proxy binary up to date → ${destFor(target)}`);
@@ -135,8 +142,11 @@ for (const target of pending) {
   }
   mkdirSync(path.dirname(built), { recursive: true });
   mkdirSync(path.dirname(dest), { recursive: true });
-  // CGO off: a pure-Go binary cross-compiles from any host. Go ad-hoc signs darwin/arm64 output.
-  const env = { ...process.env, GOOS: GOOS[platform], GOARCH: GOARCH[arch], CGO_ENABLED: '0' };
+  const cgo = cgoFor(target);
+  if (PLUGIN_CGO_PLATFORMS.has(platform) && cgo === '0') {
+    console.warn(`Proxy binary for ${target} cannot load proxy plugins when cross-built from ${process.platform}.`);
+  }
+  const env = { ...process.env, GOOS: GOOS[platform], GOARCH: GOARCH[arch], CGO_ENABLED: cgo };
   // MIT requires the notice wherever the binary ships; electron-builder.ts packages it from here.
   const license = path.join(src, 'LICENSE');
   if (!existsSync(license)) {

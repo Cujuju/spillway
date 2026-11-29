@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import type { ArchiveMigrationState } from '@shared/ipc';
 import type { Db } from './activityDb';
@@ -10,7 +9,13 @@ export type Range = [number, number, number];
 export type Body = Pick<ArchiveDetail, 'requestCut' | 'responseCut' | 'request' | 'response' | 'frames' | 'requestType' | 'responseType' | 'requestEncoding' | 'responseEncoding' | 'format' | 'requestDecoded' | 'responseDecoded'>;
 export type PieceDetail = Omit<Body, 'request' | 'response' | 'frames'> & { thread: string; request: Range[]; response: Range[]; frames: Range[] };
 const MIGRATION_BATCH = 8;
-const hash = (v: string) => createHash('sha256').update(v).digest('hex');
+const EMPTY_BYTES = Buffer.alloc(0);
+// A reused span should outweigh its range metadata and the lost zstd context.
+const MIN_REUSED_BYTES = 1024;
+// Match enough bytes to avoid anchoring on short JSON delimiters.
+const REUSE_ANCHOR_BYTES = 32;
+// Bound full-buffer searches when a revision has several edits.
+const MAX_REUSE_PROBES = 8;
 export const PIECE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS archive_threads(id TEXT PRIMARY KEY,first_at TEXT NOT NULL,last_at TEXT NOT NULL,over_budget INTEGER NOT NULL DEFAULT 0,stored_bytes INTEGER NOT NULL DEFAULT 0,logical_bytes INTEGER NOT NULL DEFAULT 0,base TEXT,dict TEXT,clickhouse_wire_version INTEGER NOT NULL DEFAULT ${CLICKHOUSE_WIRE_VERSION});
 CREATE INDEX IF NOT EXISTS archive_threads_last_at ON archive_threads(last_at,id);
@@ -50,14 +55,25 @@ export function pieceBytes(db: Db, id: number, cache: Map<number, Buffer> = new 
 export function pieceClosure(db: Db, ids: Iterable<number>): number[] {
   return [...dependencyRows(db, ids, new Map()).keys()];
 }
-export function rebuild(db: Db, refs: PieceDetail, requestOnly = false, cache: Map<number, Buffer> = new Map()): Body {
-  const field = (ranges: Range[]) => Buffer.concat(ranges.map(([id, offset, length]) => {
+function rangeBytes(db: Db, ranges: Range[], cache: Map<number, Buffer>): Buffer {
+  const read = ([id, offset, length]: Range) => {
     const bytes = pieceBytes(db, id, cache);
     if (offset < 0 || length < 0 || offset + length > bytes.length) throw new Error('Archive range unavailable');
+    if (offset === 0 && length === bytes.length) return bytes;
     return bytes.subarray(offset, offset + length);
-  })).toString('utf8');
+  };
+  if (ranges.length === 0) return EMPTY_BYTES;
+  if (ranges.length === 1) return read(ranges[0]!);
+  return Buffer.concat(ranges.map(read));
+}
+export function rebuild(db: Db, refs: PieceDetail, requestOnly = false, cache: Map<number, Buffer> = new Map()): Body {
   const { thread: _thread, ...metadata } = refs;
-  return { ...metadata, request: field(refs.request), response: requestOnly ? '' : field(refs.response), frames: requestOnly ? [] : JSON.parse(field(refs.frames)) };
+  return {
+    ...metadata,
+    request: rangeBytes(db, refs.request, cache).toString(),
+    response: requestOnly ? '' : rangeBytes(db, refs.response, cache).toString(),
+    frames: requestOnly ? [] : JSON.parse(rangeBytes(db, refs.frames, cache).toString()),
+  };
 }
 export function readBody(db: Db, text: string, cache: Map<number, Buffer> = new Map()): Body {
   const value = JSON.parse(text);
@@ -82,6 +98,26 @@ function merge(ranges: Range[]): Range[] {
   }
   return out;
 }
+function reusableSpan(value: Buffer, prior: Buffer) {
+  if (Math.min(value.length, prior.length) < MIN_REUSED_BYTES) return;
+  let best: { start: number; priorStart: number; length: number } | undefined;
+  const stride = Math.max(MIN_REUSED_BYTES, Math.ceil(prior.length / MAX_REUSE_PROBES));
+  for (let anchor = prior.length - REUSE_ANCHOR_BYTES; anchor >= 0; anchor -= stride) {
+    if (best && anchor >= best.priorStart && anchor + REUSE_ANCHOR_BYTES <= best.priorStart + best.length) continue;
+    const match = value.indexOf(prior.subarray(anchor, anchor + REUSE_ANCHOR_BYTES));
+    if (match < 0) continue;
+    let before = 0, after = REUSE_ANCHOR_BYTES;
+    while (before < Math.min(anchor, match) && prior[anchor - before - 1] === value[match - before - 1]) before++;
+    while (after < Math.min(prior.length - anchor, value.length - match) && prior[anchor + after] === value[match + after]) after++;
+    while (before > 0 && (value[match - before]! & 0xc0) === 0x80) before--;
+    while (after > 0 && match + after < value.length && (value[match + after]! & 0xc0) === 0x80) after--;
+    const length = before + after;
+    if (length >= MIN_REUSED_BYTES && length > (best?.length ?? 0)) {
+      best = { start: match - before, priorStart: anchor - before, length };
+    }
+  }
+  return best;
+}
 export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { detail: string; request: Buffer }>): PieceDetail {
   const e = db.prepare('SELECT at,session_id,model,thread_id FROM archive_entries WHERE id=?').get(id) as { at: string; session_id: string | null; model: string; thread_id: string | null };
   const thread = e.thread_id ?? JSON.stringify(e.session_id ? [e.session_id, e.model] : [id]);
@@ -96,8 +132,7 @@ export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { 
     return [[piece, 0, bytes.length]];
   };
   const request = Buffer.from(body.request), response = Buffer.from(body.response), frames = Buffer.from(JSON.stringify(body.frames));
-  let base: PieceDetail | null = null;
-  let previous: Buffer = Buffer.alloc(0), previousFrames: Buffer = Buffer.alloc(0), previousResponse: Buffer = Buffer.alloc(0);
+  let base: { refs: PieceDetail; request: Buffer; response?: Buffer; frames?: Buffer } | undefined;
   try {
     const row = db.prepare('SELECT base,dict FROM archive_threads WHERE id=?').get(thread) as { base: string | null; dict: string | null };
     try {
@@ -105,18 +140,14 @@ export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { 
       if (dict.length) dictionary = Buffer.concat(dict.map((piece) => pieceBytes(db, piece, cache)));
     } catch { dict = []; }
     if (row.base) {
-      base = JSON.parse(row.base);
+      const refs = JSON.parse(row.base) as PieceDetail;
       const cached = bases?.get(thread);
-      if (body.format === 'websocket') {
-        const restored = rebuild(db, base!, false, cache);
-        previous = cached?.detail === row.base ? cached.request : Buffer.from(restored.request);
-        previousFrames = Buffer.from(JSON.stringify(restored.frames));
-        previousResponse = Buffer.from(restored.response);
-      } else {
-        previous = cached?.detail === row.base ? cached.request : Buffer.from(rebuild(db, base!, true, cache).request);
-      }
+      const previous = cached?.detail === row.base ? cached.request : rangeBytes(db, refs.request, cache);
+      base = body.format === 'websocket'
+        ? { refs, request: previous, response: rangeBytes(db, refs.response, cache), frames: rangeBytes(db, refs.frames, cache) }
+        : { refs, request: previous };
     }
-  } catch { base = null; }
+  } catch { /* Use a full copy when prior ranges are unreadable. */ }
   const diff = (value: Buffer, prior: Buffer, ranges: Range[], useDictionary = false) => {
     let prefix = 0, suffix = 0;
     while (prefix < Math.min(value.length, prior.length) && value[prefix] === prior[prefix]) prefix++;
@@ -124,17 +155,29 @@ export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { 
     while (suffix < Math.min(value.length, prior.length) - prefix && value[value.length - suffix - 1] === prior[prior.length - suffix - 1]) suffix++;
     while (suffix && (value[value.length - suffix]! & 0xc0) === 0x80) suffix--;
     const middle = value.subarray(prefix, value.length - suffix);
-    return { middle, refs: merge([...sliceRanges(ranges, 0, prefix), ...put(middle, useDictionary), ...sliceRanges(ranges, prior.length - suffix, suffix)]) };
+    const reused = useDictionary ? reusableSpan(middle, prior.subarray(prefix, prior.length - suffix)) : undefined;
+    let middleRefs: Range[];
+    if (reused) {
+      const changed = put(Buffer.concat([middle.subarray(0, reused.start), middle.subarray(reused.start + reused.length)]), useDictionary);
+      middleRefs = [
+        ...sliceRanges(changed, 0, reused.start),
+        ...sliceRanges(ranges, prefix + reused.priorStart, reused.length),
+        ...sliceRanges(changed, reused.start, middle.length - reused.start - reused.length),
+      ];
+    } else {
+      middleRefs = put(middle, useDictionary);
+    }
+    return { middle, refs: merge([...sliceRanges(ranges, 0, prefix), ...middleRefs, ...sliceRanges(ranges, prior.length - suffix, suffix)]) };
   };
-  const requestDiff = diff(request, previous, base?.request ?? [], base !== null);
-  const responseRefs = body.format === 'websocket' ? diff(response, previousResponse, base?.response ?? []).refs : put(response);
-  const framesDiff = diff(frames, previousFrames, base?.frames ?? []);
+  const requestDiff = diff(request, base?.request ?? EMPTY_BYTES, base?.refs.request ?? [], base !== undefined);
+  const responseRefs = body.format === 'websocket' ? diff(response, base?.response ?? EMPTY_BYTES, base?.refs.response ?? []).refs : put(response);
+  const framesDiff = diff(frames, base?.frames ?? EMPTY_BYTES, base?.refs.frames ?? []);
   const { request: _request, response: _response, frames: _frames, ...metadata } = body;
   let refs: PieceDetail = { ...metadata, thread, request: requestDiff.refs, response: responseRefs, frames: framesDiff.refs };
-  const matches = (candidate: PieceDetail) => {
-    const restored = rebuild(db, candidate, false, cache);
-    return ['request', 'response', 'frames'].every((k) => hash(JSON.stringify(restored[k as keyof Body])) === hash(JSON.stringify(body[k as keyof Body])));
-  };
+  const matches = (candidate: PieceDetail) =>
+    rangeBytes(db, candidate.request, cache).toString() === body.request &&
+    rangeBytes(db, candidate.response, cache).toString() === body.response &&
+    rangeBytes(db, candidate.frames, cache).equals(frames);
   let indexRequest = requestDiff.middle;
   let valid = false;
   try { valid = matches(refs); } catch { /* Full-copy fallback is verified below. */ }

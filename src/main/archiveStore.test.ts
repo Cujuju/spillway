@@ -216,6 +216,24 @@ it('round trips thread diffs across gaps, revisions, truncation and UTF-8 cut po
   const refs = db.prepare('SELECT detail FROM archive_entries WHERE bytes>0').all() as { detail: string }[];
   for (const r of refs) expect(Array.isArray(JSON.parse(r.detail).request)).toBe(true);
 });
+it('reuses conversation history between two request edits and preserves both bodies', () => {
+  const { store, db } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const history = Array.from({ length: 120 }, (_, i) => `Message ${i} contains 海 and 🌊.\n`).join('');
+  const first = JSON.stringify({ system: 'first prompt', history, input: 'original tail' });
+  const second = JSON.stringify({ system: 'revised prompt', history, input: 'newtail' });
+  observe(store); observe(store, 'inbound-full-2');
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(1, { request: first }), record(2, { request: second })] });
+  expect(store.detail('inbound-full-1')?.request).toBe(first);
+  expect(store.detail('inbound-full-2')?.request).toBe(second);
+  expect(store.status().diffFallbacks).toBe(0);
+
+  const detail = db.prepare('SELECT detail FROM archive_entries WHERE trace_id=?');
+  const requestRanges = (trace: string) => (JSON.parse((detail.get(trace) as { detail: string }).detail) as PieceDetail).request;
+  const original = new Set(requestRanges('inbound-full-1').map(([id]) => id));
+  const reused = requestRanges('inbound-full-2').reduce((bytes, [id, , length]) => bytes + (original.has(id) ? length : 0), 0);
+  expect(reused).toBeGreaterThanOrEqual(Buffer.byteLength(history));
+});
 it('indexes only new request text and keeps thread ownership fixed after observe changes', () => {
   const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
   observe(store); observe(store, 'inbound-full-2');

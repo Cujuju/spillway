@@ -5,12 +5,15 @@ import { pieceBytes } from './archivePieces';
 import type { ArchiveFactSink } from './archiveStore';
 import { CLICKHOUSE_CDC_WIRE, cdcWireContent, type CdcFrameBoundary } from './clickhouseWire';
 
-// Normalized FastCDC: 2 KiB min, 8 KiB normal (14/11-bit masks), 64 KiB max.
+// Normalized FastCDC: 2 KiB min, 8 KiB normal (13/11-bit masks), 64 KiB max.
 export const CDC_MIN_BYTES = 2 * 1024;
 export const CDC_AVG_BYTES = 8 * 1024;
 export const CDC_MAX_BYTES = 64 * 1024;
-const CDC_MASK_S = (1 << 14) - 1;
+const CDC_MASK_S = (1 << 13) - 1;
 const CDC_MASK_L = (1 << 11) - 1;
+// Level 7 reduces stored capture bytes in the compression benchmark.
+const CDC_ZSTD_LEVEL = 7;
+const CDC_ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: CDC_ZSTD_LEVEL } };
 // Keep each capture-chunk fact well under CLICKHOUSE_BATCH_BYTES (8 MiB).
 export const CDC_MAX_REFS_PER_FACT = 2_048;
 export const CDC_MAX_FRAMES_PER_FACT = 2_048;
@@ -44,32 +47,35 @@ export class FastCdcChunker {
   private hash = 0;
 
   push(data: Buffer, onChunk: (chunk: Buffer) => void): void {
-    let offset = 0;
-    while (offset < data.length) {
-      if (this.len < CDC_MIN_BYTES) {
-        const take = Math.min(CDC_MIN_BYTES - this.len, data.length - offset);
-        data.copy(this.buf, this.len, offset, offset + take);
-        this.len += take;
-        offset += take;
-        continue;
-      }
-      while (offset < data.length && this.len < CDC_MAX_BYTES) {
-        const b = data[offset++]!;
-        this.buf[this.len++] = b;
-        this.hash = ((this.hash << 1) + GEAR[b]!) >>> 0;
-        const mask = this.len < CDC_AVG_BYTES ? CDC_MASK_S : CDC_MASK_L;
-        if ((this.hash & mask) === 0) {
-          onChunk(Buffer.from(this.buf.subarray(0, this.len)));
-          this.len = 0;
-          this.hash = 0;
+    let start = 0;
+    while (start < data.length) {
+      const buffered = this.len;
+      let end = start + Math.min(Math.max(0, CDC_MIN_BYTES - buffered), data.length - start);
+      let length = buffered + end - start;
+      let hash = this.hash;
+      let cut = false;
+      while (end < data.length && length < CDC_MAX_BYTES) {
+        hash = ((hash << 1) + GEAR[data[end++]!]!) >>> 0;
+        length++;
+        const mask = length < CDC_AVG_BYTES ? CDC_MASK_S : CDC_MASK_L;
+        if ((hash & mask) === 0) {
+          cut = true;
           break;
         }
       }
-      if (this.len === CDC_MAX_BYTES) {
-        onChunk(Buffer.from(this.buf.subarray(0, this.len)));
+      if (cut || length === CDC_MAX_BYTES) {
+        const chunk = Buffer.allocUnsafe(length);
+        this.buf.copy(chunk, 0, 0, buffered);
+        data.copy(chunk, buffered, start, end);
         this.len = 0;
         this.hash = 0;
+        onChunk(chunk);
+      } else {
+        data.copy(this.buf, buffered, start, end);
+        this.len = length;
+        this.hash = hash;
       }
+      start = end;
     }
   }
 
@@ -90,21 +96,32 @@ export function chunkBytes(data: Buffer): Buffer[] {
   return out;
 }
 
+function prepareChunkStatements(db: Db) {
+  return {
+    select: db.prepare('SELECT id,sent,bytes IS NOT NULL AS hasBytes FROM clickhouse_cdc_chunks WHERE hash=?'),
+    restore: db.prepare('UPDATE clickhouse_cdc_chunks SET bytes=? WHERE id=?'),
+    insert: db.prepare('INSERT INTO clickhouse_cdc_chunks(hash,size,first_at,bytes,sent) VALUES(?,?,?,?,0)'),
+  };
+}
+const chunkStatements = new WeakMap<Db, ReturnType<typeof prepareChunkStatements>>();
+
 /** Deduplicates a raw CDC chunk by SHA-256; stores compressed bytes only until acknowledged. */
 export function internCdcChunk(db: Db, rawBytes: Buffer, at: string): [number, number] {
+  let statements = chunkStatements.get(db);
+  if (!statements) {
+    statements = prepareChunkStatements(db);
+    chunkStatements.set(db, statements);
+  }
   const digest = createHash('sha256').update(rawBytes).digest();
-  const existing = db.prepare('SELECT id,sent,bytes IS NOT NULL AS hasBytes FROM clickhouse_cdc_chunks WHERE hash=?')
-    .get(digest) as { id: number; sent: number; hasBytes: number } | undefined;
+  const existing = statements.select.get(digest) as { id: number; sent: number; hasBytes: number } | undefined;
   if (existing) {
     if (!existing.sent && !existing.hasBytes) {
-      db.prepare('UPDATE clickhouse_cdc_chunks SET bytes=? WHERE id=?')
-        .run(zstdCompressSync(rawBytes, { params: { [constants.ZSTD_c_compressionLevel]: 3 } }), existing.id);
+      statements.restore.run(zstdCompressSync(rawBytes, CDC_ZSTD_OPTIONS), existing.id);
     }
     return [existing.id, rawBytes.length];
   }
-  const compressed = zstdCompressSync(rawBytes, { params: { [constants.ZSTD_c_compressionLevel]: 3 } });
-  const id = Number(db.prepare('INSERT INTO clickhouse_cdc_chunks(hash,size,first_at,bytes,sent) VALUES(?,?,?,?,0)')
-    .run(digest, rawBytes.length, at, compressed).lastInsertRowid);
+  const compressed = zstdCompressSync(rawBytes, CDC_ZSTD_OPTIONS);
+  const id = Number(statements.insert.run(digest, rawBytes.length, at, compressed).lastInsertRowid);
   return [id, rawBytes.length];
 }
 

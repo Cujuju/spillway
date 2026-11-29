@@ -103,6 +103,6 @@ export function ActivityBoard(props: { data: ActivityData; placing: PendingChart
 
   return (
     <TileBoard class="activity-board" state={state} def={def} same={sameSpec} placing={props.placing} onPlacingEnd={props.onPlacingEnd}
-      empty="No charts. Use “Add chart” to place one." placeBelowLabel="Place below all charts" />
+      empty="No charts. Use “Add chart” to place one." placeBelowLabel="Place below all charts" collapsible />
   );
 }

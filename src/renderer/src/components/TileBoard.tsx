@@ -1,6 +1,8 @@
-import { normalize, tileIds, TilingWorkspace, type Placing, type TileNode, type TileSize } from '@cujuju/solidjs-tiling-window-manager';
+import {
+  normalize, tileIds, TilingWorkspace, type CollapseEdge, type Placing, type TileContext, type TileNode, type TileSize,
+} from '@cujuju/solidjs-tiling-window-manager';
 import { X } from '@/lib/icons';
-import { createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
 import { appendRow } from '../lib/boardGrow';
 
 /** CSS token for the gap between tiles (also the divider's grab area), shared with every other card gap. */
@@ -9,6 +11,28 @@ const TILE_GAP_TOKEN = '--card-gap';
 const ICON_PX = 12;
 /** Height asked for a tile added below the board: a header plus a readable chart. */
 const NEW_ROW_PX = 320;
+/** board.css draws a collapsed tile as its header row inside even padding and the card border. */
+const COLLAPSED_PAD_TOKEN = '--spacing-3';
+const COLLAPSED_HEAD_TOKEN = '--spacing-5';
+const BORDER_TOKEN = '--border-width';
+/** Tried in order; the toolkit allows only edges on the tile's split axis with an open neighbour on that side. */
+const FOLD_EDGES: CollapseEdge[] = ['top', 'bottom', 'left', 'right'];
+/** Header controls keep their own double-click. */
+const HEAD_CONTROLS = 'button, input, select, a, [role="combobox"]';
+
+/** A length token from tokens.css, in pixels. */
+function tokenPx(token: string): number {
+  const px = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
+  if (!Number.isFinite(px)) throw new Error(`${token} is not set in tokens.css`);
+  return px;
+}
+
+/** Folds an open tile to its header, or reopens a folded one. */
+function toggleCollapse(tile: TileContext) {
+  if (tile.collapse.edge()) return tile.collapse.set(null);
+  const edge = FOLD_EDGES.find((candidate) => tile.collapse.can(candidate).allowed);
+  if (edge) tile.collapse.set(edge);
+}
 
 /** A saved board: a tile tree in the tiling package's shape, each tile's panel, and the height once resized. */
 export interface BoardState<S> { tiles: unknown; panels: Record<string, S>; heightPx: number | null }
@@ -66,6 +90,8 @@ export function TileBoard<S extends { kind: string }>(props: {
   /** Saving rebuilds every spec object; equal specs must not redraw the tile. */
   same: (a: S | undefined, b: S | undefined) => boolean;
   placing: PendingTile<S> | null; onPlacingEnd: () => void; empty: string; placeBelowLabel: string;
+  /** Double-clicking a header folds the tile to it, and again reopens it. */
+  collapsible?: boolean;
 }) {
   let area: HTMLDivElement | undefined;
   /** The board's floor: the page's height below what sits above it, less the gap the bottom edge sits in. */
@@ -80,9 +106,11 @@ export function TileBoard<S extends { kind: string }>(props: {
   const state = () => props.state;
   const specFor = (id: string) => state().panels()[id] ?? (props.placing?.id === id ? props.placing.spec : undefined);
   const minFor = (id: string): TileSize => { const spec = specFor(id); return spec ? props.def(spec.kind).minSize : { width: 0, height: 0 }; };
-  const tileGapPx = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(TILE_GAP_TOKEN));
-  if (!Number.isFinite(tileGapPx)) throw new Error(`${TILE_GAP_TOKEN} is not set in tokens.css`);
-  const geometryOptions = () => ({ gapPx: tileGapPx, minSizes: new Map(tileIds(state().layout()).map((id) => [id, minFor(id)])) });
+  const tileGapPx = tokenPx(TILE_GAP_TOKEN);
+  const collapsedPx = 2 * (tokenPx(COLLAPSED_PAD_TOKEN) + tokenPx(BORDER_TOKEN)) + tokenPx(COLLAPSED_HEAD_TOKEN);
+  const geometryOptions = () => ({
+    gapPx: tileGapPx, minSizes: new Map(tileIds(state().layout()).map((id) => [id, minFor(id)])), barPx: collapsedPx, columnCollapseShrinks: true,
+  });
 
   /** Appends a full-width row below the others, which keep their pixels; the board grows by the new row. */
   const placeBelow = () => {
@@ -93,7 +121,8 @@ export function TileBoard<S extends { kind: string }>(props: {
     const board = area!.querySelector(`.${props.class}`)!;
     const size = { width: board.clientWidth, height: board.getBoundingClientRect().height };
     const addPx = Math.max(NEW_ROW_PX, props.def(tile.spec.kind).minSize.height);
-    void state().save(appendRow(state().layout(), tile.id, size, addPx, geometryOptions()), { id: tile.id, spec: tile.spec }, size.height + tileGapPx + addPx);
+    const next = appendRow(state().layout(), tile.id, size, addPx, geometryOptions(), state().heightPx() ?? size.height);
+    void state().save(next, { id: tile.id, spec: tile.spec }, size.height + tileGapPx + addPx);
   };
 
   return (
@@ -113,11 +142,13 @@ export function TileBoard<S extends { kind: string }>(props: {
           // Tiles share the page's height; when their minimums need more, the board grows and the page scrolls.
           placement="reflow"
           growHeight
+          // A folded tile shows only its header, across a column or rotated down a row.
+          collapse={props.collapsible ? { barPx: collapsedPx, stripPx: collapsedPx } : undefined}
           placing={props.placing}
-          onPlace={(id, next) => {
+          onPlace={(id, next, height) => {
             const spec = props.placing?.spec;
             props.onPlacingEnd();
-            if (spec) void state().save(next, { id, spec });
+            if (spec) void state().save(next, { id, spec }, height);
           }}
           onPlacingCancel={props.onPlacingEnd}
           empty={<div class="board-empty muted">{props.empty}</div>}
@@ -129,10 +160,17 @@ export function TileBoard<S extends { kind: string }>(props: {
             if (!def) return null;
             const head = def.createHead(spec, tile.id);
             const body = def.createBody(spec, tile.id);
+            // A folded tile's title switch is disabled: still named for screen readers, out of the tab order. board.css lets clicks through to the header.
+            const disableFoldedTitle = (header: HTMLElement) => createEffect(() => {
+              const folded = !!tile.collapse.edge();
+              for (const button of header.querySelectorAll<HTMLButtonElement>(':scope > button.section-label')) button.disabled = folded;
+            });
             return (
               <Show when={specFor(tile.id)}>
                 <section class="card board-tile" classList={{ bleed: def.bleed }}>
-                  <header class="chart-head board-tile-head" onPointerDown={tile.startMove} title="Drag to move">
+                  <header ref={disableFoldedTitle} class="chart-head board-tile-head" onPointerDown={tile.startMove}
+                    title={props.collapsible ? 'Drag to move, double-click to collapse' : 'Drag to move'}
+                    onDblClick={(e) => { if (props.collapsible && !(e.target as Element).closest(HEAD_CONTROLS)) toggleCollapse(tile); }}>
                     {head}
                     <span class="spacer" />
                     <button type="button" class="btn ghost icon-btn" title={def.removeLabel ?? 'Remove chart'} aria-label={def.removeLabel ?? 'Remove chart'} onClick={tile.remove}>

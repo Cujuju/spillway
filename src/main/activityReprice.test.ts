@@ -124,6 +124,19 @@ it('keeps partially retained totals and their accounting costs together', () => 
   expect(JSON.parse(row.event).costUsd).toBe(old.costUsd);
 });
 
+it('reprices an unmatched owner whose request row id was lost', () => {
+  const e = event('2026-10-08T12:00:00Z');
+  stored(e);
+  db.exec('UPDATE usage_identities SET row_id = row_id + 1');
+  saveSnapshot('{}');
+
+  repriceActivity(db);
+
+  const row = db.prepare('SELECT event FROM usage_identities WHERE key = ?').get(identityKey(e)) as { event: string };
+  expect(JSON.parse(row.event).costUsd).toBe(costs(e).costUsd);
+  expect(totals()[0]?.costUsd).toBe(costs(e).costUsd);
+});
+
 it('skips equal costs independently for totals, requests, owners and matched partners', () => {
   const e = event('2026-10-08T12:00:00Z');
   const c = costs(e);
@@ -149,6 +162,20 @@ it('skips equal costs independently for totals, requests, owners and matched par
   expect(repriceWrites()).toBe(2);
   db.prepare("UPDATE requests SET event = json_set(event, '$.costUsd', null)").run();
   expect(repriceWrites()).toBe(2);
+});
+
+it('restores connection cache settings when a later day fails', () => {
+  const older = stored(event('2026-10-07T12:00:00Z'));
+  stored(event('2026-10-08T12:00:00Z'));
+  saveSnapshot('{}');
+  db.exec(`CREATE TEMP TRIGGER fail_older_reprice BEFORE UPDATE ON main.activity_totals
+    WHEN json_extract(old.total, '$.day') = '${older.day}' BEGIN SELECT RAISE(ABORT, 'failed day'); END`);
+  const settings = ['wal_autocheckpoint', 'main.cache_size', 'main.synchronous'];
+  const before = settings.map((setting) => db.pragma(setting, { simple: true }));
+
+  expect(() => repriceActivity(db)).toThrow('failed day');
+
+  expect(settings.map((setting) => db.pragma(setting, { simple: true }))).toEqual(before);
 });
 
 /** Encrypted fixture creation and repricing can exceed the default timeout on CI. */

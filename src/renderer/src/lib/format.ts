@@ -16,7 +16,8 @@ export function compactDuration(ms: number): string {
 
 /** Elapsed time as "3h 12m ago", or "just now" where compactDuration says "now". */
 export function timeAgo(ms: number): string {
-  return ms <= MINUTE ? 'just now' : `${compactDuration(ms)} ago`;
+  const d = compactDuration(ms);
+  return d === 'now' ? 'just now' : `${d} ago`;
 }
 
 export function dayTime(t: number): string {

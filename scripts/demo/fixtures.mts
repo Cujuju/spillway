@@ -316,7 +316,7 @@ export function usageWindows(data: DemoData, preferred: Map<string, string>, spe
   for (const a of pickable) {
     if (nextPick.has(a.provider)) continue;
     const want = preferred.get(a.provider);
-    nextPick.set(a.provider, pickable.some((p) => p.authIndex === want) ? want! : a.authIndex);
+    nextPick.set(a.provider, pickable.some((p) => p.provider === a.provider && p.authIndex === want) ? want! : a.authIndex);
   }
   return {
     strategy: 'soonest-reset',

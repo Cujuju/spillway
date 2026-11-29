@@ -61,7 +61,14 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
   const spent = new Map<string, number>();
   /** Credential names turned off through PATCH /credentials/status. */
   const disabled = new Set<string>();
-  const offKeys = () => (userConfigPath ? disabledKeyAccounts(readFileSync(userConfigPath, 'utf8')) : []);
+  // A missing or broken file switches no key off, like the proxy keeping its last good config.
+  const offKeys = () => {
+    try {
+      return userConfigPath ? disabledKeyAccounts(readFileSync(userConfigPath, 'utf8')) : [];
+    } catch {
+      return [];
+    }
+  };
   const usage = () => usageWindows(data, preferred, spent, new Set([...disabled, ...offKeys()]));
   let replayed = false;
   let captureEnabled = false;

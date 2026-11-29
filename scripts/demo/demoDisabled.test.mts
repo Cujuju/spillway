@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, it } from 'vitest';
+import { startDemoProxy } from './server.mts';
 import { parseForEdit, readGroups, setKeyEnabled } from '../../src/main/apiProviders.ts';
 import { disabledKeyAccounts, generate, usageWindows, userConfigYaml } from './fixtures.mts';
 
@@ -10,6 +14,19 @@ it('reports an API key switched off in AI Providers as disabled', () => {
   const group = readGroups(doc).find((g) => g.family === 'gemini')!;
   setKeyEnabled(doc, 'gemini', group.name, group.keys[0]!.id, false);
   expect(disabledKeyAccounts(doc.toString())).toEqual(new Set(['gemini-apikey-1']));
+});
+
+it('keeps answering usage when config.user.yaml is broken', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'spillway-demo-yaml-'));
+  const file = path.join(dir, 'config.user.yaml');
+  writeFileSync(file, 'api-keys: [');
+  const proxy = await startDemoProxy(generate(Date.now()), file);
+  try {
+    expect((await fetch(`${proxy.endpoint}/v8/management/usage/windows`)).status).toBe(200);
+  } finally {
+    await proxy.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it('moves next pick off a disabled preferred account', () => {

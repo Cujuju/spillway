@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CanaryResult } from '@shared/canary';
+import { CANARY_PROBES, type CanaryResult } from '@shared/canary';
 import { canaryDaily, canaryTargets, latestBatch, rangeDays } from './canaryView';
 
 // Local noon, so the local day never depends on the test machine's zone.
@@ -33,9 +33,35 @@ describe('canaryDaily', () => {
     expect(rows[0]!.passRate).toEqual([null, 0.5, null]);
     expect(rows[0]!.thinking).toEqual([null, 300, null]);
   });
+
+  it('does not pool older probe-bank batches with a newer bank on the same day', () => {
+    const days = rangeDays('2026-11-05', '2026-11-05');
+    const rows = canaryDaily([
+      result({ batchId: 'v1', at: at(5, 8), probeId: 'divisible', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v1', at: at(5, 8), probeId: 'modpow', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v2', at: at(5, 14), probeId: 'divisible', probeVersion: 2, outcome: 'pass' }),
+      result({ batchId: 'v2', at: at(5, 14), probeId: 'domino-tilings', probeVersion: 2, outcome: 'fail' }),
+    ], days, [{ model: 'claude-opus-5-5', effort: 'high' }]);
+    expect(rows[0]!.passRate).toEqual([0.5]);
+  });
+
+  it('keeps a midnight-split v2 divisible probe separate from v1 runs on the same day', () => {
+    const days = rangeDays('2026-11-05', '2026-11-05');
+    const divisible = CANARY_PROBES.find((p) => p.id === 'divisible')!;
+    const rows = canaryDaily([
+      result({ batchId: 'v1', at: at(5, 8), probeId: 'divisible', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v1', at: at(5, 8), probeId: 'modpow', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v2-midnight', at: at(5, 23), probeId: divisible.id, probeVersion: divisible.version, outcome: 'fail' }),
+    ], days, [{ model: 'claude-opus-5-5', effort: 'high' }]);
+    expect(rows[0]!.passRate).toEqual([0]);
+  });
 });
 
 describe('latestBatch', () => {
+  it('preserves display titles for retired v1 probes', () => {
+    const b = latestBatch([result({ batchId: 'old', at: at(4), probeId: 'modpow', probeVersion: 1 })])!;
+    expect(b.probes[0]!.title).toBe('Modular power');
+  });
   it('grids the newest batch by probe and target', () => {
     const b = latestBatch([
       result({ batchId: 'old', at: at(4) }),

@@ -21,7 +21,11 @@ const COST_FIELDS = ['costUsd', 'uncachedCostUsd', 'unpricedRequests'] as const;
 const RETENTION_COUNTS = ['requests', 'failed', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens'] as const;
 const MODEL_DATE_SUFFIX = /-\d{8}$/;
 const REPRICE_PAGE_CACHE_KIB = 128 * 1024;
-const IDENTITY_COLUMNS = 'rowid AS identityId, key, event, row_id, matched, source, at, provider, client, upstream_id';
+// Batch checkpoints so adjacent days can share a write of the same database page.
+const REPRICE_WAL_CHECKPOINT_KIB = 512 * 1024;
+const BYTES_PER_KIB = 1024;
+const IDENTITY_FIELDS = 'key, event, matched, source, at, provider, client, upstream_id';
+const IDENTITY_COLUMNS = `rowid AS identityId, row_id, ${IDENTITY_FIELDS}`;
 type StoredCosts = Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'>>;
 type Request = { id: number; day: string; event: string };
 const sameCosts = (a: StoredCosts, b: Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'>): boolean => equalCost(a.costUsd, b.costUsd) && equalCost(a.uncachedCostUsd, b.uncachedCostUsd);
@@ -72,16 +76,26 @@ function repriceDays(db: Db, changes: Map<string, string | null>, days: { day: s
     return (totalChanges.get() as { n: number }).n !== before;
   });
   const cacheSize = db.pragma('main.cache_size', { simple: true }) as number;
-  const cacheKiB = cacheSize < 0 ? -cacheSize : cacheSize * (db.pragma('main.page_size', { simple: true }) as number) / 1024;
+  const pageSize = db.pragma('main.page_size', { simple: true }) as number;
+  const cacheKiB = cacheSize < 0 ? -cacheSize : cacheSize * pageSize / BYTES_PER_KIB;
   const expandCache = cacheKiB < REPRICE_PAGE_CACHE_KIB;
+  const autoCheckpoint = db.pragma('wal_autocheckpoint', { simple: true }) as number;
+  const batchCheckpoint = Math.ceil(REPRICE_WAL_CHECKPOINT_KIB * BYTES_PER_KIB / pageSize);
+  const deferCheckpoint = autoCheckpoint > 0 && autoCheckpoint < batchCheckpoint;
   // Keep more of a day's encrypted data and index pages resident while rewriting costs.
   if (expandCache) db.pragma(`main.cache_size = -${REPRICE_PAGE_CACHE_KIB}`);
+  let changed = false;
   try {
-    let changed = false;
+    if (deferCheckpoint) db.pragma(`wal_autocheckpoint = ${batchCheckpoint}`);
     for (const { day } of days) changed = repriceDay.immediate(day) || changed;
     return changed;
   } finally {
     if (expandCache) db.pragma(`main.cache_size = ${cacheSize}`);
+    if (deferCheckpoint) {
+      db.pragma(`wal_autocheckpoint = ${autoCheckpoint}`);
+      // An active reader can hold frames for a later checkpoint.
+      if (changed) db.pragma('main.wal_checkpoint(PASSIVE)');
+    }
   }
 }
 
@@ -89,11 +103,14 @@ function repriceRetained(db: Db, changes: Map<string, string | null>, day: strin
   const totals = readTotalRows(db, day);
   const totalKeys = new Set(totals.map(({ total }) => storedTotalKey(total)));
   const identity = db.prepare(`SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE key = ?`);
-  // Separate branches let SQLite use the partial row index for matched identities.
-  const linkedSql = `WITH day_requests AS MATERIALIZED (SELECT id FROM requests WHERE day = ?)
-    SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE matched = 1 AND row_id IN day_requests
+  // Drive both branches from the covering day index, then merge in request order.
+  const linkedBranch = (matched: 0 | 1) => `SELECT identityId, r.id AS row_id, ${IDENTITY_FIELDS}
+    FROM day_requests AS r
+    CROSS JOIN (SELECT ${IDENTITY_COLUMNS} FROM usage_identities${matched ? ' INDEXED BY usage_identity_row' : ''} WHERE matched = ${matched}) AS i ON i.row_id = r.id`;
+  const linkedSql = `WITH day_requests AS NOT MATERIALIZED (SELECT id FROM requests INDEXED BY requests_by_day WHERE day = ?)
+    ${linkedBranch(1)}
     UNION ALL
-    SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE matched = 0 AND row_id IN day_requests
+    ${linkedBranch(0)}
     ORDER BY row_id`;
   const linked = db.prepare(linkedSql).iterate(day) as IterableIterator<Identity>;
   let link = linked.next();

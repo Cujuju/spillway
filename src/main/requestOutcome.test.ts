@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { readOutcome } from './requestOutcome';
+import { readOutcome, readWebSocketOutcome } from './requestOutcome';
 
 const messages = JSON.stringify({ messages: [
   { role: 'user', content: [{ type: 'tool_result', is_error: true }] },
@@ -41,6 +41,11 @@ it('reads a chat completion finish reason', () => {
 it('reads the status from a Responses completion event', () => {
   const response = sse([{ type: 'response.completed', response: { status: 'completed' } }]);
   expect(readOutcome('/v1/responses', '{}', response)).toEqual({ stopReason: 'completed', toolErrors: null, interrupted: null });
+});
+
+it('reads the response status when a WebSocket turn ends with response.done', () => {
+  const message = JSON.stringify({ type: 'response.done', response: { id: 'resp_done', status: 'completed' } });
+  expect(readWebSocketOutcome(message)).toEqual({ responseId: 'resp_done', stopReason: 'completed' });
 });
 
 it.each(['/v1/responses', '/backend-api/codex/responses'])('reads the incomplete reason from a %s stream', (route) => {

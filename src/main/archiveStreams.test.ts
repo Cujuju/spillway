@@ -30,20 +30,22 @@ function connect(db: Db) {
   exporter = new ClickHouseStore(db, archive);
   return { archive, exporter };
 }
-function stream(request: Buffer, response: Buffer, options: { messages?: number; encoding?: string } = {}): CaptureRecord[] {
+type WirePayload = [direction: 'request' | 'response', body: Buffer];
+function stream(request: Buffer, response: Buffer, options: { messages?: number | WirePayload[]; encoding?: string } = {}): CaptureRecord[] {
   const base: CaptureRecord = { id: 'capture-wire', traceId: 'trace-wire-complete', epoch: 'wire-epoch', sequence: 1, startedAt: new Date().toISOString(), method: 'POST', path: '/v1/responses', status: 200, state: 'pending', reason: 'capture-open', request: '', response: '', requestType: 'application/json', responseType: 'text/event-stream', requestEncoding: options.encoding ?? '', responseEncoding: '', format: options.messages ? 'websocket' : 'http', requestBytes: 0, responseBytes: 0, frameCount: 0, requestSha256: '', responseSha256: '' };
   const out: CaptureRecord[] = [{ ...base, event: 'start' }];
   const counts = { request: 0, response: 0 }; let frame = 0;
-  for (const [direction, payload] of [['request', request], ['response', response]] as const) {
-    const size = options.messages && direction === 'response' ? response.length / options.messages : payload.length;
-    const messages = options.messages ? direction === 'response' ? options.messages : 1 : 1;
-    for (let m = 0; m < messages; m++) {
-      if (options.messages) frame++;
-      const body = payload.subarray(m * size, (m + 1) * size);
-      for (let offset = 0; offset < body.length || offset === 0 && options.messages; offset += CAPTURE_CHUNK_BYTES) {
-        const bytes = body.subarray(offset, offset + CAPTURE_CHUNK_BYTES), at = counts[direction]; counts[direction] += bytes.length;
-        out.push({ ...base, event: 'data', sequence: out.length + 1, requestBytes: counts.request, responseBytes: counts.response, frameCount: frame, chunk: { direction, offset: at, data: bytes.toString('base64'), frame, type: options.messages ? 'binary' : '', at: options.messages ? base.startedAt : '', end: Boolean(options.messages && offset + bytes.length === body.length) } });
-      }
+  const { messages } = options;
+  const size = response.length / (typeof messages === 'number' ? messages : 1);
+  const payloads: WirePayload[] = Array.isArray(messages) ? messages : [
+    ['request', request],
+    ...Array.from({ length: messages ?? 1 }, (_, i): WirePayload => ['response', response.subarray(i * size, (i + 1) * size)]),
+  ];
+  for (const [direction, body] of payloads) {
+    if (messages) frame++;
+    for (let offset = 0; offset < body.length || offset === 0 && messages; offset += CAPTURE_CHUNK_BYTES) {
+      const bytes = body.subarray(offset, offset + CAPTURE_CHUNK_BYTES), at = counts[direction]; counts[direction] += bytes.length;
+      out.push({ ...base, event: 'data', sequence: out.length + 1, requestBytes: counts.request, responseBytes: counts.response, frameCount: frame, chunk: { direction, offset: at, data: bytes.toString('base64'), frame, type: Array.isArray(messages) ? 'text' : messages ? 'binary' : '', at: messages ? base.startedAt : '', end: Boolean(messages && offset + bytes.length === body.length) } });
     }
   }
   out.push({ ...base, event: 'end', state: 'complete', reason: 'finalized', sequence: out.length + 1, requestBytes: request.length, responseBytes: response.length, frameCount: frame, requestSha256: createHash('sha256').update(request).digest('hex'), responseSha256: createHash('sha256').update(response).digest('hex') });
@@ -52,6 +54,72 @@ function stream(request: Buffer, response: Buffer, options: { messages?: number;
 function ingest(archive: ArchiveStore, records: CaptureRecord[]): void {
   for (let i = 0; i < records.length; i += 4) archive.ingest({ version: 2, epoch: records[i]!.epoch, dropped: 0, records: records.slice(i, i + 4) });
 }
+function appendRequest(db: Db, archive: ArchiveStore, capture: CaptureRecord, upstreamId?: string): void {
+  const event = parseActivityEvent(JSON.stringify({
+    at: capture.startedAt, request_id: upstreamId ?? capture.id, trace_id: capture.traceId, upstream_id: upstreamId,
+  }))!;
+  db.prepare('INSERT INTO requests(day,failed,event) VALUES(?,0,?)').run(capture.startedAt.slice(0, 10), JSON.stringify(event));
+  archive.observe(event);
+}
+
+it('stores the outcome from HTTP bodies beyond the preview limit', () => {
+  const { db, archive } = setup(), text = 'x'.repeat(CAPTURE_BODY_LIMIT);
+  const request = Buffer.from(JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'tool_result', content: text, is_error: true }] }] }));
+  const response = gzipSync(JSON.stringify({ content: [{ type: 'text', text }], stop_reason: 'end_turn' }));
+  const records = stream(request, response).map((r) => ({ ...r, path: '/v1/messages', responseEncoding: 'gzip' }));
+  appendRequest(db, archive, records[0]!);
+  ingest(archive, records);
+
+  const { event } = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(JSON.parse(event).outcome).toEqual({ stopReason: 'end_turn', toolErrors: 1, interrupted: false });
+});
+
+it('stores WebSocket outcomes only on rows matching each terminal response ID', () => {
+  const { db, archive } = setup(), create = Buffer.from('{"type":"response.create"}');
+  const completed = Buffer.from(JSON.stringify({ type: 'response.completed', response: {
+    id: 'resp_first', status: 'completed', output_text: 'x'.repeat(CAPTURE_CHUNK_BYTES),
+  } }));
+  const incomplete = Buffer.from('{"type":"response.incomplete","response":{"id":"resp_second","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}');
+  const records = stream(Buffer.concat([create, create]), Buffer.concat([completed, incomplete]), { messages: [
+    ['request', create], ['response', completed], ['request', create], ['response', incomplete],
+  ] });
+  for (const id of ['resp_second', 'resp_unknown', 'resp_first']) appendRequest(db, archive, records[0]!, id);
+  ingest(archive, records);
+
+  const rows = db.prepare('SELECT event FROM requests ORDER BY id').all() as { event: string }[];
+  expect(rows.map(({ event }) => JSON.parse(event).outcome)).toEqual([
+    { stopReason: 'max_output_tokens', toolErrors: null, interrupted: null },
+    undefined,
+    { stopReason: 'completed', toolErrors: null, interrupted: null },
+  ]);
+});
+
+it('stores a finished WebSocket turn outcome when the capture ends partial', () => {
+  const { db, archive } = setup(), create = Buffer.from('{"type":"response.create"}');
+  const completed = Buffer.from('{"type":"response.completed","response":{"id":"resp_finished","status":"completed"}}');
+  const records = stream(create, completed, { messages: [['request', create], ['response', completed]] });
+  records.at(-1)!.state = 'partial';
+  appendRequest(db, archive, records[0]!, 'resp_finished');
+  ingest(archive, records);
+
+  expect(archive.detail(records[0]!.traceId)?.state).toBe('partial');
+  const { event } = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(JSON.parse(event).outcome?.stopReason).toBe('completed');
+});
+
+it('stores a finished WebSocket turn outcome when a journal reset orphans the capture', () => {
+  const { db, archive } = setup(), create = Buffer.from('{"type":"response.create"}');
+  const completed = Buffer.from('{"type":"response.completed","response":{"id":"resp_finished","status":"completed"}}');
+  const records = stream(create, completed, { messages: [['request', create], ['response', completed]] }).slice(0, -1);
+  appendRequest(db, archive, records[0]!, 'resp_finished');
+  ingest(archive, records);
+  archive.ingest({ version: 2, epoch: 'next-epoch', dropped: 0, records: [] });
+
+  expect(archive.detail(records[0]!.traceId)?.state).toBe('partial');
+  const { event } = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(JSON.parse(event).outcome?.stopReason).toBe('completed');
+});
+
 function wireBytes(db: Db, direction: string): Buffer {
   return Buffer.concat((db.prepare('SELECT piece_id FROM archive_wire WHERE direction=? ORDER BY sequence').all(direction) as { piece_id: number | null }[]).map((r) => r.piece_id === null ? Buffer.alloc(0) : pieceBytes(db, r.piece_id)));
 }

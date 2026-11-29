@@ -25,13 +25,28 @@ function responsesStopReason(data: unknown): unknown {
   return object(data.incomplete_details) ? data.incomplete_details.reason : null;
 }
 
+function isTerminalResponse(type: unknown): boolean {
+  return type === 'response.completed' || type === 'response.done' || type === 'response.incomplete' || type === 'response.failed';
+}
+
+export function readWebSocketOutcome(message: string): { responseId: string; stopReason: string | null } | null {
+  try {
+    const event: unknown = JSON.parse(message);
+    if (!object(event) || !isTerminalResponse(event.type) || !object(event.response)) return null;
+    const responseId = event.response.id;
+    if (typeof responseId !== 'string' || !responseId) return null;
+    const reason = responsesStopReason(event.response);
+    return { responseId, stopReason: typeof reason === 'string' ? reason : null };
+  } catch { return null; }
+}
+
 function readResponsesStopReason(response: string): unknown {
   if (response.trimStart().startsWith('{')) return responsesStopReason(JSON.parse(response));
   for (const { data } of new SseParser().push(response).reverse()) {
     if (!data || data === '[DONE]') continue;
     const event: unknown = JSON.parse(data);
     if (!object(event)) continue;
-    if (event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
+    if (isTerminalResponse(event.type)) {
       return responsesStopReason(event.response);
     }
   }

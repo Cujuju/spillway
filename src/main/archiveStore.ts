@@ -35,6 +35,8 @@ const TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
 const MAX_METADATA = 20_000;
 /** Minimum interval between automatic retention/eviction passes during normal polling and ingest. */
 const PRUNE_INTERVAL_MS = 60_000;
+/** Bounds body rebuilds per prune pass (automatic passes are spaced by PRUNE_INTERVAL_MS) to keep the Activity worker responsive. */
+const OUTCOME_BACKFILL_PAGE = 100;
 /** Grace window before an unobserved pending trace is settled as missing once caught up. */
 const CAPTURE_PENDING_TIMEOUT_MS = 10 * 60_000;
 /** Proxy spool page size (CapturePageRecords in CLIProxyAPI); a full v2 page means more backlog awaits. */
@@ -215,6 +217,15 @@ export class ArchiveStore {
     if (!force && now - this.lastPruned < PRUNE_INTERVAL_MS) return;
     const cutoff = new Date(now - this.policy.retentionDays * 86_400_000).toISOString();
     this.db.transaction(() => {
+      if (!this.read('outcomeBackfillDone', false)) {
+        const cursor = this.read('outcomeBackfillCursor', 0);
+        const rows = this.db.prepare("SELECT rowid,trace_id FROM archive_entries WHERE state='complete' AND bytes>0 AND rowid>? ORDER BY rowid LIMIT ?")
+          .all(cursor, OUTCOME_BACKFILL_PAGE) as { rowid: number; trace_id: string }[];
+        for (const row of rows) this.writeOutcome(row.trace_id);
+        const last = rows.at(-1);
+        if (last) this.write('outcomeBackfillCursor', last.rowid);
+        if (rows.length < OUTCOME_BACKFILL_PAGE) this.write('outcomeBackfillDone', true);
+      }
       for (const r of this.db.prepare(`SELECT id FROM archive_threads WHERE last_at < ? AND ${EVICTABLE_THREAD}`).all(cutoff) as { id: string }[]) expireThread(this.db, r.id);
       while (storedBytes(this.db) > this.policy.maxBytes) {
         const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE ${EVICTABLE_THREAD} AND id<>(SELECT id FROM archive_threads ORDER BY last_at DESC,id DESC LIMIT 1) ORDER BY last_at,id LIMIT 1`).get() as { id: string } | undefined;

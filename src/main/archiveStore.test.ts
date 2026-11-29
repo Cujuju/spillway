@@ -79,6 +79,24 @@ it('stores the outcome whether the request row or complete capture arrives first
     { stopReason: 'max_output_tokens', toolErrors: null, interrupted: null },
   ]);
 });
+it('backfills an archived outcome before pruning the expired capture', () => {
+  const { store, db } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const startedAt = new Date();
+  startedAt.setUTCDate(startedAt.getUTCDate() - DEFAULT_ARCHIVE_POLICY.retentionDays - 1);
+  const capture = record(1, { startedAt: startedAt.toISOString(), response: '{"status":"completed"}' });
+  store.ingest({ version: 1, epoch: capture.epoch, dropped: 0, records: [capture] });
+  const event = parseActivityEvent(JSON.stringify({ at: capture.startedAt, request_id: capture.id, trace_id: capture.traceId }))!;
+  db.prepare('INSERT INTO requests(day,failed,event) VALUES(?,0,?)').run(capture.startedAt.slice(0, 10), JSON.stringify(event));
+  db.prepare("DELETE FROM archive_meta WHERE key='outcomeBackfillDone'").run();
+
+  store.prune(Date.now(), true);
+
+  const row = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(JSON.parse(row.event).outcome).toEqual({ stopReason: 'completed', toolErrors: null, interrupted: null });
+  expect(db.prepare("SELECT value FROM archive_meta WHERE key='outcomeBackfillDone'").get()).toEqual({ value: 'true' });
+  expect(store.detail(capture.traceId)?.state).toBe('expired');
+});
 it('stores the outcome when a v2 wire capture completes', () => {
   const { store, db } = setup();
   store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });

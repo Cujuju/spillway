@@ -19,15 +19,31 @@ function readMessageStopReason(response: string): unknown {
   return null;
 }
 
+function responsesStopReason(data: unknown): unknown {
+  if (!object(data)) return null;
+  if (data.status !== 'incomplete') return data.status;
+  return object(data.incomplete_details) ? data.incomplete_details.reason : null;
+}
+
+function readResponsesStopReason(response: string): unknown {
+  if (response.trimStart().startsWith('{')) return responsesStopReason(JSON.parse(response));
+  for (const { data } of new SseParser().push(response).reverse()) {
+    if (!data || data === '[DONE]') continue;
+    const event: unknown = JSON.parse(data);
+    if (!object(event)) continue;
+    if (event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
+      return responsesStopReason(event.response);
+    }
+  }
+  return null;
+}
+
 function readStopReason(route: string, response: string): string | null {
   try {
     let reason: unknown;
     if (route === '/v1/messages') reason = readMessageStopReason(response);
-    else {
-      const data = assembleResponse(response);
-      if (route === '/v1/chat/completions') reason = data.choices?.[0]?.finish_reason;
-      else reason = data.status === 'incomplete' ? data.incomplete_details?.reason : data.status;
-    }
+    else if (route === '/v1/chat/completions') reason = assembleResponse(response).choices?.[0]?.finish_reason;
+    else reason = readResponsesStopReason(response);
     return typeof reason === 'string' ? reason : null;
   } catch { return null; }
 }

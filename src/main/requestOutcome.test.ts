@@ -43,6 +43,14 @@ it('reads the status from a Responses completion event', () => {
   expect(readOutcome('/v1/responses', '{}', response)).toEqual({ stopReason: 'completed', toolErrors: null, interrupted: null });
 });
 
+it.each(['/v1/responses', '/backend-api/codex/responses'])('reads the incomplete reason from a %s stream', (route) => {
+  const response = sse([
+    { type: 'response.created', response: { status: 'in_progress' } },
+    { type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } },
+  ]);
+  expect(readOutcome(route, '{}', response)?.stopReason).toBe('max_output_tokens');
+});
+
 it('keeps request signals when the response is unreadable', () => {
   expect(readOutcome('/v1/messages', messages, 'data: {')).toEqual({ stopReason: null, toolErrors: 1, interrupted: true });
 });

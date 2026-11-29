@@ -1,0 +1,168 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { tokenCost } from '@shared/modelPrices';
+import type { QuotaWindowSummary } from '@shared/quotaValue';
+import { MAX_SESSION_SET, type SessionSetReport } from '@shared/sessionUsage';
+import type { ActivityEvent } from '@shared/types';
+import { ActivityLog } from './activityStore';
+import { openActivityDb } from './activityDb';
+import { quotaShares, SESSION_USAGE_SQL } from './sessionUsage';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'spillway-session-usage-'));
+const RETENTION_DAYS = 30;
+const DAY_MINUTES = 24 * 60;
+let log: ActivityLog;
+let sequence = 0;
+beforeEach(() => { log = new ActivityLog({ activityDb: path.join(dir, `${sequence++}.db`), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: RETENTION_DAYS }); });
+afterEach(() => log.close());
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const now = Date.now();
+const event = (minutesAgo: number, patch: Partial<ActivityEvent>): ActivityEvent => ({
+  at: new Date(now - minutesAgo * 60_000).toISOString(), requestId: `r${sequence++}`, selectionId: null, upstreamId: null, source: 'proxy',
+  provider: 'claude', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', reasoningEffort: 'high', authIndex: 'a', stream: true, failed: false,
+  statusCode: 200, error: null, latencyMs: 10, ttftMs: 1, inputTokens: 1000, outputTokens: 500, cachedTokens: 0, cacheWriteTokens: 0,
+  sessionId: null, movedFrom: null, userAgent: null, client: 'cli', ...patch,
+});
+const cost = (e: ActivityEvent) => tokenCost(e.provider, e.effectiveModel ?? e.model, e.at, e)!.usd;
+const report = (...sessions: string[]): SessionSetReport => log.sessionUsage({ sessions })!;
+const ids = (r: SessionSetReport) => r.sessions.map((s) => s.sessionId).sort();
+
+describe('sessionSetReport', () => {
+  it('includes every descendant: parent-linked subagents, forks, grandchildren and :agent: sessions without a link', () => {
+    const tree = [
+      event(50, { sessionId: 'claude:s1' }),
+      event(40, { sessionId: 'claude:s1:agent:x', parentSessionId: 'claude:s1', sessionKind: 'subagent' }),
+      event(35, { sessionId: 'claude:s1:agent:y' }),
+      event(30, { sessionId: 'claude:fork', parentSessionId: 'claude:s1', sessionKind: 'fork' }),
+      event(20, { sessionId: 'claude:grandchild', parentSessionId: 'claude:fork', sessionKind: 'compaction' }),
+    ];
+    for (const e of tree) log.append(e);
+    const r = report('claude:s1');
+    expect(r.status).toBe('complete');
+    expect(ids(r)).toEqual(['claude:fork', 'claude:grandchild', 'claude:s1', 'claude:s1:agent:x', 'claude:s1:agent:y']);
+    expect(r.roots).toEqual([{ sessionId: 'claude:s1', found: true, descendants: 4 }]);
+    expect(r.sessions.every((s) => s.root === 'claude:s1')).toBe(true);
+    expect(r.total).toMatchObject({ requests: 5 });
+    expect(r.total!.costUsd).toBeCloseTo(tree.reduce((sum, e) => sum + cost(e), 0));
+    expect(r.byModel).toMatchObject([{ provider: 'claude', model: 'claude-opus-5-5', effort: 'high', counts: { requests: 5 } }]);
+  });
+
+  it('excludes unrelated sessions, including ones whose ID only shares a prefix', () => {
+    log.append(event(30, { sessionId: 'claude:s1' }));
+    log.append(event(25, { sessionId: 'claude:s10' }));
+    log.append(event(20, { sessionId: 'claude:s10:agent:z', parentSessionId: 'claude:s10' }));
+    log.append(event(15, { sessionId: 'claude:other', parentSessionId: 'claude:elsewhere' }));
+    log.append(event(10, { sessionId: null }));
+    const r = report('claude:s1');
+    expect(ids(r)).toEqual(['claude:s1']);
+    expect(r.total).toMatchObject({ requests: 1 });
+  });
+
+  it('counts a child whose parent link arrived after its requests', () => {
+    log.append(event(30, { sessionId: 'claude:s1' }));
+    log.append(event(20, { sessionId: 'claude:late', source: 'client-log' }));
+    expect(ids(report('claude:s1'))).toEqual(['claude:s1']);
+    log.relinkParents(new Map([['claude:late', 'claude:s1']]));
+    const r = report('claude:s1');
+    expect(ids(r)).toEqual(['claude:late', 'claude:s1']);
+    expect(r.sessions.find((s) => s.sessionId === 'claude:late')?.parentSessionId).toBe('claude:s1');
+    expect(r.total).toMatchObject({ requests: 2 });
+  });
+
+  it('withholds totals when requests of the set aged out, and names them', () => {
+    const old = event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s1' });
+    const oldAgent = event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s1:agent:gone' });
+    for (const e of [old, oldAgent, event(30, { sessionId: 'claude:s1' }), event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s2' })]) log.append(e);
+    log.prune();
+    const r = report('claude:s1');
+    expect(r.status).toBe('expired');
+    expect(r.expired.requests).toBe(2);
+    expect(r.expired.sessions).toEqual(['claude:s1', 'claude:s1:agent:gone']);
+    expect(r.expired.costUsd).toBeCloseTo(cost(old) + cost(oldAgent));
+    expect(r.total).toBeNull();
+    expect(r.byModel).toBeNull();
+    expect(r.quota).toBeNull();
+    expect(ids(r)).toEqual(['claude:s1']);
+  });
+
+  it('marks a wholly expired root as found but expired', () => {
+    log.append(event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s1' }));
+    log.prune();
+    const r = report('claude:s1');
+    expect(r.roots).toEqual([{ sessionId: 'claude:s1', found: true, descendants: 0 }]);
+    expect(r.status).toBe('expired');
+  });
+
+  it('withholds totals when a root has no record at all', () => {
+    log.append(event(30, { sessionId: 'claude:s1' }));
+    const r = report('claude:s1', 'claude:typo');
+    expect(r.status).toBe('unknown');
+    expect(r.roots.find((x) => x.sessionId === 'claude:typo')?.found).toBe(false);
+    expect(r.total).toBeNull();
+  });
+
+  it('counts a request matched across proxy and client log once', () => {
+    log.append(event(30, { sessionId: 'claude:s1', upstreamId: 'msg_1' }));
+    log.append(event(29, { sessionId: 'claude:s1', upstreamId: 'msg_1', source: 'client-log', requestId: 'client-1' }));
+    const r = report('claude:s1');
+    expect(r.status).toBe('complete');
+    expect(r.total).toMatchObject({ requests: 1 });
+  });
+
+  it('rejects malformed queries', () => {
+    expect(log.sessionUsage({ sessions: [] })).toBeNull();
+    expect(log.sessionUsage({ sessions: [42] })).toBeNull();
+    expect(log.sessionUsage({ sessions: Array.from({ length: MAX_SESSION_SET + 1 }, (_, i) => `claude:${i}`) })).toBeNull();
+  });
+
+  it('reports cost without a window estimate as unestimated', () => {
+    log.append(event(30, { sessionId: 'claude:s1' }));
+    const r = report('claude:s1');
+    expect(r.quota!.shares).toEqual([]);
+    expect(r.quota!.unestimatedCostUsd.fiveHour).toBeCloseTo(r.total!.costUsd);
+  });
+});
+
+describe('SESSION_USAGE_SQL', () => {
+  it('searches an index for every lookup', () => {
+    const db = openActivityDb(path.join(dir, `plan-${sequence++}.db`), 'ab'.repeat(32));
+    try {
+      const plan = (sql: string, ...params: unknown[]) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail).join(' | ');
+      const plans = {
+        rows: plan(SESSION_USAGE_SQL.rows, '["claude:s1"]'),
+        children: plan(SESSION_USAGE_SQL.children, '["claude:s1"]'),
+        agents: plan(SESSION_USAGE_SQL.agents, 'claude:s1:agent:', 'claude:s1:agent;'),
+        expired: plan(SESSION_USAGE_SQL.expired, '["claude:s1",', '["claude:s1"-'),
+      };
+      // requests_by_conversation and requests_trace_session both lead with the session; either serves.
+      expect(plans.rows).toMatch(/SEARCH requests USING (COVERING )?INDEX/);
+      expect(plans.children).toContain('requests_by_parent');
+      expect(plans.agents).toMatch(/SEARCH requests USING (COVERING )?INDEX \w+ \(<expr>>\? AND <expr><\?\)/);
+      expect(plans.expired).toContain('usage_identity_session');
+      for (const p of Object.values(plans)) expect(p).not.toMatch(/SCAN (requests|u)\b/);
+    } finally { db.close(); }
+  });
+});
+
+describe('quotaShares', () => {
+  const estimate = (usdPerFull: number) => ({ usdPerFull, medianUsdPerFull: usdPerFull, iqr: [usdPerFull, usdPerFull] as [number, number], intervals: 3, observedPercent: 30, observedUsd: 1, unmatchedIntervals: 0 });
+  const window = (windowKey: string, bucket: 'fiveHour' | 'weekly', usdPerFull: number): QuotaWindowSummary =>
+    ({ credentialId: 'c', authIndex: 'a', provider: 'claude', planLabel: null, windowKey, bucket, scoped: windowKey.includes('fable'), estimate: estimate(usdPerFull) });
+
+  it('divides each account\'s cost by its binding window and keeps unattributed cost apart', () => {
+    const summaries = [window('five_hour', 'fiveHour', 100), window('seven_day', 'weekly', 1000), window('seven_day_fable', 'weekly', 500)];
+    const spend = new Map([
+      ['opus', { authIndex: 'a', provider: 'claude', model: 'claude-opus-5-5', costUsd: 10 }],
+      ['fable', { authIndex: 'a', provider: 'claude', model: 'claude-fable-5-2', costUsd: 5 }],
+      ['none', { authIndex: null, provider: 'claude', model: 'claude-opus-5-5', costUsd: 2 }],
+    ]);
+    const q = quotaShares(summaries, spend);
+    expect(q.shares.find((s) => s.windowKey === 'five_hour')).toMatchObject({ costUsd: 15, percent: 15 });
+    expect(q.shares.find((s) => s.windowKey === 'seven_day')).toMatchObject({ costUsd: 10, percent: 1 });
+    expect(q.shares.find((s) => s.windowKey === 'seven_day_fable')).toMatchObject({ costUsd: 5, percent: 1 });
+    expect(q.unestimatedCostUsd).toEqual({ fiveHour: 2, weekly: 2 });
+  });
+});

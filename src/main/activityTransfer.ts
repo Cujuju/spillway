@@ -15,7 +15,7 @@ export function lastDays(today: number, count: number): string[] {
 }
 
 /** Row ids may be reused after retention; all identity fields must still match the retained request. */
-const RETAINED_IDENTITY_MATCH = `r.id = u.row_id AND json_extract(r.event, '$.requestId') = json_extract(u.event, '$.requestId')
+export const RETAINED_IDENTITY_MATCH = `r.id = u.row_id AND json_extract(r.event, '$.requestId') = json_extract(u.event, '$.requestId')
   AND coalesce(json_extract(r.event, '$.source'), 'proxy') = u.source AND json_extract(r.event, '$.at') = u.at
   AND json_extract(r.event, '$.authIndex') IS json_extract(u.event, '$.authIndex')`;
 

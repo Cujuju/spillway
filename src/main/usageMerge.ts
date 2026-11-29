@@ -9,6 +9,12 @@ export const fallbackKey = (e: UsageIdentity): string => JSON.stringify([
   normalizedSession(e.sessionId), e.provider, e.inputTokens, e.outputTokens, e.cachedTokens, e.cacheWriteTokens,
 ]);
 
+/** fallback_key bounds [lo, hi) holding every identity whose normalized session is `session`'s; JSON ends the session with `",`. */
+export function fallbackSessionRange(session: string): [string, string] {
+  const lo = `${JSON.stringify([normalizedSession(session)]).slice(0, -1)},`;
+  return [lo, `${lo.slice(0, -1)}-`];
+}
+
 /** Distinct known response IDs never fall back to a heuristic. Unknown sessions never match heuristically. */
 export function sameUsage(a: UsageIdentity, b: UsageIdentity): boolean {
   if (a.provider !== b.provider) return false;

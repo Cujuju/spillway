@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { describe, expect, it, vi } from 'vitest';
-import { claudeTranscriptTitle, codexIndexTitles, conversationNames, nativeConversationId } from './conversationNames';
+import { claudeTranscriptTitle, codexIndexTitles, conversationNames, nativeConversationId, t3ThreadSessions } from './conversationNames';
 
 describe('nativeConversationId', () => {
   it("takes the client's own ID, without a subagent suffix", () => {
@@ -47,6 +47,32 @@ describe('Antigravity title resolution', () => {
       expect(resolved).toEqual({
         'agy:conv-t3': 'Antigravity support',
         'agy:conv-cli': 'CLI conversation title',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('t3ThreadSessions', () => {
+  it('maps each T3 Code thread to its provider sessions, as the proxy names them', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'spillway-t3-sessions-'));
+    vi.stubEnv('T3_USERDATA_DIR', dir);
+    try {
+      const db = new Database(path.join(dir, 'statev2.sqlite'));
+      try {
+        db.exec('CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, driver TEXT, payload_json TEXT)');
+        const insert = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)');
+        const ref = (nativeId: string | null) => JSON.stringify({ nativeThreadRef: nativeId === null ? null : { nativeId } });
+        insert.run('switched', 'codex', ref('01a2258b'));
+        insert.run('switched', 'claudeAgent', ref('ae1d3e81'));
+        insert.run('agy', 'antigravity', ref('84112528'));
+        insert.run('pending', 'codex', ref(null));
+        insert.run('other-driver', 'kiro', ref('k1'));
+      } finally { db.close(); }
+      expect(Object.fromEntries(t3ThreadSessions(['switched', 'agy', 'pending', 'other-driver', 'absent']))).toEqual({
+        switched: ['codex:01a2258b', 'claude:ae1d3e81'], agy: ['agy:84112528'], pending: [], 'other-driver': [], absent: [],
       });
     } finally {
       vi.unstubAllEnvs();

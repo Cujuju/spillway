@@ -351,6 +351,7 @@ export class ActivityLog {
         const merge = reconcileUsage(this.db, accounted);
         for (const key of ['upstreamId', 'turnKey', 'thinkingTokens', 'clientVersion', 'settingsHash', 'reasoningEffort', 'parentSessionId', 'sessionKind', 'sessionId'] as const) Object.assign(e, { [key]: accounted[key] ?? null });
         if (accounted.hasThinking !== undefined) Object.assign(e, { hasThinking: accounted.hasThinking });
+        if (accounted.outcome !== undefined) Object.assign(e, { outcome: accounted.outcome });
         if (merge.removeCounts) {
           this.revision += 1;
           const counts = merge.removeCounts;

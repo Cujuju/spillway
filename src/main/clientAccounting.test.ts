@@ -46,6 +46,69 @@ it('replaces preliminary Claude blocks with final usage across files, retention 
   expect(JSON.stringify(activityLog.day(localDay(Date.now())))).not.toContain('PRIVATE');
 });
 
+it('keeps Claude outcome signals when final usage replaces a preliminary block', () => {
+  const context = {};
+  const parse = (record: object) => parseClientLine(JSON.stringify(record), 'claude', context);
+  const block = (id: string, stopReason: string, outputTokens: number, type: string) => parse({
+    type: 'assistant', sessionId: 's', requestId: `req_${id}`, timestamp: at, message: {
+      id, model: 'claude-opus-5-5', stop_reason: stopReason, content: [{ type }],
+      usage: { input_tokens: 100, output_tokens: outputTokens },
+    },
+  })!;
+  parse({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tool_1', is_error: true }] } });
+  parse({ type: 'user', message: { content: '[Request interrupted by user]' } });
+  const first = block('msg_tools', 'tool_use', 8, 'thinking');
+  const final = block('msg_tools', 'tool_use', 30, 'tool_use');
+  const next = block('msg_next', 'end_turn', 12, 'text');
+  const outcome = { stopReason: 'tool_use', toolErrors: 1, interrupted: true };
+  expect(first.outcome).toEqual(outcome);
+  activityLog.importBatch('transcript', 'complete', [first, final, next]);
+  const rows = activityLog.day(localDay(Date.now()));
+  expect(rows).toHaveLength(2);
+  const stored = rows.find((e) => e.upstreamId === 'msg_tools');
+  expect(stored?.outputTokens).toBe(30);
+  expect(stored?.outcome).toEqual(outcome);
+  expect(rows.find((e) => e.upstreamId === 'msg_next')?.outcome).toEqual({ stopReason: 'end_turn', toolErrors: 0, interrupted: false });
+});
+
+it.each([[true, null], [false, null], [true, 'end_turn'], [false, 'end_turn']] as const)(
+  'merges Claude outcomes across files when observed signals arrive first: %s, other stop reason: %s',
+  (observedFirst, otherStopReason) => {
+    const observedContext = {};
+    const parse = (record: object, context: Parameters<typeof parseClientLine>[2]) => parseClientLine(JSON.stringify(record), 'claude', context);
+    parse({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true }] } }, observedContext);
+    parse({ type: 'user', message: { content: '[Request interrupted by user]' } }, observedContext);
+    const block = (stopReason: string | null, outputTokens: number, context: Parameters<typeof parseClientLine>[2]) => parse({
+      type: 'assistant', sessionId: 's', requestId: 'req', timestamp: at,
+      message: { id: 'msg_copy', model: 'claude-opus-5-5', stop_reason: stopReason, usage: { input_tokens: 100, output_tokens: outputTokens } },
+    }, context)!;
+    const observed = block('tool_use', 8, observedContext);
+    const final = block(otherStopReason, 30, {});
+    const [first, second] = observedFirst ? [observed, final] : [final, observed];
+    activityLog.importBatch('first-file', 'complete', [first]);
+    activityLog.importBatch('second-file', 'complete', [second]);
+    expect(activityLog.day(localDay(Date.now()))).toMatchObject([{
+      outputTokens: 30,
+      outcome: { stopReason: observedFirst ? 'tool_use' : otherStopReason ?? 'tool_use', toolErrors: 1, interrupted: true },
+    }]);
+  },
+);
+
+it.each([true, false])(
+  'keeps client outcomes on the matched proxy row and merges later copies (client first: %s)',
+  (clientFirst) => {
+    const sparse = sampleUsage({ requestId: 'local', source: 'client-log', authIndex: null, upstreamId: 'msg_match', outcome: { stopReason: null, toolErrors: 0, interrupted: false } });
+    const proxy = sampleUsage({ upstreamId: 'msg_match' });
+    const [first, second] = clientFirst ? [sparse, proxy] : [proxy, sparse];
+    activityLog.append(first);
+    activityLog.append(second);
+    activityLog.append({ ...sparse, outcome: { stopReason: 'tool_use', toolErrors: 1, interrupted: true } });
+    const rows = activityLog.day(localDay(Date.now()));
+    expect(rows.map((e) => e.source)).toEqual(['proxy']);
+    expect(rows[0]?.outcome).toEqual({ stopReason: 'tool_use', toolErrors: 1, interrupted: true });
+  },
+);
+
 it('reconciles an existing client row when a late upstream ID joins an already stored proxy', () => {
   const local = sampleUsage({ at, requestId: 'local', source: 'client-log', authIndex: null, upstreamId: null });
   activityLog.append(local);

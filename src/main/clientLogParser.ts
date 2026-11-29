@@ -2,8 +2,9 @@ import { parseRequestSettings, type RequestSettings } from '@shared/requestSetti
 import { requestSettingsHash } from './requestSettings';
 import { createHash } from 'node:crypto';
 import { clientName } from '@shared/activityScope';
-import type { ActivityEvent, SessionKind } from '@shared/types';
+import type { ActivityEvent, RequestOutcome, SessionKind } from '@shared/types';
 import type { ClientLogProvider } from './clientLogPaths';
+import { hasInterrupt } from './requestOutcome';
 
 export interface LogContext {
   version?: string;
@@ -21,6 +22,9 @@ export interface LogContext {
   total?: string;
   pendingRecord?: string;
   pendingSnapshot?: { usage: string; identity: string; at: string };
+  pendingToolErrors?: number;
+  pendingInterrupted?: boolean;
+  outcome?: { message: string } & RequestOutcome;
 }
 type Json = Record<string, any>;
 const ANTIGRAVITY_EFFORT_SUFFIX = /^(.+)-(minimal|low|medium|high|xhigh|max)$/i;
@@ -38,6 +42,21 @@ const isClaudeToolResult = (content: unknown): boolean => Array.isArray(content)
   && content.some((block) => typeof block === 'object' && block !== null && (block as Json).type === 'tool_result');
 const hasClaudeThinkingBlock = (content: unknown): boolean => Array.isArray(content)
   && content.some((block) => typeof block === 'object' && block !== null && ((block as Json).type === 'thinking' || (block as Json).type === 'redacted_thinking'));
+
+function claudeOutcome(context: LogContext, message: string, rawStopReason: unknown): RequestOutcome {
+  const stopReason = typeof rawStopReason === 'string' ? rawStopReason : null;
+  if (context.outcome?.message !== message) {
+    context.outcome = {
+      message, stopReason, toolErrors: context.pendingToolErrors ?? 0, interrupted: context.pendingInterrupted ?? false,
+    };
+    context.pendingToolErrors = undefined;
+    context.pendingInterrupted = undefined;
+  } else {
+    context.outcome.stopReason ??= stopReason;
+  }
+  const { stopReason: resolvedStopReason, toolErrors, interrupted } = context.outcome;
+  return { stopReason: resolvedStopReason, toolErrors, interrupted };
+}
 
 /** Stateful per-file parser; context is checkpointed alongside the byte offset. No prompt or response text is retained. */
 export function parseClientLine(line: string, provider: ClientLogProvider, context: LogContext): ActivityEvent | null {
@@ -57,7 +76,14 @@ export function parseClientLine(line: string, provider: ClientLogProvider, conte
     }
     context.version = text(r.version) ?? context.version;
     if (r.type === 'user') {
-      if (r.isMeta !== true && r.isCompactSummary !== true && !isClaudeToolResult(r.message?.content)) {
+      const content = r.message?.content;
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (block?.type === 'tool_result' && block.is_error === true) context.pendingToolErrors = (context.pendingToolErrors ?? 0) + 1;
+          if (block?.type === 'text' && hasInterrupt(block.text)) context.pendingInterrupted = true;
+        }
+      } else if (hasInterrupt(content)) context.pendingInterrupted = true;
+      if (r.isMeta !== true && r.isCompactSummary !== true && !isClaudeToolResult(content)) {
         context.turn = text(r.promptId) ?? text(r.uuid) ?? text(r.timestamp) ?? context.turn;
       } else if (!context.turn) {
         context.turn = text(r.promptId) ?? undefined;
@@ -181,6 +207,7 @@ export function parseClientLine(line: string, provider: ClientLogProvider, conte
     }
   }
   if (!at || !Number.isFinite(Date.parse(at)) || !context.model || !usage) return null;
+  const outcome = provider === 'claude' && upstreamId ? claudeOutcome(context, upstreamId, r.message.stop_reason) : undefined;
   const settings = provider === 'claude' ? context.settings?.[context.model] ?? null : null;
   const thinking = provider === 'claude' ? usage.output_tokens_details?.thinking_tokens : usage.reasoning_output_tokens;
   const thinkingTokens = typeof thinking === 'number' && Number.isFinite(thinking) && thinking >= 0 ? thinking : null;
@@ -193,6 +220,7 @@ export function parseClientLine(line: string, provider: ClientLogProvider, conte
     thinkingTokens, hasThinking,
     clientVersion: provider === 'claude' ? text(r.version) : context.version ?? null, settingsHash: settings ? requestSettingsHash(settings) : null,
     ...(settings ? { requestSettings: settings } : {}),
+    ...(outcome ? { outcome } : {}),
     at, requestId: `client-log:${provider}:${createHash('sha256').update(identity).digest('hex')}`,
     upstreamId, turnKey: context.turn ? `${sessionPrefix}:${context.turn}` : null, source: 'client-log', selectionId: null, provider, model: context.model,
     effectiveModel: null, reasoningEffort: context.effort ?? null, parentSessionId, sessionKind: resolvedKind,

@@ -4,7 +4,7 @@ import { SseParser } from './sse';
 import { assembleResponse, TEST_ROUTES } from './thinkingTestCodec';
 
 const INTERRUPT_MARKER = '[Request interrupted by user';
-const hasInterrupt = (text: unknown): boolean => typeof text === 'string' && text.includes(INTERRUPT_MARKER);
+export const hasInterrupt = (text: unknown): boolean => typeof text === 'string' && text.includes(INTERRUPT_MARKER);
 
 function readMessageStopReason(response: string): unknown {
   if (response.trimStart().startsWith('{')) {

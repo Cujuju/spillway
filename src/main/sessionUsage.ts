@@ -7,8 +7,9 @@ import { RETAINED_IDENTITY_MATCH } from './activityTransfer';
 import { connectionStatements } from './connectionStatements';
 import { estimateQuotaWindows, type QuotaContext } from './quotaValue';
 import { accountedUsage, countedUsage, identityKeySql, type IdentityRow } from './usageLedger';
-import { fallbackSessionRange } from './usageMerge';
+import { fallbackSessionRange, USAGE_MATCH_TOLERANCE_MS } from './usageMerge';
 
+const MS_PER_SECOND = 1000;
 const SESSION_SQL = `json_extract(event, '$.sessionId')`;
 /** The `:agent:` identity form names a subagent of the session before it (docs/desktop-api.md in the fork). */
 const AGENT_INFIX = ':agent:';
@@ -34,6 +35,7 @@ export const SESSION_USAGE_SQL = {
               AND json_extract(p.event, '$.outputTokens') IS json_extract(u.event, '$.outputTokens')
               AND json_extract(p.event, '$.cachedTokens') IS json_extract(u.event, '$.cachedTokens')
               AND json_extract(p.event, '$.cacheWriteTokens') IS json_extract(u.event, '$.cacheWriteTokens')
+              AND abs(unixepoch(p.at, 'subsec') - unixepoch(u.at, 'subsec')) <= ${USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND}
           END
           AND ${RETAINED_IDENTITY_MATCH.replaceAll('u.', 'p.')})
       ELSE NOT EXISTS (SELECT 1 FROM requests AS r WHERE ${RETAINED_IDENTITY_MATCH})

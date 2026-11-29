@@ -48,9 +48,10 @@ describe('rhythmProfile', () => {
   it('falls back to all token fields when any bucket has unpriced requests or total cost is zero', () => {
     const morning = evidence().map((b) => ({ ...b, requests: 1000, unpricedRequests: 1000, costUsd: 0,
       inputTokens: 1000, outputTokens: 2000, cachedTokens: 3000, cacheWriteTokens: 4000 }));
-    const evening = bucket(NOW - 3 * H, 0.001, { inputTokens: 1 });
+    const eveningTokens = 10000;
+    const evening = bucket(NOW - 3 * H, 0.001, { inputTokens: eveningTokens });
     const tokens = RHYTHM_MIN_DAYS * 10000;
-    const expected = RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * 24 * tokens / (tokens + 1);
+    const expected = RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * 24 * tokens / (tokens + eveningTokens);
     const unpriced = rhythmProfile([...morning, evening], 'claude', NOW, utc);
     expect(unpriced[10]).toBeCloseTo(expected);
     expect(unpriced[10]).toBeGreaterThan(unpriced[20]!);

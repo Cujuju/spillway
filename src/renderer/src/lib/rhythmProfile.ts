@@ -32,16 +32,17 @@ export function rhythmProfile(buckets: ActivityBucket[], provider: string, now: 
     const tokens = Math.max(0, b.inputTokens + b.outputTokens + b.cachedTokens + b.cacheWriteTokens);
     if (tokens <= 0) continue;
     const cost = b.costUsd;
-    const priced = Number.isFinite(cost) && cost > 0;
+    const priced = Number.isFinite(cost) && cost >= 0 && b.unpricedRequests === 0;
     const local = localTime(b.start, offset);
     const hour = new Date(local).getUTCHours();
     days.add(Math.floor(local / DAY_MS));
     tokenHours[hour]! += tokens;
     if (priced) costHours[hour]! += cost;
-    if (!priced || b.unpricedRequests > 0) fullyPriced = false;
+    else fullyPriced = false;
   }
-  const hours = fullyPriced ? costHours : tokenHours;
-  const total = hours.reduce((sum, n) => sum + n, 0);
+  const costTotal = costHours.reduce((sum, n) => sum + n, 0);
+  const hours = fullyPriced && costTotal > 0 ? costHours : tokenHours;
+  const total = hours === costHours ? costTotal : hours.reduce((sum, n) => sum + n, 0);
   if (days.size < RHYTHM_MIN_DAYS || total <= 0) return FLAT_RHYTHM;
   return hours.map((n) => RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * n * 24 / total);
 }

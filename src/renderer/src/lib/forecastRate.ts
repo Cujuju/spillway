@@ -1,5 +1,5 @@
 import type { Credential, HistorySample, WindowSummary } from '@shared/types';
-import { windowEnd } from '@shared/usageWindows';
+import { sameReset, windowEnd } from '@shared/usageWindows';
 import type { AccountShare } from './poolCapacity';
 import { consumed } from './poolHistory';
 import { FLAT_RHYTHM, localOffset, weightedHours, type RhythmProfile, type TimezoneOffset } from './rhythmProfile';
@@ -16,7 +16,7 @@ const PRIOR_WINDOWS = 5;
 
 /** Taper only when multiple in-window observations agree with the current quota snapshot. */
 function shortWindowPersistence(
-  history: HistorySample[], credentialId: string, key: string, resetAt: number, duration: number, now: number, used: number,
+  history: HistorySample[], credentialId: string, key: string, resetAt: number, duration: number, used: number,
 ): number {
   const start = resetAt - duration;
   let lastChangedAt = start;
@@ -26,7 +26,7 @@ function shortWindowPersistence(
   for (const sample of history) {
     const at = Date.parse(sample.at);
     const sampleReset = sample.resets?.[credentialId]?.[key];
-    if (at < start || at <= lastSampleAt || (sampleReset !== undefined && sampleReset !== resetAt)) continue;
+    if (at < start || at <= lastSampleAt || (sampleReset !== undefined && !sameReset(sampleReset, resetAt))) continue;
     const nextUsed = sample.used[credentialId]![key]!;
     if (nextUsed !== previousUsed) lastChangedAt = at;
     previousUsed = nextUsed;
@@ -34,7 +34,7 @@ function shortWindowPersistence(
     observations++;
   }
   if (observations < 2 || previousUsed !== used) return 1;
-  return Math.exp(-(now - lastChangedAt) / (duration * SHORT_WINDOW_PERSISTENCE_SHARE));
+  return Math.exp(-Math.max(0, lastSampleAt - lastChangedAt) / (duration * SHORT_WINDOW_PERSISTENCE_SHARE));
 }
 
 /** Pool finished-window usage and exposure so a brief burst cannot dominate the prior. */
@@ -79,8 +79,11 @@ export function forecastRate(
     const hasCurrentPace = used != null && elapsed > 0 && (!shortWindow || used !== 0);
     let baseline = finishedWindowRate(finished, duration, profile, offset);
     if (baseline === null) {
-      // The current pace already includes usage from this window.
-      const past = hasCurrentPace ? history.filter((s) => Date.parse(s.at) < start) : history;
+      // The current pace already includes usage from this window (match reset tolerance for clock/reset jitter).
+      const past = hasCurrentPace ? history.filter((s) => {
+        const sr = s.resets?.[c.id]?.[key];
+        return Date.parse(s.at) < start && !(sr !== undefined && Number.isFinite(resetAt) && sameReset(sr, resetAt));
+      }) : history;
       const hours = past.length >= 2 ? weightedHours(Date.parse(past[0]!.at), Date.parse(past.at(-1)!.at), profile, offset) : 0;
       if (hours > 0) baseline = consumed(past, [c.id], key) / hours;
     }
@@ -93,10 +96,36 @@ export function forecastRate(
     const rate = (used + (baseline ?? 0) * exposure) / (elapsed + exposure);
     // A capped window cannot reveal a pause.
     const persistence = shortWindow && used > 0 && used < FULL
-      ? shortWindowPersistence(history, c.id, key, resetAt, duration, now, used) : 1;
+      ? shortWindowPersistence(history, c.id, key, resetAt, duration, used) : 1;
     total += share.share * rate * persistence;
   }
   return observed ? total : null;
+}
+
+/** Share-weighted short-window idle persistence for `key`, applied even when rate is anchored to a weekly window. */
+function poolShortWindowPersistence(
+  samples: HistorySample[], credentials: Credential[], key: string, shares: Map<string, AccountShare>, now: number, lookbackHours: number,
+): number {
+  let weighted = 0;
+  let totalShare = 0;
+  for (const c of credentials) {
+    const share = shares.get(c.id);
+    if (!share) continue;
+    const window = c.windows.find((w) => w.key === key);
+    const duration = window?.durationMs ?? 0;
+    const resetAt = window?.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    const used = window?.usedPercent;
+    if (!(duration > 0 && duration < DAY_MS && Number.isFinite(resetAt) && used != null && used > 0 && used < FULL)) {
+      weighted += share.share;
+      totalShare += share.share;
+      continue;
+    }
+    const history = samples.filter((s) => Date.parse(s.at) >= now - lookbackHours * HOUR_MS
+      && Date.parse(s.at) <= now && s.used[c.id]?.[key] !== undefined);
+    weighted += share.share * shortWindowPersistence(history, c.id, key, resetAt, duration, used);
+    totalShare += share.share;
+  }
+  return totalShare > 0 ? weighted / totalShare : 1;
 }
 
 /**
@@ -124,7 +153,9 @@ export function sustainedForecastRate(
     }
     if (compatible && scale !== null) {
       const anchorRate = forecastRate(samples, summaries, credentials, anchorKey, anchorShares, now, lookbackHours, profile, offset);
-      if (anchorRate !== null) return anchorRate * scale;
+      if (anchorRate !== null) {
+        return anchorRate * scale * poolShortWindowPersistence(samples, credentials, key, shares, now, lookbackHours);
+      }
     }
   }
   return forecastRate(samples, summaries, credentials, key, shares, now, lookbackHours, profile, offset);

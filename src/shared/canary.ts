@@ -17,7 +17,6 @@ const FINAL_LINE = 'Reply with your final answer on the last line as: ANSWER: <a
 export const CANARY_PROBES: CanaryProbe[] = ([
   ['divisible', 1, 'Divisibility', 'How many positive integers less than 1000 are divisible by 3 or by 5, but not by 15?', '400'],
   ['domino-tilings', 2, 'Domino tilings', `Tile a board with 3 rows and 12 columns, numbered from 1, using dominoes that each cover two edge-adjacent cells. Exactly six dominoes are vertical, including one covering rows 1 and 2 in column 5 and one covering rows 2 and 3 in column 10. How many different sets of cell pairs tile the board?`, '26'],
-  ['power-towers', 2, 'Modular power towers', 'Let E = 13^(17^19) + 17^(13^19). What is the least nonnegative residue of 11^E modulo 2491?', '331'],
   ['state-reset', 2, 'State machine reset', `A machine can start in any state from 0 to 5. Each input symbol changes its current state using this table:
 Current state: 0 1 2 3 4 5
 Next on a:     5 3 2 1 4 0

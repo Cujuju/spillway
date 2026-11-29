@@ -35,24 +35,6 @@ function dominoTilings(): number {
   return count(fixedCells, fixedDominoes.length);
 }
 
-function modularPower(base: bigint, exponent: bigint, modulus: bigint): bigint {
-  let product = 1n;
-  while (exponent > 0n) {
-    if (exponent % 2n === 1n) product = product * base % modulus;
-    base = base * base % modulus;
-    exponent /= 2n;
-  }
-  return product;
-}
-
-function powerTowers(): string {
-  const primes = [47n, 53n] as const;
-  // Euler's theorem permits reducing the exponent because 11 is coprime to 47 × 53.
-  const totient = (primes[0] - 1n) * (primes[1] - 1n);
-  const exponent = modularPower(13n, 17n ** 19n, totient) + modularPower(17n, 13n ** 19n, totient);
-  return String(modularPower(11n, exponent, primes[0] * primes[1]));
-}
-
 function stateReset(): number {
   const transitions = [[5, 3, 2, 1, 4, 0], [0, 5, 4, 2, 3, 4]];
   const startingStates = transitions[0]!.map((_, state) => state);
@@ -158,7 +140,6 @@ function triplePartitions(): number {
 const solvers: Record<string, () => string | number> = {
   divisible,
   'domino-tilings': dominoTilings,
-  'power-towers': powerTowers,
   'state-reset': stateReset,
   'red-walk': shortestRedWalk,
   'subtraction-game': subtractionGame,

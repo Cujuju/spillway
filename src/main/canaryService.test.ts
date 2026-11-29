@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { CANARY_PROBES } from '@shared/canary';
 const state = vi.hoisted(() => ({
   settings: { canary: { enabled: true, intervalHours: 6, targets: [{ model: 'opus', effort: 'high' }] } },
   running: true, changes: [] as (() => void)[], status: [] as (() => void)[], save: vi.fn(async (..._args: unknown[]) => undefined), lastRunAt: null as string | null, ambiguous: false, snapshotReady: true,
@@ -21,13 +22,13 @@ it('requires a proxy, schedules fixed intervals, serializes runs and stores ever
   await vi.advanceTimersByTimeAsync(1000);
   expect(canaryService.status().nextRunAt).toBe(due);
   const first = canaryService.runNow();
-  expect(first).toMatchObject({ running: true, callsPerRun: 6 });
+  expect(first).toMatchObject({ running: true, callsPerRun: CANARY_PROBES.length });
   expect(canaryService.runNow().lastRunAt).toBe(first.lastRunAt);
   await vi.advanceTimersByTimeAsync(0);
-  expect(state.save).toHaveBeenCalledTimes(6);
+  expect(state.save).toHaveBeenCalledTimes(CANARY_PROBES.length);
   expect(canaryService.status().running).toBe(false);
   await vi.advanceTimersByTimeAsync(6 * 60 * 60_000);
-  expect(state.save).toHaveBeenCalledTimes(12);
+  expect(state.save).toHaveBeenCalledTimes(2 * CANARY_PROBES.length);
 });
 
 it('seeds scheduling from persisted history across restarts', async () => {
@@ -48,8 +49,8 @@ it.each([false, true])('records unresolved targets as errors and continues (ambi
   service.runNow();
   await vi.advanceTimersByTimeAsync(0);
   const results = state.save.mock.calls.flatMap((args) => args[1] as { model?: string; outcome: string; error: string | null }[]);
-  expect(results.filter((r) => r.outcome === 'error')).toHaveLength(6);
-  expect(results.filter((r) => r.outcome === 'pass')).toHaveLength(6);
+  expect(results.filter((r) => r.outcome === 'error')).toHaveLength(CANARY_PROBES.length);
+  expect(results.filter((r) => r.outcome === 'pass')).toHaveLength(CANARY_PROBES.length);
   expect(results[0]).toMatchObject({ model: 'unknown', error: 'Unknown or ambiguous provider for canary model unknown' });
   expect(service.status().running).toBe(false);
   state.settings.canary.targets = [{ model: 'opus', effort: 'high' }];
@@ -71,7 +72,7 @@ it('defers overdue startup runs until credentials arrive and rejects run-now mea
     expect(Date.parse(service.status().nextRunAt!) - Date.now()).toBe(CANARY_SNAPSHOT_RETRY_MS);
     state.snapshotReady = true;
     await vi.advanceTimersByTimeAsync(CANARY_SNAPSHOT_RETRY_MS);
-    expect(state.save).toHaveBeenCalledTimes(6);
+    expect(state.save).toHaveBeenCalledTimes(CANARY_PROBES.length);
     expect(service.status().lastRunAt).not.toBe(state.lastRunAt);
   } finally { state.snapshotReady = true; state.lastRunAt = null; }
 });

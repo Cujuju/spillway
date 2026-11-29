@@ -29,9 +29,11 @@ export class ArchiveSync extends EventEmitter {
   private renewAt = 0;
   private drainingSince: number | null = null;
   private alerted: 'error' | 'lag' | null = null;
+  private acked: { epoch: string; sequence: number } | null = null;
+  private settled = false;
   private run: Promise<void> = Promise.resolve();
   start(): Promise<void> { this.stop(); this.active = true; this.leased = undefined; const gen = this.generation; return this.run = this.tick(gen); }
-  stop(): void { clearTimeout(this.timer); this.generation++; this.active = false; this.drainingSince = null; this.lagAt = null; this.alerted = null; }
+  stop(): void { clearTimeout(this.timer); this.generation++; this.active = false; this.drainingSince = null; this.lagAt = null; this.alerted = null; this.acked = null; this.settled = false; }
   async clear(): Promise<void> {
     const active = this.active; this.stop(); await this.run;
     await activityLog.call('archiveClear');
@@ -63,7 +65,12 @@ export class ArchiveSync extends EventEmitter {
     if (gen !== this.generation) return false;
     const last = batch.at(-1)!;
     const committed = last.records.at(-1)?.sequence ?? cursor;
-    if (ack && last.version === 2 && committed > 0) await management.acknowledgeCaptures(epoch, committed);
+    this.settled = !(last.version === 2 && (last.records.length === CAPTURE_PAGE_LIMIT || Boolean(last.error)));
+    if (ack && last.version === 2 && committed > 0 && !(this.acked?.epoch === epoch && this.acked.sequence === committed)) {
+      await management.acknowledgeCaptures(epoch, committed);
+      if (gen !== this.generation) return false;
+      this.acked = { epoch, sequence: committed };
+    }
     return gen === this.generation;
   }
   private async tick(gen: number): Promise<void> {
@@ -83,6 +90,7 @@ export class ArchiveSync extends EventEmitter {
       let cursor = status.sequence, epoch = status.epoch;
       let batch: CapturePage[] = [];
       let lastPage: CapturePage | null = null;
+      let epochChanged = false;
       for (let pages = 0; pages < PAGES_PER_BATCH && gen === this.generation; pages++) {
         let page: CapturePage;
         try { page = await management.captures(cursor); }
@@ -96,14 +104,18 @@ export class ArchiveSync extends EventEmitter {
             if (!await this.flushBatch(batch, epoch, cursor, gen, false)) return;
             batch = [];
           }
+          this.acked = null; this.settled = false; epochChanged = true;
           cursor = 0; epoch = page.epoch; page = await management.captures(0);
           if (gen !== this.generation) return;
           epoch = page.epoch;
         }
         if (!status.policy.captureBodies && page.version === 1) break;
         if (page.error) warning = page.error;
-        batch.push(page);
         lastPage = page;
+        const idleAcked = pages === 0 && !epochChanged && !page.records.length && !page.dropped && !page.error
+          && page.version === 2 && this.settled && (cursor === 0 || this.acked?.epoch === epoch && this.acked.sequence === cursor);
+        if (idleAcked) break;
+        batch.push(page);
         if (!page.records.length) break;
         cursor = page.records.at(-1)!.sequence;
         if (page.records.length < CAPTURE_PAGE_LIMIT) break;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { zstdDecompressSync } from 'node:zlib';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -22,6 +23,11 @@ function record(sequence = 1, extra: Partial<CaptureRecord> = {}): CaptureRecord
 }
 function observe(store: ArchiveStore, trace = 'inbound-full-1', request = 'execution-1') {
   store.observe(parseActivityEvent(JSON.stringify({ request_id: request, trace_id: trace, session_id: 'claude:session', provider: 'claude', model: 'opus' }))!);
+}
+function appendRequest(db: Db, store: ArchiveStore, capture: CaptureRecord) {
+  const event = parseActivityEvent(JSON.stringify({ at: capture.startedAt, request_id: capture.id, trace_id: capture.traceId }))!;
+  db.prepare('INSERT INTO requests(day,failed,event) VALUES(?,0,?)').run(capture.startedAt.slice(0, 10), JSON.stringify(event));
+  store.observe(event);
 }
 it('defaults to metadata only, keeps unknown identities unknown and never imports client bodies', () => {
   const { store } = setup();
@@ -55,6 +61,47 @@ it('deletes body and FTS on expiry, preserving identities independent of reused 
   store.prune(Date.now() + 8 * 86_400_000);
   expect(store.detail('inbound-full-1')).toMatchObject({ state: 'expired', request: '', response: '', bytes: 0 });
   expect(store.query({ text: 'needle' }).entries).toHaveLength(0);
+});
+it('stores the outcome whether the request row or complete capture arrives first', () => {
+  const { store, db } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const ingest = (capture: CaptureRecord) => store.ingest({ version: 1, epoch: capture.epoch, dropped: 0, records: [capture] });
+  const first = record(1, { response: '{"status":"completed"}' });
+  const second = record(2, { response: '{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}' });
+  appendRequest(db, store, first);
+  ingest(first);
+  ingest(second);
+  appendRequest(db, store, second);
+
+  const requests = db.prepare('SELECT event FROM requests ORDER BY id').all() as { event: string }[];
+  expect(requests.map(({ event }) => JSON.parse(event).outcome)).toEqual([
+    { stopReason: 'completed', toolErrors: null, interrupted: null },
+    { stopReason: 'max_output_tokens', toolErrors: null, interrupted: null },
+  ]);
+});
+it('stores the outcome when a v2 wire capture completes', () => {
+  const { store, db } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  const start = record(1, {
+    event: 'start', state: 'pending', reason: 'capture-open', format: 'http',
+    request: '', response: '', responseType: 'application/json', requestBytes: 0, responseBytes: 0, frameCount: 0,
+  });
+  appendRequest(db, store, start);
+  const request = Buffer.from('{}'), response = Buffer.from('{"status":"completed"}');
+  const chunk = (direction: 'request' | 'response', body: Buffer) => ({
+    direction, offset: 0, data: body.toString('base64'), frame: 0, type: '' as const, at: '', end: false,
+  });
+  store.ingest({ version: 2, epoch: start.epoch, dropped: 0, records: [
+    start,
+    { ...start, event: 'data', sequence: 2, requestBytes: request.length, chunk: chunk('request', request) },
+    { ...start, event: 'data', sequence: 3, requestBytes: request.length, responseBytes: response.length, chunk: chunk('response', response) },
+    {
+      ...start, event: 'end', sequence: 4, state: 'complete', reason: 'finalized', requestBytes: request.length, responseBytes: response.length,
+      requestSha256: createHash('sha256').update(request).digest('hex'), responseSha256: createHash('sha256').update(response).digest('hex'),
+    },
+  ] });
+  const { event } = db.prepare('SELECT event FROM requests').get() as { event: string };
+  expect(JSON.parse(event).outcome).toEqual({ stopReason: 'completed', toolErrors: null, interrupted: null });
 });
 it('evicts oldest bodies by byte budget, bounds queries and treats keywords as literals', () => {
   const { store } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true, maxBytes: 1024 * 1024 });

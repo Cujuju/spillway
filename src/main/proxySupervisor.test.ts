@@ -20,7 +20,7 @@ const spawn = vi.fn(() => {
 });
 const ping = vi.fn();
 const shutdown = vi.fn(async () => { children.at(-1)?.emit('exit', 0, null); return true; });
-vi.mock('node:child_process', () => ({ spawn }));
+vi.mock('node:child_process', () => ({ spawn, execFile: vi.fn() }));
 vi.mock('node:fs', () => ({ existsSync: () => false, createWriteStream: () => ({ write: vi.fn(), end: vi.fn(), on: vi.fn() }) }));
 vi.mock('electron', () => ({ app: { commandLine: { getSwitchValue: () => '' } } }));
 vi.mock('./paths', () => ({ activityStorage: () => ({ verifyActive: vi.fn() }),
@@ -29,6 +29,9 @@ vi.mock('./proxyLaunch', async (importOriginal) => ({
   captureJournalKey: (await importOriginal<typeof import('./proxyLaunch')>()).captureJournalKey,
   newSupervisorPassword: () => 'test-password', portInUse: async () => false, SUPERVISOR_PASSWORD_ENV: 'TEST_PASSWORD',
   watchUserConfig: () => ({}), writeProxyConfig: () => null,
+}));
+vi.mock('./userPath', async (importOriginal) => ({
+  withPath: (await importOriginal<typeof import('./userPath')>()).withPath, userPath: async () => ({ value: 'user-path' }),
 }));
 vi.mock('./settingsStore', () => ({ getSettings: () => settings, getSecrets: () => ({ databaseKey: journalDatabaseKey }) }));
 vi.mock('./managementClient', () => ({ management: { configure: vi.fn(), ping, shutdown } }));
@@ -46,6 +49,13 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('proxy lifecycle', () => {
+  it('starts the proxy with the current user PATH as its only PATH key', async () => {
+    await proxy.start();
+    const env = (spawn.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }])[2].env;
+    expect(Object.entries(env).filter(([key]) => key.toUpperCase() === 'PATH')).toEqual([[process.platform === 'win32' ? 'Path' : 'PATH', 'user-path']]);
+    await proxy.stop();
+  });
+
   it('releases an asynchronously failed spawn without needing an exit event', async () => {
     const failed = new Child(undefined);
     spawn.mockReturnValueOnce(failed);

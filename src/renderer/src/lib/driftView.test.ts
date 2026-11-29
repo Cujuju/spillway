@@ -71,6 +71,14 @@ describe('verdict', () => {
     expect(recentChanges(s)).toHaveLength(1);
   });
 
+  it('describes in-band sustained drift without claiming a normal-range crossing', () => {
+    const s = series((i) => (i >= DAYS - 4 ? 275 : 250));
+    const v = verdict(s, summarizeSeries(s));
+    expect(v.tone).toBe('unusual');
+    expect(v.detail).toContain('drifted above its baseline');
+    expect(v.detail).not.toContain('rose above its normal range');
+  });
+
   it('asks for more history when no day has a baseline', () => {
     const s = { ...series(() => 250), days: [day(0, 250), day(1, 250)] };
     expect(verdict(s, summarizeSeries(s)).tone).toBe('unknown');

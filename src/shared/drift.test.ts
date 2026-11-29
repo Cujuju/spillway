@@ -66,14 +66,19 @@ it('discards sequential evidence when changes reverse', () => {
   expect(driftPoints([...baseline, ...fluctuations], 'outputPerReply').every((point) => point.flagged === null)).toBe(true);
 });
 
-it('uses the configured lookback of qualified days for the baseline', () => {
-  const majority = Math.floor(DRIFT_BASELINE_DAYS / 2) + 1;
-  const older = Array.from({ length: DRIFT_BASELINE_DAYS }, () => day(50));
-  const highs = Array.from({ length: majority }, () => day(200));
-  const lows = Array.from({ length: DRIFT_BASELINE_DAYS - majority }, () => day(100));
+it('uses the 21-day lookback of qualified days for the baseline', () => {
+  const older = Array.from({ length: 21 }, () => day(50));
+  // 11 highs followed by 10 lows give median 200 over 21 days, but 100 over 14 days.
+  const highs = Array.from({ length: 11 }, () => day(200));
+  const lows = Array.from({ length: 10 }, () => day(100));
   const points = driftPoints([...older, ...highs, ...lows, day(50, 29), day(150)], 'outputPerReply');
 
   expect(points.at(-1)?.baseline).toBe(200);
+});
+
+it('does not flag stationary rare failures when the daily median is zero', () => {
+  const days = Array.from({ length: 90 }, (_, index) => ({ ...day(0, 60), failed: index % 3 === 2 ? 1 : 0, observedAttempts: 30 }));
+  expect(driftPoints(days, 'failureRate').every((point) => point.flagged === null)).toBe(true);
 });
 
 it.each([

@@ -1,4 +1,4 @@
-import { DRIFT_BASELINE_DAYS, DRIFT_METRICS, driftPoints, driftValue, type DriftChange, type DriftDay, type DriftMetric, type DriftPoint, type DriftSeries } from '@shared/drift';
+import { DRIFT_BASELINE_DAYS, DRIFT_FLAG_Z, DRIFT_METRICS, driftPoints, driftValue, type DriftChange, type DriftDay, type DriftMetric, type DriftPoint, type DriftSeries } from '@shared/drift';
 import { compactNumber, pct, tokPerSec } from './format';
 
 /** The summary's "recent" window: one week evens out the weekday mix of work. */
@@ -80,7 +80,11 @@ export function verdict(series: DriftSeries, summaries: MetricSummary[]): Verdic
   const flagged = summaries.filter((s) => s.flaggedDays > 0).sort((a, b) => b.flaggedDays - a.flaggedDays);
   if (!flagged.length) return { tone: 'steady', title: 'Within normal range', detail: `No metric left its normal range in the last ${RECENT_DAYS} days.`, flagged };
   const top = flagged[0]!;
-  const what = `${METRIC_META[top.metric].label} ${top.direction === 'up' ? 'rose above' : 'fell below'} its normal range on ${top.flaggedDays} of the last ${RECENT_DAYS} days`;
+  const crossedBand = top.points.slice(-RECENT_DAYS).some((p) => p.flagged && p.z !== null && Math.abs(p.z) >= DRIFT_FLAG_Z);
+  const shift = crossedBand
+    ? (top.direction === 'up' ? 'rose above its normal range' : 'fell below its normal range')
+    : (top.direction === 'up' ? 'drifted above its baseline' : 'drifted below its baseline');
+  const what = `${METRIC_META[top.metric].label} ${shift} on ${top.flaggedDays} of the last ${RECENT_DAYS} days`;
   const changes = recentChanges(series);
   const suspect = changes.length ? ` Client changes in the same week: ${changes.slice(0, 2).map(changeText).join('; ')}.` : ' No client version or request-settings change in the same week, which points away from the client.';
   return { tone: 'unusual', title: flagged.length > 1 ? `${flagged.length} metrics look unusual` : 'One metric looks unusual', detail: `${what}.${suspect}`, flagged };

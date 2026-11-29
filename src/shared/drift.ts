@@ -63,6 +63,7 @@ export function driftPoints(days: DriftDay[], metric: DriftMetric): DriftPoint[]
     const priorSamples = history.slice(-DRIFT_BASELINE_DAYS);
     const previous = priorSamples.map((past) => past.value);
     const baseline = previous.length >= DRIFT_MIN_BASELINE_DAYS ? median(previous) : null;
+    let rate: number | null = null;
     let samplingSpread = 0;
     if (sample && baseline !== null && isRate) {
       // Pool historical events so rare events contribute even when the daily median is zero.
@@ -72,7 +73,7 @@ export function driftPoints(days: DriftDay[], metric: DriftMetric): DriftPoint[]
         events += past.sum;
         count += past.count;
       }
-      const rate = events / count;
+      rate = events / count;
       samplingSpread = Math.sqrt(Math.max(0, rate * (1 - rate)) / sample.count);
     }
     const spread = baseline === null ? null : Math.max(
@@ -82,10 +83,12 @@ export function driftPoints(days: DriftDay[], metric: DriftMetric): DriftPoint[]
       samplingSpread,
     );
     const z = value !== null && baseline !== null && spread ? (value - baseline) / spread : null;
+    // Center sequential rate scores on the pooled rate so zero-median rare events do not drift upward.
+    const cusumZ = value !== null && baseline !== null && spread ? (value - (rate ?? baseline)) / spread : null;
     let flagged: DriftPoint['flagged'] = null;
-    if (z !== null) {
-      up = Math.max(0, up + z - CUSUM_REFERENCE);
-      down = Math.max(0, down - z - CUSUM_REFERENCE);
+    if (z !== null && cusumZ !== null) {
+      up = Math.max(0, up + cusumZ - CUSUM_REFERENCE);
+      down = Math.max(0, down - cusumZ - CUSUM_REFERENCE);
       if (z >= DRIFT_FLAG_Z || up >= CUSUM_LIMIT) flagged = 'up';
       else if (z <= -DRIFT_FLAG_Z || down >= CUSUM_LIMIT) flagged = 'down';
       if (flagged) {

@@ -162,7 +162,7 @@ function planReachRows(): Row[] {
 
 /** Relative to the baseline column: a multiple, or a difference in points for shares. */
 function relative(row: Row, c: CompareRow, base: CompareRow): string | null {
-  if (!row.kind || !row.value || c.key === base.key) return null;
+  if (!row.kind || !row.value) return null;
   const v = row.value(c), b = row.value(base);
   if (v === null || b === null) return null;
   if (row.kind === 'points') return points(v - b);
@@ -223,7 +223,7 @@ export function CompareTable(props: { report: CompareReport; shown: string[]; ba
             </span>
             <small>{c.row.effort}</small>
           </th>
-          <Show when={!isBase(c.key)}><th class="rel" /></Show>
+          <Show when={!isBase(c.key)}><th class="rel" aria-label={`${modelName(c.row.model)} ${c.row.effort} against the baseline`} /></Show>
         </>; }}</For>
       </tr></thead>
       <tbody>

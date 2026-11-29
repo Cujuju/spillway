@@ -61,6 +61,11 @@ describe('sessionSetReport', () => {
     expect(r.total).toMatchObject({ requests: 1 });
   });
 
+  it('finds a root with only retained descendant requests', () => {
+    log.append(event(30, { sessionId: 'claude:p:agent:x', parentSessionId: 'claude:p' }));
+    expect(report('claude:p')).toMatchObject({ status: 'complete', roots: [{ found: true, descendants: 1 }], total: { requests: 1 } });
+  });
+
   it('counts a child whose parent link arrived after its requests', () => {
     log.append(event(30, { sessionId: 'claude:s1' }));
     log.append(event(20, { sessionId: 'claude:late', source: 'client-log' }));
@@ -96,6 +101,15 @@ describe('sessionSetReport', () => {
     expect(r.status).toBe('expired');
   });
 
+  it('withholds totals when a parent-linked fork has entirely aged out', () => {
+    log.prune();
+    log.append(event((RETENTION_DAYS + 6) * DAY_MINUTES, { sessionId: 'claude:s1' }));
+    log.append(event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:f', parentSessionId: 'claude:s1', sessionKind: 'fork' }));
+    log.append(event(30, { sessionId: 'claude:s1' }));
+    log.prune();
+    expect(report('claude:s1')).toMatchObject({ status: 'expired', roots: [{ descendants: 0 }], total: null });
+  });
+
   it('withholds totals when a root has no record at all', () => {
     log.append(event(30, { sessionId: 'claude:s1' }));
     const r = report('claude:s1', 'claude:typo');
@@ -110,6 +124,19 @@ describe('sessionSetReport', () => {
     const r = report('claude:s1');
     expect(r.status).toBe('complete');
     expect(r.total).toMatchObject({ requests: 1 });
+  });
+
+  it.each([null, 'claude:s1'])('counts an expired matched pair once with proxy session %s', (sessionId) => {
+    log.prune();
+    const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
+    const proxy = event(old, { sessionId, upstreamId: 'msg_x' });
+    log.append(proxy);
+    log.append(event(old, { sessionId: 'claude:s1', upstreamId: 'msg_x', source: 'client-log', effectiveModel: 'claude-fable-5-2' }));
+    log.append(event(30, { sessionId: 'claude:s1' }));
+    log.prune();
+    const r = report('claude:s1');
+    expect(r).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
+    if (sessionId) expect(r.expired.costUsd).toBeCloseTo(cost(proxy), 8);
   });
 
   it('rejects malformed queries', () => {

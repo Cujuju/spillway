@@ -10,7 +10,8 @@ afterEach(async () => { await close?.(); close = null; });
 
 async function serve(threads: Record<string, string[]> = {}) {
   const sessionUsage = vi.fn(async (_q: SessionSetQuery) => REPORT);
-  const api = await startAgentApi({ key: () => KEY, sessionUsage, threadSessions: (ids) => new Map(ids.map((id) => [id, threads[id] ?? []])) });
+  const threadSessions = vi.fn((ids: string[]) => new Map(ids.map((id) => [id, threads[id] ?? []])));
+  const api = await startAgentApi({ key: () => KEY, sessionUsage, threadSessions });
   close = api.close;
   const port = Number(new URL(api.url).port);
   const get = (path: string, headers: Record<string, string> = { authorization: `Bearer ${KEY}` }) => new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
@@ -20,7 +21,7 @@ async function serve(threads: Record<string, string[]> = {}) {
       res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(text) as Record<string, unknown> }));
     }).on('error', reject).end();
   });
-  return { api, get, sessionUsage, port };
+  return { api, get, sessionUsage, threadSessions, port };
 }
 
 describe('agent API', () => {
@@ -53,6 +54,13 @@ describe('agent API', () => {
     const { get, sessionUsage } = await serve();
     const r = await get(`${SESSION_USAGE_PATH}?session=claude:s1&thread=missing`);
     expect(r).toEqual({ status: 422, body: expect.objectContaining({ unresolved: ['missing'] }) as unknown });
+    expect(sessionUsage).not.toHaveBeenCalled();
+  });
+
+  it('returns a JSON 503 when thread resolution throws', async () => {
+    const { get, sessionUsage, threadSessions } = await serve();
+    threadSessions.mockImplementationOnce(() => { throw new Error('no such table: orchestration_v2_projection_provider_threads'); });
+    expect(await get(`${SESSION_USAGE_PATH}?thread=t3-thread`)).toEqual({ status: 503, body: { error: 'Activity is unavailable' } });
     expect(sessionUsage).not.toHaveBeenCalled();
   });
 

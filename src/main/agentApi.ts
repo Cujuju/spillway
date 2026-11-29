@@ -34,12 +34,12 @@ export function agentApiHandler(deps: AgentApiDeps, port: () => number) {
     if (url.pathname !== SESSION_USAGE_PATH) return reply(res, 404, { error: `Unknown path; use ${SESSION_USAGE_PATH}` });
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET' });
     const threadIds = [...new Set(url.searchParams.getAll('thread'))];
-    const threads = Object.fromEntries(deps.threadSessions(threadIds));
-    const unresolved = threadIds.filter((id) => !threads[id]?.length);
-    if (unresolved.length) return reply(res, 422, { error: 'T3 Code has no provider session for these threads', unresolved });
-    const query = normalizeSessionSetQuery({ sessions: [...url.searchParams.getAll('session'), ...Object.values(threads).flat()] });
-    if (!query) return reply(res, 400, { error: `Give 1 to ${MAX_SESSION_SET} session= or thread= parameters` });
     try {
+      const threads = Object.fromEntries(deps.threadSessions(threadIds));
+      const unresolved = threadIds.filter((id) => !threads[id]?.length);
+      if (unresolved.length) return reply(res, 422, { error: 'T3 Code has no provider session for these threads', unresolved });
+      const query = normalizeSessionSetQuery({ sessions: [...url.searchParams.getAll('session'), ...Object.values(threads).flat()] });
+      if (!query) return reply(res, 400, { error: `Give 1 to ${MAX_SESSION_SET} session= or thread= parameters` });
       const report = await deps.sessionUsage(query);
       if (!report) return reply(res, 400, { error: 'Malformed query' });
       reply(res, 200, { threads, report } satisfies SessionUsageResponse);

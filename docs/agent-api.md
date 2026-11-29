@@ -27,7 +27,7 @@ The 200 body is `{ threads: { <thread>: [<session>…] }, report: SessionSetRepo
 
 Hourly totals aren't keyed by session, so a session set can only be measured from retained requests. Retention (Settings → Activity, default 35 days) deletes request rows but keeps their accounting identities. The report uses those identities to detect requests of the set that aged out:
 
-- `status: "expired"`: some requests of the set are no longer retained. `expired` lists their count, cost and sessions. `total`, `byModel` and `quota` are null, because a partial sum would understate the run. Descendants recorded only through a parent link can't be found once every one of their requests is gone; detection covers the queried sessions and their `:agent:` subagents.
+- `status: "expired"`: some requests of the set are no longer retained. `expired` lists their count, cost and sessions. `total`, `byModel` and `quota` are null, because a partial sum would understate the run. A descendant recorded only through a parent link drops off the list when its last request ages out, by which point its ancestor's earlier first request has already made the report `expired`.
 - `status: "unknown"`: a queried session has no record (wrong ID, or its requests haven't arrived yet). Totals are null.
 - `status: "complete"`: every request of the set is retained.
 

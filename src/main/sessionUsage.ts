@@ -22,9 +22,12 @@ export const SESSION_USAGE_SQL = {
     WHERE ${SESSION_SQL.replace('event', 'requests.event')} IN (SELECT value FROM json_each(?))`,
   children: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
   agents: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${SESSION_SQL} >= ? AND ${SESSION_SQL} < ?`,
-  // Counted identities (a matched client-log twin isn't) whose request no longer exists: aged out of retention.
+  // A matched client-log identity points to its proxy twin's request row.
   expired: `SELECT u.* FROM usage_identities AS u WHERE u.fallback_key >= ? AND u.fallback_key < ?
-    AND NOT (u.source = 'client-log' AND u.matched = 1) AND NOT EXISTS (SELECT 1 FROM requests AS r WHERE ${RETAINED_IDENTITY_MATCH})`,
+    AND CASE WHEN u.source = 'client-log' AND u.matched = 1
+      THEN NOT EXISTS (SELECT 1 FROM requests WHERE id = u.row_id)
+      ELSE NOT EXISTS (SELECT 1 FROM requests AS r WHERE ${RETAINED_IDENTITY_MATCH})
+    END`,
   oldest: 'SELECT min(day) AS day FROM requests',
 };
 const statementsFor = connectionStatements(SESSION_USAGE_SQL);
@@ -54,19 +57,23 @@ function closure(s: Statements, roots: string[]): Map<string, string> {
 const inSet = (rootOf: ReadonlyMap<string, string>, session: string | null): boolean => !!session
   && (rootOf.has(session) || [...rootOf.keys()].some((m) => session.startsWith(`${m}${AGENT_INFIX}`)));
 
-function expiredUsage(s: Statements, rootOf: ReadonlyMap<string, string>): SessionSetReport['expired'] & { bySession: Map<string, number> } {
-  const bySession = new Map<string, number>();
-  let costUsd = 0;
+function expiredUsage(s: Statements, rootOf: ReadonlyMap<string, string>): SessionSetReport['expired'] {
+  const sessions = new Set<string>();
+  const matchedLogs = new Map<number, IdentityRow>();
+  const counted: IdentityRow[] = [];
   const ranges = new Map([...rootOf.keys()].map((id) => { const r = fallbackSessionRange(id); return [r[0], r] as const; }));
   for (const [lo, hi] of ranges.values()) {
     for (const row of s.expired.all(lo, hi) as IdentityRow[]) {
       const session = (JSON.parse(row.event) as { sessionId?: string | null }).sessionId ?? null;
       if (!session || !inSet(rootOf, session)) continue;
-      bySession.set(session, (bySession.get(session) ?? 0) + 1);
-      costUsd += countedUsage(row).costUsd;
+      sessions.add(session);
+      if (row.source === 'client-log' && row.matched === 1) matchedLogs.set(row.row_id, row);
+      else counted.push(row);
     }
   }
-  return { requests: [...bySession.values()].reduce((a, b) => a + b, 0), costUsd, sessions: [...bySession.keys()].sort(), bySession };
+  for (const row of counted) if (row.matched === 1) matchedLogs.delete(row.row_id);
+  const rows = [...counted, ...matchedLogs.values()];
+  return { requests: rows.length, costUsd: rows.reduce((sum, row) => sum + countedUsage(row).costUsd, 0), sessions: [...sessions].sort() };
 }
 
 /** Per account and bucket, the set's cost on that model ÷ the binding window's implied $ per 100%. */
@@ -124,7 +131,8 @@ export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: Quot
   const expired = expiredUsage(s, rootOf);
   const roots = q.sessions.map((id) => ({
     sessionId: id,
-    found: sessions.has(id) || [...expired.bySession.keys()].some((x) => x === id || x.startsWith(`${id}${AGENT_INFIX}`)),
+    found: sessions.has(id) || [...rootOf].some(([child, root]) => root === id && child !== id)
+      || expired.sessions.some((x) => x === id || x.startsWith(`${id}${AGENT_INFIX}`)),
     descendants: [...sessions.values()].filter((x) => x.root === id && x.sessionId !== id).length,
   }));
   const status: SessionSetStatus = roots.some((r) => !r.found) ? 'unknown' : expired.requests > 0 ? 'expired' : 'complete';
@@ -137,7 +145,7 @@ export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: Quot
     retainedFrom: (s.oldest.get() as { day: string | null }).day,
     roots,
     sessions: [...sessions.values()].sort((a, b) => order(a) - order(b) || a.firstAt.localeCompare(b.firstAt)),
-    expired: { requests: expired.requests, costUsd: expired.costUsd, sessions: expired.sessions },
+    expired,
     total: complete ? total : null,
     byModel: complete ? [...byModel.values()].sort((a, b) => b.counts.costUsd - a.counts.costUsd) : null,
     quota: complete ? quotaShares(summaries, spend) : null,

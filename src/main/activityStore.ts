@@ -412,6 +412,8 @@ export class ActivityLog {
 
   private saveAppendTotal(key: string, total: ActivityTotal, batch?: ImportBatch): number {
     if (batch) {
+      // Preserve last-touch write order so fresh readers see the same tie order as repeated upserts.
+      batch.dirty.delete(key);
       batch.dirty.set(key, total);
       batch.mutations++;
       return 0;

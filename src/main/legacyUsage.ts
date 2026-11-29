@@ -35,14 +35,21 @@ function index(db: Db): void {
 export function matchLegacyUsage(db: Db, keys?: string[]): number {
   const statements = statementsFor(db);
   const boundary = (statements.boundary.get() as { value: string } | undefined)?.value;
-  if (!boundary || !statements.hasLegacy.get(boundary)) return 0;
-  index(db);
-  const rows = keys ? keys.flatMap((key) => {
-    const row = statements.identity.get(key) as IdentityRow | undefined;
-    return row ? [row] : [];
-  }) : statements.legacy.all(boundary) as IdentityRow[];
+  if (!boundary) return 0;
   const eligible = (e: ActivityEvent) => e.source === 'client-log'
     || (e.source === 'proxy' && !e.upstreamId && !e.sessionId && e.at < boundary);
+  let rows: IdentityRow[];
+  if (keys) {
+    rows = [];
+    for (const key of keys) {
+      const row = statements.identity.get(key) as IdentityRow | undefined;
+      if (row && eligible(identityEvent(row))) rows.push(row);
+    }
+    if (!rows.length) return 0;
+  } else rows = [];
+  if (!statements.hasLegacy.get(boundary)) return 0;
+  index(db);
+  if (!keys) rows = statements.legacy.all(boundary) as IdentityRow[];
   const find = (e: ActivityEvent): IdentityRow[] => (statements.candidates.all(e.source === 'proxy' ? 'client-log' : 'proxy', e.provider,
     JSON.stringify([e.model, e.inputTokens, e.outputTokens, e.cachedTokens, e.cacheWriteTokens ?? 0]),
     e.at, USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND, e.at, USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND, boundary) as IdentityRow[]);

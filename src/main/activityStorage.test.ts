@@ -70,6 +70,21 @@ it.each([
   } finally { log.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+it('flushes batched totals in last-touch order for fresh readers', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-batch-order-'));
+  const file = path.join(dir, 'activity.db');
+  const key = 'ab'.repeat(32);
+  const at = new Date('2026-11-10T12:00:00Z');
+  const log = new ActivityLog({ activityDb: file, legacyActivityDir: path.join(dir, 'legacy'), databaseKey: key, retentionDays: 30 });
+  const reader = new ActivityLog({ activityDb: file, legacyActivityDir: path.join(dir, 'legacy'), databaseKey: key, retentionDays: 30, readonly: true });
+  try {
+    const req = (id: string, model: string) => ({ ...event(at, id, 'client-log'), model, reasoningEffort: 'high', costUsd: 1, uncachedCostUsd: 1 });
+    log.importBatch('log', 'done', [req('1', 'model-a'), req('2', 'model-b'), req('3', 'model-b'), req('4', 'model-a')]);
+    const report = reader.compare({ from: at.getTime() - 3_600_000, to: at.getTime() + 3_600_000, scope: { accounts: null, clients: null } });
+    expect(report?.combos.map((c) => c.model)).toEqual(['model-b', 'model-a']);
+  } finally { reader.close(); log.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 it('reads both bucket ranges with one clock across midnight, DST and legacy daily totals', () => {
   vi.stubEnv('TZ', 'America/Los_Angeles');
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-bucket-snapshot-'));

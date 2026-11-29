@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { DRIFT_BASELINE_DAYS, DRIFT_MIN_DAY_SAMPLES, driftPoints, driftValue, type DriftDay } from './drift';
+import { DRIFT_BASELINE_DAYS, DRIFT_MIN_DAY_SAMPLES, DRIFT_MIN_SPREAD, DRIFT_MIN_SPREAD_FRACTION, driftPoints, driftValue, type DriftDay } from './drift';
 import { normalizeCanary, CANARY_MAX_TARGETS } from './canary';
 import { normalizeSettings } from './settings';
 import { diffRequestSettings, parseRequestSettings } from './requestSettings';
@@ -64,4 +64,38 @@ it('discards sequential evidence when changes reverse', () => {
   const baseline = Array.from({ length: 5 }, () => day(100));
   const fluctuations = [125, 125, 75, 75, 125, 125, 75, 75].map((value) => day(value));
   expect(driftPoints([...baseline, ...fluctuations], 'outputPerReply').every((point) => point.flagged === null)).toBe(true);
+});
+
+it('uses the configured lookback of qualified days for the baseline', () => {
+  const majority = Math.floor(DRIFT_BASELINE_DAYS / 2) + 1;
+  const older = Array.from({ length: DRIFT_BASELINE_DAYS }, () => day(50));
+  const highs = Array.from({ length: majority }, () => day(200));
+  const lows = Array.from({ length: DRIFT_BASELINE_DAYS - majority }, () => day(100));
+  const points = driftPoints([...older, ...highs, ...lows, day(50, 29), day(150)], 'outputPerReply');
+
+  expect(points.at(-1)?.baseline).toBe(200);
+});
+
+it.each([
+  ['noThinkingRate', 'noThinking', 'thinkingKnown'],
+  ['failureRate', 'failed', 'observedAttempts'],
+] as const)('accounts for sampling noise in %s even when the median rate is zero', (metric, numerator, denominator) => {
+  const rateDay = (events: number, count: number): DriftDay => ({ ...day(0, count * 2), [numerator]: events, [denominator]: count });
+  const history = [rateDay(0, 30), rateDay(0, 30), rateDay(0, 30), rateDay(2, 60), rateDay(1, 30)];
+  const lowCount = driftPoints([...history, rateDay(2, 30)], metric).at(-1);
+  const highCount = driftPoints([...history, rateDay(200, 3_000)], metric).at(-1);
+  const pooledRate = 3 / 180;
+  const samplingSpread = Math.sqrt(pooledRate * (1 - pooledRate) / 30);
+
+  expect(lowCount).toMatchObject({ baseline: 0, value: 2 / 30, flagged: null });
+  expect(lowCount?.z).toBeCloseTo((2 / 30) / samplingSpread);
+  expect(highCount).toMatchObject({ baseline: 0, value: 2 / 30, flagged: 'up' });
+  expect(highCount?.z).toBeCloseTo((2 / 30) / DRIFT_MIN_SPREAD[metric]);
+});
+
+it('keeps the relative spread floor when rate sampling noise is small', () => {
+  const history = Array.from({ length: 5 }, () => ({ ...day(0, 1_000), noThinking: 500 }));
+  const points = driftPoints([...history, { ...day(0, 1_000), noThinking: 550 }], 'noThinkingRate');
+
+  expect(points.at(-1)?.z).toBeCloseTo((0.55 - 0.5) / (0.5 * DRIFT_MIN_SPREAD_FRACTION));
 });

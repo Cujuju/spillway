@@ -38,18 +38,25 @@ export function matchLegacyUsage(db: Db, keys?: string[]): number {
   if (!boundary) return 0;
   const eligible = (e: ActivityEvent) => e.source === 'client-log'
     || (e.source === 'proxy' && !e.upstreamId && !e.sessionId && e.at < boundary);
+  if (keys && !keys.length) return 0;
   let rows: IdentityRow[];
-  if (keys) {
-    rows = [];
-    for (const key of keys) {
-      const row = statements.identity.get(key) as IdentityRow | undefined;
-      if (row && eligible(identityEvent(row))) rows.push(row);
-    }
-    if (!rows.length) return 0;
-  } else rows = [];
-  if (!statements.hasLegacy.get(boundary)) return 0;
+  if (keys && keys.length === 1) {
+    const row = statements.identity.get(keys[0]!) as IdentityRow | undefined;
+    if (!row || !eligible(identityEvent(row))) return 0;
+    if (!statements.hasLegacy.get(boundary)) return 0;
+    rows = [row];
+  } else {
+    if (!statements.hasLegacy.get(boundary)) return 0;
+    if (keys) {
+      rows = [];
+      for (const key of keys) {
+        const row = statements.identity.get(key) as IdentityRow | undefined;
+        if (row && eligible(identityEvent(row))) rows.push(row);
+      }
+      if (!rows.length) return 0;
+    } else rows = statements.legacy.all(boundary) as IdentityRow[];
+  }
   index(db);
-  if (!keys) rows = statements.legacy.all(boundary) as IdentityRow[];
   const find = (e: ActivityEvent): IdentityRow[] => (statements.candidates.all(e.source === 'proxy' ? 'client-log' : 'proxy', e.provider,
     JSON.stringify([e.model, e.inputTokens, e.outputTokens, e.cachedTokens, e.cacheWriteTokens ?? 0]),
     e.at, USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND, e.at, USAGE_MATCH_TOLERANCE_MS / MS_PER_SECOND, boundary) as IdentityRow[]);

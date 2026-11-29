@@ -33,9 +33,24 @@ describe('canaryDaily', () => {
     expect(rows[0]!.passRate).toEqual([null, 0.5, null]);
     expect(rows[0]!.thinking).toEqual([null, 300, null]);
   });
+
+  it('does not pool older probe-bank batches with a newer bank on the same day', () => {
+    const days = rangeDays('2026-11-05', '2026-11-05');
+    const rows = canaryDaily([
+      result({ batchId: 'v1', at: at(5, 8), probeId: 'divisible', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v1', at: at(5, 8), probeId: 'modpow', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v2', at: at(5, 14), probeId: 'divisible', probeVersion: 1, outcome: 'pass' }),
+      result({ batchId: 'v2', at: at(5, 14), probeId: 'domino-tilings', probeVersion: 2, outcome: 'fail' }),
+    ], days, [{ model: 'claude-opus-5-5', effort: 'high' }]);
+    expect(rows[0]!.passRate).toEqual([0.5]);
+  });
 });
 
 describe('latestBatch', () => {
+  it('preserves display titles for retired v1 probes', () => {
+    const b = latestBatch([result({ batchId: 'old', at: at(4), probeId: 'modpow', probeVersion: 1 })])!;
+    expect(b.probes[0]!.title).toBe('Modular power');
+  });
   it('grids the newest batch by probe and target', () => {
     const b = latestBatch([
       result({ batchId: 'old', at: at(4) }),

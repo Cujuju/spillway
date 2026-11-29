@@ -42,7 +42,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
     return stored;
   },
   page: (q) => log.page(q), day: (...args) => log.day(...args), days: () => log.days(),
-  daySummaries: (scope) => log.daySummaries(scope), totalsList: () => log.totalsList(), thinking: (q, models) => log.thinking(q, models), compare: (q, quota) => log.compare(q, quota), waste: (q) => log.waste(q),
+  daySummaries: (scope) => log.daySummaries(scope), totalsList: () => log.totalsList(), thinking: (q, models) => log.thinking(q, models), compare: (q, quota) => log.compare(q, quota), sessionUsage: (q, quota) => log.sessionUsage(q, quota), waste: (q) => log.waste(q),
   buckets: (days) => log.buckets(days), bucketSnapshot: (...args) => log.bucketSnapshot(...args), coverage: () => log.coverage(),
   activityOlderBoundaries: () => log.activityOlderBoundaries(),
   clear: async () => { await stop(); log.clear(); reset(); stop = startSync(); },

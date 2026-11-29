@@ -36,6 +36,7 @@ import { canaryService } from './canaryService';
 import { windowStarter } from './windowStarter';
 import { isQuitting, mainWindow } from './window';
 import { previewNotice } from './notifier';
+import type { QuotaContext } from './quotaValue';
 
 type Handlers = { [K in keyof typeof INVOKE]: (...args: Parameters<DesktopApi[K]>) => ReturnType<DesktopApi[K]> | Awaited<ReturnType<DesktopApi[K]>> };
 
@@ -48,6 +49,15 @@ function credentialName(id: string): string {
   if (!c) throw new Error('Account not found; refresh and try again');
   return c.name;
 }
+
+/** Live accounts and quota history for implied plan values (quotaValue.ts). */
+export const quotaContext = (): QuotaContext => ({
+  samples: history.all(),
+  credentials: (usage.latest()?.credentials ?? []).map((c) => ({
+    id: c.id, authIndex: c.authIndex, provider: c.provider, planLabel: c.plan?.label ?? null,
+    windows: c.windows.map((w) => ({ key: w.key, durationMs: w.durationMs, scoped: w.scoped })),
+  })),
+});
 
 const keys = () => {
   const id = proxyIdentity();
@@ -275,16 +285,7 @@ const handlers: Handlers = {
     }));
     return activityLog.call('thinking', q, lists.flat());
   },
-  activityCompare: (q) => {
-    const credentials = (usage.latest()?.credentials ?? []).map((c) => ({
-      id: c.id,
-      authIndex: c.authIndex,
-      provider: c.provider,
-      planLabel: c.plan?.label ?? null,
-      windows: c.windows.map((w) => ({ key: w.key, durationMs: w.durationMs, scoped: w.scoped })),
-    }));
-    return activityLog.call('compare', q, { samples: history.all(), credentials });
-  },
+  activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
   activityWaste: (q) => activityLog.call('waste', q),
   activityCoverage: () => activityLog.call('coverage'),
   traceQuery: (q) => activityLog.call('traceQuery', q ?? {}),

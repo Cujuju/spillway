@@ -27,6 +27,7 @@ async function startNormalApp(): Promise<void> {
   const { exportUsage } = await import('./usageExport');
   const { drainActivity } = await import('./activityShutdown');
   const { registerIpc, requestedStorageDestination } = await import('./ipc');
+  const { startAgentApiService, stopAgentApiService } = await import('./agentApiService');
   const { stopDiagnosticExport } = await import('./diagnosticService');
   const { invalidateEval } = await import('./evalService');
   const { thinkingTestRunner } = await import('./thinkingTestService');
@@ -205,6 +206,7 @@ async function startNormalApp(): Promise<void> {
       // Before the workers spawn: they take the cached catalog from their config.
       priceCatalog.start();
       activityLog.start();
+      void startAgentApiService();
       clickhouseUploader.start();
       exportUsage(true);
       applyLoginItem();
@@ -227,6 +229,7 @@ async function startNormalApp(): Promise<void> {
       e.preventDefault();
       if (confirmsSystemQuit()) return void requestQuit();
       markQuitting();
+      stopAgentApiService();
       // Writes the renderer's saved view state (localStorage) to disk before exit.
       session.defaultSession.flushStorageData();
       usage.stop();

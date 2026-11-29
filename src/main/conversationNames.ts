@@ -20,6 +20,30 @@ SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS native, t.t
 FROM orchestration_v2_projection_provider_threads p
 JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
 WHERE native IS NOT NULL AND t.title IS NOT NULL AND t.title <> ''`;
+/** A thread's provider threads (several after a provider switch), each with its client's own conversation ID. */
+const T3_THREAD_SESSIONS_SQL = `
+SELECT thread_id AS thread, driver, json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native
+FROM orchestration_v2_projection_provider_threads WHERE thread_id IN (SELECT value FROM json_each(?)) AND native IS NOT NULL`;
+/** T3 Code driver → proxy session prefix; verified against recorded sessions for each (#293). */
+const T3_DRIVER_CLIENT: Record<string, string> = { codex: 'codex', claudeAgent: 'claude', antigravity: 'agy' };
+
+/** Activity session IDs (`<client>:<native id>`) of T3 Code threads; a thread absent from T3 Code's records maps to []. */
+export function t3ThreadSessions(threadIds: readonly string[]): Map<string, string[]> {
+  const out = new Map(threadIds.map((id) => [id, [] as string[]]));
+  const file = t3StateDb();
+  if (!threadIds.length || !existsSync(file)) return out;
+  const db = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    for (const r of db.prepare(T3_THREAD_SESSIONS_SQL).all(JSON.stringify(threadIds)) as { thread: string; driver: string; native: string }[]) {
+      const client = T3_DRIVER_CLIENT[r.driver];
+      if (client) out.get(r.thread)?.push(`${client}:${r.native}`);
+    }
+  } finally {
+    db.close();
+  }
+  return out;
+}
+
 /** Codex's thread database (internal schema, read-only); its index file only lists renamed threads. */
 const CODEX_STATE_DB_NAME = 'state_5.sqlite';
 /** A thread's name the user set, else the title Codex gave it. */

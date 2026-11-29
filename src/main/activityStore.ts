@@ -25,6 +25,7 @@ import { thinkingActivity, type OfferedModel } from './activityThinking';
 import { RetainedTurns } from './retainedTurns';
 import type { ThinkingQuery } from '@shared/thinking';
 import { compareActivity } from './activityCompare';
+import { sessionSetReport } from './sessionUsage';
 import { wasteActivity } from './activityWaste';
 import type { QuotaContext } from './quotaValue';
 import type { CompareQuery } from '@shared/activityCompare';
@@ -475,6 +476,8 @@ export class ActivityLog {
   thinking(q: ThinkingQuery, models: OfferedModel[]) { return thinkingActivity(this.db, q, models, this.retainedTurns); }
   /** Combination cards and Compare table for the Overview; null for a malformed query. */
   compare(q: CompareQuery, quota?: QuotaContext) { return this.db.transaction(() => compareActivity(this.db, this.loadTotals().values(), q, Date.now(), quota, this.retainedTurns))(); }
+  /** Usage of a session set and its descendants (#293); null for a malformed query. */
+  sessionUsage(q: unknown, quota?: QuotaContext) { return this.db.transaction(() => sessionSetReport(this.db, q, Date.now(), quota))(); }
   /** Prompt bloat, cost anatomy, cold cache misses and top burn sessions for Activity → Waste. */
   waste(q: WasteQuery) { return this.db.transaction(() => wasteActivity(this.db, q, Date.now()))(); }
 

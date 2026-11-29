@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { ACTIVITY_FILES, ActivityStorage } from './activityStorage';
+import { AGENT_API_FILE } from '@shared/sessionUsage';
 
 const userDataOverride = app.commandLine.getSwitchValue('user-data-dir');
 if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
@@ -47,6 +48,10 @@ export const appPaths = {
   /** Last downloaded LiteLLM price catalog (priceCatalog.ts). */
   get priceCatalogFile() {
     return path.join(this.root, 'price-catalog.json');
+  },
+  /** Loopback agent API's address (agentApi.ts). */
+  get agentApiFile() {
+    return path.join(this.root, AGENT_API_FILE);
   },
   get windowStateFile() {
     return path.join(this.root, 'window-state.json');

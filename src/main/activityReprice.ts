@@ -20,10 +20,14 @@ const COST_FIELDS = ['costUsd', 'uncachedCostUsd', 'unpricedRequests'] as const;
 /** Unpriced requests are a pricing result, not evidence of retention completeness. */
 const RETENTION_COUNTS = ['requests', 'failed', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens'] as const;
 const MODEL_DATE_SUFFIX = /-\d{8}$/;
+const REPRICE_PAGE_CACHE_KIB = 128 * 1024;
+const IDENTITY_COLUMNS = 'rowid AS identityId, key, event, row_id, matched, source, at, provider, client, upstream_id';
 type StoredCosts = Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'>>;
 type Request = { id: number; day: string; event: string };
 const sameCosts = (a: StoredCosts, b: Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'>): boolean => equalCost(a.costUsd, b.costUsd) && equalCost(a.uncachedCostUsd, b.uncachedCostUsd);
-type RepricedRequest = { id: number | null; keys: string[]; costUsd: number; uncachedCostUsd: number };
+type Identity = IdentityRow & { identityId: number };
+type RepricedRequest = { id: number | null; identityIds: number[]; costUsd: number; uncachedCostUsd: number };
+type CostWrite = Pick<RepricedRequest, 'costUsd' | 'uncachedCostUsd'> & { id: number };
 type Group = { counts: ActivityCounts; requests: RepricedRequest[]; affected: boolean; misplaced: boolean };
 
 /** Startup checks read only this marker; all scans belong to the repricing worker. */
@@ -51,13 +55,7 @@ export function repriceActivity(db: Db): boolean {
     const from = earliest === null ? null : new Date(Date.parse(earliest) - UTC_DAY_MS).toISOString().split('T')[0]!;
     const days = db.prepare(`SELECT DISTINCT day FROM requests${from === null ? '' : ' WHERE day >= ?'} ORDER BY day DESC`)
       .all(...(from === null ? [] : [from])) as { day: string }[];
-    for (const { day } of days) {
-      changed = db.transaction(() => {
-        const before = (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
-        repriceRetained(db, changes, day);
-        return (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n !== before;
-      }).immediate() || changed;
-    }
+    changed = repriceDays(db, changes, days);
   }
   db.transaction(() => {
     if (invalidation() === generation) db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(PRICE_TABLE_KEY, next);
@@ -65,12 +63,40 @@ export function repriceActivity(db: Db): boolean {
   return changed;
 }
 
+function repriceDays(db: Db, changes: Map<string, string | null>, days: { day: string }[]): boolean {
+  if (!days.length) return false;
+  const totalChanges = db.prepare('SELECT total_changes() AS n');
+  const repriceDay = db.transaction((day: string) => {
+    const before = (totalChanges.get() as { n: number }).n;
+    repriceRetained(db, changes, day);
+    return (totalChanges.get() as { n: number }).n !== before;
+  });
+  const cacheSize = db.pragma('main.cache_size', { simple: true }) as number;
+  const cacheKiB = cacheSize < 0 ? -cacheSize : cacheSize * (db.pragma('main.page_size', { simple: true }) as number) / 1024;
+  const expandCache = cacheKiB < REPRICE_PAGE_CACHE_KIB;
+  // Keep more of a day's encrypted data and index pages resident while rewriting costs.
+  if (expandCache) db.pragma(`main.cache_size = -${REPRICE_PAGE_CACHE_KIB}`);
+  try {
+    let changed = false;
+    for (const { day } of days) changed = repriceDay.immediate(day) || changed;
+    return changed;
+  } finally {
+    if (expandCache) db.pragma(`main.cache_size = ${cacheSize}`);
+  }
+}
+
 function repriceRetained(db: Db, changes: Map<string, string | null>, day: string): void {
   const totals = readTotalRows(db, day);
   const totalKeys = new Set(totals.map(({ total }) => storedTotalKey(total)));
-  const identity = db.prepare('SELECT * FROM usage_identities WHERE key = ?');
-  const partners = db.prepare('SELECT * FROM usage_identities WHERE matched = 1 AND row_id IN (SELECT id FROM requests WHERE day = ?) ORDER BY row_id').iterate(day) as IterableIterator<IdentityRow>;
-  let partner = partners.next();
+  const identity = db.prepare(`SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE key = ?`);
+  // Separate branches let SQLite use the partial row index for matched identities.
+  const linkedSql = `WITH day_requests AS MATERIALIZED (SELECT id FROM requests WHERE day = ?)
+    SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE matched = 1 AND row_id IN day_requests
+    UNION ALL
+    SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE matched = 0 AND row_id IN day_requests
+    ORDER BY row_id`;
+  const linked = db.prepare(linkedSql).iterate(day) as IterableIterator<Identity>;
+  let link = linked.next();
   const boundary = (db.prepare("SELECT value FROM meta WHERE key = 'first-matchable-proxy'").get() as { value: string } | undefined)?.value;
   const groups = new Map<string, Group>();
   const rows = db.prepare('SELECT id, day, event FROM requests INDEXED BY requests_by_day WHERE day = ? ORDER BY id').iterate(day) as Iterable<Request>;
@@ -83,13 +109,14 @@ function repriceRetained(db: Db, changes: Map<string, string | null>, day: strin
       const model = (e.effectiveModel ?? e.model).trim().toLowerCase();
       const changedId = changes.has(model) ? model : model.replace(MODEL_DATE_SUFFIX, '');
       if (!changes.has(changedId)) continue;
-      const matched: IdentityRow[] = [];
-      while (!partner.done && partner.value.row_id <= row.id) {
-        if (partner.value.row_id === row.id) matched.push(partner.value);
-        partner = partners.next();
+      const related: Identity[] = [];
+      while (!link.done && link.value.row_id <= row.id) {
+        if (link.value.row_id === row.id) related.push(link.value);
+        link = linked.next();
       }
       const eventKey = identityKey(e);
-      const owner = matched.find((r) => r.key === eventKey) ?? identity.get(eventKey) as IdentityRow | undefined;
+      // Older owners can have a missing or recycled row link.
+      const owner = related.find((r) => r.key === eventKey) ?? identity.get(eventKey) as Identity | undefined;
       const ownerEvent = owner ? identityEvent(owner) as ActivityEvent & StoredCosts & { totalDay?: string; totalStart?: number | null } : undefined;
       let key: string;
       if (ownerEvent) {
@@ -102,16 +129,16 @@ function repriceRetained(db: Db, changes: Map<string, string | null>, day: strin
       const costs = emptyCounts();
       addEvent(costs, e);
       addCounts(group.counts, costs);
-      const keys = ownerEvent && !sameCosts(ownerEvent, costs) ? [owner!.key] : [];
+      const identityIds = owner && ownerEvent && !sameCosts(ownerEvent, costs) ? [owner.identityId] : [];
       if (owner?.matched && owner.row_id === row.id) {
-        for (const partner of matched) {
-          if (partner.source === e.source) continue;
+        for (const partner of related) {
+          if (partner.matched !== 1 || partner.source === e.source) continue;
           const partnerEvent = identityEvent(partner) as ActivityEvent & StoredCosts;
-          if (!sameCosts(partnerEvent, costs) && matchesPartner(partnerEvent, e, boundary)) keys.push(partner.key);
+          if (!sameCosts(partnerEvent, costs) && matchesPartner(partnerEvent, e, boundary)) identityIds.push(partner.identityId);
         }
       }
       const id = ('costUsd' in e || 'uncachedCostUsd' in e) && !sameCosts(e, costs) ? row.id : null;
-      if (id !== null || keys.length) group.requests.push({ id, keys, costUsd: costs.costUsd, uncachedCostUsd: costs.uncachedCostUsd });
+      if (id !== null || identityIds.length) group.requests.push({ id, identityIds, costUsd: costs.costUsd, uncachedCostUsd: costs.uncachedCostUsd });
       const start = changes.get(changedId)!;
       group.affected ||= start === null || Date.parse(e.at) >= Date.parse(start);
       // A misplaced request cannot prove that the stored total is complete.
@@ -119,21 +146,31 @@ function repriceRetained(db: Db, changes: Map<string, string | null>, day: strin
       groups.set(key, group);
     }
   } finally {
-    partners.return?.();
+    linked.return?.();
   }
   const saveTotal = db.prepare(`UPDATE activity_totals SET total = json_set(total, '$.costUsd', ?, '$.uncachedCostUsd', ?, '$.unpricedRequests', ?${DETAIL_COST_KEYS.map((k) => `, '$.${k}', ?`).join('')}) WHERE key = ?`);
-  const saveIdentity = db.prepare("UPDATE usage_identities SET event = json_set(event, '$.costUsd', ?, '$.uncachedCostUsd', ?) WHERE key = ?");
+  const saveIdentity = db.prepare("UPDATE usage_identities SET event = json_set(event, '$.costUsd', ?, '$.uncachedCostUsd', ?) WHERE rowid = ?");
   const saveRequest = db.prepare("UPDATE requests SET event = json_set(event, '$.costUsd', ?, '$.uncachedCostUsd', ?) WHERE id = ? AND (json_type(event, '$.costUsd') IS NOT NULL OR json_type(event, '$.uncachedCostUsd') IS NOT NULL)");
+  const identityWrites: CostWrite[] = [];
+  const requestWrites: CostWrite[] = [];
   for (const { key, total } of totals) {
     const group = groups.get(storedTotalKey(total));
     if (!group?.affected || group.misplaced || !RETENTION_COUNTS.every((k) => total[k] === group.counts[k])) continue;
     if (!sameCosts(total, group.counts) || total.unpricedRequests !== group.counts.unpricedRequests) {
       saveTotal.run(...COST_FIELDS.map((k) => group.counts[k]), ...detailCosts(total, group.counts), key);
     }
-    for (const { id, keys, costUsd, uncachedCostUsd } of group.requests) {
-      for (const identityKey of keys) saveIdentity.run(costUsd, uncachedCostUsd, identityKey);
-      if (id !== null) saveRequest.run(costUsd, uncachedCostUsd, id);
+    for (const { id, identityIds, costUsd, uncachedCostUsd } of group.requests) {
+      for (const identityId of identityIds) identityWrites.push({ id: identityId, costUsd, uncachedCostUsd });
+      if (id !== null) requestWrites.push({ id, costUsd, uncachedCostUsd });
     }
+  }
+  // Visit each table in row order. Stable sorting preserves repeated writes to one identity.
+  const byId = (a: CostWrite, b: CostWrite) => a.id - b.id;
+  for (const { id, costUsd, uncachedCostUsd } of identityWrites.sort(byId)) {
+    saveIdentity.run(costUsd, uncachedCostUsd, id);
+  }
+  for (const { id, costUsd, uncachedCostUsd } of requestWrites.sort(byId)) {
+    saveRequest.run(costUsd, uncachedCostUsd, id);
   }
 }
 

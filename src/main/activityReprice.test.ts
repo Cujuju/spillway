@@ -124,6 +124,19 @@ it('keeps partially retained totals and their accounting costs together', () => 
   expect(JSON.parse(row.event).costUsd).toBe(old.costUsd);
 });
 
+it('reprices an unmatched owner whose request row id was lost', () => {
+  const e = event('2026-10-08T12:00:00Z');
+  stored(e);
+  db.exec('UPDATE usage_identities SET row_id = row_id + 1');
+  saveSnapshot('{}');
+
+  repriceActivity(db);
+
+  const row = db.prepare('SELECT event FROM usage_identities WHERE key = ?').get(identityKey(e)) as { event: string };
+  expect(JSON.parse(row.event).costUsd).toBe(costs(e).costUsd);
+  expect(totals()[0]?.costUsd).toBe(costs(e).costUsd);
+});
+
 it('skips equal costs independently for totals, requests, owners and matched partners', () => {
   const e = event('2026-10-08T12:00:00Z');
   const c = costs(e);

@@ -80,7 +80,8 @@ export function verdict(series: DriftSeries, summaries: MetricSummary[]): Verdic
   const flagged = summaries.filter((s) => s.flaggedDays > 0).sort((a, b) => b.flaggedDays - a.flaggedDays);
   if (!flagged.length) return { tone: 'steady', title: 'Within normal range', detail: `No metric left its normal range in the last ${RECENT_DAYS} days.`, flagged };
   const top = flagged[0]!;
-  const crossedBand = top.points.slice(-RECENT_DAYS).some((p) => p.flagged && p.z !== null && Math.abs(p.z) >= DRIFT_FLAG_Z);
+  const crossedBand = top.points.slice(-RECENT_DAYS).some((p) =>
+    p.flagged === top.direction && p.z !== null && (top.direction === 'up' ? p.z >= DRIFT_FLAG_Z : p.z <= -DRIFT_FLAG_Z));
   const shift = crossedBand
     ? (top.direction === 'up' ? 'rose above its normal range' : 'fell below its normal range')
     : (top.direction === 'up' ? 'drifted above its baseline' : 'drifted below its baseline');

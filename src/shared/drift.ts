@@ -83,8 +83,9 @@ export function driftPoints(days: DriftDay[], metric: DriftMetric): DriftPoint[]
       samplingSpread,
     );
     const z = value !== null && baseline !== null && spread ? (value - baseline) / spread : null;
-    // Center sequential rate scores on the pooled rate so zero-median rare events do not drift upward.
-    const cusumZ = value !== null && baseline !== null && spread ? (value - (rate ?? baseline)) / spread : null;
+    // Use the pooled rate only when the daily median is zero so rare events do not drift upward without biasing non-zero medians.
+    const cusumCenter = isRate && baseline === 0 && rate !== null ? rate : baseline;
+    const cusumZ = value !== null && cusumCenter !== null && spread ? (value - cusumCenter) / spread : null;
     let flagged: DriftPoint['flagged'] = null;
     if (z !== null && cusumZ !== null) {
       up = Math.max(0, up + cusumZ - CUSUM_REFERENCE);

@@ -81,6 +81,19 @@ it('does not flag stationary rare failures when the daily median is zero', () =>
   expect(driftPoints(days, 'failureRate').every((point) => point.flagged === null)).toBe(true);
 });
 
+it('does not falsely flag when traffic volume and failure rate vary together on a non-zero median', () => {
+  const days = Array.from({ length: 70 }, (_, index) => index % 7 === 6
+    ? { ...day(0, 100), failed: 1_000, observedAttempts: 100_000 }
+    : { ...day(0, 100), failed: 40, observedAttempts: 1_000 });
+  expect(driftPoints(days, 'failureRate').slice(21).every((point) => point.flagged === null)).toBe(true);
+});
+
+it('flags a sustained 1-sigma rate shift on a 21-day baseline before the median absorbs it', () => {
+  const baseline = Array.from({ length: 21 }, () => ({ ...day(0, 100), failed: 90, observedAttempts: 1_000 }));
+  const shifted = Array.from({ length: 12 }, () => ({ ...day(0, 100), failed: 100, observedAttempts: 1_000 }));
+  expect(driftPoints([...baseline, ...shifted], 'failureRate').slice(21).some((point) => point.flagged === 'up')).toBe(true);
+});
+
 it.each([
   ['noThinkingRate', 'noThinking', 'thinkingKnown'],
   ['failureRate', 'failed', 'observedAttempts'],

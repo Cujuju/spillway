@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { ACTIVITY_QUEUE_CAP } from './activityRpc';
 import { activityLog } from './activityService';
 import { management } from './managementClient';
 import { parseActivityEvent, SseParser } from './sse';
@@ -8,6 +9,9 @@ import { usage } from './usagePoller';
 const USAGE_REFRESH_DELAY_MS = 2_000;
 /** The stream drops when the proxy restarts or reloads; reconnect while it should be running. */
 const RECONNECT_MS = 2_000;
+/** Reserve one tenth of the writer queue for archive captures, pruning, and ClickHouse acknowledgments. */
+const STREAM_APPEND_QUEUE_RESERVE = Math.ceil(ACTIVITY_QUEUE_CAP / 10);
+export const STREAM_APPEND_HIGH_WATER_MARK = ACTIVITY_QUEUE_CAP - STREAM_APPEND_QUEUE_RESERVE;
 /** Stream events that only mean "reload usage" (docs/desktop-api.md in the fork). */
 const USAGE_RELOAD_EVENTS = new Set(['ready', 'resync', 'usage']);
 
@@ -64,7 +68,20 @@ class ActivityStream extends EventEmitter {
       while (!signal.aborted) {
         const { done, value } = await reader.read();
         if (done) return;
-        for (const msg of parser.push(decoder.decode(value, { stream: true }))) this.onMessage(msg.event, msg.data);
+        for (const msg of parser.push(decoder.decode(value, { stream: true }))) {
+          if (signal.aborted) return;
+          const append = this.onMessage(msg.event, msg.data);
+          if (append && activityLog.unacknowledgedEvents >= STREAM_APPEND_HIGH_WATER_MARK) {
+            await new Promise<void>((resolve) => {
+              const resume = () => {
+                signal.removeEventListener('abort', resume);
+                resolve();
+              };
+              signal.addEventListener('abort', resume, { once: true });
+              void append.then(resume, resume);
+            });
+          }
+        }
       }
     } finally {
       signal.removeEventListener('abort', cancel);
@@ -72,13 +89,13 @@ class ActivityStream extends EventEmitter {
     }
   }
 
-  private onMessage(event: string, data: string): void {
+  private onMessage(event: string, data: string): Promise<void> | void {
     // ready: lookups may have landed before the stream connected. usage: the proxy recorded new quota windows.
     if (USAGE_RELOAD_EVENTS.has(event)) return this.scheduleUsageRefresh();
     if (event !== 'request') return;
     const e = parseActivityEvent(data);
     if (!e) return;
-    void activityLog.call('append', e).then((stored) => {
+    return activityLog.call('append', e).then((stored) => {
       if (stored) this.emit('event', stored);
       this.scheduleUsageRefresh();
     }).catch((err) => {

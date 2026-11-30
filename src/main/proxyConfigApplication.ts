@@ -9,6 +9,7 @@ const MAX_CONFIG_RETRIES = 10;
 
 type ConfigApply = { child: ChildProcess | null; promise: Promise<void> };
 type ConfigApplicationContext = {
+  isLive(): boolean;
   getChild(): ChildProcess | null;
   getLastError(): string | null;
   setStatus(patch: Partial<Pick<ProxyStatus, 'lastError' | 'userConfigError'>>): void;
@@ -17,6 +18,7 @@ type ConfigApplicationContext = {
 
 export class ProxyConfigApplication {
   private pending: ConfigApply | null = null;
+  private heldApply: Promise<void> | null = null;
   private configError: string | null = null;
 
   constructor(private readonly context: ConfigApplicationContext) {}
@@ -30,7 +32,28 @@ export class ProxyConfigApplication {
     this.configError = null;
   }
 
-  apply(child: ChildProcess | null): Promise<void> {
+  async hold<T>(run: () => Promise<T>): Promise<T> {
+    if (this.heldApply) throw new Error('Proxy config is already held');
+
+    // Let any existing retry finish before the callback touches the config.
+    const running = (this.pending?.promise.catch(() => {}) ?? Promise.resolve()).then(run);
+    const flush = () => {
+      this.heldApply = null;
+      return this.apply();
+    };
+    const applying = running.then(flush, flush);
+    this.heldApply = applying;
+
+    const [result, applied] = await Promise.allSettled([running, applying]);
+    if (result.status === 'rejected') throw result.reason;
+    if (applied.status === 'rejected') throw applied.reason;
+    return result.value;
+  }
+
+  apply(): Promise<void> {
+    if (this.heldApply) return this.heldApply;
+    if (!this.context.isLive()) return Promise.resolve();
+    const child = this.context.getChild();
     if (this.pending?.child === child) return this.pending.promise;
     const apply: ConfigApply = { child, promise: Promise.resolve().then(() => this.applyWithRetry(apply)) };
     this.pending = apply;

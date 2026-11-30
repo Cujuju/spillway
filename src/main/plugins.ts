@@ -2,18 +2,28 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isMap, isScalar, parseDocument, type Document } from 'yaml';
 import type { InstalledPlugin, PluginList, StorePlugin } from '@shared/plugins';
 import { providerLabel } from '@shared/trayValues';
+import { parseForEdit } from './apiProviders';
 import { management } from './managementClient';
 import { readUserConfig } from './proxyLaunch';
 import { proxy } from './proxySupervisor';
-import { checkUserConfig, editUserConfig } from './userConfig';
+import { checkUserConfig, editUserConfig, writeUserConfigEdit } from './userConfig';
 
 // Allow three times the usual two-second reload, sampling four times per second.
 const PLUGIN_RELOAD_TIMEOUT_MS = 6_000;
 const PLUGIN_RELOAD_POLL_MS = 250;
-const PLUGINS_ENABLED = ['plugins', 'enabled'];
-const pluginPath = (id: string) => ['plugins', 'configs', id];
+const PLUGINS = ['plugins'];
+const PLUGIN_CONFIGS = [...PLUGINS, 'configs'];
+const PLUGINS_ENABLED = [...PLUGINS, 'enabled'];
+const pluginPath = (id: string) => [...PLUGIN_CONFIGS, id];
 
 const optionalString = (value: unknown) => typeof value === 'string' && value ? value : null;
+
+function preparePluginEdit(doc: Document, enabled: boolean): void {
+  for (const path of [PLUGINS, PLUGIN_CONFIGS]) {
+    if (doc.getIn(path) === null) doc.setIn(path, doc.createNode({}));
+  }
+  if (enabled) doc.setIn(PLUGINS_ENABLED, true);
+}
 
 /** Copies the proxy's config while retaining comments on surviving mapping keys. */
 function copyPluginConfig(doc: Document, path: string[], config: Record<string, unknown>): void {
@@ -92,19 +102,23 @@ async function listAfterReload(id: string, enabled: boolean): Promise<PluginList
 }
 
 export async function installPlugin(id: string): Promise<PluginList> {
-  checkUserConfig();
-  await management.installPlugin(id);
-  const config = await management.pluginConfig(id);
-  await editUserConfig((doc) => {
-    doc.setIn(PLUGINS_ENABLED, true);
+  const edit = (doc: Document, config: Record<string, unknown>) => {
+    preparePluginEdit(doc, true);
     copyPluginConfig(doc, pluginPath(id), config);
+  };
+  edit(parseForEdit(readUserConfig()), {});
+
+  await proxy.holdConfig(async () => {
+    await management.installPlugin(id);
+    const config = await management.pluginConfig(id);
+    writeUserConfigEdit((doc) => edit(doc, config));
   });
   return listAfterReload(id, true);
 }
 
 export async function setPluginEnabled(id: string, enabled: boolean): Promise<PluginList> {
   await editUserConfig((doc) => {
-    if (enabled) doc.setIn(PLUGINS_ENABLED, true);
+    preparePluginEdit(doc, enabled);
     doc.setIn([...pluginPath(id), 'enabled'], enabled);
   });
   return listAfterReload(id, enabled);

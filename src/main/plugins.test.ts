@@ -18,6 +18,11 @@ vi.mock('./proxySupervisor', () => ({
     get attached() { return fixture.attached; },
     isRunning: () => true,
     applyConfig: fixture.applyConfig,
+    holdConfig: async <T>(run: () => Promise<T>) => {
+      const result = await run();
+      await fixture.applyConfig();
+      return result;
+    },
   },
 }));
 
@@ -72,6 +77,23 @@ it('copies the installed config, enables plugins and waits for a supervised relo
     expect(fixture.yaml).toContain(`# ${comment}`);
   }
   expect(fixture.applyConfig).toHaveBeenCalledOnce();
+});
+
+it.each(['plugins:\n', 'plugins:\n  configs:\n'])('records the installed plugin with a null mapping in %j', async (yaml) => {
+  fixture.yaml += yaml;
+  const config = { enabled: true, store: { name: 'Gemini CLI' } };
+  fetch.mockResolvedValueOnce(Response.json({ status: 'installed' }))
+    .mockResolvedValueOnce(Response.json(config))
+    .mockResolvedValueOnce(listing([plugin(true, true)]));
+
+  await installPlugin('gemini-cli');
+  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: { 'gemini-cli': config } });
+});
+
+it('refuses install before posting when the plugins node cannot be edited', async () => {
+  fixture.yaml += 'plugins: [1]\n';
+  await expect(installPlugin('gemini-cli')).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('creates an enabled entry and disables it without removing other settings', async () => {

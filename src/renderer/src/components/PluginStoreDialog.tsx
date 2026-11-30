@@ -18,7 +18,8 @@ export function PluginStoreDialog(props: { onClose: () => void; onChanged: (list
   const [error, setError] = createSignal<string | null>(null);
   const shown = createMemo(() => {
     const q = query().trim().toLowerCase();
-    const all = store.latest ?? [];
+    // Reading an errored resource throws, which would unmount the app.
+    const all = store.error ? [] : store.latest ?? [];
     return q ? all.filter((p) => matches(p, q)) : all;
   });
 

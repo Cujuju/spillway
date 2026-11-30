@@ -28,10 +28,8 @@ interface PluginStoreEntry {
   author: string;
   version: string;
   repository: string;
-  homepage?: string;
   tags?: string[];
   installed: boolean;
-  installed_version?: string;
   update_available: boolean;
 }
 

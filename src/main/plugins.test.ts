@@ -90,6 +90,13 @@ it('creates an enabled entry and disables it without removing other settings', a
   expect(fixture.applyConfig).toHaveBeenCalledTimes(2);
 });
 
+it('waits for the proxy to report a disabled entry before returning', async () => {
+  fixture.attached = false;
+  fetch.mockResolvedValueOnce(listing([plugin(true, false)])).mockResolvedValueOnce(listing([plugin(false, false)]));
+  expect((await setPluginEnabled('gemini-cli', false)).plugins[0]).toMatchObject({ enabled: false, loaded: false });
+  expect(requests()).toEqual(['GET /plugins', 'GET /plugins']);
+});
+
 it('deletes the plugin through management and removes its user config entry', async () => {
   fixture.yaml += `plugins:
   enabled: true

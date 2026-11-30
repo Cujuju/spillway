@@ -24,9 +24,7 @@ export interface StorePlugin {
   author: string;
   version: string;
   repository: string;
-  homepage: string | null;
   tags: string[];
   installed: boolean;
-  installedVersion: string | null;
   updateAvailable: boolean;
 }

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isMap, isScalar, parseDocument, type Document } from 'yaml';
-import type { PluginList, StorePlugin } from '@shared/plugins';
+import type { InstalledPlugin, PluginList, StorePlugin } from '@shared/plugins';
 import { providerLabel } from '@shared/trayValues';
 import { management } from './managementClient';
 import { readUserConfig } from './proxyLaunch';
@@ -65,10 +65,8 @@ export async function pluginStore(refresh: boolean): Promise<StorePlugin[]> {
     author: entry.author,
     version: entry.version,
     repository: entry.repository,
-    homepage: optionalString(entry.homepage),
     tags: entry.tags ?? [],
     installed: entry.installed,
-    installedVersion: optionalString(entry.installed_version),
     updateAvailable: entry.update_available,
   }));
 }
@@ -78,7 +76,8 @@ async function listAfterReload(id: string, enabled: boolean): Promise<PluginList
   if (proxy.attached) return list;
 
   const deadline = performance.now() + PLUGIN_RELOAD_TIMEOUT_MS;
-  while (list.plugins.find((plugin) => plugin.id === id)?.loaded !== enabled) {
+  const settled = (plugin?: InstalledPlugin) => plugin?.enabled === enabled && plugin.loaded === enabled;
+  while (!settled(list.plugins.find((plugin) => plugin.id === id))) {
     const requestMs = Math.floor(deadline - performance.now()) - PLUGIN_RELOAD_POLL_MS;
     if (requestMs <= 0) break;
     await delay(PLUGIN_RELOAD_POLL_MS);

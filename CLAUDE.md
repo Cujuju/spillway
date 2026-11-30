@@ -34,6 +34,7 @@ Electron 45 + SolidJS tray app supervising the CLIProxyAPI fork (Cujuju/CLIProxy
 - Prices: `src/shared/modelPrices.ts` is the bundled, dated table (checked daily against the providers' pages by `scripts/checkPrices.mts`). Models it lacks get prices from LiteLLM's catalog (`src/main/priceCatalog.ts`), downloaded daily and cached in `price-catalog.json`. Every thread that prices calls `installCatalogPrices` with the main process's catalog; bundled entries always win.
 - Agent API (`src/main/agentApi.ts`, `docs/agent-api.md`): loopback HTTP API, address in `agent-api.json`, with the management key as the bearer token. `GET /v1/session-usage` reports a session set plus its descendants from retained requests only (hourly totals have no session key). When requests have aged out or a session is unknown, it withholds totals. T3 threads resolve to `<client>:<nativeId>`.
 - Proxy settings reach the proxy by rewriting `config.yaml` (`proxy.applyConfig()`); the proxy hot-reloads it. Don't add management PUTs for settings the app owns.
+- Plugins live under `plugins.*` in `config.user.yaml`. After management install, copy back `plugins.configs.<id>`. Windows loads plugins without cgo.
 
 - Themes: one palette per theme in `src/shared/themes.ts`, used by the renderer (inline CSS vars) and the window background. Tints derive in `tokens.css`; don't hardcode colours.
 - Email masking: the renderer's `snapshot` memo masks every credential field when "Show emails" is off, so views never handle raw emails. Main-process text (notifications) uses `maskEmails`.
@@ -51,7 +52,7 @@ Electron 45 + SolidJS tray app supervising the CLIProxyAPI fork (Cujuju/CLIProxy
 Never report done, or commit, without a passing `pnpm smoke` this session; quote its `smoke: ok` line. It boots the built app on a throwaway profile and the fake proxy, opens every page, and fails on a crash or uncaught renderer error. It doesn't cover the `electron-vite dev` server: after changing `electron.vite.config.ts`, also start `pnpm dev`.
 `pnpm lint` is oxlint with the StockApp/MoManga/ChattyPop rule set (`.oxlintrc.json`); warnings fail it.
 `pnpm typecheck` and `pnpm test` read the `link:` toolkit packages' source through the `cujuju-source` export condition (`customConditions` in both tsconfigs, `ssr.resolve.conditions` in `vitest.config.ts`). Never build the toolkit from Spillway during local checks: its checkout is shared, and rewriting its `dist/` restarts other apps running from it. Only CI and packaging run `scripts/build-linked.mjs`, for the bundled `dist/`.
-`pnpm proxy:build all` cross-compiles the proxy for every shipped target; macOS packaging only runs on a Mac.
+`pnpm proxy:build all` builds the proxy for every shipped target. macOS and Linux binaries load plugins only when built on their own OS (cgo is off in cross-OS builds). macOS packaging only runs on a Mac.
 
 ## Worktrees
 `.claude/hooks/guard.mjs` enforces these.

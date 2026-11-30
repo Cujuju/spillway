@@ -29,22 +29,26 @@ const LOGO_URLS: Record<string, string> = { antigravity: antigravityUrl };
 /** lobe-icons suffix every gradient/mask id with this (a React useId artifact). */
 const LOGO_ID_SUFFIX = '_R_0_';
 
+const brandOf = (provider: string) => provider === 'gemini-cli' ? 'gemini' : provider;
+
 /** The provider's logo with ids made unique per instance, or undefined when there is none. */
 export function providerLogo(provider: string, instanceId: string): string | undefined {
-  return LOGOS[provider]?.replaceAll(LOGO_ID_SUFFIX, instanceId);
+  return LOGOS[brandOf(provider)]?.replaceAll(LOGO_ID_SUFFIX, instanceId);
 }
 
 /** Static image URL for filter-heavy brand marks that do not depend on `currentColor`. */
 export function providerLogoUrl(provider: string): string | undefined {
-  return LOGO_URLS[provider];
+  return LOGO_URLS[brandOf(provider)];
 }
 
 /** CSS colour for a provider, from the --provider-* tokens. */
 export function providerColor(provider: string): string {
-  const name = KNOWN.has(provider) ? provider : 'other';
+  const brand = brandOf(provider);
+  const name = KNOWN.has(brand) ? brand : 'other';
   return getComputedStyle(document.documentElement).getPropertyValue(`--provider-${name}`).trim() || '#94a3b8';
 }
 
 export function providerVar(provider: string): string {
-  return `var(--provider-${KNOWN.has(provider) ? provider : 'other'})`;
+  const brand = brandOf(provider);
+  return `var(--provider-${KNOWN.has(brand) ? brand : 'other'})`;
 }

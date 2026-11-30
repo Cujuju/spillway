@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { CAPTURE_BODY_LIMIT } from '../../src/shared/archive.ts';
 import { readFileSync } from 'node:fs';
+import { parseDocument } from 'yaml';
 import { ACCOUNTS, disabledKeyAccounts, usageWindows, type DemoData } from './fixtures.mts';
 import { demoResetCredits } from './resetCredits.mts';
 
@@ -26,6 +27,11 @@ const REPLAY_PAUSE_MS = 500;
 const DEMO_HISTORY_TURNS = 96;
 const DEMO_TURN_TEXT = 'Captured exchanges keep the original protocol body for local inspection. ';
 const DEMO_TURN_REPEATS = Math.ceil(CAPTURE_BODY_LIMIT / DEMO_HISTORY_TURNS / Buffer.byteLength(DEMO_TURN_TEXT));
+const DEMO_PLUGINS_DIR = '/demo/plugins';
+const DEMO_PLUGINS = [
+  { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli' },
+  { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit' },
+];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -55,7 +61,7 @@ const json = (res: ServerResponse, body: unknown, status = 200) => {
   res.end(JSON.stringify(body));
 };
 
-/** `userConfigPath`: the profile's config.user.yaml, read on each usage answer for API keys switched off in AI Providers; without it no key is off. */
+/** The demo reads API-key and plugin settings from the profile's config.user.yaml. */
 export async function startDemoProxy(data: DemoData, userConfigPath?: string): Promise<DemoProxy> {
   const preferred = new Map<string, string>();
   const spent = new Map<string, number>();
@@ -70,6 +76,30 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
     }
   };
   const usage = () => usageWindows(data, preferred, spent, new Set([...disabled, ...offKeys()]));
+  const installedPlugins = new Set<string>();
+  const pluginConfig = () => {
+    try {
+      return userConfigPath ? parseDocument(readFileSync(userConfigPath, 'utf8')) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const pluginPath = (id: string) => `${DEMO_PLUGINS_DIR}/${id}`;
+  const installedPluginList = () => {
+    const doc = pluginConfig();
+    const plugins_enabled = doc?.getIn(['plugins', 'enabled']) === true;
+    const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, version, author, repository }) => {
+      const enabled = doc?.getIn(['plugins', 'configs', id, 'enabled']) !== false;
+      const provider = id === 'gemini-cli' ? id : '';
+      return {
+        id, path: pluginPath(id), configured: true, registered: true, enabled, effective_enabled: plugins_enabled && enabled,
+        supports_oauth: !!provider, oauth_provider: provider, oauth_providers: provider ? [provider] : [],
+        oauth_provider_entries: provider ? [{ identifier: provider, name }] : [],
+        metadata: { name, version, author, github_repository: repository },
+      };
+    });
+    return { plugins_enabled, plugins_dir: DEMO_PLUGINS_DIR, plugins };
+  };
   let replayed = false;
   let captureEnabled = false;
   const captureEpoch = 'demo-capture-epoch';
@@ -170,6 +200,12 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
       }
       case 'POST /routing/move-session': return json(res, { bound: 1 });
       case 'GET /server/lockouts': return json(res, { lockouts: [] });
+      case 'GET /plugins':
+        res.setHeader('X-CPA-SUPPORT-PLUGIN', '1');
+        return json(res, installedPluginList());
+      case 'GET /plugins/store': return json(res, { plugins: DEMO_PLUGINS.map((plugin) => ({
+        ...plugin, installed: installedPlugins.has(plugin.id), installed_version: installedPlugins.has(plugin.id) ? plugin.version : '', update_available: false,
+      })) });
       case 'PUT /observability/captures/lease': {
         captureEnabled = (await readBody(req)).enabled === true;
         return json(res, { leaseSeconds: 0, version: 2, bodyLimit: CAPTURE_BODY_LIMIT });
@@ -193,7 +229,24 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         const account = ACCOUNTS.find((a) => a.id === url.searchParams.get('name'));
         return json(res, { models: (account?.models ?? []).map((id) => ({ id, owned_by: account?.provider })) });
       }
-      default: return json(res, { error: `demo proxy: ${route} not implemented` }, 404);
+      default: {
+        const installId = /^POST \/plugins\/store\/([^/]+)\/install$/.exec(route)?.[1];
+        const storePlugin = DEMO_PLUGINS.find(({ id }) => id === installId);
+        if (storePlugin) {
+          const { id, version } = storePlugin;
+          installedPlugins.add(id);
+          return json(res, { status: 'installed', id, version, path: pluginPath(id), restart_required: false });
+        }
+        const configId = /^GET \/config\/plugins\/configs\/([^/]+)$/.exec(route)?.[1];
+        if (configId) {
+          const plugin = DEMO_PLUGINS.find(({ id }) => id === configId && installedPlugins.has(id));
+          if (!plugin) return json(res, { error: 'not_found' }, 404);
+          return json(res, pluginConfig()?.getIn(['plugins', 'configs', configId]) ?? { enabled: true, store: plugin });
+        }
+        const deleteId = /^DELETE \/plugins\/([^/]+)$/.exec(route)?.[1];
+        if (deleteId && installedPlugins.delete(deleteId)) return json(res, { status: 'deleted', id: deleteId });
+        return json(res, { error: `demo proxy: ${route} not implemented` }, 404);
+      }
     }
   }
 

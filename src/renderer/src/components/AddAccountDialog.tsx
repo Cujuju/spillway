@@ -1,5 +1,5 @@
 import { CheckCircle2, ExternalLink, LoaderCircle } from '@/lib/icons';
-import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import type { Credential, OAuthStart } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
 import { OAUTH_PROVIDERS } from '../lib/providers';
@@ -18,10 +18,19 @@ type Step =
   | { kind: 'done'; provider: string }
   | { kind: 'error'; provider: string | null; message: string };
 
-const labelOf = (id: string | null) => OAUTH_PROVIDERS.find((p) => p.id === id)?.label ?? providerLabel(id ?? '');
 /** Provider picker → sign-in link → poll until saved. `target` skips the picker and signs that login in again. */
 export function AddAccountDialog(props: { target?: Credential; onClose: () => void }) {
   const [step, setStep] = createSignal<Step>({ kind: 'pick' });
+  const [pluginProviders] = createResource(async () => {
+    const list = await window.api.plugins().catch(() => null);
+    return (list?.plugins ?? [])
+      .filter((plugin) => plugin.loaded)
+      .flatMap((plugin) => plugin.oauthProviders)
+      .filter((p) => !OAUTH_PROVIDERS.some((builtIn) => builtIn.id === p.id))
+      .map((p) => ({ ...p, hint: 'Plugin' }));
+  });
+  const providers = createMemo(() => [...OAUTH_PROVIDERS, ...(pluginProviders() ?? [])]);
+  const labelOf = (id: string | null) => providers().find((p) => p.id === id)?.label ?? providerLabel(id ?? '');
   let timer: ReturnType<typeof setInterval> | undefined;
   let deadline = 0;
 
@@ -110,7 +119,7 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
         <Match when={step().kind === 'pick'}>
           <p class="secondary">Pick a provider, then sign in with its link; the proxy stores the login.</p>
           <div class="provider-grid">
-            <For each={OAUTH_PROVIDERS}>
+            <For each={providers()}>
               {(p) => (
                 <button class="provider-card" onClick={() => void start(p.id)}>
                   <ProviderGlyph provider={p.id} size="lg" />

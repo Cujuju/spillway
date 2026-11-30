@@ -3,6 +3,7 @@ import { Pencil, Plus, Trash2 } from '@/lib/icons';
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { FAMILY_INFO, type ApiProviderGroup, type ApiProviderTarget } from '@shared/apiProviders';
 import { LoginsSection } from '../components/LoginsSection';
+import { PluginsSection } from '../components/PluginsSection';
 import { ProviderDialog } from '../components/ProviderDialog';
 import { Dialog, Notice, ProviderGlyph, Toggle } from '../components/ui';
 import { providerVar } from '../lib/providers';
@@ -55,6 +56,7 @@ export function Providers() {
       </PageHeader>
 
       <LoginsSection />
+      <PluginsSection />
 
       <section class="page-section">
         <div class="section-head">

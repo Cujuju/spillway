@@ -26,7 +26,7 @@ const earliest = (dates: (string | null)[]) =>
 
 export function providerLabel(provider: string): string {
   const known: Record<string, string> = {
-    claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', kimi: 'Kimi', xai: 'xAI', devin: 'Devin', meta: 'Muse', gemini: 'Gemini',
+    claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', kimi: 'Kimi', xai: 'xAI', devin: 'Devin', meta: 'Muse', gemini: 'Gemini', 'gemini-cli': 'Gemini CLI',
   };
   return known[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }

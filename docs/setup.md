@@ -43,6 +43,8 @@ The app's `--proxy-endpoint=<url>` switch makes it use a proxy already running a
 
 Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm install`, `pnpm proxy:build darwin-arm64 darwin-x64`, `pnpm package`.
 
+- The proxy builds with cgo so it can load plugins, which needs Xcode's command-line tools (`xcode-select --install`). Linux builds need a C compiler (gcc) for the same reason.
+
 - `pnpm build` also compiles a small universal Node-API addon (`native/darwin/quitReason.m`, Xcode's command-line tools) that lets "Confirm before quitting" catch the Dock's Quit. Logout, restart and shutdown still quit without asking. Without the tools, the build warns and the Dock's Quit doesn't ask.
 - `node scripts/packagedCheck.mts dist/mac-arm64/Spillway.app` (or `dist/mac/Spillway.app --rosetta` on Apple silicon) launches a packaged app on a throwaway profile and checks its window, encrypted SQLite and bundled proxy. CI runs it for both architectures.
 

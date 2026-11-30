@@ -5,7 +5,7 @@ export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];
 export const MOBILE_DEFAULT_RANGE: MobileRange = '7d';
 
-export type MobileTransport = 'tailscale' | 'simulator';
+export type MobileTransport = 'tailcat' | 'tailscale' | 'simulator';
 export interface MobilePairing {
   version: 1;
   transport: MobileTransport;
@@ -14,6 +14,9 @@ export interface MobilePairing {
 }
 export interface MobileServerStatus {
   url: string | null;
+  tailcatPairing: string | null;
+  tailcatStarting: boolean;
+  tailcatError: string | null;
   simulatorPairing: string | null;
 }
 export interface MobileAccount {

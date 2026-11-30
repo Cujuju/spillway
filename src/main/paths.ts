@@ -81,12 +81,15 @@ export const appPaths = {
  * The bundled proxy binary. electron-builder copies resources/bin/<platform>-<arch> to bin in a packaged app;
  * dev reads the repo folder for this machine (scripts/build-proxy.mjs writes it).
  */
-export function bundledProxyPath(): string {
+function bundledBinaryPath(name: string): string {
   const base = app.isPackaged
     ? path.join(process.resourcesPath, 'bin')
     : path.join(app.getAppPath(), 'resources', 'bin', `${process.platform}-${process.arch}`);
-  return path.join(base, PROXY_EXE_NAME);
+  return path.join(base, name);
 }
+
+export const bundledProxyPath = () => bundledBinaryPath(PROXY_EXE_NAME);
+export const bundledTailcatPath = () => bundledBinaryPath(process.platform === 'win32' ? 'spillway-tailcat.exe' : 'spillway-tailcat');
 
 /** Resolves the configured override, else the bundled binary; null when neither exists. */
 export function resolveProxyExecutable(override: string): string | null {

@@ -62,6 +62,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     }
 
     private func snapshot(_ pairing: Pairing, range: String) async throws -> String {
+        if pairing.transport == "tailcat" { return try await Tailcat.snapshot(pairing, range: range) }
         var request = URLRequest(url: try pairing.url(range: range), cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)

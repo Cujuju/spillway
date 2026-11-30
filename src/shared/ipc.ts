@@ -88,6 +88,7 @@ export interface DesktopApi {
   setSettings(next: AppSettings): Promise<AppSettings>;
 
   mobileStatus(): Promise<MobileServerStatus>;
+  mobileRetryTailcat(): Promise<MobileServerStatus>;
   mobileEnable(enabled: boolean): Promise<MobileServerStatus>;
   mobileTailscalePairing(origin: string): Promise<string>;
 

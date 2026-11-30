@@ -10,6 +10,7 @@
 		45B61CFD1D7B51C3288FDF8F /* CompanionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */; };
 		5AB6A41B4756EBA5370E831A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */; };
 		799DB04FEAC62C306D4CD0FE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */; };
+		8B4C87AA13F8A364D8BE99A8 /* Tailcat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6732A1E602B9742B7AC541BF /* Tailcat.swift */; };
 		965DAF87BBBFFA251CB089D4 /* SpillwayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F956C649D5613A07D14C2F85 /* SpillwayApp.swift */; };
 		D68A3F20873E56BA6E7546E2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E435783205D0C80DE7957121 /* Pairing.swift */; };
 /* End PBXBuildFile section */
@@ -17,7 +18,9 @@
 /* Begin PBXFileReference section */
 		24330A9B6ACE053A10718E82 /* Spillway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spillway.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanionBridge.swift; sourceTree = "<group>"; };
+		579967C049EBE0909B1938DA /* Tailcat.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = Tailcat.h; sourceTree = "<group>"; };
 		66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6732A1E602B9742B7AC541BF /* Tailcat.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Tailcat.swift; sourceTree = "<group>"; };
 		6BF6BE9225E33A502CCF41D7 /* build-web.sh */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.script.sh; path = "build-web.sh"; sourceTree = "<group>"; };
 		6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		E435783205D0C80DE7957121 /* Pairing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
@@ -45,6 +48,8 @@
 				F956C649D5613A07D14C2F85 /* SpillwayApp.swift */,
 				66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */,
 				F830390EEDF84EF6AA52AB7E /* Info.plist */,
+				6732A1E602B9742B7AC541BF /* Tailcat.swift */,
+				579967C049EBE0909B1938DA /* Tailcat.h */,
 			);
 			name = Spillway;
 			path = Spillway;
@@ -91,6 +96,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2DC3E31D56F255867F38420B /* Build configuration list for PBXNativeTarget "Spillway" */;
 			buildPhases = (
+				1ED26608421F7AF49B70D9A9 /* Build Tailcat transport */,
 				2B31493477C4369FB34F1FD4 /* Sources */,
 				5E96C44AC93697F596BDC29C /* Frameworks */,
 				DBCADFC12BA0A117B1447E4B /* Resources */,
@@ -146,6 +152,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		1ED26608421F7AF49B70D9A9 /* Build Tailcat transport */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Tailcat transport";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nexport PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\nnode \"$SRCROOT/../../scripts/build-mobile-transport.mjs\" --ios";
+		};
 		DF4713D7E62439F9A534DD43 /* Bundle Spillway web UI */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -175,6 +200,7 @@
 				45B61CFD1D7B51C3288FDF8F /* CompanionBridge.swift in Sources */,
 				D68A3F20873E56BA6E7546E2 /* Pairing.swift in Sources */,
 				965DAF87BBBFFA251CB089D4 /* SpillwayApp.swift in Sources */,
+				8B4C87AA13F8A364D8BE99A8 /* Tailcat.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -309,9 +335,15 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"\"$(DERIVED_FILE_DIR)/libSpillwayTailcat.a\"",
+					"-lresolv",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.mobile;
 				PRODUCT_NAME = Spillway;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Spillway/Tailcat.h;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -330,9 +362,15 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"\"$(DERIVED_FILE_DIR)/libSpillwayTailcat.a\"",
+					"-lresolv",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.mobile;
 				PRODUCT_NAME = Spillway;
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Spillway/Tailcat.h;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;

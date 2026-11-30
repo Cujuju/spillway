@@ -56,7 +56,7 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 
 ## iPhone companion
 
-The [iPhone app](../mobile/ios/Spillway.xcodeproj) shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. Spillway desktop supplies the data while it runs.
+The [iPhone app](../mobile/ios/Spillway.xcodeproj) shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. Spillway desktop supplies the data while it runs. Building the companion or the desktop Tailcat host requires Go 1.27.1 or newer.
 
 ### Simulator demo
 
@@ -64,10 +64,18 @@ The [iPhone app](../mobile/ios/Spillway.xcodeproj) shows quota windows, estimate
 2. Open `mobile/ios/Spillway.xcodeproj` in Xcode. Run the **Spillway** scheme on an iPhone simulator. The build bundles the Solid UI from this repo.
 3. In desktop Spillway, open **Settings → Mobile** and copy the simulator code. In the simulator, paste it into **Connection** and tap **Connect**.
 
+### Pair over Tailcat
+
+1. Open **Settings → Mobile** in desktop Spillway. Enable mobile access and start Tailcat.
+2. Copy the Tailcat code and paste it into **Connection** on iPhone. Tailcat works without a separate Tailscale app or account.
+3. For an iPhone build from Xcode, select your signing team in the Spillway target.
+
+Desktop Spillway restores its Tailcat connection after restart. Disabling mobile access revokes the pairing, so generate a new code when you enable access again.
+
 ### Pair over Tailscale
 
 1. Connect iPhone and desktop to the same tailnet and open **Settings → Mobile** in desktop Spillway. Enable mobile access.
 2. Copy and run the **Tailscale Serve** command from Spillway. Enter the HTTPS origin it prints, including the port if present.
-3. Copy the Tailscale code and paste it into **Connection** on iPhone. For an iPhone build from Xcode, select your signing team in the Spillway target first.
+3. Copy the Tailscale code and paste it into **Connection** on iPhone.
 
 Disabling mobile access revokes previously shared codes. To remove the Serve forwarding rule, run `tailscale serve --https=8443 off`. The iPhone stores its code in Keychain.

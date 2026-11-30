@@ -1,8 +1,13 @@
-import { createResource, createSignal, Show } from 'solid-js';
+import { createResource, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { Notice, SettingRow, SettingsGroup } from './ui';
 
 export function MobileSettings() {
-  const [status, { mutate }] = createResource(() => window.api.mobileStatus());
+  const [status, { mutate, refetch }] = createResource(() => window.api.mobileStatus());
+  const STATUS_REFRESH_MS = 2_000;
+  onMount(() => {
+    const timer = setInterval(() => { if (!busy()) void refetch(); }, STATUS_REFRESH_MS);
+    onCleanup(() => clearInterval(timer));
+  });
   const [address, setAddress] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal<{ error: boolean; text: string }>();
@@ -26,6 +31,15 @@ export function MobileSettings() {
         })}>{status()?.url ? 'Disable' : 'Enable'}</button>
       </SettingRow>
       <Show when={status()?.url}>{(url) => <>
+        <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>
+          <Show when={status()?.tailcatPairing} fallback={
+            <button type="button" class="btn" disabled={busy() || status()?.tailcatStarting} onClick={() => void run(async () => {
+              mutate(await window.api.mobileRetryTailcat());
+            })}>{status()?.tailcatStarting ? 'Starting Tailcat…' : 'Start Tailcat'}</button>
+          }>
+            {(code) => <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy Tailcat code</button>}
+          </Show>
+        </SettingRow>
         <SettingRow label="Tailscale" help="With both devices on your tailnet, run the command below and enter the HTTPS address it prints.">
           <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
             await window.api.copyText(`tailscale serve --bg --https=8443 ${url()}`);

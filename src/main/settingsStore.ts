@@ -15,6 +15,7 @@ interface Secrets {
   /** Hex key of the encrypted activity database (activityDb.ts). Losing it sets that database aside. */
   databaseKey: string;
   mobileAccess?: string;
+  mobileTailcat?: Record<string, unknown>;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
 
@@ -88,6 +89,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       clientApiKey: parsed.clientApiKey,
       managementKey: present(parsed.managementKey) ? parsed.managementKey : newSecret(),
       databaseKey: present(parsed.databaseKey) ? parsed.databaseKey : newDatabaseKey(),
+      ...(parsed.mobileTailcat && typeof parsed.mobileTailcat === 'object' ? { mobileTailcat: parsed.mobileTailcat } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(clickhouse ? { clickhouse } : {}),
     },
@@ -167,5 +169,9 @@ export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endp
 }
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
-  return mutateSecrets((value) => ({ ...value, mobileAccess }));
+  return mutateSecrets((value) => ({ ...value, mobileAccess, mobileTailcat: mobileAccess ? value.mobileTailcat : undefined }));
+}
+
+export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, mobileTailcat }));
 }

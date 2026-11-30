@@ -13,7 +13,7 @@ import './mobile.css';
 
 const REFRESH_MS = 30_000;
 const RANGE_LABEL: Record<MobileRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
-const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailscale: 'Tailscale', simulator: 'Simulator' };
+const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: Gauge },
   { id: 'activity', label: 'Activity', icon: Activity },

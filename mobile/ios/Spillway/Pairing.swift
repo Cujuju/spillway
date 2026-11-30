@@ -15,7 +15,7 @@ enum CompanionError: LocalizedError {
     }
 }
 
-struct Pairing: Codable {
+struct Pairing: Codable, Sendable {
     let version: Int
     let transport: String
     let address: String
@@ -30,7 +30,13 @@ struct Pairing: Codable {
               pairing.version == 1, pairing.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw CompanionError.invalidCode
         }
-        _ = try pairing.url(range: "7d")
+        if pairing.transport == "tailcat" {
+            guard pairing.address.range(of: "^tc[A-Za-z0-9_-]+$", options: .regularExpression) != nil else {
+                throw CompanionError.invalidCode
+            }
+        } else {
+            _ = try pairing.url(range: "7d")
+        }
         return pairing
     }
 

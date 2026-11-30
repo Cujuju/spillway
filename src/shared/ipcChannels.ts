@@ -2,6 +2,7 @@ import type { DesktopApi } from './ipc';
 
 /** invoke channels: name → method on DesktopApi. */
 export const INVOKE = {
+  mobileRetryTailcat: 'mobile:retry-tailcat',
   mobileStatus: 'mobile:status', mobileEnable: 'mobile:enable', mobileTailscalePairing: 'mobile:tailscale-pairing',
   evalList: 'eval:list', evalGet: 'eval:get', evalCreate: 'eval:create', evalRevise: 'eval:revise', evalDelete: 'eval:delete', evalImport: 'eval:import',
   evalExportPrepare: 'eval:export-prepare', evalExportSave: 'eval:export-save', evalExportDiscard: 'eval:export-discard',

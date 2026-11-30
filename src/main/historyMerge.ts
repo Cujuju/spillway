@@ -20,7 +20,8 @@ export function mergeHistory(a: TransferHistory, b: TransferHistory, now = Date.
       return out;
     };
     byTime.set(s.at, { at: s.at, used: mergeReadings(prev?.used ?? {}, s.used),
-      ...((prev?.resets || s.resets) ? { resets: mergeReadings(prev?.resets ?? {}, s.resets ?? {}) } : {}) });
+      ...((prev?.resets || s.resets) ? { resets: mergeReadings(prev?.resets ?? {}, s.resets ?? {}) } : {}),
+      ...((prev?.observed || s.observed) ? { observed: mergeReadings(prev?.observed ?? {}, s.observed ?? {}) } : {}) });
   }
   const samples = [...byTime.values()].filter((s) => Date.parse(s.at) >= now - HISTORY_RETENTION_MS)
     .sort((x, y) => Date.parse(x.at) - Date.parse(y.at));

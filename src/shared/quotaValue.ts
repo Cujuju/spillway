@@ -13,11 +13,11 @@ export type QuotaBucket = 'fiveHour' | 'weekly';
 
 /** Implied API dollar value ($ per 100% of one quota window) derived from clean no-reset intervals. */
 export interface QuotaWindowEstimate {
-  /** Spend-weighted estimate: (total matched API $) / (total observed Δ% / 100). */
+  /** Spend-weighted $/100%, raised to the lower bound supported by settled spend on integer-tick windows. */
   usdPerFull: number;
-  /** Median of per-interval ($/100%) estimates. */
+  /** Median $/100% across matched intervals, with the same lower bound applied. */
   medianUsdPerFull: number;
-  /** Interquartile range [25th, 75th percentile] of per-interval estimates. */
+  /** Interquartile range of matched interval estimates, with the same lower bound applied. */
   iqr: [number, number];
   /** Number of clean no-reset intervals included. */
   intervals: number;

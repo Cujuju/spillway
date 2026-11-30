@@ -29,6 +29,7 @@ function parseWindow(raw: unknown): LimitWindow | null {
   if (!key) return null;
   const status = STATUSES.find((st) => st === w.status) ?? null;
   const seconds = n(w.duration_seconds);
+  const observedAt = s(w.observed_at);
   return {
     key,
     label: s(w.label) ?? key,
@@ -38,6 +39,7 @@ function parseWindow(raw: unknown): LimitWindow | null {
     durationMs: 'duration_seconds' in w ? (seconds && seconds > 0 ? seconds * MS_PER_SECOND : null) : legacyDurationMs(key),
     scoped: w.scoped === true,
     resetCadence: CADENCES.find((c) => c === w.reset_cadence) ?? null,
+    ...(observedAt ? { observedAt } : {}),
   };
 }
 

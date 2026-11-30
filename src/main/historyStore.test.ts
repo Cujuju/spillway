@@ -6,7 +6,7 @@ vi.mock('./paths', () => ({ activityStorage: () => ({ verifyActive: vi.fn() }),
 /** A 60 s refresh; stored samples are 5 min apart, so readings within 10 min count as watching. */
 vi.mock('./settingsStore', () => ({ writeFileAtomic: () => undefined, getSettings: () => ({ dashboard: { refreshIntervalSeconds: 60 } }) }));
 
-const { appendSample, history } = await import('./historyStore');
+const { appendSample, history, toSample } = await import('./historyStore');
 
 const sample = (at: string, used: number, reset?: string) => ({
   at, used: { a: { seven_day: used } }, resets: reset ? { a: { seven_day: Date.parse(reset) } } : undefined,
@@ -87,5 +87,21 @@ describe('appendSample', () => {
     const recent = sample('2026-10-24T00:00:00Z', 6);
     const out = appendSample([old, recent], sample('2026-10-25T00:00:00Z', 7));
     expect(out.map((s) => s.at)).toEqual(['2026-10-24T00:00:00Z', '2026-10-25T00:00:00Z']);
+  });
+});
+
+describe('toSample', () => {
+  it('records per-window observation timestamps and avoids sharing credential timestamps on merged-window providers', () => {
+    const claude = snapshot('2026-10-25T17:05:00Z', 25, '2026-11-01T17:00:00Z');
+    claude.credentials[0]!.observedAt = '2026-10-25T17:05:00Z';
+    expect(toSample(claude).observed).toBeUndefined();
+
+    claude.credentials[0]!.windows[0]!.observedAt = '2026-10-25T17:02:30Z';
+    expect(toSample(claude).observed).toEqual({ a: { seven_day: Date.parse('2026-10-25T17:02:30Z') } });
+
+    const ag = snapshot('2026-10-25T17:05:00Z', 25, '2026-11-01T17:00:00Z');
+    ag.credentials[0]!.provider = 'antigravity';
+    ag.credentials[0]!.observedAt = '2026-10-25T17:02:30Z';
+    expect(toSample(ag).observed).toEqual({ a: { seven_day: Date.parse('2026-10-25T17:02:30Z') } });
   });
 });

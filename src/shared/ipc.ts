@@ -7,6 +7,7 @@ import type { EvalAnnotation, EvalCase, EvalCaseSummary, EvalExportPreview, Eval
 import type { ClickHouseConfig, ClickHouseCredentials, ClickHouseStatus } from './clickhouse';
 import type { TraceQuery, TracePage, TraceAttemptQuery, TraceAttemptPage } from './sessionTrace';
 import type { ApiKeyFamily, ApiProviderDraft, ApiProviderGroup, ApiProviderList, ApiProviderTarget, UpstreamModelsRequest } from './apiProviders';
+import type { PluginList, StorePlugin } from './plugins';
 import type { ActivityScope } from './activityScope';
 import type { OlderBuckets, OlderDays, OlderDaysQuery, OlderPage, OlderPageQuery, OlderRead } from './activityOlder';
 import type { ThinkingQuery, ThinkingReport } from './thinking';
@@ -170,6 +171,11 @@ export interface DesktopApi {
   /** Refreshes one account's login token, or every account's when omitted. */
   renewCredentials(credentialId?: string): Promise<CredentialRenewResult>;
   credentialModels(credentialId: string): Promise<CredentialModel[]>;
+  plugins(): Promise<PluginList>;
+  pluginStore(refresh: boolean): Promise<StorePlugin[]>;
+  installPlugin(id: string): Promise<PluginList>;
+  setPluginEnabled(id: string, enabled: boolean): Promise<PluginList>;
+  deletePlugin(id: string): Promise<PluginList>;
   /** API-key upstreams from config.user.yaml's `api-keys` section; keys arrive masked. */
   apiProviders(): Promise<ApiProviderList>;
   setApiKeyEnabled(family: ApiKeyFamily, name: string, id: string, enabled: boolean): Promise<ApiProviderGroup[]>;
@@ -291,6 +297,11 @@ export const INVOKE = {
   exportCredential: 'cred:export',
   renewCredentials: 'cred:renew',
   credentialModels: 'cred:models',
+  plugins: 'plugins:list',
+  pluginStore: 'plugins:store',
+  installPlugin: 'plugins:install',
+  setPluginEnabled: 'plugins:enabled',
+  deletePlugin: 'plugins:delete',
   apiProviders: 'providers:list',
   setApiKeyEnabled: 'providers:key-enabled',
   saveApiProvider: 'providers:save',

@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
+import { management } from './managementClient';
+import { deletePlugin, installPlugin, listPlugins, setPluginEnabled } from './plugins';
+
+const fixture = vi.hoisted(() => ({
+  yaml: '',
+  attached: true,
+  applyConfig: vi.fn(),
+}));
+vi.mock('./proxyLaunch', () => ({
+  ensureUserConfigFile: vi.fn(),
+  readUserConfig: () => fixture.yaml,
+  writeUserConfig: (yaml: string) => { fixture.yaml = yaml; },
+}));
+vi.mock('./proxySupervisor', () => ({
+  proxy: {
+    get attached() { return fixture.attached; },
+    isRunning: () => true,
+    applyConfig: fixture.applyConfig,
+  },
+}));
+
+const ENDPOINT = 'http://127.0.0.1:8317';
+const BASE = `${ENDPOINT}/v8/management`;
+const fetch = vi.fn<typeof globalThis.fetch>();
+const plugin = (enabled: boolean, loaded: boolean) => ({ id: 'gemini-cli', enabled, effective_enabled: loaded });
+const listing = (plugins: object[], support = '0') => Response.json({ plugins }, { headers: { 'X-CPA-SUPPORT-PLUGIN': support } });
+const requests = () => fetch.mock.calls.map(([url, options]) => `${options?.method} ${String(url).slice(BASE.length)}`);
+
+beforeEach(() => {
+  fixture.yaml = '# Keep my comments\nrouting:\n  strategy: soonest-reset\n';
+  fixture.attached = true;
+  fixture.applyConfig.mockClear();
+  fetch.mockReset();
+  vi.stubGlobal('fetch', fetch);
+  management.configure(ENDPOINT, 'test-management');
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it('copies the installed config, enables plugins and waits for a supervised reload', async () => {
+  fixture.attached = false;
+  fixture.yaml += `plugins:
+  enabled: false # Global switch
+  configs:
+    gemini-cli:
+      enabled: false # Plugin switch
+      store:
+        name: Old name # Manifest name
+        version: 0.1.0
+      stale: true
+    other:
+      enabled: false # Other plugin
+`;
+  const config = { enabled: true, store: { name: 'Gemini CLI', version: '1.0.0', repository: 'https://example.com/gemini-cli' } };
+  fetch.mockResolvedValueOnce(Response.json({ status: 'installed' }))
+    .mockResolvedValueOnce(Response.json(config))
+    .mockResolvedValueOnce(listing([plugin(true, false)]))
+    .mockResolvedValueOnce(listing([plugin(true, true)]));
+
+  expect((await installPlugin('gemini-cli')).plugins).toEqual([
+    { id: 'gemini-cli', name: 'Gemini CLI', version: '1.0.0', enabled: true, loaded: true, oauthProviders: [] },
+  ]);
+  expect(requests()).toEqual([
+    'POST /plugins/store/gemini-cli/install', 'GET /config/plugins/configs/gemini-cli', 'GET /plugins', 'GET /plugins',
+  ]);
+  expect(parse(fixture.yaml)).toEqual({
+    routing: { strategy: 'soonest-reset' },
+    plugins: { enabled: true, configs: { 'gemini-cli': config, other: { enabled: false } } },
+  });
+  for (const comment of ['Keep my comments', 'Global switch', 'Plugin switch', 'Manifest name', 'Other plugin']) {
+    expect(fixture.yaml).toContain(`# ${comment}`);
+  }
+  expect(fixture.applyConfig).toHaveBeenCalledOnce();
+});
+
+it('creates an enabled entry and disables it without removing other settings', async () => {
+  fetch.mockResolvedValueOnce(listing([plugin(true, true)])).mockResolvedValueOnce(listing([plugin(false, false)]));
+
+  await setPluginEnabled('gemini-cli', true);
+  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: { 'gemini-cli': { enabled: true } } });
+
+  fixture.yaml = fixture.yaml.replace('gemini-cli:\n      enabled: true', 'gemini-cli:\n      enabled: true # Plugin switch\n      store:\n        version: 1.0.0');
+  await setPluginEnabled('gemini-cli', false);
+  expect(parse(fixture.yaml).plugins).toEqual({
+    enabled: true, configs: { 'gemini-cli': { enabled: false, store: { version: '1.0.0' } } },
+  });
+  expect(fixture.yaml).toContain('enabled: false # Plugin switch');
+  expect(requests()).toEqual(['GET /plugins', 'GET /plugins']);
+  expect(fixture.applyConfig).toHaveBeenCalledTimes(2);
+});
+
+it('deletes the plugin through management and removes its user config entry', async () => {
+  fixture.yaml += `plugins:
+  enabled: true
+  configs:
+    gemini-cli: { enabled: true }
+    other: { enabled: false } # Keep this plugin
+`;
+  fetch.mockResolvedValueOnce(Response.json({ status: 'deleted' })).mockResolvedValueOnce(listing([]));
+  expect((await deletePlugin('gemini-cli')).plugins).toEqual([]);
+  expect(requests()).toEqual(['DELETE /plugins/gemini-cli', 'GET /plugins']);
+  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: { other: { enabled: false } } });
+  expect(fixture.yaml).toContain('# Keep this plugin');
+  expect(fixture.applyConfig).toHaveBeenCalledOnce();
+});
+
+it('refuses install and delete before calling the proxy when config.user.yaml is malformed', async () => {
+  fixture.yaml = 'plugins: [unclosed\n';
+  await expect(installPlugin('gemini-cli')).rejects.toThrow('Fix config.user.yaml first');
+  await expect(deletePlugin('gemini-cli')).rejects.toThrow('Fix config.user.yaml first');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('prefers loaded metadata and returns OAuth providers only for loaded plugins', async () => {
+  fixture.yaml += `plugins:
+  configs:
+    gemini-cli:
+      store: { name: Store Gemini, version: 0.1.0 }
+    audit:
+      store: { name: Request Audit, version: 1.0.0 }
+`;
+  fetch.mockResolvedValueOnce(listing([
+    { ...plugin(true, true), metadata: { name: 'Gemini plugin', version: '2.0.0' }, oauth_provider_entries: [{ identifier: 'gemini-cli', name: 'Gemini sign-in' }], oauth_providers: ['ignored'] },
+    { id: 'audit', enabled: false, effective_enabled: false, oauth_providers: ['hidden'] },
+    { id: 'fallback', enabled: true, effective_enabled: true, oauth_providers: ['gemini-cli'] },
+  ]));
+  expect((await listPlugins()).plugins).toEqual([
+    { id: 'gemini-cli', name: 'Gemini plugin', version: '2.0.0', enabled: true, loaded: true, oauthProviders: [{ id: 'gemini-cli', label: 'Gemini sign-in' }] },
+    { id: 'audit', name: 'Request Audit', version: '1.0.0', enabled: false, loaded: false, oauthProviders: [] },
+    { id: 'fallback', name: 'fallback', version: null, enabled: true, loaded: true, oauthProviders: [{ id: 'gemini-cli', label: 'Gemini CLI' }] },
+  ]);
+});
+
+it.each([
+  { platform: 'win32', header: '0', supported: true },
+  { platform: 'linux', header: '1', supported: true },
+  { platform: 'linux', header: '0', supported: false },
+])('reports support on $platform with header $header', async ({ platform, header, supported }) => {
+  vi.stubGlobal('process', { ...process, platform });
+  fetch.mockResolvedValueOnce(listing([], header));
+  expect((await listPlugins()).supported).toBe(supported);
+});

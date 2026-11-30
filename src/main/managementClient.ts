@@ -9,6 +9,31 @@ const REFRESH_TIMEOUT_MS = 60_000;
 const PING_TIMEOUT_MS = 1_500;
 /** The proxy bounds a window start at one minute (docs/desktop-api.md); this leaves room for its reply. */
 const WINDOW_START_TIMEOUT_MS = 70_000;
+/** Plugin installation downloads a release asset from GitHub. */
+const PLUGIN_INSTALL_TIMEOUT_MS = 120_000;
+
+interface PluginEntry {
+  id: string;
+  enabled: boolean;
+  effective_enabled: boolean;
+  oauth_provider_entries?: { identifier: string; name: string }[];
+  oauth_providers?: string[];
+  metadata?: { name?: string; version?: string };
+}
+
+interface PluginStoreEntry {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  version: string;
+  repository: string;
+  homepage?: string;
+  tags?: string[];
+  installed: boolean;
+  installed_version?: string;
+  update_available: boolean;
+}
 
 export class ManagementError extends Error {
   constructor(message: string, readonly status: number) {
@@ -65,7 +90,8 @@ class ManagementClient {
       data = text;
     }
     if (!res.ok) {
-      const message = typeof data === 'object' && data && 'error' in data ? String((data as { error: unknown }).error) : `HTTP ${res.status}`;
+      const detail = typeof data === 'object' ? data as { error?: unknown; message?: unknown } | null : null;
+      const message = optStr(detail?.message) ?? (detail?.error === undefined ? `HTTP ${res.status}` : String(detail.error));
       throw new ManagementError(message, res.status);
     }
     return { data, text, headers: res.headers };
@@ -195,6 +221,28 @@ class ManagementClient {
 
   async resetLockouts(): Promise<void> {
     await this.request('DELETE', '/server/lockouts');
+  }
+
+  async plugins(timeoutMs = REQUEST_TIMEOUT_MS): Promise<{ entries: PluginEntry[]; cgo: boolean }> {
+    const { data, headers } = await this.send('GET', '/plugins', undefined, timeoutMs);
+    return { entries: (data as { plugins: PluginEntry[] }).plugins, cgo: headers.get('X-CPA-SUPPORT-PLUGIN') === '1' };
+  }
+
+  async pluginStore(refresh: boolean): Promise<PluginStoreEntry[]> {
+    const data = await this.request('GET', refresh ? '/plugins/store?refresh=true' : '/plugins/store');
+    return (data as { plugins: PluginStoreEntry[] }).plugins;
+  }
+
+  async installPlugin(id: string): Promise<void> {
+    await this.request('POST', `/plugins/store/${encodeURIComponent(id)}/install`, undefined, PLUGIN_INSTALL_TIMEOUT_MS);
+  }
+
+  async pluginConfig(id: string): Promise<Record<string, unknown>> {
+    return await this.request('GET', `/config/plugins/configs/${encodeURIComponent(id)}`) as Record<string, unknown>;
+  }
+
+  async deletePlugin(id: string): Promise<void> {
+    await this.request('DELETE', `/plugins/${encodeURIComponent(id)}`);
   }
 
   /** Tray "Use account" override; an empty authIndex restores automatic routing. */

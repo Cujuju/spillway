@@ -2,8 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { randomUUID } from 'node:crypto';
 import { thinkingTestPlan, thinkingTestRunner, thinkingTests, clearThinkingTests } from './thinkingTestService';
 import { evalReplay, forgetEvalExport, importEvalFile, invalidateEval, prepareEvalExport, prepareEvalReplay, saveEvalExport, withEvalDeletion } from './evalService';
-import type { Document } from 'yaml';
-import type { ApiProviderGroup, ApiProviderList } from '@shared/apiProviders';
+import type { ApiProviderList } from '@shared/apiProviders';
 import { parseBuildInfo } from '@shared/buildInfo';
 import { INVOKE, SEND, type DesktopApi } from '@shared/ipc';
 import type { ClientId } from '@shared/types';
@@ -24,11 +23,13 @@ import { history } from './historyStore';
 import { exportUsage } from './usageExport';
 import { management } from './managementClient';
 import { activityStorage, appPaths, PROXY_EXE_NAME } from './paths';
-import { ensureUserConfigFile, readUserConfig, writeUserConfig } from './proxyLaunch';
+import { ensureUserConfigFile, readUserConfig } from './proxyLaunch';
+import { deletePlugin, installPlugin, listPlugins, pluginStore, setPluginEnabled } from './plugins';
 import { proxy } from './proxySupervisor';
 import { proxyIdentity } from './proxyIdentity';
 import { requestQuit } from './quit';
 import { getSettings, regenerateClientApiKey, setSettings } from './settingsStore';
+import { editUserConfig } from './userConfig';
 import { setAppTrayTooltip, syncLimitTrays, taskbarDark } from './tray';
 import { updates } from './updater';
 import { usage } from './usagePoller';
@@ -95,18 +96,6 @@ async function applySettings(next: AppSettings): Promise<AppSettings> {
     await proxy.applyConfig();
   }
   return getSettings();
-}
-
-/** Edits config.user.yaml (kept comments and all), then applies it to a running proxy; returns the groups after. */
-async function editUserConfig(fn: (doc: Document) => void): Promise<ApiProviderGroup[]> {
-  // A new file starts from the template, so its explanatory header is kept.
-  ensureUserConfigFile();
-  const doc = parseForEdit(readUserConfig());
-  fn(doc);
-  writeUserConfig(doc.toString());
-  if (!proxy.isRunning()) return readGroups(doc);
-  await proxy.applyConfig();
-  return readGroups(parseForEdit(readUserConfig()));
 }
 
 function listApiProviders(): ApiProviderList {
@@ -345,10 +334,12 @@ const handlers: Handlers = {
     return result;
   },
   credentialModels: (id) => management.credentialModels(credentialName(id)),
+  plugins: () => listPlugins(),
+  pluginStore, installPlugin, setPluginEnabled, deletePlugin,
   apiProviders: () => listApiProviders(),
-  setApiKeyEnabled: (family, name, id, enabled) => editUserConfig((doc) => setKeyEnabled(doc, family, name, id, enabled)),
-  saveApiProvider: (draft, target) => editUserConfig((doc) => applyDraft(doc, draft, target)),
-  deleteApiProvider: (family, name) => editUserConfig((doc) => removeGroup(doc, family, name)),
+  setApiKeyEnabled: async (family, name, id, enabled) => readGroups(await editUserConfig((doc) => setKeyEnabled(doc, family, name, id, enabled))),
+  saveApiProvider: async (draft, target) => readGroups(await editUserConfig((doc) => applyDraft(doc, draft, target))),
+  deleteApiProvider: async (family, name) => readGroups(await editUserConfig((doc) => removeGroup(doc, family, name))),
   upstreamModels: (request) => listUpstreamModels(request, (t) => modelListKey(parseForEdit(readUserConfig()), t.family, t.name)),
   setLimitTrays: (images) => syncLimitTrays(images),
   setAppTooltip: (text) => setAppTrayTooltip(text),

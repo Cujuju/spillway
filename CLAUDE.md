@@ -34,6 +34,7 @@ Electron 45 + SolidJS tray app supervising the CLIProxyAPI fork (Cujuju/CLIProxy
 - Prices: `src/shared/modelPrices.ts` is the bundled, dated table (checked daily against the providers' pages by `scripts/checkPrices.mts`). Models it lacks get prices from LiteLLM's catalog (`src/main/priceCatalog.ts`), downloaded daily and cached in `price-catalog.json`. Every thread that prices calls `installCatalogPrices` with the main process's catalog; bundled entries always win.
 - Agent API (`src/main/agentApi.ts`, `docs/agent-api.md`): loopback HTTP API, address in `agent-api.json`, with the management key as the bearer token. `GET /v1/session-usage` reports a session set plus its descendants from retained requests only (hourly totals have no session key). When requests have aged out or a session is unknown, it withholds totals. T3 threads resolve to `<client>:<nativeId>`.
 - Proxy settings reach the proxy by rewriting `config.yaml` (`proxy.applyConfig()`); the proxy hot-reloads it. Don't add management PUTs for settings the app owns.
+- Plugins live under `plugins.*` in `config.user.yaml`. After management install, copy back `plugins.configs.<id>`. Windows loads plugins without cgo.
 
 - Themes: one palette per theme in `src/shared/themes.ts`, used by the renderer (inline CSS vars) and the window background. Tints derive in `tokens.css`; don't hardcode colours.
 - Email masking: the renderer's `snapshot` memo masks every credential field when "Show emails" is off, so views never handle raw emails. Main-process text (notifications) uses `maskEmails`.

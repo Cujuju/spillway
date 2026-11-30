@@ -3,23 +3,14 @@ import { comboKey, taskStats, turnStats, type CompareQuery, type CompareReport, 
 import { inScope, normalizeScope } from '@shared/activityScope';
 import { promptTokens, tokenCost } from '@shared/modelPrices';
 import type { Db } from './activityDb';
+import { clipDaySpan, daySpan, localMidnight } from './activityDaySpan';
 import type { ActivityTotal } from './activityTotals';
 import { scopeClause } from './activityStore';
 import { estimateQuotaWindows, planReachForCombo, type QuotaContext } from './quotaValue';
 import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type Request, type RetainedTurns, type Turn, type WindowRequest } from './retainedTurns';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Longest parent chain followed to a root; deeper or cyclic chains stop at the last session reached. */
 const MAX_PARENT_DEPTH = 64;
-
-const midnight = (day: string) => { const [y, m, d] = day.split('-').map(Number); return new Date(y!, m! - 1, d!).getTime(); };
-/** Local calendar days from `from` through `to`, both included; rounding absorbs DST's 23- and 25-hour days. */
-const daysThrough = (from: string, to: string) => Math.round((midnight(to) - midnight(from)) / DAY_MS) + 1;
-const clip = (from: string | null, range: DaySpan): DaySpan | null => {
-  if (from === null || from > range.to) return null;
-  const start = from > range.from ? from : range.from;
-  return { from: start, to: range.to, days: daysThrough(start, range.to) };
-};
 
 /** Renderer input arrives untyped over IPC. */
 function normalizeQuery(raw: Partial<CompareQuery> | undefined): CompareQuery | null {
@@ -40,7 +31,7 @@ export function compareActivity(
   const q = normalizeQuery(raw);
   if (!q) return null;
   const to = Math.min(q.to, now);
-  const range: DaySpan = { from: localDay(q.from), to: localDay(to), days: daysThrough(localDay(q.from), localDay(to)) };
+  const range = daySpan(localDay(q.from), localDay(to));
   const rows = new Map<string, CompareRow>();
   const providerWeights = new Map<string, Map<string, number>>();
   const authWeights = new Map<string, Map<string, number>>();
@@ -58,7 +49,7 @@ export function compareActivity(
   let sharesFrom: string | null = null;
   for (const t of totals) {
     if (t.detailRequests > 0 && (sharesFrom === null || t.day < sharesFrom)) sharesFrom = t.day;
-    const start = t.start ?? midnight(t.day);
+    const start = t.start ?? localMidnight(t.day);
     if (start < q.from || start > q.to || !inScope(q.scope, t)) continue;
     const model = t.effectiveModel ?? t.model;
     if (!t.reasoningEffort) {
@@ -77,7 +68,7 @@ export function compareActivity(
     if (t.authIndex) addWeight(authWeights, r.key, t.authIndex, weight);
   }
   const oldest = (db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
-  const retained = clip(oldest, range);
+  const retained = clipDaySpan(oldest, range);
   if (retained) {
     const clause = scopeClause(q.scope);
     let requests: readonly WindowRequest[] | undefined;
@@ -104,7 +95,7 @@ export function compareActivity(
   const models = [...unknown.values()].filter((u) => u.requests > 0).sort((a, b) => b.costUsd - a.costUsd);
   return {
     combos: [...rows.values()].sort((a, b) => b.whole.costUsd - a.whole.costUsd || b.whole.requests - a.whole.requests),
-    range, retained, shares: clip(sharesFrom, range),
+    range, retained, shares: clipDaySpan(sharesFrom, range),
     unknownEffort: { requests: models.reduce((n, u) => n + u.requests, 0), costUsd: models.reduce((n, u) => n + u.costUsd, 0), unpricedRequests: models.reduce((n, u) => n + u.unpricedRequests, 0), models },
   };
 }

@@ -1,0 +1,65 @@
+/* ── Eval cases and export ── */
+.eval-list {
+  --record-table-max: 220px;
+  margin-bottom: var(--spacing-4);
+}
+.eval-editor-head {
+  margin-bottom: var(--spacing-2);
+}
+.form-grid {
+  --form-col-min: 200px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--form-col-min), 1fr));
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-3);
+}
+.form-grid .form-field.wide {
+  grid-column: 1 / -1;
+}
+.form-grid .form-field > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.form-grid textarea.input {
+  height: auto;
+  padding-block: var(--spacing-1_5);
+  resize: vertical;
+  font-family: inherit;
+}
+.assertion-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+}
+.assertion-row .input {
+  flex: 1;
+  min-width: 0;
+}
+/* Grows with multi-line values instead of clipping them. */
+.form-grid .assertion-row textarea.input {
+  field-sizing: content;
+  min-height: var(--control-height);
+  resize: none;
+}
+.assertion-add {
+  align-self: flex-start;
+}
+.eval-section {
+  margin-top: var(--spacing-4);
+  padding-top: var(--spacing-4);
+  border-top: var(--border-width) solid var(--color-divider);
+}
+.export-job {
+  margin-top: var(--spacing-4);
+}
+.export-job .stat-strip.inset {
+  margin-bottom: 0;
+}
+.export-path {
+  margin: var(--spacing-2) 0 0;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}

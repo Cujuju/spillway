@@ -1,0 +1,172 @@
+/* Activity → Traces and Evals, and their dialogs: card heads, key-value grids, record tables, body viewers. */
+
+.inspect {
+  display: grid;
+  gap: var(--card-gap);
+}
+.inspect > .card + .card,
+.inspect .card + .card {
+  margin-top: 0;
+}
+
+/* ── Card head: title, its badges and info icon, actions pushed right ── */
+.panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  min-height: var(--control-height);
+  margin-bottom: var(--spacing-3);
+}
+.panel-head > .section-label {
+  margin: 0;
+}
+.panel-head-end {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  margin-left: auto;
+}
+.panel-count {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.panel-head .btn svg,
+.inspect-actions .btn svg {
+  flex-shrink: 0;
+}
+
+.inspect-notice {
+  margin: var(--spacing-3) 0 0;
+}
+
+/* ── Stats inside a card: the stat strip, framed ── */
+.stat-strip.inset {
+  --stat-cell-min: 120px;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-btn);
+  margin-bottom: var(--spacing-4);
+}
+.stat-strip.inset .stat-value {
+  font-size: var(--text-md);
+}
+/* Failures and drops read red; the stat classes set their own colour. */
+.stat-cell .danger-text {
+  color: var(--color-red-light);
+}
+
+/* ── Key-value grid ── */
+.kv-grid {
+  --kv-min: 180px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--kv-min), 1fr));
+  gap: var(--spacing-3) var(--spacing-4);
+  margin: 0 0 var(--spacing-4);
+}
+.kv {
+  min-width: 0;
+}
+.kv-wide {
+  grid-column: 1 / -1;
+}
+.kv dt {
+  font-size: var(--text-xxs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  margin-bottom: var(--spacing-1);
+}
+.kv dd {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  margin: 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+/* ── Rows of settings inside a card, and an action row ── */
+.inspect-rows {
+  border-top: var(--border-width) solid var(--color-divider);
+}
+.inspect-rows .list-row {
+  padding-inline: 0;
+}
+.inspect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-1_5);
+  margin-top: var(--spacing-3);
+}
+.inspect-details {
+  margin-block: var(--spacing-3);
+  font-size: var(--text-xs);
+}
+.inspect-details summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+
+/* ── Record tables: scroll inside the card; the selected row is tinted ── */
+.archive-table,
+.trace-table {
+  --record-table-max: 480px;
+  max-height: var(--record-table-max);
+  overflow: auto;
+  margin-inline: calc(-1 * var(--card-pad));
+}
+.archive-table .table.dense :is(th, td):first-child,
+.trace-table .table.dense :is(th, td):first-child {
+  padding-left: var(--card-pad);
+}
+.archive-table .table.dense :is(th, td):last-child,
+.trace-table .table.dense :is(th, td):last-child {
+  padding-right: var(--card-pad);
+}
+.archive-table thead th,
+.trace-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  background: var(--color-surface);
+}
+/* Rows that open their exchange on click, Enter or Space. */
+.table tr.inspectable {
+  cursor: pointer;
+}
+.table tr.inspectable:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent-border);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+.table tr.selected td {
+  background: var(--color-accent-subtle);
+}
+.col-check {
+  width: var(--control-height);
+}
+.col-check input {
+  display: block;
+  margin: 0;
+}
+.list-more {
+  display: flex;
+  margin: var(--spacing-2) auto 0;
+}
+.empty-note {
+  margin: 0;
+  padding: var(--spacing-6) var(--spacing-3);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}

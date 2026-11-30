@@ -3,12 +3,12 @@ import { durableTransaction, type Db } from './activityDb';
 import { ARCHIVE_PAGE_SIZE, CAPTURE_BODY_LIMIT, normalizeArchivePolicy, type ArchiveDetail, type ArchiveEntry, type ArchivePage, type ArchivePolicy, type ArchiveQuery, type ArchiveStatus, type CapturePage, type CaptureCut } from '@shared/archive';
 import { sessionKind, type ActivityEvent } from '@shared/types';
 import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, storeBody, readBody, expireThread, storedBytes, refreshThread } from './archivePieces';
-import { WIRE_SCHEMA, ingestWire, readFullWireBody, readWireMessages, wireThread, type WireDetail } from './archiveStreams';
+import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
 import { CLICKHOUSE_CDC_WIRE_VERSION } from './clickhouseWire';
 import { normalizeTransport } from '@shared/activityTransport';
-import { readOutcome, readWebSocketOutcome } from './requestOutcome';
-import { TEST_ROUTES } from './thinkingTestCodec';
+import { readArchiveMeta, writeArchiveMeta } from './archiveMeta';
+import { backfillArchiveOutcomes, readOutcomesBeforeDrop, writeOpenSocketOutcomes, writeOutcome } from './archiveOutcomes';
 
 export const ARCHIVE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS archive_entries (
@@ -36,13 +36,6 @@ const TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
 const MAX_METADATA = 20_000;
 /** Minimum interval between automatic retention/eviction passes during normal polling and ingest. */
 const PRUNE_INTERVAL_MS = 60_000;
-/** Captures the backfill cursor scans per prune pass (spaced by PRUNE_INTERVAL_MS); bodies about to be dropped are read beyond it. */
-const OUTCOME_BACKFILL_PAGE = 100;
-/** V2 reruns the backfill once: V1 skipped WebSocket, partial WebSocket and >8 MB captures. */
-const OUTCOME_BACKFILL_DONE = 'outcomeBackfillV2Done', OUTCOME_BACKFILL_CURSOR = 'outcomeBackfillV2Cursor';
-const OUTCOME_ELIGIBLE = "(state='complete' OR (state='partial' AND json_extract(detail,'$.format')='websocket'))";
-/** Open sockets: finished turns are read only when their bodies are about to be cleared; rescanning per turn would grow with the socket. */
-const OPEN_SOCKET = "(state='pending' AND json_extract(detail,'$.format')='websocket')";
 /** Grace window before an unobserved pending trace is settled as missing once caught up. */
 const CAPTURE_PENDING_TIMEOUT_MS = 10 * 60_000;
 /** Proxy spool page size (CapturePageRecords in CLIProxyAPI); a full v2 page means more backlog awaits. */
@@ -86,11 +79,8 @@ export class ArchiveStore {
       for (const r of rows) this.sink?.append({ kind: 'finalized', traceId: r.trace_id, at: r.at, captureState: r.state, record: { state: r.state, reason }, content: null });
     })();
   }
-  private read<T>(key: string, fallback: T): T {
-    const row = this.db.prepare('SELECT value FROM archive_meta WHERE key = ?').get(key) as { value: string } | undefined;
-    return row ? JSON.parse(row.value) as T : fallback;
-  }
-  private write(key: string, value: unknown): void { this.db.prepare('INSERT INTO archive_meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value)); }
+  private read<T>(key: string, fallback: T): T { return readArchiveMeta(this.db, key, fallback); }
+  private write(key: string, value: unknown): void { writeArchiveMeta(this.db, key, value); }
   setPolicy(raw: ArchivePolicy): ArchiveStatus {
     return durableTransaction(this.db, () => {
       if (this.policy.maxBytes !== normalizeArchivePolicy(raw).maxBytes) this.db.exec("UPDATE archive_threads SET over_budget=0");
@@ -116,47 +106,8 @@ export class ArchiveStore {
       const attempt = { requestId: e.requestId, selectionId: e.selectionId, at: e.at, provenance };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO archive_attempts SELECT ?,?,? WHERE (SELECT count(*) FROM archive_attempts WHERE trace_id=?) < 200').run(identity, e.traceId, JSON.stringify(attempt), e.traceId);
       if (inserted.changes) this.sink?.append({ kind: 'attempt', traceId: e.traceId!, at: e.at, captureState: '', record: { ...attempt, sessionId: e.sessionId, model: e.model, provider: e.provider, client: e.client }, content: null });
-      this.writeOutcome(e.traceId!);
+      writeOutcome(this.db, e.traceId!);
     })();
-  }
-  private writeOutcome(traceId: string, eligible = OUTCOME_ELIGIBLE): void {
-    const row = this.db.prepare(`SELECT path,detail FROM archive_entries WHERE trace_id=? AND ${eligible}`).get(traceId) as Pick<Row, 'path' | 'detail'> | undefined;
-    if (!row || !TEST_ROUTES.includes(row.path)) return;
-    let outcome: ReturnType<typeof readOutcome> = null;
-    const stopReasons = new Map<string, string | null>();
-    try {
-      const detail = JSON.parse(row.detail) as WireDetail | Pick<ArchiveDetail, 'format'>;
-      const wire = 'wire' in detail && detail.wire === 2 ? detail : null;
-      if (detail.format === 'websocket') {
-        const messages = wire ? readWireMessages(this.db, wire.entryId)
-          : readBody(this.db, row.detail).frames.map(({ direction, payload }) => ({ direction, text: payload }));
-        for (const { direction, text } of messages) {
-          if (direction !== 'response') continue;
-          const terminal = readWebSocketOutcome(text);
-          if (terminal) stopReasons.set(terminal.responseId, terminal.stopReason);
-        }
-      } else {
-        const { request, response } = wire ? readFullWireBody(this.db, wire) : readBody(this.db, row.detail);
-        outcome = readOutcome(row.path, request, response);
-      }
-    } catch { return; }
-    if (outcome) this.db.prepare("UPDATE requests SET event=json_set(event,'$.outcome',json(?)) WHERE json_extract(event,'$.traceId')=? AND failed=0").run(JSON.stringify(outcome), traceId);
-    if (stopReasons.size) {
-      const requests = this.db.prepare("SELECT id,json_extract(event,'$.upstreamId') AS upstreamId FROM requests WHERE json_extract(event,'$.traceId')=?")
-        .all(traceId) as { id: number; upstreamId: string | null }[];
-      const update = this.db.prepare("UPDATE requests SET event=json_set(event,'$.outcome',json(?)) WHERE id=?");
-      for (const { id, upstreamId } of requests) {
-        if (upstreamId === null) continue;
-        const stopReason = stopReasons.get(upstreamId);
-        if (stopReason !== undefined) update.run(JSON.stringify({ stopReason, toolErrors: null, interrupted: null }), id);
-      }
-    }
-  }
-  private readBeforeDrop(where: 'thread_id=?' | 'id=?' | '1', ...args: string[]): void {
-    if (this.read(OUTCOME_BACKFILL_DONE, false)) return;
-    const rows = this.db.prepare(`SELECT trace_id FROM archive_entries WHERE ${where} AND ${OUTCOME_ELIGIBLE} AND bytes>0 AND rowid>?`)
-      .all(...args, this.read(OUTCOME_BACKFILL_CURSOR, 0)) as { trace_id: string }[];
-    for (const row of rows) this.writeOutcome(row.trace_id);
   }
   ingest(page: CapturePage): void {
     this.ingestBatch([page]);
@@ -189,7 +140,7 @@ export class ArchiveStore {
               emitCdcCaptureChunks(this.db, { entryId: r.id, traceId: r.trace_id, captureId: r.capture_id, epoch: r.capture_epoch, startedAt: r.at, thread: r.thread_id ?? wireThread(r.capture_epoch, r.capture_id) }, this.sink);
             }
             this.sink?.append({ kind: 'finalized', traceId: r.trace_id, at: r.at, captureState: 'partial', record: { state: 'partial', reason: 'capture-journal-reset' }, content: null });
-            this.writeOutcome(r.trace_id);
+            writeOutcome(this.db, r.trace_id);
           }
         }
         for (const r of page.records) {
@@ -198,7 +149,7 @@ export class ArchiveStore {
           if (page.version === 2) {
             if (r.epoch !== page.epoch || r.sequence !== sequence + 1) throw new Error('Capture journal sequence gap');
             ingestWire(this.db, r, this.sink);
-            if (r.event === 'end') this.writeOutcome(r.traceId);
+            if (r.event === 'end') writeOutcome(this.db, r.traceId);
             sequence = r.sequence; continue;
           }
           if (r.sequence !== sequence + 1) this.write('gaps', this.read('gaps', 0) + r.sequence - sequence - 1);
@@ -226,7 +177,7 @@ export class ArchiveStore {
             while (refs && storedBytes(this.db) > this.policy.maxBytes) {
               const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE id<>? AND ${EVICTABLE_THREAD} ORDER BY last_at,id LIMIT 1`).get(thread) as { id: string } | undefined;
               if (!oldest) break;
-              this.readBeforeDrop('thread_id=?', oldest.id);
+              readOutcomesBeforeDrop(this.db, 'thread_id=?', oldest.id);
               expireThread(this.db, oldest.id);
             }
           } else {
@@ -237,7 +188,7 @@ export class ArchiveStore {
             const owner = this.db.prepare('SELECT thread_id FROM archive_entries WHERE id=?').get(id) as { thread_id: string | null };
             if (owner.thread_id) refreshThread(this.db, owner.thread_id);
           }
-          if (r.state === 'complete') this.writeOutcome(r.traceId);
+          if (r.state === 'complete') writeOutcome(this.db, r.traceId);
           this.sink?.append({ kind: 'capture', traceId: r.traceId, at: r.startedAt, captureState: (this.db.prepare('SELECT state FROM archive_entries WHERE id=?').get(id) as { state: string }).state, record: { ...metadata, captureId: r.id, epoch: r.epoch, sequence: r.sequence, method: r.method, path: r.path, status: r.status, state: r.state, reason: r.reason, startedAt: r.startedAt, frameCount: frames.length }, content: refs });
         }
         this.write('epoch', page.epoch); this.write('sequence', sequence);
@@ -253,30 +204,22 @@ export class ArchiveStore {
     if (!force && now - this.lastPruned < PRUNE_INTERVAL_MS) return;
     const cutoff = new Date(now - this.policy.retentionDays * 86_400_000).toISOString();
     this.db.transaction(() => {
-      if (!this.read(OUTCOME_BACKFILL_DONE, false)) {
-        const cursor = this.read(OUTCOME_BACKFILL_CURSOR, 0);
-        const rows = this.db.prepare(`SELECT rowid,trace_id FROM archive_entries WHERE ${OUTCOME_ELIGIBLE} AND bytes>0 AND rowid>? ORDER BY rowid LIMIT ?`)
-          .all(cursor, OUTCOME_BACKFILL_PAGE) as { rowid: number; trace_id: string }[];
-        for (const row of rows) this.writeOutcome(row.trace_id);
-        const last = rows.at(-1);
-        if (last) this.write(OUTCOME_BACKFILL_CURSOR, last.rowid);
-        if (rows.length < OUTCOME_BACKFILL_PAGE) this.write(OUTCOME_BACKFILL_DONE, true);
-      }
+      backfillArchiveOutcomes(this.db);
       for (const r of this.db.prepare(`SELECT id FROM archive_threads WHERE last_at < ? AND ${EVICTABLE_THREAD}`).all(cutoff) as { id: string }[]) {
-        this.readBeforeDrop('thread_id=?', r.id);
+        readOutcomesBeforeDrop(this.db, 'thread_id=?', r.id);
         expireThread(this.db, r.id);
       }
       while (storedBytes(this.db) > this.policy.maxBytes) {
         const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE ${EVICTABLE_THREAD} AND id<>(SELECT id FROM archive_threads ORDER BY last_at DESC,id DESC LIMIT 1) ORDER BY last_at,id LIMIT 1`).get() as { id: string } | undefined;
         if (!oldest) break;
-        this.readBeforeDrop('thread_id=?', oldest.id);
+        readOutcomesBeforeDrop(this.db, 'thread_id=?', oldest.id);
         expireThread(this.db, oldest.id);
       }
       if (!this.draining) this.settle('capture-unavailable-or-interrupted', new Date(now - CAPTURE_PENDING_TIMEOUT_MS).toISOString());
       const count = (this.db.prepare('SELECT count(*) AS n FROM archive_entries').get() as { n: number }).n;
       const obsolete = count > MAX_METADATA ? this.db.prepare("SELECT id,trace_id,thread_id,stored_bytes,bytes FROM archive_entries WHERE state<>'pending' AND NOT EXISTS(SELECT 1 FROM clickhouse_export WHERE backfill_cursor IS NOT NULL AND json_extract(config,'$.includeBodies')=1) AND NOT EXISTS(SELECT 1 FROM clickhouse_outbox q WHERE q.trace_id=archive_entries.trace_id AND q.content IS NOT NULL) ORDER BY at,id LIMIT ?").all(count - MAX_METADATA) as { id: string; trace_id: string; thread_id: string | null; stored_bytes: number; bytes: number }[] : [];
       for (const r of obsolete) {
-        this.readBeforeDrop('id=?', r.id);
+        readOutcomesBeforeDrop(this.db, 'id=?', r.id);
         this.db.prepare('UPDATE archive_threads SET stored_bytes=stored_bytes-?,logical_bytes=logical_bytes-? WHERE id=?').run(r.stored_bytes, r.bytes, r.thread_id);
         this.db.prepare('DELETE FROM archive_attempts WHERE trace_id=?').run(r.trace_id);
         this.db.prepare('DELETE FROM archive_search WHERE rowid=(SELECT search_key FROM archive_entries WHERE id=?)').run(r.id);
@@ -328,8 +271,8 @@ export class ArchiveStore {
   clearAcknowledged(): void { durableTransaction(this.db, () => this.write('proxyClearPending', false)); }
   clear(): void {
     durableTransaction(this.db, () => {
-      this.readBeforeDrop('1');
-      for (const r of this.db.prepare(`SELECT trace_id FROM archive_entries WHERE ${OPEN_SOCKET}`).all() as { trace_id: string }[]) this.writeOutcome(r.trace_id, OPEN_SOCKET);
+      readOutcomesBeforeDrop(this.db, '1');
+      writeOpenSocketOutcomes(this.db);
       this.db.exec(ARCHIVE_CLEAR_SQL);
     });
     this.lastPruned = 0;

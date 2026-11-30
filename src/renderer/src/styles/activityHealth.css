@@ -1,0 +1,43 @@
+/* ── Live rate-limit & speed health card ─────────────────────────── */
+.health-card {
+  margin-bottom: var(--page-gap);
+  flex-shrink: 0;
+}
+.health-card.health-compact .table-wrap {
+  max-height: 220px;
+  overflow: auto;
+}
+.health-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+.health-card.health-alert {
+  border-color: var(--color-amber-border);
+}
+.health-head {
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-2);
+}
+.health-head .section-label {
+  margin: 0;
+}
+.health-summary-badge {
+  margin-left: auto;
+}
+.health-empty {
+  margin: 0;
+  font-size: var(--text-body);
+}
+.health-reason {
+  margin-top: var(--spacing-0_5);
+  font-size: var(--text-xs);
+}
+.health-accounts {
+  text-decoration: underline dotted var(--color-border);
+  text-underline-offset: 2px;
+  cursor: default;
+}
+.warn-text {
+  color: var(--color-amber);
+}

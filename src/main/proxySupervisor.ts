@@ -5,7 +5,8 @@ import { createWriteStream, existsSync, renameSync, type FSWatcher, type WriteSt
 import type { BuildInfo } from '@shared/buildInfo';
 import type { LogLine, ProxyStatus } from '@shared/types';
 import { activityStorage, appPaths, resolveProxyExecutable } from './paths';
-import { captureJournalKey, newSupervisorPassword, portInUse, SUPERVISOR_PASSWORD_ENV, watchUserConfig, writeProxyConfig } from './proxyLaunch';
+import { captureJournalKey, newSupervisorPassword, portInUse, SUPERVISOR_PASSWORD_ENV, watchUserConfig } from './proxyLaunch';
+import { ProxyConfigApplication } from './proxyConfigApplication';
 import { getSecrets, getSettings } from './settingsStore';
 import { management } from './managementClient';
 import { LogBuffer } from './logBuffer';
@@ -23,9 +24,6 @@ const KILL_EXIT_WAIT_MS = 2_000;
 const MAX_CRASH_RESTARTS = 5;
 const CRASH_WINDOW_MS = 10 * 60_000;
 const RESTART_BACKOFF_BASE_MS = 1_000;
-/** Brief pauses let Windows readers close their handles while keeping live saves responsive. */
-const CONFIG_RETRY_DELAY_MS = 50;
-const MAX_CONFIG_RETRIES = 10;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const exitsWithin = (exited: Promise<void>, ms: number) => Promise.race([exited.then(() => true), sleep(ms).then(() => false)]);
@@ -34,7 +32,6 @@ const exitsWithin = (exited: Promise<void>, ms: number) => Promise.race([exited.
 const ATTACH_SWITCH = 'proxy-endpoint';
 const attachEndpoint = app.commandLine.getSwitchValue(ATTACH_SWITCH) || null;
 
-type ConfigApply = { child: ChildProcess | null; promise: Promise<void> };
 type StartOptions = { throwOnConfigError?: boolean };
 
 class ProxySupervisor extends EventEmitter {
@@ -46,8 +43,12 @@ class ProxySupervisor extends EventEmitter {
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private logFile: WriteStream | null = null;
   private userConfigWatcher: FSWatcher | null = null;
-  private configApply: ConfigApply | null = null;
-  private configError: string | null = null;
+  private readonly configApplication = new ProxyConfigApplication({
+    getChild: () => this.proc,
+    getLastError: () => this.status.lastError,
+    setStatus: (patch) => this.setStatus(patch),
+    log: (message) => this.log('app', message),
+  });
   readonly logs = new LogBuffer();
   private status: ProxyStatus = {
     state: 'stopped',
@@ -65,45 +66,7 @@ class ProxySupervisor extends EventEmitter {
   applyConfig(): Promise<void> {
     const child = this.proc;
     if (!this.attached && (!child || this.stopping)) return Promise.resolve();
-    if (this.configApply?.child === child) return this.configApply.promise;
-    const apply: ConfigApply = { child, promise: Promise.resolve().then(() => this.applyConfigWithRetry(apply)) };
-    this.configApply = apply;
-    return apply.promise;
-  }
-
-  private async applyConfigWithRetry(apply: ConfigApply): Promise<void> {
-    try {
-      for (let retries = 0; this.configApply === apply && this.proc === apply.child; retries++) {
-        try { this.applyConfigOnce(); return; }
-        catch (error) {
-          const fsError = error as (NodeJS.ErrnoException & { dest?: string }) | null;
-          if (retries === MAX_CONFIG_RETRIES || process.platform !== 'win32' ||
-            fsError?.code !== 'EPERM' || fsError.syscall !== 'rename' || fsError.dest !== appPaths.proxyConfigFile) {
-            this.configError = this.logConfigError(error);
-            this.setStatus({ lastError: this.configError });
-            throw error;
-          }
-        }
-        await sleep(CONFIG_RETRY_DELAY_MS);
-      }
-      throw new Error('Proxy stopped before applying config');
-    } finally {
-      if (this.configApply === apply) this.configApply = null;
-    }
-  }
-
-  private applyConfigOnce(): void {
-    const userConfigError = writeProxyConfig();
-    if (userConfigError) this.log('app', `config.user.yaml ignored: ${userConfigError}`);
-    const lastError = this.status.lastError === this.configError ? null : this.status.lastError;
-    this.configError = null;
-    this.setStatus({ userConfigError, lastError });
-  }
-
-  private logConfigError(error: unknown): string {
-    const message = `Could not write proxy config: ${error instanceof Error ? error.message : String(error)}`;
-    this.log('app', message);
-    return message;
+    return this.configApplication.apply(child);
   }
 
   /** True when the proxy was started elsewhere (`--proxy-endpoint`): the app never stops it, so its event stream doesn't end on quit. */
@@ -164,9 +127,9 @@ class ProxySupervisor extends EventEmitter {
       this.setStatus({ state: 'port-busy', executablePath: exe, port, endpoint, lastError, pid: null, startedAt: null });
       return;
     }
-    try { this.applyConfigOnce(); }
+    try { this.configApplication.applyOnce(); }
     catch (error) {
-      this.setStatus({ state: 'crashed', executablePath: exe, port, endpoint, lastError: this.logConfigError(error), pid: null, startedAt: null, build: null });
+      this.setStatus({ state: 'crashed', executablePath: exe, port, endpoint, lastError: this.configApplication.logError(error), pid: null, startedAt: null, build: null });
       if (throwOnConfigError) throw error;
       return;
     }
@@ -220,7 +183,7 @@ class ProxySupervisor extends EventEmitter {
       if (build) {
         if (this.proc !== child || this.stopping) return;
         this.log('app', 'proxy answered after the startup window');
-        this.setStatus({ lastError: this.configError });
+        this.setStatus({ lastError: this.configApplication.error });
         this.markReady(build);
         return;
       }
@@ -254,7 +217,7 @@ class ProxySupervisor extends EventEmitter {
       await sleep(READY_POLL_MS);
     }
     this.log('app', `proxy did not answer within ${READY_TIMEOUT_MS / 1000}s`);
-    this.setStatus({ lastError: this.configError ?? 'Proxy did not become ready' });
+    this.setStatus({ lastError: this.configApplication.error ?? 'Proxy did not become ready' });
     return null;
   }
 
@@ -294,8 +257,7 @@ class ProxySupervisor extends EventEmitter {
   async stop(): Promise<void> {
     this.cancelRestart();
     this.stopping = true;
-    this.configApply = null;
-    this.configError = null;
+    this.configApplication.reset();
     const child = this.proc;
     if (!child) {
       if (this.status.state !== 'missing-binary') this.setStatus({ state: 'stopped', lastError: null });

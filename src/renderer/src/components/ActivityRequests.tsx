@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from '@/lib/icons';
+import { ChevronDown, ChevronRight } from '@/lib/icons';
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { localDay } from '@shared/activityCounts';
 import { inScope, type ActivityScope } from '@shared/activityScope';
@@ -6,21 +6,20 @@ import { ACTIVITY_PAGE_SIZE, type StoredActivityEvent } from '@shared/types';
 import type { DaySummaries } from '../lib/daySummaries';
 import { conversationLabel } from '../lib/conversationNames';
 import { dayLabel } from '../lib/format';
-import { OLDER_DAYS_WINDOW } from '@shared/activityOlder';
 import { createOlderDays, olderPage, OlderReadError } from '../lib/olderActivity';
 import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
 import { mergeRefreshedRows, reconcileRows, refreshedShownCount, REQUEST_RENDER_BATCH } from '../lib/requestRows';
-import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, nextSort, REQUEST_COLUMNS, sortRequests, type RequestSort } from '../lib/requestSort';
+import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, sortRequests, type RequestSort } from '../lib/requestSort';
 import { now } from '../store';
 import { costText } from './activityFormat';
 import { RateLimitHealthPanel } from './RateLimitHealthPanel';
+import { ActivityRequestOlderDays, ActivityRequestTableHeader } from './ActivityRequestTableControls';
 import { REQUEST_COLUMN_COUNT, RequestRow } from './RequestRow';
 import { appLocale } from '@shared/timeFormat';
 
 export type RequestFilter = 'all' | 'failed';
 const CHEVRON_PX = 13;
-const SORT_ARROW_PX = 11;
 
 /** One day's rows loaded so far. */
 interface Section {
@@ -231,24 +230,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     <div class="card table-card requests-card">
       <div class="requests-scroll">
       <table class="table dense">
-        <thead>
-          <tr>
-            <For each={REQUEST_COLUMNS}>
-              {(col) => (
-                <th class={col.num ? 'num' : undefined} title={col.title} aria-sort={sort().key === col.key ? (sort().desc ? 'descending' : 'ascending') : undefined}>
-                  <button type="button" class="sort-btn" onClick={() => setSort(nextSort(sort(), col.key))}>
-                    {col.label}
-                    <Show when={sort().key === col.key}>
-                      <Show when={sort().desc} fallback={<ArrowUp size={SORT_ARROW_PX} />}>
-                        <ArrowDown size={SORT_ARROW_PX} />
-                      </Show>
-                    </Show>
-                  </button>
-                </th>
-              )}
-            </For>
-          </tr>
-        </thead>
+        <ActivityRequestTableHeader sort={sort()} onSort={setSort} />
         <For each={shownDays()} fallback={<tbody><tr><td colSpan={REQUEST_COLUMN_COUNT} class="muted">No requests.</td></tr></tbody>}>
           {(day) => {
             const summary = () => props.days.byDay().get(day) ?? older.byDay().get(day);
@@ -300,27 +282,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
             );
           }}
         </For>
-        <Show when={older.enabled()}>
-          <tbody>
-            <tr>
-              <td class="more-cell" colSpan={REQUEST_COLUMN_COUNT}>
-                <div class="older-days">
-                  <Show when={older.error()}>
-                    {(message) => <span class="older-note">ClickHouse is unavailable, so older requests can't be shown. {message()}</span>}
-                  </Show>
-                  <Show when={!older.exhausted()} fallback={<span class="muted">No earlier requests in ClickHouse.</span>}>
-                    <span class="muted">
-                      {older.from() ? `Read from ClickHouse back to ${dayLabel(older.from()!)}.` : 'Requests older than local retention are kept in ClickHouse.'}
-                    </span>
-                    <button type="button" class="btn ghost" disabled={older.loading()} onClick={() => older.load()}>
-                      {older.loading() ? 'Loading…' : older.error() ? 'Retry' : `Show ${OLDER_DAYS_WINDOW} earlier days`}
-                    </button>
-                  </Show>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </Show>
+        <ActivityRequestOlderDays older={older} />
       </table>
       </div>
     </div>

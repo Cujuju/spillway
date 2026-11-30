@@ -92,6 +92,29 @@
 .twm[data-dragging] .board-tile-head {
   cursor: grabbing;
 }
+/* Folded: only the header row, inside even padding. TileBoard sizes the strip from these same tokens. */
+.twm-tile[data-collapsed] > .board-tile {
+  padding: var(--spacing-3);
+}
+.twm-tile[data-collapsed] .board-tile-head {
+  block-size: var(--spacing-5);
+  margin: 0;
+}
+.twm-tile[data-collapsed] .board-tile-body {
+  display: none;
+}
+/* A folded chart's title is a label (TileBoard disables its switch), shown undimmed; a double-click on it reaches the header and reopens the tile. */
+.twm-tile[data-collapsed] .board-tile-head > .section-label {
+  pointer-events: none;
+  opacity: 1;
+}
+/* Folded in a row: the header runs down the strip; title and remove button only. */
+.twm-tile:is([data-collapsed='left'], [data-collapsed='right']) .board-tile-head {
+  writing-mode: vertical-rl;
+}
+.twm-tile:is([data-collapsed='left'], [data-collapsed='right']) .board-tile-head > :not(.section-label, .spacer, .icon-btn) {
+  display: none;
+}
 /* Title and note on the left; a spacer pushes the remove button right. */
 .board-tile-head > .chart-head-note {
   margin-left: 0;

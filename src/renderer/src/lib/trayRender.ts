@@ -98,10 +98,14 @@ export function paintFor(
   spec: TrayIconSpec,
   darkTaskbar: boolean,
   usedPercent: number | null,
-  thresholds: Pick<AppSettings['trayIcons'], 'warnAtPercentUsed' | 'criticalAtPercentUsed'>,
+  thresholds: Pick<AppSettings['trayIcons'], 'warnAtPercentUsed' | 'criticalAtPercentUsed' | 'warnColorEnabled' | 'criticalColorEnabled'>,
   palette: Pick<Palette, 'amber' | 'red'>,
 ): TrayIconPaint {
-  const level = trayLevel(usedPercent, thresholds.warnAtPercentUsed, thresholds.criticalAtPercentUsed);
+  const level = trayLevel(
+    usedPercent,
+    thresholds.warnColorEnabled ? thresholds.warnAtPercentUsed : null,
+    thresholds.criticalColorEnabled ? thresholds.criticalAtPercentUsed : null,
+  );
   const color = level === 'critical' ? palette.red : level === 'warn' ? palette.amber : spec.look.color ?? canvasColor(providerColor(spec.provider));
   return { shape: spec.look.shape, fill: spec.look.fill, color, darkTaskbar };
 }

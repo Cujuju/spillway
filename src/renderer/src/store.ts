@@ -324,6 +324,15 @@ export async function updateSettings(fn: (draft: AppSettings) => void): Promise<
   }
 }
 
+type TrayIconOptions = Omit<AppSettings['trayIcons'], 'items' | 'savedColors'>;
+let pendingTrayOptions = Promise.resolve();
+
+/** A field blur and the next option click can save before either gets an IPC response. */
+export function updateTrayIconOptions(edit: (options: TrayIconOptions) => void): Promise<void> {
+  pendingTrayOptions = pendingTrayOptions.then(() => updateSettings((draft) => edit(draft.trayIcons)));
+  return pendingTrayOptions;
+}
+
 const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
 /** The applied theme, resolved from the setting and the OS preference. */
 export const [activeTheme, setActiveTheme] = createSignal<Theme>(THEMES[0]!);

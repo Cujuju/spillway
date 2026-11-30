@@ -13,7 +13,7 @@ const api = {
 };
 const stubWindow = () => vi.stubGlobal('window', { api, matchMedia: () => ({ matches: true, addEventListener: () => {} }) });
 stubWindow();
-const { activityBuckets, forecastBuckets, holdActivityDays, history, initStore, liveActivityVersion, logs, now, retryStartup, setHistory, setLogs, setNow, setPage, setSnapshot, settings, settingsError, shownText, snapshot, storeStartup, subscribeActivityBuckets, updateSettings } = await import('./store');
+const { activityBuckets, forecastBuckets, holdActivityDays, history, initStore, liveActivityVersion, logs, now, retryStartup, setHistory, setLogs, setNow, setPage, setSnapshot, settings, settingsError, shownText, snapshot, storeStartup, subscribeActivityBuckets, updateSettings, updateTrayIconOptions } = await import('./store');
 const { createPoolModel, poolRemaining } = await import('./components/poolModel');
 
 const cred = (id: string, usedPercent: number): Credential => ({
@@ -37,6 +37,28 @@ describe('settings IPC serialization', () => {
     expect(settings().activity.board.panels).toEqual(panels);
     expect(settings().activity.board.panels[id]).toEqual(spec);
     expect(settingsError()).toBeNull();
+  });
+
+  it('keeps a threshold edit when its override is disabled before the save completes', async () => {
+    const before = structuredClone(unwrap(settings().trayIcons));
+    const warnAt = before.warnAtPercentUsed - 1;
+    let releaseSave!: () => void;
+    const pendingSave = new Promise<void>((resolve) => { releaseSave = resolve; });
+    const save = api.setSettings;
+    const ipc = vi.spyOn(api, 'setSettings').mockImplementation(async (draft) => {
+      await pendingSave;
+      return save(draft);
+    });
+    try {
+      const edit = updateTrayIconOptions((options) => { options.warnAtPercentUsed = warnAt; });
+      const disable = updateTrayIconOptions((options) => { options.warnColorEnabled = false; });
+      releaseSave();
+      await Promise.all([edit, disable]);
+      expect(settings().trayIcons).toMatchObject({ warnAtPercentUsed: warnAt, warnColorEnabled: false });
+    } finally {
+      ipc.mockRestore();
+      await updateSettings((d) => { d.trayIcons = before; });
+    }
   });
 });
 

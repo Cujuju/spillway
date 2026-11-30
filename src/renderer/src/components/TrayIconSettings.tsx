@@ -5,7 +5,7 @@ import { KNOWN_WINDOW_LABELS, providerLabel, readTray, shownPercent, thresholdIn
 import { isString, persistedSignal } from '../lib/persisted';
 import { TRAY_ICONS_HELP } from '../lib/platform';
 import { drawTrayIcon, paintFor, TRAY_PX_2X } from '../lib/trayRender';
-import { activeTheme, settings, snapshot, taskbarDark, updateSettings } from '../store';
+import { activeTheme, settings, snapshot, taskbarDark, updateSettings, updateTrayIconOptions } from '../store';
 import { poolRemaining } from './poolModel';
 import { TrayIconLookEditor } from './TrayIconLookEditor';
 import { NumberField, Seg, Select, SettingRow, SettingsGroup, Toggle } from './ui';
@@ -33,6 +33,10 @@ export function TrayIconSettings() {
   const canHideAppIcon = () => t().enabled && t().items.length > 0;
   // Thresholds follow "Number shown"; a level starts at the threshold (used: or more, remaining: or less).
   const thresholdWording = () => (t().value === 'remaining' ? 'or below this percent remaining' : 'or above this percent used');
+  const setThreshold = (key: 'warnAtPercentUsed' | 'criticalAtPercentUsed', value: number) => {
+    const percentUsed = thresholdInUnit(value, t().value);
+    void updateTrayIconOptions((options) => void (options[key] = percentUsed));
+  };
 
   const providers = createMemo(() => {
     const seen = new Set<string>(Object.keys(FALLBACK_WINDOWS));
@@ -91,19 +95,25 @@ export function TrayIconSettings() {
     <>
       <SettingsGroup title="Tray icons">
         <SettingRow label="Show app icon" help="Can be hidden only while limit icons are shown, so one icon always stays visible.">
-          <Toggle label="Show app icon" value={!canHideAppIcon() || t().showAppIcon} disabled={!canHideAppIcon()} onChange={(v) => set((d) => void (d.showAppIcon = v))} />
+          <Toggle label="Show app icon" value={!canHideAppIcon() || t().showAppIcon} disabled={!canHideAppIcon()} onChange={(v) => void updateTrayIconOptions((options) => void (options.showAppIcon = v))} />
         </SettingRow>
         <SettingRow label="Show limit icons" help={TRAY_ICONS_HELP}>
-          <Toggle value={t().enabled} onChange={(v) => set((d) => void (d.enabled = v))} />
+          <Toggle value={t().enabled} onChange={(v) => void updateTrayIconOptions((options) => void (options.enabled = v))} />
         </SettingRow>
         <SettingRow label="Number shown" help="What the digits on each icon mean.">
-          <Seg value={t().value} options={[{ value: 'remaining', label: '% remaining' }, { value: 'used', label: '% used' }] as const} onChange={(v) => set((d) => void (d.value = v))} />
+          <Seg value={t().value} options={[{ value: 'remaining', label: '% remaining' }, { value: 'used', label: '% used' }] as const} onChange={(v) => void updateTrayIconOptions((options) => void (options.value = v))} />
         </SettingRow>
         <SettingRow label="Warn at" help={`Icons turn amber at ${thresholdWording()}.`}>
-          <NumberField value={thresholdInUnit(t().warnAtPercentUsed, t().value)} unit="%" onCommit={(v) => set((d) => void (d.warnAtPercentUsed = thresholdInUnit(v, d.value)))} />
+          <Toggle label="Warning color override" value={t().warnColorEnabled} onChange={() => void updateTrayIconOptions((options) => void (options.warnColorEnabled = !options.warnColorEnabled))} />
+          <NumberField label="Warn at (%)" compact unit="%" disabled={!t().warnColorEnabled}
+            value={thresholdInUnit(t().warnAtPercentUsed, t().value)}
+            onCommit={(v) => setThreshold('warnAtPercentUsed', v)} />
         </SettingRow>
         <SettingRow label="Critical at" help={`Icons turn red at ${thresholdWording()}.`}>
-          <NumberField value={thresholdInUnit(t().criticalAtPercentUsed, t().value)} unit="%" onCommit={(v) => set((d) => void (d.criticalAtPercentUsed = thresholdInUnit(v, d.value)))} />
+          <Toggle label="Critical color override" value={t().criticalColorEnabled} onChange={() => void updateTrayIconOptions((options) => void (options.criticalColorEnabled = !options.criticalColorEnabled))} />
+          <NumberField label="Critical at (%)" compact unit="%" disabled={!t().criticalColorEnabled}
+            value={thresholdInUnit(t().criticalAtPercentUsed, t().value)}
+            onCommit={(v) => setThreshold('criticalAtPercentUsed', v)} />
         </SettingRow>
       </SettingsGroup>
 

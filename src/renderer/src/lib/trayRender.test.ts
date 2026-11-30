@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DEFAULT_TRAY_LOOK, type TrayIconSpec } from '@shared/settings';
+import { DEFAULT_TRAY_LOOK, normalizeSettings, type TrayIconSpec } from '@shared/settings';
 import { THEMES } from '@shared/themes';
 import { drawTrayIcon, paintFor, TRAY_PX_1X, TRAY_PX_2X, type TrayIconPaint } from './trayRender';
 
 vi.mock('./providers', () => ({ providerColor: () => '#abcdef' }));
 beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ fillStyle: '' }) }) }));
 afterEach(() => vi.unstubAllGlobals());
-const thresholds = { warnAtPercentUsed: 75, criticalAtPercentUsed: 90 };
+const thresholds = { warnAtPercentUsed: 75, criticalAtPercentUsed: 90, warnColorEnabled: true, criticalColorEnabled: true };
 const spec: TrayIconSpec = { id: 'test', provider: 'claude', windowKey: 'five_hour', scope: 'active', look: DEFAULT_TRAY_LOOK };
 
 it.each([null, '#123456'])('uses theme warning colours for both default and custom icons (%s)', (color) => {
@@ -20,9 +20,27 @@ it.each([null, '#123456'])('uses theme warning colours for both default and cust
 it('responds to changed thresholds and themes without changing icon geometry', () => {
   const palette = THEMES.find((t) => t.id === 'dracula')!.palette;
   expect(paintFor(spec, true, 80, thresholds, palette).color).toBe(palette.amber);
-  expect(paintFor(spec, true, 80, { warnAtPercentUsed: 85, criticalAtPercentUsed: 95 }, palette).color).toBe('#abcdef');
+  expect(paintFor(spec, true, 80, { ...thresholds, warnAtPercentUsed: 85, criticalAtPercentUsed: 95 }, palette).color).toBe('#abcdef');
   const next = THEMES.find((t) => t.id === 'nord')!.palette;
   expect(paintFor(spec, true, 95, thresholds, next).color).toBe(next.red);
+});
+
+it('defaults both threshold colours on and lets each be disabled independently', () => {
+  const palette = THEMES.find((t) => t.id === 'nord')!.palette;
+  const storedThresholds = { warnAtPercentUsed: 72, criticalAtPercentUsed: 88 };
+  const legacy = normalizeSettings({ trayIcons: storedThresholds }).trayIcons;
+  const warnOff = normalizeSettings({ trayIcons: { ...storedThresholds, warnColorEnabled: false } }).trayIcons;
+  const criticalOff = normalizeSettings({ trayIcons: { ...storedThresholds, criticalColorEnabled: false } }).trayIcons;
+  const bothOff = normalizeSettings({ trayIcons: { ...warnOff, criticalColorEnabled: false } }).trayIcons;
+  const colorAt = (reading: number, settings = legacy) => paintFor(spec, true, reading, settings, palette).color;
+
+  expect(colorAt(72)).toBe(palette.amber);
+  expect(colorAt(88)).toBe(palette.red);
+  expect(colorAt(87.9, warnOff)).toBe('#abcdef');
+  expect(colorAt(88, warnOff)).toBe(palette.red);
+  expect(colorAt(88, criticalOff)).toBe(palette.amber);
+  expect(colorAt(88, bothOff)).toBe('#abcdef');
+  expect(bothOff).toMatchObject(storedThresholds);
 });
 
 it('caches PNGs by all draw inputs and reuses the canvas for each size', () => {

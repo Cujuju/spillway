@@ -95,6 +95,8 @@ export interface AppSettings {
     enabled: boolean;
     showAppIcon: boolean;
     value: TrayIconValue;
+    warnColorEnabled: boolean;
+    criticalColorEnabled: boolean;
     warnAtPercentUsed: number;
     criticalAtPercentUsed: number;
     items: TrayIconSpec[];
@@ -210,6 +212,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabled: true,
     showAppIcon: true,
     value: 'remaining',
+    warnColorEnabled: true,
+    criticalColorEnabled: true,
     warnAtPercentUsed: 75,
     criticalAtPercentUsed: 90,
     items: [
@@ -327,6 +331,8 @@ export function normalizeSettings(raw: unknown): AppSettings {
       enabled: bool(t.enabled, d.trayIcons.enabled),
       showAppIcon: bool(t.showAppIcon, d.trayIcons.showAppIcon),
       value: pick(t.value, ['remaining', 'used'] as const, d.trayIcons.value),
+      warnColorEnabled: bool(t.warnColorEnabled, d.trayIcons.warnColorEnabled),
+      criticalColorEnabled: bool(t.criticalColorEnabled, d.trayIcons.criticalColorEnabled),
       warnAtPercentUsed: warn,
       criticalAtPercentUsed: int(t.criticalAtPercentUsed, d.trayIcons.criticalAtPercentUsed, warn + 1, 100),
       items: Array.isArray(t.items)

@@ -8,6 +8,7 @@ import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
 import { AccountPanel } from '../components/AccountPanel';
 import { HoverTip } from '../components/ChartTip';
 import { AccountRow } from '../components/AccountRow';
+import { KeyConsumptionPanel } from '../components/KeyConsumptionPanel';
 import { PoolPanel } from '../components/PoolPanel';
 import { createProviderPools } from '../components/poolModel';
 import { ALL_PROVIDERS as ALL, ProviderCards } from '../components/ProviderCards';
@@ -34,6 +35,7 @@ const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every
 const used = (c: Credential, key: string | null) => c.windows.find((w) => w.key === key)?.usedPercent ?? null;
 /** Accounts with an account-wide limit reading have a quota history to chart. */
 const hasQuota = (c: Credential) => !c.apiKey && c.windows.some((w) => !w.scoped && w.usedPercent !== null);
+const hasChart = (c: Credential) => Boolean(c.apiKey) || hasQuota(c);
 const resetAt = (c: Credential, key: string | null) => {
   const r = c.windows.find((w) => w.key === key)?.resetsAt;
   return r ? Date.parse(r) : Infinity;
@@ -101,8 +103,11 @@ export function Dashboard() {
   });
   const EMPTY_CREDS: Credential[] = [];
   const credsOf = (id: string) => credsByProvider().get(id) ?? EMPTY_CREDS;
-  const focused = () => creds().find((c) => c.id === chosenAccount() && hasQuota(c)) ?? null;
-  const toggleAccount = (id: string) => setChosenAccount(focused()?.id === id ? null : id);
+  const providerCreds = createMemo(() => (provider() === ALL ? creds() : credsOf(provider() ?? '')));
+  const canShowPool = createMemo(() => providerCreds().some((c) => !c.apiKey));
+  const focused = createMemo(() => providerCreds().find((c) => c.id === chosenAccount() && hasChart(c))
+    ?? (canShowPool() ? null : providerCreds()[0] ?? null));
+  const toggleAccount = (id: string) => setChosenAccount(canShowPool() && focused()?.id === id ? null : id);
   const pickProvider = (p: string) => {
     setChosen(p);
     setChosenAccount(null);
@@ -111,7 +116,6 @@ export function Dashboard() {
     setChosenLine(id);
     setChosenAccount(null);
   };
-  const providerCreds = createMemo(() => (provider() === ALL ? creds() : credsOf(provider() ?? '')));
 
   // Window lengths across providers (5-hour, weekly). The chart shows one card line; the longest length by default.
   const lengths = createMemo(() => durationChoices(providers().map((p) => credsOf(p.id))));
@@ -269,16 +273,17 @@ export function Dashboard() {
           onSelect={pickProvider}
           onLine={pickLine}
         />
-        {/* API keys report no limits, so a keys-only view has nothing to chart. */}
         <Show
           when={focused()}
           fallback={
-            <Show when={!providerCreds().every((c) => c.apiKey)}>
-              <PoolPanel modelsOf={modelsOf} markersOf={markersOf} providers={chartProviders()} windows={chartWindows()} line={lineId()} onLine={pickLine} />
-            </Show>
+            <PoolPanel modelsOf={modelsOf} markersOf={markersOf} providers={chartProviders()} windows={chartWindows()} line={lineId()} onLine={pickLine} />
           }
         >
-          {(c) => <AccountPanel credential={c()} onClose={() => setChosenAccount(null)} />}
+          {(c) => (
+            <Show when={c().apiKey} fallback={<AccountPanel credential={c()} onClose={() => setChosenAccount(null)} />}>
+              <KeyConsumptionPanel credential={c()} onClose={canShowPool() ? () => setChosenAccount(null) : undefined} />
+            </Show>
+          )}
         </Show>
 
         <div class="toolbar">
@@ -292,7 +297,7 @@ export function Dashboard() {
         {/* Slots: the most limit bars any row shows, so the bars block is as wide as the fullest row. */}
         <div class="account-list" style={{ '--limit-slots': Math.max(1, ...rows().map((c) => c.windows.length)) }}>
           <For each={rows()} fallback={<div class="empty-state">No accounts match “{query()}”.</div>}>
-            {(c) => <AccountRow credential={c} selected={focused()?.id === c.id} onSelect={hasQuota(c) ? () => toggleAccount(c.id) : undefined} forecastOf={(key) => forecastOf(c, key)} earlyResetOf={(key) => earlyResetOf(c, key)} onNotice={(tone, text) => setRowNotice({ tone, text })} />}
+            {(c) => <AccountRow credential={c} selected={focused()?.id === c.id} onSelect={hasChart(c) ? () => toggleAccount(c.id) : undefined} forecastOf={(key) => forecastOf(c, key)} earlyResetOf={(key) => earlyResetOf(c, key)} onNotice={(tone, text) => setRowNotice({ tone, text })} />}
           </For>
         </div>
       </Show>

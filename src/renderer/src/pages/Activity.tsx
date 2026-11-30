@@ -2,7 +2,7 @@ import { ActivityImport } from '../components/ActivityImport';
 import { EvalCases } from '../components/EvalCases';
 import { SessionTraces } from '../components/SessionTraces';
 import { DriftView } from '../components/DriftView';
-import { createMemo, createSignal, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
 import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, type TimeFrame } from '../components/ActivityScopeLine';
 import { DEFAULT_TRACE_FILTERS, TraceLimitNote, type TraceFilters } from '../components/TraceScopeParts';
@@ -13,7 +13,7 @@ import { createThinkingReport } from '../lib/thinkingReport';
 import { createWasteReport } from '../lib/wasteReport';
 import { AddThinkingSelect, ThinkingCoverage, ThinkingView, type PendingThinkingTile } from '../components/ThinkingView';
 import { WasteView } from '../components/WasteView';
-import { dayText, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
+import { dayText, daysToFetch, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
 import { ActivityOverview } from '../components/ActivityOverview';
 import { ActivityRequests, type RequestFilter } from '../components/ActivityRequests';
 import { ActivityTotals } from '../components/ActivityTotals';
@@ -22,7 +22,7 @@ import { accountGroups, clientOptions } from '../lib/accountScope';
 import { createDaySummaries } from '../lib/daySummaries';
 import { persistedSignal } from '../lib/persisted';
 import { TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
-import { activityBuckets, now, proxyStatus, settings, snapshot, subscribeActivityBuckets } from '../store';
+import { activityBuckets, holdActivityDays, now, proxyStatus, settings, snapshot, subscribeActivityBuckets } from '../store';
 import { PageHeader } from '../components/PageHeader';
 import { appLocale } from '@shared/timeFormat';
 
@@ -71,6 +71,7 @@ export function Activity() {
   const scope = createMemo<ActivityScope>(() => ({ accounts: accounts(), clients: clients(), source: source(), efforts: effort() === ANY_EFFORT ? null : [effort()] }));
   const earliest = createMemo(() => activityBuckets().reduce<number | null>((min, r) => (min === null || r.start < min ? r.start : min), null));
   const overviewSpan = createMemo(() => rangeSpan(range(), now(), custom(), earliest()));
+  createEffect(() => holdActivityDays(daysToFetch(range(), overviewSpan(), now())));
   // Reports compute the span at emit time so live refreshes include requests after the last minute tick.
   const currentOverviewSpan = () => rangeSpan(range(), Date.now(), custom(), earliest());
   const baseRangeKey = createMemo(() => (range() === 'custom' ? `custom:${custom().from}:${custom().to}` : range()));
@@ -131,7 +132,7 @@ export function Activity() {
       </Show>
 
       <Show when={view() === 'overview'}>
-        <ActivityOverview scope={scope()} account={accountName} range={range()} span={overviewSpan()} compare={compare()} placing={placing()} onPlacingEnd={() => setPlacing(null)} />
+        <ActivityOverview scope={scope()} account={accountName} span={overviewSpan()} compare={compare()} placing={placing()} onPlacingEnd={() => setPlacing(null)} />
       </Show>
       <Show when={view() === 'waste'}>
         <WasteView report={waste()} retentionDays={settings().activity.retentionDays} />

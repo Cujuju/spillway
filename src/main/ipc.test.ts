@@ -5,17 +5,19 @@ import { normalizeSettings, type AppSettings } from '@shared/settings';
 let settings: AppSettings;
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const restart = vi.fn<() => Promise<void>>();
+const applyConfig = vi.fn<() => Promise<void>>();
+let overlay = '';
+const startUsage = vi.fn();
 const archiveMocks = vi.hoisted(() => ({ call: vi.fn(), refresh: vi.fn(), clear: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler), on: vi.fn() } }));
 vi.mock('./settingsStore', () => ({ getSettings: () => settings, setSettings: (next: AppSettings) => (settings = normalizeSettings(next)) }));
-vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true, restart, applyConfig: vi.fn() } }));
+vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true, restart, applyConfig } }));
 const thinkingMocks = vi.hoisted(() => ({ latest: vi.fn(), credentialModels: vi.fn(), useResetCredit: vi.fn() }));
-vi.mock('./usagePoller', () => ({ usage: { start: vi.fn(), latest: thinkingMocks.latest, useResetCredit: thinkingMocks.useResetCredit } }));
+vi.mock('./usagePoller', () => ({ usage: { start: startUsage, latest: thinkingMocks.latest, useResetCredit: thinkingMocks.useResetCredit } }));
 vi.mock('./activityService', () => ({ activityLog: { call: archiveMocks.call } }));
 vi.mock('./archiveSync', () => ({ archiveSync: { refresh: archiveMocks.refresh, clear: archiveMocks.clear } }));
 vi.mock('./diagnosticService', () => ({ diagnosticExporter: {} }));
 vi.mock('./evalService', () => ({ evalReplay: {}, forgetEvalExport: vi.fn(), invalidateEval: vi.fn(), importEvalFile: vi.fn(), prepareEvalExport: vi.fn(), prepareEvalReplay: vi.fn(), saveEvalExport: vi.fn(), withEvalDeletion: (fn: () => Promise<unknown>) => fn() }));
-vi.mock('./apiProviders', () => ({}));
 vi.mock('./upstreamModels', () => ({}));
 vi.mock('./clientSetup', () => ({}));
 vi.mock('./codexProcesses', () => ({}));
@@ -25,7 +27,9 @@ vi.mock('./credentialFiles', () => ({}));
 vi.mock('./historyStore', () => ({}));
 vi.mock('./managementClient', () => ({ management: { credentialModels: thinkingMocks.credentialModels } }));
 vi.mock('./paths', () => ({}));
-vi.mock('./proxyLaunch', () => ({}));
+vi.mock('./proxyLaunch', () => ({
+  ensureUserConfigFile: vi.fn(), readUserConfig: () => overlay, writeUserConfig: (text: string) => { overlay = text; },
+}));
 vi.mock('./proxyIdentity', () => ({}));
 vi.mock('./quit', () => ({}));
 vi.mock('./tray', () => ({}));
@@ -38,6 +42,9 @@ beforeEach(() => {
   settings = normalizeSettings({});
   handlers.clear();
   restart.mockReset();
+  applyConfig.mockReset().mockResolvedValue(undefined);
+  overlay = '';
+  startUsage.mockClear();
   archiveMocks.call.mockReset(); archiveMocks.refresh.mockReset();
   archiveMocks.clear.mockReset(); archiveMocks.clear.mockImplementation(() => archiveMocks.call('archiveClear'));
   registerIpc();
@@ -75,6 +82,40 @@ it('returns current settings after a restart instead of overwriting a later save
   expect(await first).toEqual(latest);
   expect((await first).general.theme).toBe('nord');
   expect(settings.proxy.port).toBe(9000);
+});
+
+it('saves unrelated settings independently of a failed proxy config apply', async () => {
+  const save = handlers.get(INVOKE.setSettings)!;
+  const failure = Promise.reject(new Error('config write failed'));
+  void failure.catch(() => {});
+  applyConfig.mockReturnValueOnce(failure);
+  const next = {
+    ...settings,
+    dashboard: { ...settings.dashboard, refreshIntervalSeconds: settings.dashboard.refreshIntervalSeconds + 1 },
+    proxy: { ...settings.proxy, requestLog: !settings.proxy.requestLog },
+  };
+  await expect(save(null, next)).rejects.toThrow('config write failed');
+  expect(settings).toEqual(next);
+  expect(startUsage).toHaveBeenCalledOnce();
+
+  const themeEdit = { ...next, general: { ...next.general, theme: 'nord' } };
+  applyConfig.mockRejectedValueOnce(new Error('config is still locked'));
+  await expect(save(null, themeEdit)).resolves.toEqual(themeEdit);
+  await expect(save(null, themeEdit)).resolves.toEqual(themeEdit);
+  expect(applyConfig).toHaveBeenCalledOnce();
+  await expect(save(null, { ...themeEdit, proxy: { ...themeEdit.proxy, requestLog: !themeEdit.proxy.requestLog } }))
+    .rejects.toThrow('config is still locked');
+});
+
+it('returns the current provider groups after a concurrent overlay edit', async () => {
+  overlay = 'api-keys:\n  openai-compatibility:\n    - name: first\n    - name: second\n';
+  let resume!: () => void;
+  applyConfig.mockReturnValueOnce(new Promise((resolve) => { resume = resolve; }));
+  const deleted = handlers.get(INVOKE.deleteApiProvider)!(null, 'openai-compatibility', 'first');
+  expect(overlay).toContain('second');
+  overlay = '';
+  resume();
+  await expect(deleted).resolves.toEqual([]);
 });
 
 

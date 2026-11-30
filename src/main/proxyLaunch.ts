@@ -48,7 +48,11 @@ export function writeProxyConfig(): string | null {
     authDir: identity.authDir,
     userConfig: readUserConfig(),
   });
-  writeFileAtomic(appPaths.proxyConfigFile, yaml);
+  const file = appPaths.proxyConfigFile;
+  try {
+    if (readFileSync(file).equals(Buffer.from(yaml, 'utf8'))) return userConfigError;
+  } catch { /* Comparing bytes is optional. Atomic replacement determines whether the write can proceed. */ }
+  writeFileAtomic(file, yaml);
   return userConfigError;
 }
 

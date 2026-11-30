@@ -1,0 +1,98 @@
+import { ACTIVITY_PAGE_SIZE, type ActivityDaySummary, type ActivityDayTotal, type ActivityPage, type ActivityPageQuery, type ProxyCoverage, type StoredActivityEvent } from '@shared/types';
+import { EVERY_REQUEST, inScope, normalizeScope, type ActivityScope } from '@shared/activityScope';
+import { ACCOUNT_KEY_SQL, CLIENT_KEY_SQL, DAY_KEY, SOURCE_KEY_SQL, type Db } from './activityDb';
+import { toStored, type RequestRow } from './activityRequestRow';
+
+/** Renderer input arrives untyped over IPC. */
+function normalizeQuery(q: Partial<ActivityPageQuery> | undefined): ActivityPageQuery | null {
+  const day = q?.day ?? null;
+  const before = q?.before ?? null;
+  if (day !== null && (typeof day !== 'string' || !DAY_KEY.test(day))) return null;
+  if (before !== null && !Number.isSafeInteger(before)) return null;
+  return { day, failedOnly: q?.failedOnly === true, scope: normalizeScope(q?.scope), before };
+}
+
+/** SQL condition limiting requests to `scope`'s accounts and clients; null when every request is in scope. */
+export function scopeClause(scope: ActivityScope): { sql: string; params: string[] } | null {
+  const parts: string[] = scope.source === 'proxy' ? [`${SOURCE_KEY_SQL} = 'proxy'`] : [];
+  const params: string[] = [];
+  for (const [keySql, keys] of [[ACCOUNT_KEY_SQL, scope.accounts], [CLIENT_KEY_SQL, scope.clients], ["coalesce(json_extract(event, '$.reasoningEffort'), '')", scope.efforts ?? null]] as const) {
+    if (keys === null) continue;
+    parts.push(`${keySql} IN (${keys.map(() => '?').join(', ')})`);
+    params.push(...keys);
+  }
+  return parts.length ? { sql: parts.join(' AND '), params } : null;
+}
+
+export function requestPage(openDb: () => Db, query: ActivityPageQuery): ActivityPage {
+  const q = normalizeQuery(query);
+  if (!q) return { events: [], more: false };
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (q.day !== null) {
+    where.push('day = ?');
+    params.push(q.day);
+  }
+  if (q.failedOnly) where.push('failed = 1');
+  const scope = scopeClause(q.scope);
+  if (scope) {
+    where.push(scope.sql);
+    params.push(...scope.params);
+  }
+  if (q.before !== null) {
+    where.push('id < ?');
+    params.push(q.before);
+  }
+  const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  // One extra row says whether another page follows.
+  const rows = openDb().prepare(`SELECT id, event FROM requests ${filter} ORDER BY id DESC LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
+  return { events: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: rows.length > ACTIVITY_PAGE_SIZE };
+}
+
+/** Each day with stored requests in `scope`, newest first; cost comes from the day's totals. */
+export function requestDaySummaries(openDb: () => Db, totalsList: () => ActivityDayTotal[], rawScope: ActivityScope = EVERY_REQUEST): ActivityDaySummary[] {
+  const scope = normalizeScope(rawScope);
+  const clause = scopeClause(scope);
+  const sql = `SELECT day, count(*) AS requests, sum(failed) AS failed, max(id) AS newestId FROM requests ${clause ? `WHERE ${clause.sql}` : ''} GROUP BY day ORDER BY day DESC`;
+  // One WAL read snapshot keeps request counts, newestId and totals consistent with concurrent writes.
+  const db = openDb();
+  return db.transaction(() => {
+    const rows = db.prepare(sql).all(...(clause?.params ?? [])) as Pick<ActivityDaySummary, 'day' | 'requests' | 'failed' | 'newestId'>[];
+    const cost = new Map<string, Pick<ActivityDaySummary, 'costUsd' | 'unpricedRequests'>>();
+    for (const t of totalsList()) {
+      if (!inScope(scope, t)) continue;
+      const c = cost.get(t.day) ?? { costUsd: 0, unpricedRequests: 0 };
+      c.costUsd += t.costUsd;
+      c.unpricedRequests += t.unpricedRequests;
+      cost.set(t.day, c);
+    }
+    return rows.map((r) => ({ ...r, ...(cost.get(r.day) ?? { costUsd: 0, unpricedRequests: 0 }) }));
+  })();
+}
+
+/** Days with stored requests, newest first. */
+export function requestDays(db: Db): string[] {
+  return (db.prepare('SELECT DISTINCT day FROM requests ORDER BY day DESC').all() as { day: string }[]).map((r) => r.day);
+}
+
+/** All of one day's requests in `scope`, newest first. */
+export function requestDay(openDb: () => Db, day: string, failedOnly = false, scope: ActivityScope = EVERY_REQUEST): StoredActivityEvent[] {
+  if (typeof day !== 'string' || !DAY_KEY.test(day)) return [];
+  const clause = scopeClause(normalizeScope(scope));
+  const sql = `SELECT id, event FROM requests WHERE day = ?${failedOnly === true ? ' AND failed = 1' : ''}${clause ? ` AND ${clause.sql}` : ''} ORDER BY id DESC`;
+  return (openDb().prepare(sql).all(day, ...(clause?.params ?? [])) as RequestRow[]).map(toStored);
+}
+
+/**
+ * Coverage starts at the first proxy record carrying a session or response ID; earlier client-log rows are excluded.
+ */
+export function proxyCoverage(db: Db): ProxyCoverage {
+  const first = (db.prepare("SELECT value FROM meta WHERE key = 'first-matchable-proxy'").get() as { value: string } | undefined)?.value ?? null;
+  if (first === null) return { since: null, clients: [] };
+  const since = Date.parse(first);
+  const rows = db.prepare(`SELECT provider, client,
+    count(*) AS requests, sum(matched) AS viaProxy FROM usage_identities INDEXED BY usage_coverage_groups
+    WHERE source = 'client-log' AND at >= ? GROUP BY provider, client ORDER BY requests DESC`)
+    .all(first) as ProxyCoverage['clients'];
+  return { since, clients: rows };
+}

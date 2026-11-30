@@ -1,0 +1,192 @@
+/* ── Scope sentence: "Showing [proxy traffic] for [all accounts] …"; each chip opens its popover list ── */
+/* Under the title row: the sentence on the left, the view's own controls on the right. */
+.scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-bottom: var(--page-gap);
+}
+.scope-row-end {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-left: auto;
+}
+.trace-limit {
+  cursor: help;
+}
+.scope-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+.scope-chip {
+  /* Long account names truncate rather than push the sentence onto more rows. */
+  --scope-chip-max-width: 200px;
+  /* The clear button is a square inset inside the highlight. */
+  --scope-clear-size: calc(var(--control-height) - var(--spacing-2));
+  anchor-name: var(--scope-anchor);
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height);
+  max-width: var(--scope-chip-max-width);
+  border-radius: var(--radius-btn);
+  color: var(--color-text);
+}
+/* A narrowed scope is highlighted; the default reads as underlined words. */
+.scope-chip.active {
+  background: var(--color-accent-subtle);
+}
+.scope-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  height: 100%;
+  min-width: 0;
+  padding: 0 var(--spacing-1_5);
+  border: 0;
+  border-radius: var(--radius-btn);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.scope-chip:not(.active) .scope-chip-btn .truncate {
+  text-decoration: underline dotted var(--color-text-muted);
+  text-underline-offset: var(--spacing-1);
+}
+.scope-chip:not(.active) .scope-chip-btn:hover {
+  background: var(--color-row-hover);
+}
+.scope-chip-btn svg {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+.scope-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--scope-clear-size);
+  height: 100%;
+  margin-right: var(--spacing-0_5);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.scope-chip-btn:hover,
+.scope-chip-clear:hover {
+  color: var(--color-text);
+}
+/* Custom dates sit under the time frame list, one per line. */
+.scope-dates {
+  display: grid;
+  gap: var(--spacing-1_5);
+  margin-top: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-1);
+  border-top: var(--border-width) solid var(--color-border);
+}
+.scope-dates .input {
+  font-size: var(--text-body);
+}
+.scope-reset {
+  height: var(--control-height);
+}
+.account-menu {
+  /* Wide enough for an email; tall enough for about a dozen accounts before it scrolls. */
+  --account-menu-width: 280px;
+  /* Its chip names the anchor (ScopeChip.tsx). */
+  --account-menu-max-height: 420px;
+  position-anchor: var(--scope-anchor);
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block;
+  inset: auto;
+  margin: var(--spacing-1) 0;
+  width: var(--account-menu-width);
+  max-height: min(var(--account-menu-max-height), calc(100vh - 2 * var(--page-pad)));
+  overflow-y: auto;
+  padding: var(--spacing-1);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-btn);
+  box-shadow: var(--shadow-floating);
+  font-size: var(--text-body);
+}
+.account-menu input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+.account-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: var(--control-height);
+  padding: 0 var(--spacing-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.account-menu-row:hover {
+  background: var(--color-row-hover);
+}
+.account-menu-all,
+.account-menu-provider {
+  font-weight: 600;
+}
+.account-menu-group {
+  margin-top: var(--spacing-1);
+  padding-top: var(--spacing-1);
+  border-top: var(--border-width) solid var(--color-border);
+}
+.account-menu-account {
+  padding-left: var(--spacing-6);
+}
+.account-menu-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+/* "Only" shows on the hovered or focused row, so the list reads as names. */
+.account-menu-only {
+  visibility: hidden;
+}
+/* Single-choice lists (usage source, effort) are short words. */
+.account-menu.choice-menu {
+  --account-menu-width: 180px;
+}
+/* A typed phrase: one labelled field (Traces session and search). */
+.scope-field {
+  display: grid;
+  gap: var(--spacing-1_5);
+  padding: var(--spacing-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.scope-field .input {
+  font-size: var(--text-body);
+}
+.account-menu input[type='radio'] {
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+/* The client list is flat: no provider indents. */
+.client-menu .account-menu-account {
+  padding-left: var(--spacing-2);
+}
+.account-menu-provider:hover .account-menu-only,
+.account-menu-provider:focus-within .account-menu-only,
+.account-menu-account:hover .account-menu-only,
+.account-menu-only:focus-visible {
+  visibility: visible;
+}

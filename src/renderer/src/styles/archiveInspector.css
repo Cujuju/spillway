@@ -1,0 +1,177 @@
+/* ── Exchange: a side panel over the selected node's body, or a row under its request ── */
+.exchange-panel {
+  --exchange-panel-width: 640px;
+  position: absolute;
+  inset: 0 0 0 auto;
+  /* Above the tables' sticky headers. */
+  z-index: calc(var(--z-raised) + 1);
+  width: min(var(--exchange-panel-width), 100%);
+  overflow: auto;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-floating);
+}
+.row-exchange > td {
+  padding: var(--spacing-3) var(--card-pad);
+  white-space: normal;
+  background: var(--color-surface-sunken);
+}
+.table.dense tbody tr.row-exchange:hover td {
+  background: var(--color-surface-sunken);
+}
+/* Its bodies wrap to the table's width instead of widening it. */
+.row-exchange .request-inspector {
+  contain: inline-size;
+}
+.inspector-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+/* ── Exchange inspector ── */
+.request-inspector {
+  min-width: 0;
+}
+/* Nothing recorded: one line in place of the body panes. */
+.archive-no-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+  padding: var(--spacing-2_5) var(--spacing-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-surface-sunken);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-btn);
+}
+.archive-bodies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: var(--spacing-3);
+}
+.archive-body {
+  min-width: 0;
+  margin-bottom: var(--spacing-3);
+}
+.archive-body-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-1_5);
+  font-size: var(--text-xs);
+}
+.archive-body-head .section-label {
+  margin: 0;
+}
+.archive-body,
+.archive-raw {
+  --body-view-max: 440px;
+}
+.archive-body pre,
+.archive-raw {
+  max-height: var(--body-view-max);
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--spacing-3);
+  background: var(--color-surface-sunken);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-btn);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-log);
+  user-select: text;
+}
+/* View switch at the head's right end; the head aligns on baselines, the switch centres itself. */
+.archive-body-view {
+  margin-left: auto;
+  align-self: center;
+}
+/* Readable view: one block per message, scrolled like the raw pane. */
+.exchange-messages {
+  max-height: var(--body-view-max);
+  overflow: auto;
+  background: var(--color-surface-sunken);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-btn);
+  font-size: var(--text-xs);
+  line-height: var(--leading-log);
+  user-select: text;
+}
+.exchange-messages > .btn {
+  margin: var(--spacing-2) var(--spacing-3);
+}
+.exchange-message {
+  display: grid;
+  gap: var(--spacing-1_5);
+  padding: var(--spacing-2_5) var(--spacing-3);
+}
+.exchange-message + .exchange-message {
+  border-top: var(--border-width) solid var(--color-border);
+}
+.exchange-role,
+.exchange-part-label {
+  font-size: var(--text-xxs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.exchange-role {
+  color: var(--color-text-secondary);
+}
+/* Tool names and call IDs keep their case. */
+.exchange-part-name {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.exchange-part {
+  display: grid;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+.exchange-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Tool traffic reads as data: framed like the raw pane. */
+.exchange-part:is(.tool-call, .tool-result) .exchange-text {
+  padding: var(--spacing-1_5) var(--spacing-2);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-btn);
+}
+.exchange-part.thinking .exchange-text {
+  color: var(--color-text-secondary);
+  font-style: italic;
+}
+.exchange-more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font-size: var(--text-xxs);
+  cursor: pointer;
+}
+/* Where the proxy stopped recording: the end of what exists, in amber. */
+.exchange-cut {
+  display: block;
+  margin-top: var(--spacing-2);
+  padding: var(--spacing-1_5) var(--spacing-3);
+  border-top: var(--border-width) dashed var(--color-amber-border);
+  color: var(--color-amber);
+  font-style: normal;
+}
+.exchange-messages > .exchange-cut {
+  margin-top: 0;
+}
+textarea.archive-raw {
+  width: 100%;
+  height: auto;
+  box-sizing: border-box;
+  color: var(--color-text);
+}

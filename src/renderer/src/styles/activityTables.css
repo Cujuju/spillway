@@ -1,0 +1,229 @@
+/* ── Dense tables: columns shrink to fit; headers wrap, values don't ── */
+.table-card {
+  padding: 0;
+  overflow-x: auto;
+}
+.table.dense {
+  font-size: var(--text-xs);
+}
+.table.dense th {
+  padding: var(--spacing-2);
+  vertical-align: bottom;
+  line-height: var(--leading-tight);
+}
+.table.dense td {
+  padding: var(--spacing-1_5) var(--spacing-2);
+  white-space: nowrap;
+}
+.table.dense tbody tr:hover td {
+  background: var(--color-surface-raised);
+}
+.table th.num,
+.table td.num {
+  text-align: right;
+}
+.table td.zero {
+  color: var(--color-text-muted);
+}
+/* The card edge needs more inset than the gap between columns. */
+.table.dense th:first-child,
+.table.dense td:first-child {
+  padding-left: var(--spacing-3);
+}
+.table.dense th:last-child,
+.table.dense td:last-child {
+  padding-right: var(--spacing-3);
+}
+/* Takes the leftover width and truncates, so numeric columns never scroll. */
+.table td.fill {
+  --fill-col-share: 30%;
+  max-width: 0;
+  width: var(--fill-col-share);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.cell-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell-name > .badge {
+  flex-shrink: 0;
+}
+.conversation-moved-tip {
+  flex-shrink: 0;
+}
+.conversation-name-tip,
+.conversation-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Shares the leftover width with the account column. */
+.table td.fill.conversation-cell {
+  --fill-col-share: 25%;
+}
+/* Client names are one short word; the full User-Agent is in the tooltip. */
+.table td.fill.client-cell {
+  --fill-col-share: 10%;
+}
+/* Shown on the hovered or focused row only, so the table stays quiet. */
+.cell-name > .move-conversation {
+  flex-shrink: 0;
+  margin-left: auto;
+  height: auto;
+  visibility: hidden;
+}
+.table tr:hover .move-conversation,
+.move-conversation:focus,
+.move-conversation.cujuju-select-flyout-trigger-open {
+  visibility: visible;
+}
+.move-conversation-error {
+  color: var(--color-red);
+}
+.table tr.group-row td {
+  background: var(--color-surface-sunken);
+  font-weight: 600;
+  color: var(--color-text);
+}
+/* One step in from the dense table's edge inset. */
+.table tr.child-row td:first-child {
+  padding-left: calc(var(--spacing-3) + var(--spacing-2_5));
+}
+/* A failed request's error, on its own line under the request. */
+.table tr.has-error td {
+  border-bottom: 0;
+}
+/* Indented to the account text: edge inset + small glyph + gap. */
+.table.dense tr.error-row td {
+  padding-top: 0;
+  padding-left: calc(var(--spacing-3) + var(--glyph-size-sm) + var(--spacing-2));
+  max-width: 0;
+  color: var(--color-red-light);
+}
+.share-bar {
+  --share-bar-min: 40px;
+  --share-bar-height: 6px;
+  min-width: var(--share-bar-min);
+  height: var(--share-bar-height);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+}
+.share-bar span {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+}
+/* Sortable headers: the label is the button; an arrow marks the sorted column. */
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.sort-btn:hover,
+th[aria-sort] .sort-btn {
+  color: var(--color-text);
+}
+/* Requests: the card draws the frame and doesn't scroll; the bare viewport inside it does. Pinned rows sit at the viewport's own edge, so no border straddles a pixel there. */
+.requests-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  /* The frame is drawn outside the box, so the viewport's clip edge is the card's own edge, not a border's mid-pixel. */
+  border: 0;
+  box-shadow: 0 0 0 var(--border-width) var(--color-border);
+}
+.requests-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* Labels are at most two words and wrap to at most two lines. Whole pixels, so day headers meet it exactly. */
+  --requests-head-lines: 2;
+  --requests-head-height: round(up, calc(var(--requests-head-lines) * var(--text-xxs) * var(--leading-tight) + 2 * var(--spacing-2) + var(--border-width)), 1px);
+}
+/* The scrollbar starts under the column header, and its track matches the day headers, so a pinned one reaches the card's right edge. */
+.requests-scroll::-webkit-scrollbar-track:vertical {
+  margin-top: var(--requests-head-height);
+  background: var(--color-surface-sunken);
+}
+/* Collapsed borders belong to the table and stay behind when a row pins. */
+.requests-scroll .table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+/* The row pins as one piece: cells pinned one by one snap to pixels separately and leave seams between columns. */
+.requests-scroll thead {
+  position: sticky;
+  top: 0;
+  z-index: calc(var(--z-raised) + 1);
+}
+.requests-scroll thead tr {
+  height: var(--requests-head-height);
+}
+.requests-scroll thead th {
+  background: var(--color-surface);
+}
+.requests-scroll tr.day-row {
+  position: sticky;
+  top: var(--requests-head-height);
+  z-index: var(--z-raised);
+}
+.table.dense tr.day-row td {
+  padding: 0;
+}
+.day-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  padding: var(--spacing-1_5) var(--spacing-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.day-toggle .muted {
+  font-weight: 400;
+}
+.table.dense td.more-cell {
+  padding: var(--spacing-2_5);
+  text-align: center;
+}
+/* Older days read from ClickHouse: the prompt under the stored days, and why a read returned nothing. */
+.older-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2_5);
+}
+.older-note {
+  color: var(--color-amber);
+}
+/* Info icon (InfoTip): its tooltip holds explanations too long for the page. */
+.activity-info {
+  display: inline-flex;
+  color: var(--color-text-muted);
+  cursor: help;
+}
+.activity-info:hover { color: var(--color-text); }

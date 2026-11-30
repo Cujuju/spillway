@@ -1,16 +1,12 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { thinkingTestPlan, thinkingTestRunner, thinkingTests, clearThinkingTests } from './thinkingTestService';
-import { evalReplay, forgetEvalExport, importEvalFile, invalidateEval, prepareEvalExport, prepareEvalReplay, saveEvalExport, withEvalDeletion } from './evalService';
+import { thinkingTestPlan, thinkingTestRunner, thinkingTests } from './thinkingTestService';
+import { evalReplay, forgetEvalExport, importEvalFile, invalidateEval, prepareEvalExport, prepareEvalReplay, saveEvalExport } from './evalService';
 import type { ApiProviderList } from '@shared/apiProviders';
 import { parseBuildInfo } from '@shared/buildInfo';
-import { INVOKE, SEND, type DesktopApi } from '@shared/ipc';
+import { INVOKE, SEND } from '@shared/ipc';
 import type { ClientId } from '@shared/types';
-import { activityLog, activityImportState, archiveMigrationState, priceCatalog } from './activityService';
-import type { StorageDestination } from './activityStorage';
-import { archiveSync } from './archiveSync';
-import { clickhouseActivityReader, clickhouseStatus, saveClickHouse, diagnoseClickHouse, retryClickHouse, clearClickHouse, cancelClickHouse, withClickHousePaused } from './clickhouseService';
-import { diagnosticExporter } from './diagnosticService';
+import { activityLog } from './activityService';
 import { applyDraft, modelListKey, parseForEdit, readGroups, removeGroup, setKeyEnabled } from './apiProviders';
 import { listUpstreamModels } from './upstreamModels';
 import { applyClient, CLIENT_IDS, clientConfigFiles, clientStatus, undoClient } from './clientSetup';
@@ -20,7 +16,6 @@ import { applyManagedPolicy, managedPolicyStatus, undoManagedPolicy } from './ma
 import { exportLoginFile, importLoginFiles } from './credentialFiles';
 import { proxyConfigChanged, proxyRestartNeeded, type AppSettings } from '@shared/settings';
 import { history } from './historyStore';
-import { exportUsage } from './usageExport';
 import { management } from './managementClient';
 import { activityStorage, appPaths, PROXY_EXE_NAME } from './paths';
 import { ensureUserConfigFile, readUserConfig } from './proxyLaunch';
@@ -37,12 +32,12 @@ import { canaryService } from './canaryService';
 import { windowStarter } from './windowStarter';
 import { isQuitting, mainWindow } from './window';
 import { previewNotice } from './notifier';
-import type { QuotaContext } from './quotaValue';
-
-type Handlers = { [K in keyof typeof INVOKE]: (...args: Parameters<DesktopApi[K]>) => ReturnType<DesktopApi[K]> | Awaited<ReturnType<DesktopApi[K]>> };
-
-/** Longest preset (1 year); a longer renderer-supplied day count returns everything rather than building a huge day set. */
-const MAX_BUCKET_DAYS = 365;
+import { activityHandlers } from './ipcActivity';
+import { archiveHandlers } from './ipcArchive';
+import { requestedStorageDestination, storageHandlers } from './ipcStorage';
+import type { Handlers } from './ipcHandlers';
+export { quotaContext } from './ipcActivity';
+export { requestedStorageDestination } from './ipcStorage';
 
 /** Credential actions arrive by id; the management API addresses them by file name. */
 function credentialName(id: string): string {
@@ -50,15 +45,6 @@ function credentialName(id: string): string {
   if (!c) throw new Error('Account not found; refresh and try again');
   return c.name;
 }
-
-/** Live accounts and quota history for implied plan values (quotaValue.ts). */
-export const quotaContext = (): QuotaContext => ({
-  samples: history.all(),
-  credentials: (usage.latest()?.credentials ?? []).map((c) => ({
-    id: c.id, authIndex: c.authIndex, provider: c.provider, planLabel: c.plan?.label ?? null,
-    windows: c.windows.map((w) => ({ key: w.key, durationMs: w.durationMs, scoped: w.scoped })),
-  })),
-});
 
 const keys = () => {
   const id = proxyIdentity();
@@ -115,39 +101,6 @@ const OPEN_PATHS = {
   activityStorage: () => activityStorage().directory,
 } as const;
 
-let movingStorage = false;
-let storageDestination: StorageDestination | undefined;
-export const requestedStorageDestination = () => storageDestination;
-
-async function moveActivityStorage(useDefault?: boolean): Promise<void> {
-  if (movingStorage || storageDestination || isQuitting()) return;
-  movingStorage = true;
-  try {
-    const storage = activityStorage();
-    const window = mainWindow();
-    const choose: Electron.OpenDialogOptions = {
-      title: 'Choose where to create the Spillway Data folder',
-      defaultPath: storage.directory,
-      properties: ['openDirectory', 'createDirectory'],
-    };
-    const selection = useDefault === true ? undefined : window
-      ? await dialog.showOpenDialog(window, choose) : await dialog.showOpenDialog(choose);
-    const selected = selection?.filePaths[0];
-    if (useDefault !== true && (!selected || selection?.canceled)) return;
-    const destination = await storage.destination(selected ?? '', useDefault === true);
-    if (!destination) return;
-    const confirm: Electron.MessageBoxOptions = {
-      type: 'question', buttons: ['Move and restart', 'Cancel'], defaultId: 1, cancelId: 1,
-      title: 'Move activity data', message: 'Move activity data and restart Spillway?',
-      detail: `Destination\n${destination.directory}\n\nSpillway will stop its proxy and move saved activity, captures and usage history. The window reopens when the move finishes.`,
-    };
-    const result = window ? await dialog.showMessageBox(window, confirm) : await dialog.showMessageBox(confirm);
-    if (result.response !== 0 || isQuitting()) return;
-    storageDestination = destination;
-    try { await requestQuit({ relaunch: true, confirmed: true }); }
-    catch (error) { storageDestination = undefined; throw error; }
-  } finally { movingStorage = false; }
-}
 
 const handlers: Handlers = {
   evalList: () => activityLog.call('evalList'), evalGet: (id, revision) => activityLog.call('evalGet', id, revision),
@@ -161,21 +114,10 @@ const handlers: Handlers = {
   thinkingTestCancel: (id) => thinkingTestRunner.cancel(id),
   evalReplayPrepare: prepareEvalReplay,
   evalReplayStart: (id) => evalReplay.start(id), evalReplayStatus: (id) => evalReplay.status(id), evalReplayCancel: (id) => evalReplay.cancel(id),
-  archiveExportPrepare: (options) => activityLog.call('archiveExportPrepare', options),
-  archiveExportStatus: (id) => activityLog.call('archiveExportStatus', id),
-  archiveExportCancel: (id) => activityLog.call('archiveExportCancel', id),
-  archiveExportSave: async (id) => {
-    const job = await activityLog.call('archiveExportStatus', id);
-    if (job.state !== 'preview') throw new Error('Prepare a fresh export preview');
-    const opts: Electron.SaveDialogOptions = { title: 'Save exported exchanges', defaultPath: 'spillway-exchanges.jsonl', filters: [{ name: 'Exported exchanges (JSON Lines)', extensions: ['jsonl'] }] };
-    const w = mainWindow(), result = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
-    return result.canceled || !result.filePath ? activityLog.call('archiveExportCancel', id) : activityLog.call('archiveExportStart', id, result.filePath);
-  },
-  diagnosticPrepare: (selection) => diagnosticExporter.prepare(selection),
-  diagnosticSave: (token) => diagnosticExporter.save(token),
-  diagnosticDiscard: (id) => diagnosticExporter.discard(id),
+  ...activityHandlers,
+  ...archiveHandlers,
+  ...storageHandlers,
   appBuild: () => parseBuildInfo(app.getVersion(), __APP_BUILD__, null),
-  priceCatalog: () => ({ prices: priceCatalog.prices(), info: priceCatalog.info() }),
   getSettings: () => getSettings(),
   setSettings: (next) => applySettings(next),
   proxyStatus: () => proxy.getStatus(),
@@ -247,56 +189,12 @@ const handlers: Handlers = {
       if (credential.provider === 'claude' && (typeof grantId !== 'string' || !grantId.trim())) throw new Error('Choose a reset type first');
       return usage.useResetCredit(credential.authIndex, grantId);
   },
-  driftQuery: (q) => activityLog.call('driftQuery', q),
   canaryStatus: () => canaryService.status(), canaryRunNow: () => canaryService.runNow(),
-  canaryResults: (q) => activityLog.call('canaryResults', q),
   windowStartStatus: () => windowStarter.status(),
   usageHistory: () => history.all(),
   usageWindowSummaries: () => history.summaries(),
   usageObservedSpans: () => history.observed(),
   clearHistory: () => history.clear(),
-  activityStorageStatus: () => {
-    const { directory, defaultDirectory } = activityStorage();
-    return { directory, defaultDirectory };
-  },
-  moveActivityStorage,
-  activityImportState: () => activityImportState(),
-  archiveMigrationState: () => archiveMigrationState(),
-  activityPage: (query) => activityLog.call('page', query),
-  activityOlderBuckets: (span) => clickhouseActivityReader.buckets(span),
-  activityOlderDays: (query) => clickhouseActivityReader.days(query),
-  activityOlderPage: (query) => clickhouseActivityReader.page(query),
-  activityDay: (day, failedOnly, scope) => activityLog.call('day', day, failedOnly, scope),
-  activityDaySummaries: (scope) => activityLog.call('daySummaries', scope),
-  activityTotals: () => activityLog.call('totalsList'),
-  activityThinking: async (q) => {
-    const credentials = usage.latest()?.credentials ?? [];
-    const lists = await Promise.all(credentials.map(async (c) => {
-      try { return (await management.credentialModels(c.name)).map((m) => ({ ...m, provider: c.provider })); }
-      catch (error) { console.error('Thinking credential models failed', c.name, error); return []; }
-    }));
-    return activityLog.call('thinking', q, lists.flat());
-  },
-  activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
-  activityWaste: (q) => activityLog.call('waste', q),
-  activityHealth: (scope) => activityLog.call('health', scope),
-  activityCoverage: () => activityLog.call('coverage'),
-  traceQuery: (q) => activityLog.call('traceQuery', q ?? {}),
-  traceAttempts: (q) => activityLog.call('traceAttempts', q),
-  archiveDetail: (id) => activityLog.call('archiveDetail', id),
-  archiveStatus: async () => ({ ...await activityLog.call('archiveStatus'), syncError: archiveSync.error, syncLagAt: archiveSync.lagAt ?? null }),
-  archivePolicy: (p) => withClickHousePaused(async () => { const status = await activityLog.call('archivePolicy', p); await archiveSync.refresh(); return status; }),
-  archiveClear: () => withClickHousePaused(async () => { const { policy } = await activityLog.call('archiveStatus'); await activityLog.call('archivePolicy', { ...policy, captureBodies: false }); await archiveSync.clear(); }),
-  clickhouseStatus,
-  clickhouseSave: async (config, credentials) => { const status = await saveClickHouse(config, credentials); exportUsage(true); return status; }, clickhouseDiagnose: diagnoseClickHouse, clickhouseRetry: retryClickHouse, clickhouseClear: clearClickHouse,
-  clickhouseCancel: () => cancelClickHouse(),
-  activityBucketSnapshot: (days, includeHeld = true) => {
-    const n = Math.max(1, Math.floor(Number(days) || 1));
-    return activityLog.call('bucketSnapshot', days === null || n > MAX_BUCKET_DAYS ? null : n, includeHeld !== false);
-  },
-  clearActivity: () => withEvalDeletion(() => clearThinkingTests(() => withClickHousePaused(() => activityLog.call('clear')))),
-  conversationNames: (sessionIds) => activityLog.call('names', sessionIds),
-  moveConversation: (sessionId, authIndex) => management.moveConversation(String(sessionId), String(authIndex)),
   // The dialog opens the link: a second account for a provider needs a private window, not the signed-in browser.
   oauthStart: (target) =>
     management.startOAuth('credentialId' in target ? { name: credentialName(target.credentialId) } : { provider: target.provider }),
@@ -361,7 +259,7 @@ export function registerIpc(): void {
   for (const [method, channel] of Object.entries(INVOKE) as [keyof typeof INVOKE, string][]) {
     const handler = handlers[method] as (...args: unknown[]) => unknown;
     ipcMain.handle(channel, (_e, ...args: unknown[]) => {
-      if (storageDestination && isQuitting()) throw new Error('Spillway is moving activity storage');
+      if (requestedStorageDestination() && isQuitting()) throw new Error('Spillway is moving activity storage');
       return handler(...args);
     });
   }

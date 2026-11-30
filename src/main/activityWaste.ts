@@ -1,5 +1,5 @@
 import { localDay } from '@shared/activityCounts';
-import { quantile, type DaySpan } from '@shared/activityCompare';
+import { quantile } from '@shared/activityCompare';
 import { normalizeScope } from '@shared/activityScope';
 import {
   type ColdMissSummary,
@@ -12,12 +12,10 @@ import {
   type WasteReport,
 } from '@shared/activityWaste';
 import { promptTokens, tokenCostBreakdown } from '@shared/modelPrices';
-import type { ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
-import { scopeClause } from './activityStore';
-import { dayWindow, RETAINED_TURNS_SQL } from './retainedTurns';
+import { clipDaySpan, daySpan } from './activityDaySpan';
+import { partialSessions, readWasteRows, sessionPredecessors, type SessionPredecessor } from './activityWasteRequests';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const P90 = 0.9;
 const PROMPT_100K = 100_000;
 const PROMPT_200K = 200_000;
@@ -33,8 +31,6 @@ const IDLE_CACHE_TTL_MS = 5 * 60_000;
 /** Sessions with large prompts and cache hit below 85% get a low-cache driver tag. */
 const LOW_CACHE_THRESHOLD = 0.85;
 const TOP_SESSIONS_LIMIT = 15;
-/** Keeps SQLite IN-clause parameter counts well below SQLITE_MAX_VARIABLE_NUMBER. */
-const SESSION_QUERY_CHUNK = 500;
 
 const BUCKET_DEFS: readonly { id: PromptBucketId; label: string }[] = [
   { id: 'under100k', label: '≤ 100K' },
@@ -42,15 +38,6 @@ const BUCKET_DEFS: readonly { id: PromptBucketId; label: string }[] = [
   { id: '200kTo350k', label: '200K – 350K' },
   { id: 'over350k', label: '> 350K' },
 ];
-
-const midnight = (day: string) => { const [y, m, d] = day.split('-').map(Number); return new Date(y!, m! - 1, d!).getTime(); };
-const daysThrough = (from: string, to: string) => Math.round((midnight(to) - midnight(from)) / DAY_MS) + 1;
-
-function clip(from: string | null, range: DaySpan): DaySpan | null {
-  if (from === null || from > range.to) return null;
-  const start = from > range.from ? from : range.from;
-  return { from: start, to: range.to, days: daysThrough(start, range.to) };
-}
 
 function normalizeQuery(raw: Partial<WasteQuery> | undefined): WasteQuery | null {
   const from = raw?.from, to = raw?.to;
@@ -64,59 +51,6 @@ function bucketFor(prompt: number): PromptBucketId {
   if (prompt <= PROMPT_200K) return '100kTo200k';
   if (prompt <= PROMPT_350K) return '200kTo350k';
   return 'over350k';
-}
-
-interface SessionPredecessor {
-  atMs: number;
-  model: string;
-  effort: string | null;
-}
-
-interface TimelineRow {
-  id: number;
-  sessionId: string;
-  at: string;
-  model: string;
-  effort: string | null;
-}
-
-interface WasteRow { id: number; atMs: number; e: ActivityEvent }
-
-/** Sessions whose predecessors may include a row outside the selected requests. */
-function partialSessions(db: Db, rows: readonly WasteRow[]): Set<string> {
-  const counts = new Map<string, number>();
-  for (const { e: { sessionId } } of rows) if (sessionId) counts.set(sessionId, (counts.get(sessionId) ?? 0) + 1);
-  if (!counts.size) return new Set();
-  const sizes = db.prepare(RETAINED_TURNS_SQL.sessionSizes).all(JSON.stringify([...counts.keys()])) as { id: string; requests: number }[];
-  return new Set(sizes.filter(({ id, requests }) => requests !== counts.get(id)).map(({ id }) => id));
-}
-
-/** Resolves each in-range row's true preceding retained request in the same session, unaffected by range/scope cuts. */
-function sessionPredecessors(db: Db, sessionIds: readonly string[], to: number): Map<number, SessionPredecessor> {
-  const bySession = new Map<string, { id: number; atMs: number; model: string; effort: string | null }[]>();
-  for (let i = 0; i < sessionIds.length; i += SESSION_QUERY_CHUNK) {
-    const chunk = sessionIds.slice(i, i + SESSION_QUERY_CHUNK);
-    const sql = `SELECT id, json_extract(event, '$.sessionId') AS sessionId, json_extract(event, '$.at') AS at,
-      coalesce(json_extract(event, '$.effectiveModel'), json_extract(event, '$.model')) AS model,
-      json_extract(event, '$.reasoningEffort') AS effort
-      FROM requests WHERE json_extract(event, '$.sessionId') IN (${chunk.map(() => '?').join(', ')})`;
-    for (const row of db.prepare(sql).all(...chunk) as TimelineRow[]) {
-      const atMs = Date.parse(row.at);
-      if (!Number.isFinite(atMs) || atMs > to) continue;
-      let list = bySession.get(row.sessionId);
-      if (!list) { list = []; bySession.set(row.sessionId, list); }
-      list.push({ id: row.id, atMs, model: row.model, effort: row.effort ?? null });
-    }
-  }
-  const pred = new Map<number, SessionPredecessor>();
-  for (const list of bySession.values()) {
-    list.sort((a, b) => a.atMs - b.atMs || a.id - b.id);
-    for (let i = 1; i < list.length; i++) {
-      const prev = list[i - 1]!;
-      pred.set(list[i]!.id, { atMs: prev.atMs, model: prev.model, effort: prev.effort });
-    }
-  }
-  return pred;
 }
 
 interface ModelCombo {
@@ -191,23 +125,7 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
   let earliestEligibleDay: string | null = null;
 
   if (oldest !== null) {
-    const clause = scopeClause(q.scope);
-    let rawRows: { id: number; event: string }[];
-    if (q.from === null) {
-      const upperDay = dayWindow(to, to).to;
-      const sql = `SELECT id, event FROM requests WHERE day <= ?${clause ? ` AND ${clause.sql}` : ''}`;
-      rawRows = db.prepare(sql).all(upperDay, ...(clause?.params ?? [])) as { id: number; event: string }[];
-    } else {
-      // Bound stored day by Earth's UTC-12..UTC+14 span so requests_by_day serves the range without dropping timezone-shifted rows.
-      const win = dayWindow(q.from, to);
-      const sql = `SELECT id, event FROM requests WHERE day BETWEEN ? AND ?${clause ? ` AND ${clause.sql}` : ''}`;
-      rawRows = db.prepare(sql).all(win.from, win.to, ...(clause?.params ?? [])) as { id: number; event: string }[];
-    }
-    const rows = rawRows
-      .map((r) => { const e = JSON.parse(r.event) as ActivityEvent; return { id: r.id, atMs: Date.parse(e.at), e }; })
-      .filter((r) => Number.isFinite(r.atMs) && (q.from === null || r.atMs >= q.from) && r.atMs <= to)
-      .sort((a, b) => a.atMs - b.atMs || a.id - b.id);
-
+    const rows = readWasteRows(db, q, to);
     if (rows.length > 0) earliestEligibleDay = localDay(rows[0]!.atMs);
     const partial = partialSessions(db, rows);
     const predecessors = sessionPredecessors(db, [...partial], to);
@@ -341,9 +259,9 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
   const fromDay = q.from === null
     ? (earliestEligibleDay ?? (oldest !== null && oldest <= toDay ? oldest : toDay))
     : localDay(q.from);
-  const range: DaySpan = { from: fromDay, to: toDay, days: daysThrough(fromDay, toDay) };
+  const range = daySpan(fromDay, toDay);
   const effectiveOldest = earliestEligibleDay !== null && (oldest === null || earliestEligibleDay < oldest) ? earliestEligibleDay : oldest;
-  const retained = clip(effectiveOldest, range);
+  const retained = clipDaySpan(effectiveOldest, range);
 
   return {
     range,

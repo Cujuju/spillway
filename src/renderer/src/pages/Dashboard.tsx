@@ -1,5 +1,5 @@
 import { Plus, RefreshCw, Search } from '@/lib/icons';
-import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { AppSettings } from '@shared/settings';
 import type { Credential } from '@shared/types';
@@ -19,8 +19,9 @@ import { compactDuration } from '../lib/format';
 import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
 import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
 import { providerVar } from '../lib/providers';
-import { history, proxyStatus, setPage, settings, shownText, snapshot, updateSettings, usageError } from '../store';
+import { history, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
 import { PageHeader } from '../components/PageHeader';
+import { DashboardProxyNotice } from '../components/DashboardProxyNotice';
 
 const ICON_PX = 14;
 const ACCOUNT_SORTS: readonly { value: AppSettings['dashboard']['accountSort']; label: string }[] = [
@@ -206,23 +207,7 @@ export function Dashboard() {
         </div>
       </PageHeader>
 
-      <Switch>
-        <Match when={proxyState() === 'missing-binary'}>
-          <Notice tone="error">
-            The proxy executable was not found. Set its path on the Proxy page.
-            <button class="btn" onClick={() => setPage('proxy')}>Open Proxy</button>
-          </Notice>
-        </Match>
-        <Match when={proxyState() !== 'running'}>
-          <Notice>
-            <span class="spacer">The proxy is {proxyState()}. Usage updates resume when it runs.</span>
-            <button class="btn" disabled={proxyState() === 'starting'} onClick={() => void window.api.proxyStart()}>Start proxy</button>
-          </Notice>
-        </Match>
-        <Match when={usageError()}>
-          <Notice tone="error">Usage lookup failed: {shownText(usageError()!)}</Notice>
-        </Match>
-      </Switch>
+      <DashboardProxyNotice state={proxyState()} />
       <Show when={earlyBannerItems().length > 0}>
         <Notice>
           <span class="spacer">

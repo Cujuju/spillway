@@ -1,0 +1,86 @@
+import { RHYTHM_LOOKBACK_DAYS, type ActivityBucket, type ActivityBucketSnapshot, type ActivityDayTotal } from '@shared/types';
+import type { Db } from './activityDb';
+import { dailyTotals, readTotals, toBucket, type ActivityTotal } from './activityTotals';
+import { lastDays, oldestKeptDay } from './activityTransfer';
+import { connectionStatements } from './connectionStatements';
+
+const statementsFor = connectionStatements({
+  readWatermark: "SELECT CAST(value AS INTEGER) AS v FROM meta WHERE key = 'bucket-watermark'",
+  saveWatermark: "INSERT OR REPLACE INTO meta (key, value) VALUES ('bucket-watermark', ?)",
+});
+
+export class ActivityTotalsCache {
+  private totalsVersion: number | undefined;
+  /** Mirror of `activity_totals`; null until first read. */
+  private totals: Map<string, ActivityTotal> | null = null;
+
+  constructor(private readonly openDb: () => Db) {}
+  private get db(): Db { return this.openDb(); }
+  invalidate(): void { this.totals = null; }
+  clear(): void { this.totals = new Map(); }
+
+  totalsList(): ActivityDayTotal[] {
+    return dailyTotals(this.load().values());
+  }
+
+  /** First local day held by each Activity store. */
+  activityOlderBoundaries(retentionDays: number): { totals: string | null; requests: string } {
+    let totals: string | null = null;
+    for (const total of this.load().values()) {
+      if (totals === null || total.day < totals) totals = total.day;
+    }
+    // A day past retention stays stored until the next prune, so the oldest stored day bounds remote reads too.
+    const kept = oldestKeptDay(Date.now(), retentionDays);
+    const stored = (this.db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
+    return { totals, requests: stored !== null && stored < kept ? stored : kept };
+  }
+
+  /** Totals for the latest `days` local days; null returns all. */
+  buckets(days: number | null): ActivityBucket[] {
+    const all = [...this.load().values()];
+    if (days === null) return all.map(toBucket);
+    const wanted = new Set(lastDays(Date.now(), days));
+    return all.filter((t) => wanted.has(t.day)).map(toBucket);
+  }
+
+  /** Both ranges use one clock and share bucket objects from the same totals. */
+  bucketSnapshot(days: number | null, includeHeld = true): ActivityBucketSnapshot {
+    return this.db.transaction(() => {
+      const watermark = this.bucketWatermark();
+      const now = Date.now();
+      const heldDays = !includeHeld || days === null ? null : new Set(lastDays(now, days));
+      const forecastDays = new Set(lastDays(now, RHYTHM_LOOKBACK_DAYS));
+      const held: ActivityBucket[] = [];
+      const forecast: ActivityBucket[] = [];
+      for (const total of this.load().values()) {
+        const inHeld = includeHeld && (heldDays === null || heldDays.has(total.day));
+        const inForecast = forecastDays.has(total.day);
+        if (!inHeld && !inForecast) continue;
+        const bucket = toBucket(total);
+        if (inHeld) held.push(bucket);
+        if (inForecast) forecast.push(bucket);
+      }
+      return { held, forecast, watermark };
+    })();
+  }
+
+  private bucketWatermark(): number {
+    return (statementsFor(this.db).readWatermark.get() as { v: number } | undefined)?.v ?? 0;
+  }
+
+  /** Monotonic totals mutation sequence; decoupled from `requests.id` so pruning never reuses watermarks. */
+  bumpBucketWatermark(mutations = 1): number {
+    const next = this.bucketWatermark() + mutations;
+    statementsFor(this.db).saveWatermark.run(String(next));
+    return next;
+  }
+
+  load(): Map<string, ActivityTotal> {
+    const version = this.db.pragma('data_version', { simple: true }) as number;
+    if (this.totalsVersion !== version) this.totals = null;
+    this.totalsVersion = version;
+    if (this.totals) return this.totals;
+    this.totals = readTotals(this.db);
+    return this.totals;
+  }
+}

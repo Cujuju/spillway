@@ -1,15 +1,15 @@
-import { createEffect, createMemo, Show, type JSX } from 'solid-js';
+import { createMemo, Show, type JSX } from 'solid-js';
 import { pooledTokPerSec } from '@shared/decodeSpeed';
 import { inScope, type ActivityScope } from '@shared/activityScope';
 import type { CompareReport } from '@shared/activityCompare';
 import {
-  axisLabel, bucketStarts, bucketTitle, bucketUnit, daysToFetch, floorTo, type BucketUnit, type Range, type Span,
+  axisLabel, bucketStarts, bucketTitle, bucketUnit, floorTo, type BucketUnit, type Span,
 } from '../lib/activityRange';
 import { byAccount, byClient, byModel, byModelEffort, series, summarize } from '../lib/activityStats';
 import { compactNumber, tokPerSec, usd } from '../lib/format';
 import { createOlderBuckets } from '../lib/olderActivity';
 import { Notice } from './ui';
-import { activityBuckets, holdActivityDays, now, settings } from '../store';
+import { activityBuckets, now, settings } from '../store';
 import { ActivityBoard, type PendingChart } from './ActivityBoard';
 import { ActivityInfo } from './ActivityInfo';
 import { costText, countRows, hitRate, savings } from './activityFormat';
@@ -29,11 +29,9 @@ function Stat(props: { label: string; value: string; sub: string; title?: string
 /** Totals for `scope` over the page's time frame (`span`) on top; the charts below are tiles the user arranges. `placing` comes from the page's add menus. */
 export function ActivityOverview(props: {
   scope: ActivityScope; account: (authIndex: string | null) => string;
-  range: Range; span: Span; compare: CompareReport | null | undefined; placing: PendingChart | null; onPlacingEnd: () => void;
+  span: Span; compare: CompareReport | null | undefined; placing: PendingChart | null; onPlacingEnd: () => void;
 }) {
-  const range = () => props.range;
   const span = () => props.span;
-  createEffect(() => holdActivityDays(daysToFetch(range(), span(), now())));
   const unit = createMemo(() => bucketUnit(span()));
   const older = createOlderBuckets(span);
   // ClickHouse rows end where local totals begin, so the two never count the same hour.

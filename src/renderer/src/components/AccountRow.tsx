@@ -29,6 +29,7 @@ export function AccountRow(props: {
   onNotice?: (tone: 'info' | 'error', text: string) => void;
 }) {
   const c = () => props.credential;
+  const chartLabel = () => c().apiKey ? 'Show API key consumption' : 'Show this account\'s quota history';
   /** The email line is hidden when it repeats the label. */
   const shownEmail = () => (c().email && c().email !== c().label ? c().email : null);
   const [busy, setBusy] = createSignal(false);
@@ -79,7 +80,7 @@ export function AccountRow(props: {
           </Show>
           <Show when={props.onSelect}>
             {(select) => (
-              <button class="btn ghost icon-btn" aria-pressed={props.selected === true} onClick={() => select()()} title="Show this account's quota history" aria-label="Show this account's quota history">
+              <button class="btn ghost icon-btn" aria-pressed={props.selected === true} onClick={() => select()()} title={chartLabel()} aria-label={chartLabel()}>
                 <ChartLine size={ICON_PX} />
               </button>
             )}

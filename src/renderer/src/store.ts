@@ -80,6 +80,8 @@ const [logs, replaceLogs] = createSignal<LogLine[]>([]);
 export { logs };
 /** Hourly activity for the Activity overview and plan sizing (poolCapacity). */
 export const [activityBuckets, setActivityBuckets] = createSignal<ActivityBucket[]>([]);
+const [activityBucketStatus, setActivityBucketStatus] = createSignal<'loading' | 'ready' | 'unavailable'>('loading');
+export { activityBucketStatus };
 export const [liveActivityVersion, setLiveActivityVersion] = createSignal(0);
 /** Fixed forecast evidence, independent of the Activity page's chosen range. */
 export const [forecastBuckets, setForecastBuckets] = createSignal<ActivityBucket[]>([]);
@@ -216,6 +218,7 @@ const loadActivity = (wantsForecast: boolean, forceHeld = false) => {
   pendingDeltas = [];
   forecastDirty ||= wantsForecast;
   if (forecastDirty) pendingForecastHour = requestHour;
+  if (includeHeld) setActivityBucketStatus('loading');
   void api.activityBucketSnapshot(untrack(activityDays), includeHeld).then(({ held, forecast, watermark }) => {
     if (request !== activityRequest) return;
     bucketRetryDelay = 0;
@@ -234,7 +237,10 @@ const loadActivity = (wantsForecast: boolean, forceHeld = false) => {
     pendingDeltas = [];
     activityLoading = false;
     batch(() => {
-      if (nextHeld) setActivityBuckets(nextHeld);
+      if (nextHeld) {
+        setActivityBuckets(nextHeld);
+        setActivityBucketStatus('ready');
+      }
       if (forecastDirty) {
         forecastDirty = forecastDirtiedDuringLoad;
         if (!forecastDirty) lastForecastHour = requestHour;
@@ -250,6 +256,7 @@ const loadActivity = (wantsForecast: boolean, forceHeld = false) => {
     activityDirty = true;
     pendingDeltas = [];
     pendingForecastHour = undefined;
+    if (includeHeld) setActivityBucketStatus('unavailable');
     console.error('[activity] aggregates failed to load:', err);
     scheduleBucketRetry();
   });
@@ -278,6 +285,7 @@ function receiveBucketDelta(delta: ActivityBucketDelta): void {
 
 export function subscribeActivityBuckets(): () => void {
   if (++bucketSubscribers === 1) {
+    if (activityDirty || activityLoading) setActivityBucketStatus('loading');
     queueMicrotask(() => {
       if (bucketSubscribers > 0 && !isDocumentHidden() && activityDirty && !activityLoading) {
         loadActivity(forecastDirty || localHourStart(Date.now()) !== lastForecastHour);

@@ -13,7 +13,7 @@ const api = {
 };
 const stubWindow = () => vi.stubGlobal('window', { api, matchMedia: () => ({ matches: true, addEventListener: () => {} }) });
 stubWindow();
-const { activityBuckets, forecastBuckets, holdActivityDays, history, initStore, liveActivityVersion, logs, now, retryStartup, setHistory, setLogs, setNow, setPage, setSnapshot, settings, settingsError, shownText, snapshot, storeStartup, subscribeActivityBuckets, updateSettings, updateTrayIconOptions } = await import('./store');
+const { activityBuckets, activityBucketStatus, forecastBuckets, holdActivityDays, history, initStore, liveActivityVersion, logs, now, retryStartup, setHistory, setLogs, setNow, setPage, setSnapshot, settings, settingsError, shownText, snapshot, storeStartup, subscribeActivityBuckets, updateSettings, updateTrayIconOptions } = await import('./store');
 const { createPoolModel, poolRemaining } = await import('./components/poolModel');
 
 const cred = (id: string, usedPercent: number): Credential => ({
@@ -415,6 +415,24 @@ describe('forecast activity evidence', () => {
       delta({ watermark: 5, buckets: [liveBucket(5)] });
       expect(activityBuckets()).toEqual([liveBucket(4)]);
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(3);
+
+      let finishForecast!: (value: ActivityBucketSnapshot) => void;
+      api.activityBucketSnapshot.mockReturnValueOnce(new Promise((resolve) => { finishForecast = resolve; }))
+        .mockResolvedValueOnce({ watermark: 5, held: [liveBucket(5)], forecast });
+      reset();
+      setPage('settings');
+      setPage('dashboard');
+      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false);
+      const resume = subscribeActivityBuckets();
+      try {
+        expect(activityBucketStatus()).toBe('loading');
+        finishForecast({ watermark: 5, held: [], forecast });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, true);
+        expect(activityBuckets()).toEqual([liveBucket(5)]);
+        expect(activityBucketStatus()).toBe('ready');
+      } finally { resume(); }
     } finally {
       api.activityBucketSnapshot.mockReset().mockResolvedValue({ held: [], forecast: [], watermark: 0 });
       vi.clearAllTimers(); vi.useRealTimers();
@@ -437,12 +455,14 @@ describe('forecast activity evidence', () => {
         .mockReturnValueOnce(new Promise((resolve) => { resolveSlow = resolve; }))
         .mockResolvedValueOnce({ watermark: 300, held: [liveBucket(300)], forecast: [] });
       reset();
+      expect(activityBucketStatus()).toBe('loading');
       for (let i = 1; i <= 260; i++) delta({ watermark: i, buckets: [liveBucket(i)] });
       resolveSlow({ watermark: 0, held: [liveBucket(0)], forecast: [] });
       await Promise.resolve();
       await Promise.resolve();
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(2);
       expect(activityBuckets()).toEqual([liveBucket(300)]);
+      expect(activityBucketStatus()).toBe('ready');
 
       // A rejected snapshot keeps the baseline dirty, ignores intervening deltas, and recovers on backoff retry.
       api.activityBucketSnapshot.mockClear()
@@ -452,12 +472,14 @@ describe('forecast activity evidence', () => {
       await Promise.resolve();
       await Promise.resolve();
       expect(err).toHaveBeenCalledTimes(1);
+      expect(activityBucketStatus()).toBe('unavailable');
       delta({ watermark: 305, buckets: [liveBucket(305)] });
       expect(activityBuckets()).toEqual([liveBucket(300)]);
       await vi.advanceTimersByTimeAsync(2_000);
       await Promise.resolve();
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(2);
       expect(activityBuckets()).toEqual([liveBucket(310)]);
+      expect(activityBucketStatus()).toBe('ready');
     } finally {
       stop();
       err.mockRestore();

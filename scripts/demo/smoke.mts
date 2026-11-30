@@ -12,6 +12,23 @@ const NAV_LABELS_JS = `[...document.querySelectorAll('button.nav-btn[aria-label]
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
 
+async function checkKeyConsumption(cdp: Cdp, exited: () => string | null): Promise<void> {
+  const keyButton = 'button[aria-label="Show API key consumption"]';
+  const chart = 'svg[aria-label="Daily API key tokens"]';
+  const hasBars = () => cdp.eval<boolean>(`document.querySelector(${JSON.stringify(`${chart} path`)}) !== null`);
+  await until('the API key row', () => cdp.eval<boolean>(`document.querySelector(${JSON.stringify(keyButton)}) !== null`).then((ok) => ok || null), exited);
+  await cdp.eval(`document.querySelector(${JSON.stringify(keyButton)}).click()`);
+  await until('daily token bars for the selected key', () => hasBars().then((ok) => ok || null), exited);
+  const returned = await cdp.eval<boolean>(`(() => {
+    document.querySelector('button[aria-label="Back to the pool chart"]').click();
+    return document.querySelector('.pool-charts') !== null;
+  })()`);
+  if (!returned) throw new Error('closing key consumption did not restore the pool chart');
+  await cdp.eval(`[...document.querySelectorAll('.pool-card-head')].find((b) => b.querySelector('.pool-card-name')?.textContent === 'Gemini').click()`);
+  await until('daily token bars for the API-key-only provider', () => hasBars().then((ok) => ok || null), exited);
+  await cdp.eval(`document.querySelector('button.pool-card.all').click()`);
+}
+
 /** The agent API answers a live session-set query: the newest demo subagent's root, complete and with that subagent. */
 async function checkAgentApi(app: DemoApp, cdp: Cdp, exited: () => string | null): Promise<void> {
   const root = app.data.events.findLast((e) => e.session_kind === 'subagent')?.parent_session_id;
@@ -46,6 +63,7 @@ export async function smoke(): Promise<string[]> {
     await until('account usage from the proxy', () => cdp.eval<boolean>('window.api.usageLatest().then((u) => u.snapshot !== null)').then((ok) => ok || null), exited);
     for (const page of pages) {
       await cdp.eval(`document.querySelector('button.nav-btn[aria-label=${JSON.stringify(page)}]').click()`);
+      if (page === 'Dashboard') await checkKeyConsumption(cdp, exited);
       await sleep(PAGE_SETTLE_MS);
     }
     await checkAgentApi(app, cdp, exited);

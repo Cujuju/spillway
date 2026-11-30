@@ -28,6 +28,33 @@
   flex-shrink: 0;
 }
 
+.key-consumption-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+.key-consumption-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.key-consumption > .trend.fill {
+  flex: 1;
+  min-height: var(--chart-min-height);
+}
+.key-consumption > .trend.fill > .chart {
+  position: absolute;
+  inset: 0;
+  margin-top: 0;
+}
+.key-consumption-totals {
+  font-size: var(--text-sm);
+  margin-block: var(--spacing-1_5);
+}
+.key-consumption-empty {
+  padding-block: var(--spacing-3);
+}
+
 /* Rows share columns (span, bar, peak, note), so bars and figures line up. */
 .past-windows {
   --past-bar-min: 80px;

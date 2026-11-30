@@ -71,6 +71,27 @@ describe('verdict', () => {
     expect(recentChanges(s)).toHaveLength(1);
   });
 
+  it('describes in-band sustained drift without claiming a normal-range crossing', () => {
+    const s = series((i) => (i >= DAYS - 4 ? 275 : 250));
+    const v = verdict(s, summarizeSeries(s));
+    expect(v.tone).toBe('unusual');
+    expect(v.detail).toContain('drifted above its baseline');
+    expect(v.detail).not.toContain('rose above its normal range');
+  });
+
+  it('ignores opposite-direction band crossings when choosing verdict wording', () => {
+    const s = series(() => 250);
+    const summaries = summarizeSeries(s);
+    const thinking = summaries.find((m) => m.metric === 'thinkingPerReply')!;
+    thinking.flaggedDays = 2;
+    thinking.direction = 'up';
+    thinking.points[DAYS - 2] = { ...thinking.points[DAYS - 2]!, z: -4, flagged: 'down' };
+    thinking.points[DAYS - 1] = { ...thinking.points[DAYS - 1]!, z: 2, flagged: 'up' };
+    const v = verdict(s, summaries);
+    expect(v.detail).toContain('drifted above its baseline');
+    expect(v.detail).not.toContain('rose above its normal range');
+  });
+
   it('asks for more history when no day has a baseline', () => {
     const s = { ...series(() => 250), days: [day(0, 250), day(1, 250)] };
     expect(verdict(s, summarizeSeries(s)).tone).toBe('unknown');

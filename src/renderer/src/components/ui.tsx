@@ -111,18 +111,30 @@ export function SettingsGroup(props: { title?: string; children: JSX.Element }) 
   );
 }
 
-/** Number input that commits on blur or Enter, clamped by the settings normalizer. `unit` shows inside the box, after the number; `narrow` fits a short number in a table. */
-export function NumberField(props: { value: number; onCommit: (v: number) => void; min?: number; max?: number; narrow?: boolean; unit?: string }) {
+/** Number input that commits on blur or Enter, with an optional unit inside the box. */
+export function NumberField(props: {
+  value: number;
+  onCommit: (v: number) => void;
+  min?: number;
+  max?: number;
+  narrow?: boolean;
+  compact?: boolean;
+  unit?: string;
+  label?: string;
+  disabled?: boolean;
+}) {
   const commit = (el: HTMLInputElement) => {
     const v = Number(el.value);
     if (Number.isFinite(v) && v !== props.value) props.onCommit(v);
     else el.value = String(props.value);
   };
   return (
-    <label class="input number-field" classList={{ narrow: props.narrow }}>
+    <label class="input number-field" classList={{ narrow: props.narrow, compact: props.compact }}>
       <input
         class="tabular"
         type="number"
+        aria-label={props.label}
+        disabled={props.disabled}
         min={props.min}
         max={props.max}
         value={props.value}

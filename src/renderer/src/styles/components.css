@@ -202,6 +202,13 @@
 .number-field.narrow {
   --short-field-width: 70px;
 }
+.number-field.compact {
+  width: max-content;
+}
+.number-field:has(input:disabled) {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
 .number-field:focus-within {
   outline: var(--border-width) solid var(--color-accent-border);
 }
@@ -215,6 +222,11 @@
   color: inherit;
   font: inherit;
   text-align: right;
+}
+.number-field.compact input {
+  flex: none;
+  width: 3ch;
+  font-variant-numeric: tabular-nums;
 }
 /* Spinner arrows would sit between the number and its unit; arrow keys still step the value. */
 .number-field input::-webkit-inner-spin-button,

@@ -95,9 +95,9 @@ export const trayIconText = (shown: number | null) => percentText(shown).replace
 
 export type TrayLevel = 'ok' | 'warn' | 'critical' | 'none';
 
-export function trayLevel(usedPercent: number | null, warnAt: number, criticalAt: number): TrayLevel {
+export function trayLevel(usedPercent: number | null, warnAt: number | null, criticalAt: number | null): TrayLevel {
   if (usedPercent === null) return 'none';
-  if (usedPercent >= criticalAt) return 'critical';
-  if (usedPercent >= warnAt) return 'warn';
+  if (criticalAt !== null && usedPercent >= criticalAt) return 'critical';
+  if (warnAt !== null && usedPercent >= warnAt) return 'warn';
   return 'ok';
 }

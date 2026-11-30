@@ -1,10 +1,12 @@
+import { setImmediate } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
-vi.mock('./activityService', () => ({ activityLog: {} }));
+vi.mock('./activityService', () => ({ activityLog: { call: vi.fn(), get unacknowledgedEvents() { return 0; } } }));
 vi.mock('./managementClient', () => ({ management: {} }));
 vi.mock('./usagePoller', () => ({ usage: { poll: vi.fn() } }));
-const { activity } = await import('./activityStream');
+const { activityLog } = await import('./activityService');
+const { activity, STREAM_APPEND_HIGH_WATER_MARK } = await import('./activityStream');
 const { usage } = await import('./usagePoller');
-afterEach(() => { void activity.stop(); vi.useRealTimers(); vi.clearAllMocks(); });
+afterEach(() => { void activity.stop(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 it('polls within two seconds of the first event under continuous traffic', async () => {
   vi.useFakeTimers();
   const stream = activity as unknown as { onMessage(event: string, data: string): void };
@@ -51,4 +53,45 @@ it('cancels a stalled reader when the quit budget expires', async () => {
   await activity.stop(false);
   await draining;
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+it('pauses a burst at the append high-water mark until the newest append is acknowledged', async () => {
+  const highWaterMark = STREAM_APPEND_HIGH_WATER_MARK;
+  const events = Array.from({ length: highWaterMark * 2 }, (_, id) => `event: request\ndata: {"request_id":"${id}"}\n\n`);
+  const encoder = new TextEncoder();
+  const chunks = [events.slice(0, highWaterMark + 1).join(''), events.slice(highWaterMark + 1).join('')];
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+    const chunk = chunks.shift();
+    if (chunk !== undefined) controller.enqueue(encoder.encode(chunk));
+  });
+  const pending: (() => void)[] = [];
+  let peak = 0;
+  vi.spyOn(activityLog, 'unacknowledgedEvents', 'get').mockImplementation(() => pending.length);
+  vi.mocked(activityLog.call).mockImplementation(() => new Promise((resolve) => {
+    pending.push(() => resolve(null));
+    peak = Math.max(peak, pending.length);
+  }));
+  const body = new ReadableStream<Uint8Array>({ pull }, { highWaterMark: 0 });
+  const abort = new AbortController();
+  const stream = activity as unknown as { read(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<void> };
+  const reading = stream.read(body, abort.signal);
+  try {
+    await setImmediate();
+    expect(pending).toHaveLength(highWaterMark);
+    expect(pull).toHaveBeenCalledTimes(1);
+
+    for (const acknowledge of pending.splice(0, highWaterMark - 1)) acknowledge();
+    await setImmediate();
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(pending).toHaveLength(1);
+
+    pending.pop()!();
+    await setImmediate();
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(pending).toHaveLength(highWaterMark);
+    expect(peak).toBe(highWaterMark);
+  } finally {
+    abort.abort();
+  }
+  await reading;
 });

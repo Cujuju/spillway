@@ -23,6 +23,9 @@ const KILL_EXIT_WAIT_MS = 2_000;
 const MAX_CRASH_RESTARTS = 5;
 const CRASH_WINDOW_MS = 10 * 60_000;
 const RESTART_BACKOFF_BASE_MS = 1_000;
+/** Brief pauses let Windows readers close their handles while keeping live saves responsive. */
+const CONFIG_RETRY_DELAY_MS = 50;
+const MAX_CONFIG_RETRIES = 10;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const exitsWithin = (exited: Promise<void>, ms: number) => Promise.race([exited.then(() => true), sleep(ms).then(() => false)]);
@@ -30,6 +33,9 @@ const exitsWithin = (exited: Promise<void>, ms: number) => Promise.race([exited.
 /** Launch switch: use the proxy already at this endpoint (e.g. `scripts/demo`). The app never starts or stops it; it authenticates with the stable management key. */
 const ATTACH_SWITCH = 'proxy-endpoint';
 const attachEndpoint = app.commandLine.getSwitchValue(ATTACH_SWITCH) || null;
+
+type ConfigApply = { child: ChildProcess | null; promise: Promise<void> };
+type StartOptions = { throwOnConfigError?: boolean };
 
 class ProxySupervisor extends EventEmitter {
   private proc: ChildProcess | null = null;
@@ -40,6 +46,8 @@ class ProxySupervisor extends EventEmitter {
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private logFile: WriteStream | null = null;
   private userConfigWatcher: FSWatcher | null = null;
+  private configApply: ConfigApply | null = null;
+  private configError: string | null = null;
   readonly logs = new LogBuffer();
   private status: ProxyStatus = {
     state: 'stopped',
@@ -53,11 +61,49 @@ class ProxySupervisor extends EventEmitter {
     build: null,
   };
 
-  /** Rewrites config.yaml from settings and config.user.yaml; a running proxy reloads it. */
-  applyConfig(): void {
+  /** Applies the current settings and overlay. Concurrent live calls share one retry window. */
+  applyConfig(): Promise<void> {
+    const child = this.proc;
+    if (!this.attached && (!child || this.stopping)) return Promise.resolve();
+    if (this.configApply?.child === child) return this.configApply.promise;
+    const apply: ConfigApply = { child, promise: Promise.resolve().then(() => this.applyConfigWithRetry(apply)) };
+    this.configApply = apply;
+    return apply.promise;
+  }
+
+  private async applyConfigWithRetry(apply: ConfigApply): Promise<void> {
+    try {
+      for (let retries = 0; this.configApply === apply && this.proc === apply.child; retries++) {
+        try { this.applyConfigOnce(); return; }
+        catch (error) {
+          const fsError = error as (NodeJS.ErrnoException & { dest?: string }) | null;
+          if (retries === MAX_CONFIG_RETRIES || process.platform !== 'win32' ||
+            fsError?.code !== 'EPERM' || fsError.syscall !== 'rename' || fsError.dest !== appPaths.proxyConfigFile) {
+            this.configError = this.logConfigError(error);
+            this.setStatus({ lastError: this.configError });
+            throw error;
+          }
+        }
+        await sleep(CONFIG_RETRY_DELAY_MS);
+      }
+      throw new Error('Proxy stopped before applying config');
+    } finally {
+      if (this.configApply === apply) this.configApply = null;
+    }
+  }
+
+  private applyConfigOnce(): void {
     const userConfigError = writeProxyConfig();
     if (userConfigError) this.log('app', `config.user.yaml ignored: ${userConfigError}`);
-    this.setStatus({ userConfigError });
+    const lastError = this.status.lastError === this.configError ? null : this.status.lastError;
+    this.configError = null;
+    this.setStatus({ userConfigError, lastError });
+  }
+
+  private logConfigError(error: unknown): string {
+    const message = `Could not write proxy config: ${error instanceof Error ? error.message : String(error)}`;
+    this.log('app', message);
+    return message;
   }
 
   /** True when the proxy was started elsewhere (`--proxy-endpoint`): the app never stops it, so its event stream doesn't end on quit. */
@@ -95,7 +141,7 @@ class ProxySupervisor extends EventEmitter {
     return this.status.state === 'running';
   }
 
-  async start(): Promise<void> {
+  async start({ throwOnConfigError }: StartOptions = {}): Promise<void> {
     this.cancelRestart();
     if (attachEndpoint) return this.attach(attachEndpoint);
     if (this.proc) return;
@@ -118,10 +164,15 @@ class ProxySupervisor extends EventEmitter {
       this.setStatus({ state: 'port-busy', executablePath: exe, port, endpoint, lastError, pid: null, startedAt: null });
       return;
     }
-    this.applyConfig();
+    try { this.applyConfigOnce(); }
+    catch (error) {
+      this.setStatus({ state: 'crashed', executablePath: exe, port, endpoint, lastError: this.logConfigError(error), pid: null, startedAt: null, build: null });
+      if (throwOnConfigError) throw error;
+      return;
+    }
     // Saving config.user.yaml applies it live: the proxy reloads config.yaml when it changes.
     this.userConfigWatcher ??= watchUserConfig(() => {
-      if (this.proc) this.applyConfig();
+      if (this.proc) void this.applyConfig().catch(() => {});
     });
     const password = newSupervisorPassword();
     management.configure(endpoint, password);
@@ -169,7 +220,7 @@ class ProxySupervisor extends EventEmitter {
       if (build) {
         if (this.proc !== child || this.stopping) return;
         this.log('app', 'proxy answered after the startup window');
-        this.setStatus({ lastError: null });
+        this.setStatus({ lastError: this.configError });
         this.markReady(build);
         return;
       }
@@ -203,7 +254,7 @@ class ProxySupervisor extends EventEmitter {
       await sleep(READY_POLL_MS);
     }
     this.log('app', `proxy did not answer within ${READY_TIMEOUT_MS / 1000}s`);
-    this.setStatus({ lastError: 'Proxy did not become ready' });
+    this.setStatus({ lastError: this.configError ?? 'Proxy did not become ready' });
     return null;
   }
 
@@ -243,6 +294,8 @@ class ProxySupervisor extends EventEmitter {
   async stop(): Promise<void> {
     this.cancelRestart();
     this.stopping = true;
+    this.configApply = null;
+    this.configError = null;
     const child = this.proc;
     if (!child) {
       if (this.status.state !== 'missing-binary') this.setStatus({ state: 'stopped', lastError: null });
@@ -263,10 +316,10 @@ class ProxySupervisor extends EventEmitter {
     this.setStatus({ lastError });
   }
 
-  async restart(): Promise<void> {
+  async restart(options?: StartOptions): Promise<void> {
     await this.stop();
     this.crashWindow.reset();
-    await this.start();
+    await this.start(options);
   }
 }
 

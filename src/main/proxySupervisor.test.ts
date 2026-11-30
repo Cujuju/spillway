@@ -20,15 +20,18 @@ const spawn = vi.fn(() => {
 });
 const ping = vi.fn();
 const shutdown = vi.fn(async () => { children.at(-1)?.emit('exit', 0, null); return true; });
+const writeProxyConfig = vi.fn<() => string | null>();
+const configFile = '/test/config.yaml';
+const renameError = () => Object.assign(new Error('EPERM replacing config.yaml'), { code: 'EPERM', syscall: 'rename', dest: configFile });
 vi.mock('node:child_process', () => ({ spawn, execFile: vi.fn() }));
 vi.mock('node:fs', () => ({ existsSync: () => false, createWriteStream: () => ({ write: vi.fn(), end: vi.fn(), on: vi.fn() }) }));
 vi.mock('electron', () => ({ app: { commandLine: { getSwitchValue: () => '' } } }));
 vi.mock('./paths', () => ({ activityStorage: () => ({ verifyActive: vi.fn() }),
-  appPaths: { captureDir: 'capture-storage' }, resolveProxyExecutable: () => 'test-proxy' }));
+  appPaths: { captureDir: 'capture-storage', proxyConfigFile: configFile }, resolveProxyExecutable: () => 'test-proxy' }));
 vi.mock('./proxyLaunch', async (importOriginal) => ({
   captureJournalKey: (await importOriginal<typeof import('./proxyLaunch')>()).captureJournalKey,
   newSupervisorPassword: () => 'test-password', portInUse: async () => false, SUPERVISOR_PASSWORD_ENV: 'TEST_PASSWORD',
-  watchUserConfig: () => ({}), writeProxyConfig: () => null,
+  watchUserConfig: () => ({}), writeProxyConfig,
 }));
 vi.mock('./userPath', async (importOriginal) => ({
   withPath: (await importOriginal<typeof import('./userPath')>()).withPath, userPath: async () => ({ value: 'user-path' }),
@@ -41,12 +44,90 @@ beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetModules();
   vi.clearAllMocks();
+  writeProxyConfig.mockReset().mockReturnValue(null);
   children.length = 0;
   settings = normalizeSettings({});
   ping.mockResolvedValue(parseBuildInfo('1', 'test', null));
   ({ proxy } = await import('./proxySupervisor'));
 });
-afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('applying proxy config', () => {
+  it('reports a startup write failure without spawning', async () => {
+    writeProxyConfig.mockImplementation(() => { throw renameError(); });
+    await proxy.start();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(writeProxyConfig).toHaveBeenCalledOnce();
+    expect(proxy.getStatus()).toMatchObject({ state: 'crashed', lastError: expect.stringContaining('EPERM replacing config.yaml') });
+    expect(proxy.logs.all().at(-1)?.text).toContain('EPERM replacing config.yaml');
+    await expect(proxy.restart({ throwOnConfigError: true })).rejects.toThrow('EPERM replacing config.yaml');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('shares a Windows retry and rebuilds from current settings', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    await proxy.start();
+    const inputs = vi.fn((port: number) => port);
+    writeProxyConfig.mockImplementation(() => { inputs(settings.proxy.port); return null; })
+      .mockImplementationOnce(() => { inputs(settings.proxy.port); throw renameError(); });
+    const first = proxy.applyConfig();
+    await Promise.resolve();
+    const latestPort = settings.proxy.port + 1;
+    settings.proxy.port = latestPort;
+    const second = proxy.applyConfig();
+    expect(inputs).toHaveBeenCalledOnce();
+    await vi.runAllTimersAsync();
+    await Promise.all([first, second]);
+    expect(inputs).toHaveBeenCalledTimes(2);
+    expect(inputs).toHaveBeenLastCalledWith(latestPort);
+    expect(proxy.getStatus().lastError).toBeNull();
+  });
+
+  it('reports an exhausted retry and clears its error on a later apply', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    await proxy.start();
+    writeProxyConfig.mockImplementation(() => { throw renameError(); });
+    const failed = expect(proxy.applyConfig()).rejects.toThrow('EPERM replacing config.yaml');
+    await vi.runAllTimersAsync();
+    await failed;
+    expect(proxy.getStatus()).toMatchObject({ state: 'running', lastError: expect.stringContaining('EPERM replacing config.yaml') });
+    expect(proxy.logs.all().filter((line) => line.text.includes('EPERM replacing config.yaml'))).toHaveLength(1);
+    writeProxyConfig.mockReturnValue(null);
+    await proxy.applyConfig();
+    expect(proxy.getStatus().lastError).toBeNull();
+    writeProxyConfig.mockImplementationOnce(() => { throw new Error('disk failure'); });
+    await expect(proxy.applyConfig()).rejects.toThrow('disk failure');
+    children[0]!.emit('error', new Error('unrelated child error'));
+    await proxy.applyConfig();
+    expect(proxy.getStatus().lastError).toBe('unrelated child error');
+  });
+
+  it('abandons a delayed retry when the child stops', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    await proxy.start();
+    writeProxyConfig.mockImplementationOnce(() => { throw renameError(); });
+    const applying = expect(proxy.applyConfig()).rejects.toThrow('Proxy stopped before applying config');
+    await Promise.resolve();
+    await proxy.stop();
+    await vi.runAllTimersAsync();
+    await applying;
+    expect(writeProxyConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a config failure visible when a slow proxy becomes ready', async () => {
+    ping.mockResolvedValue(null);
+    const starting = proxy.start();
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+    writeProxyConfig.mockImplementationOnce(() => { throw new Error('config disk failure'); });
+    await expect(proxy.applyConfig()).rejects.toThrow('config disk failure');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await starting;
+    expect(proxy.getStatus().lastError).toContain('config disk failure');
+    ping.mockResolvedValue(parseBuildInfo('1', 'test', null));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(proxy.getStatus()).toMatchObject({ state: 'running', lastError: expect.stringContaining('config disk failure') });
+  });
+});
 
 describe('proxy lifecycle', () => {
   it('starts the proxy with the current user PATH as its only PATH key', async () => {

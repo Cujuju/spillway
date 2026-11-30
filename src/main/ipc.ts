@@ -83,27 +83,30 @@ function clientFile(client: ClientId): string {
   return clientConfigFiles()[client];
 }
 
+const REPORT_CONFIG_FAILURE = { throwOnConfigError: true };
+
 async function applySettings(next: AppSettings): Promise<AppSettings> {
   const prev = getSettings();
   const saved = setSettings(next);
-  if (proxy.isRunning() && proxyRestartNeeded(prev, saved)) {
-    await proxy.restart();
-  } else if (proxy.isRunning() && proxyConfigChanged(prev, saved)) {
-    proxy.applyConfig();
-  }
   if (prev.dashboard.refreshIntervalSeconds !== saved.dashboard.refreshIntervalSeconds) usage.start();
+  if (proxy.isRunning() && proxyRestartNeeded(prev, saved)) {
+    await proxy.restart(REPORT_CONFIG_FAILURE);
+  } else if (proxy.isRunning() && proxyConfigChanged(prev, saved)) {
+    await proxy.applyConfig();
+  }
   return getSettings();
 }
 
 /** Edits config.user.yaml (kept comments and all), then applies it to a running proxy; returns the groups after. */
-function editUserConfig(fn: (doc: Document) => void): ApiProviderGroup[] {
+async function editUserConfig(fn: (doc: Document) => void): Promise<ApiProviderGroup[]> {
   // A new file starts from the template, so its explanatory header is kept.
   ensureUserConfigFile();
   const doc = parseForEdit(readUserConfig());
   fn(doc);
   writeUserConfig(doc.toString());
-  if (proxy.isRunning()) proxy.applyConfig();
-  return readGroups(doc);
+  if (!proxy.isRunning()) return readGroups(doc);
+  await proxy.applyConfig();
+  return readGroups(parseForEdit(readUserConfig()));
 }
 
 function listApiProviders(): ApiProviderList {
@@ -187,16 +190,16 @@ const handlers: Handlers = {
   getSettings: () => getSettings(),
   setSettings: (next) => applySettings(next),
   proxyStatus: () => proxy.getStatus(),
-  proxyStart: () => proxy.start(),
+  proxyStart: () => proxy.start(REPORT_CONFIG_FAILURE),
   proxyStop: () => proxy.stop(),
-  proxyRestart: () => proxy.restart(),
+  proxyRestart: () => proxy.restart(REPORT_CONFIG_FAILURE),
   proxyKeys: () => keys(),
   regenerateClientKey: async () => {
     const { sharedFrom } = proxyIdentity();
     if (sharedFrom) throw new Error(`This build uses ${sharedFrom}'s client key; regenerate it in ${sharedFrom}`);
     await regenerateClientApiKey();
     checkClientDrift();
-    if (proxy.isRunning()) await proxy.restart();
+    if (proxy.isRunning()) await proxy.restart(REPORT_CONFIG_FAILURE);
     return keys();
   },
   proxyLogs: () => proxy.logs.all(),

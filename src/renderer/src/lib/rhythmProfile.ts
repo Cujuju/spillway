@@ -19,21 +19,30 @@ export const localHourStart = (t: number, offset: TimezoneOffset = localOffset) 
   t - (((localTime(t, offset) % HOUR_MS) + HOUR_MS) % HOUR_MS);
 export const nextLocalHour = (t: number, offset: TimezoneOffset) => localHourStart(t, offset) + HOUR_MS;
 
-/** Learn hourly demand from total tokens. */
+/** Learn hourly demand from cost when coverage is complete, otherwise use total tokens. */
 export function rhythmProfile(buckets: ActivityBucket[], provider: string, now: number, offset: TimezoneOffset = localOffset): RhythmProfile {
   const today = Math.floor(localTime(now, offset) / DAY_MS);
   const evidence = buckets.filter((b) => !b.wholeDay && b.provider === provider && b.start <= now
     && Math.floor(localTime(b.start, offset) / DAY_MS) > today - RHYTHM_LOOKBACK_DAYS);
   const days = new Set<number>();
-  const hours = Array<number>(24).fill(0);
+  const tokenHours = Array<number>(24).fill(0);
+  const costHours = Array<number>(24).fill(0);
+  let fullyPriced = true;
   for (const b of evidence) {
-    const weight = Math.max(0, b.inputTokens + b.outputTokens + b.cachedTokens + b.cacheWriteTokens);
-    if (weight <= 0) continue;
-    const day = Math.floor(localTime(b.start, offset) / DAY_MS);
-    days.add(day);
-    hours[localHour(b.start, offset)]! += weight;
+    const tokens = Math.max(0, b.inputTokens + b.outputTokens + b.cachedTokens + b.cacheWriteTokens);
+    if (tokens <= 0) continue;
+    const cost = b.costUsd;
+    const priced = Number.isFinite(cost) && cost >= 0 && b.unpricedRequests === 0;
+    const local = localTime(b.start, offset);
+    const hour = new Date(local).getUTCHours();
+    days.add(Math.floor(local / DAY_MS));
+    tokenHours[hour]! += tokens;
+    if (priced) costHours[hour]! += cost;
+    else fullyPriced = false;
   }
-  const total = hours.reduce((sum, n) => sum + n, 0);
+  const costTotal = costHours.reduce((sum, n) => sum + n, 0);
+  const hours = fullyPriced && costTotal > 0 ? costHours : tokenHours;
+  const total = hours === costHours ? costTotal : hours.reduce((sum, n) => sum + n, 0);
   if (days.size < RHYTHM_MIN_DAYS || total <= 0) return FLAT_RHYTHM;
   return hours.map((n) => RHYTHM_FLAT_SHARE + (1 - RHYTHM_FLAT_SHARE) * n * 24 / total);
 }

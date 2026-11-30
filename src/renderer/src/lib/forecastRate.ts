@@ -1,15 +1,58 @@
 import type { Credential, HistorySample, WindowSummary } from '@shared/types';
-import { windowEnd } from '@shared/usageWindows';
+import { sameReset, windowEnd } from '@shared/usageWindows';
 import type { AccountShare } from './poolCapacity';
 import { consumed } from './poolHistory';
 import { FLAT_RHYTHM, localOffset, weightedHours, type RhythmProfile, type TimezoneOffset } from './rhythmProfile';
 
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+/** Recent short-window burn loses an e-fold of influence after a quarter window without an increase. */
+const SHORT_WINDOW_PERSISTENCE_SHARE = 1 / 4;
 const FULL = 100;
 /** Prior exposure scales with window length, damping tiny early weekly changes. */
 const PRIOR_WINDOW_SHARE = 0.1;
 /** Recent finished windows adapt to changing workloads without retaining ancient habits. */
 const PRIOR_WINDOWS = 5;
+
+/** Taper only when multiple in-window observations agree with the current quota snapshot. */
+function shortWindowPersistence(
+  history: HistorySample[], credentialId: string, key: string, resetAt: number, duration: number, used: number,
+): number {
+  const start = resetAt - duration;
+  let lastChangedAt = start;
+  let lastSampleAt = -Infinity;
+  let observations = 0;
+  let previousUsed = 0;
+  for (const sample of history) {
+    const at = Date.parse(sample.at);
+    const sampleReset = sample.resets?.[credentialId]?.[key];
+    const inWindow = sampleReset !== undefined ? sameReset(sampleReset, resetAt) : at >= start;
+    if (!inWindow || at <= lastSampleAt) continue;
+    const nextUsed = sample.used[credentialId]![key]!;
+    if (nextUsed !== previousUsed) lastChangedAt = at;
+    previousUsed = nextUsed;
+    lastSampleAt = at;
+    observations++;
+  }
+  if (observations < 2 || previousUsed !== used) return 1;
+  return Math.exp(-Math.max(0, lastSampleAt - lastChangedAt) / (duration * SHORT_WINDOW_PERSISTENCE_SHARE));
+}
+
+/** Pool finished-window usage and exposure so a brief burst cannot dominate the prior. */
+function finishedWindowRate(
+  summaries: WindowSummary[], duration: number, profile: RhythmProfile, offset: TimezoneOffset,
+): number | null {
+  if (!(duration > 0)) return null;
+  let used = 0;
+  let hours = 0;
+  for (const s of summaries) {
+    const span = weightedHours(s.resetAt - duration, s.exhaustedAt ?? windowEnd(s), profile, offset);
+    if (!(span > 0)) continue;
+    used += Math.min(FULL, Math.max(0, s.peak));
+    hours += span;
+  }
+  return hours > 0 ? used / hours : null;
+}
 
 /** Current-window use plus a historical prior, in pool percent per average-weight hour; null without evidence. */
 export function forecastRate(
@@ -19,42 +62,50 @@ export function forecastRate(
 ): number | null {
   let total = 0;
   let observed = false;
-  const flat = profile.every((n) => n === 1);
   for (const c of credentials) {
     const share = shares.get(c.id);
     if (!share) continue;
     const window = c.windows.find((w) => w.key === key);
-    const duration = window?.durationMs;
+    const duration = window?.durationMs ?? 0;
     const finished = summaries.filter((s) => s.credentialId === c.id && s.key === key && windowEnd(s) <= now)
       .sort((a, b) => windowEnd(b) - windowEnd(a)).slice(0, PRIOR_WINDOWS);
-    const prior = duration && duration > 0 ? finished.flatMap((s) => {
-      const from = s.resetAt - duration;
-      const to = s.exhaustedAt ?? windowEnd(s);
-      const span = flat ? to - from : weightedHours(from, to, profile, offset) * HOUR_MS;
-      return span > 0 ? [Math.min(FULL, Math.max(0, s.peak)) * HOUR_MS / span] : [];
-    }) : [];
     const history = samples.filter((s) => Date.parse(s.at) >= now - lookbackHours * HOUR_MS
       && Date.parse(s.at) <= now && s.used[c.id]?.[key] !== undefined);
-    const hours = history.length >= 2 ? weightedHours(Date.parse(history[0]!.at), Date.parse(history.at(-1)!.at), profile, offset) : 0;
-    const baseline = prior.length ? prior.reduce((a, b) => a + b, 0) / prior.length
-      : hours > 0 ? consumed(history, [c.id], key) / hours : null;
-    const elapsed = window?.resetsAt && duration && duration > 0
-      ? weightedHours(Date.parse(window.resetsAt) - duration, now, profile, offset) : 0;
+    const resetAt = window?.resetsAt ? Date.parse(window.resetsAt) : NaN;
+    const start = resetAt - duration;
+    const elapsed = duration > 0 && Number.isFinite(resetAt) ? weightedHours(start, now, profile, offset) : 0;
     const used = window?.usedPercent;
+    const shortWindow = duration < DAY_MS;
+    // A short window can start burning late. Zero use gives no session pace to extrapolate.
+    const hasCurrentPace = used != null && elapsed > 0 && (!shortWindow || used !== 0);
+    let baseline = finishedWindowRate(finished, duration, profile, offset);
+    if (baseline === null) {
+      // The current pace already includes usage from this window (match reset tolerance for clock/reset jitter).
+      const past = hasCurrentPace ? history.filter((s) => {
+        const sr = s.resets?.[c.id]?.[key];
+        return Date.parse(s.at) < start && !(sr !== undefined && Number.isFinite(resetAt) && sameReset(sr, resetAt));
+      }) : history;
+      const hours = past.length >= 2 ? weightedHours(Date.parse(past[0]!.at), Date.parse(past.at(-1)!.at), profile, offset) : 0;
+      if (hours > 0) baseline = consumed(past, [c.id], key) / hours;
+    }
     if (baseline !== null || used != null) observed = true;
-    if (used == null || !(elapsed > 0)) {
+    if (!hasCurrentPace) {
       total += share.share * (baseline ?? 0);
       continue;
     }
-    const exposure = baseline !== null ? duration! / HOUR_MS * PRIOR_WINDOW_SHARE : 0;
-    total += share.share * (used + (baseline ?? 0) * exposure) / (elapsed + exposure);
+    const exposure = baseline !== null ? duration / HOUR_MS * PRIOR_WINDOW_SHARE : 0;
+    const rate = (used + (baseline ?? 0) * exposure) / (elapsed + exposure);
+    // A capped window cannot reveal a pause.
+    const persistence = shortWindow && used > 0 && used < FULL
+      ? shortWindowPersistence(history, c.id, key, resetAt, duration, used) : 1;
+    total += share.share * rate * persistence;
   }
   return observed ? total : null;
 }
 
 /**
  * Converts a longer account-wide window's forecast rate into `key`'s pool units when both cover
- * the same accounts with measured cost ratios, so stacked charts share one exhaustion time.
+ * the same accounts with measured cost ratios, keeping stacked charts aligned on exhaustion and outages.
  */
 export function sustainedForecastRate(
   samples: HistorySample[], summaries: WindowSummary[], credentials: Credential[], key: string,

@@ -52,6 +52,51 @@ describe('forecastRate', () => {
     f.credentials[0]!.windows[0]!.resetsAt = null;
     expect(f.rate([])).toBe(0);
   });
+  it('uses the historical pace before a short window first burns, independent of its age', () => {
+    const early = fixture(5 * H, H, 0);
+    const late = fixture(5 * H, 4 * H, 0);
+    expect(early.rate([early.summary(60)], early.samples)).toBeCloseTo(12);
+    expect(late.rate([late.summary(60)], late.samples)).toBeCloseTo(12);
+  });
+  it('tapers the short-window pace after observed inactivity and restores it when burn resumes', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const history = [
+      { at: iso(NOW - 2 * H), used: { a: { [KEY]: 0 } } },
+      { at: iso(NOW - H), used: { a: { [KEY]: 40 } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } } },
+    ];
+    expect(f.rate([], history)).toBeLessThan(f.rate([], [])!);
+    history[1]!.used.a[KEY] = 30;
+    expect(f.rate([], history)).toBeCloseTo(f.rate([], [])!);
+  });
+  it('ignores observations from a different reset when inferring inactivity', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const history = [
+      { at: iso(NOW - 2 * H), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: NOW + H } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: NOW + 3 * H } } },
+    ];
+    const prior = [f.summary(60)];
+    expect(f.rate(prior, history)).toBeCloseTo(f.rate(prior)!);
+  });
+  it('tolerates reset-timestamp jitter when inferring inactivity and excluding live samples from the prior', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const resetAt = NOW + 3 * H;
+    const history = [
+      { at: iso(NOW - 2 * H - 2_000), used: { a: { [KEY]: 20 } }, resets: { a: { [KEY]: resetAt - 3_000 } } },
+      { at: iso(NOW - H), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: resetAt - 2_000 } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: resetAt } } },
+    ];
+    // Live-window sample at start - 2s with matching reset must not enter the fallback prior, and 1h idle must taper.
+    expect(f.rate([], history)).toBeCloseTo(20 * Math.exp(-1 / 1.25));
+  });
+  it('bounds short-window idle taper by the latest confirming sample rather than missing polls', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const history = [
+      { at: iso(NOW - 2 * H), used: { a: { [KEY]: 40 } } },
+      { at: iso(NOW - 2 * H + 5 * 60_000), used: { a: { [KEY]: 40 } } },
+    ];
+    expect(f.rate([], history)).toBeCloseTo(20 * Math.exp(-(5 / 60) / 1.25));
+  });
   it('uses the current window without any history', () => {
     const f = fixture(5 * H, H / 6, 40);
     expect(f.rate([])).toBeCloseTo(240);
@@ -76,6 +121,22 @@ describe('forecastRate', () => {
     expect(f.rate([], history)).toBeCloseTo((40 + 5 * 0.5) / (1 / 6 + 0.5));
     expect(f.rate([f.summary(50)], history)).toBeCloseTo((40 + 10 * 0.5) / (1 / 6 + 0.5));
   });
+  it('weights finished-window rates by exposure through exhaustion', () => {
+    const f = fixture(5 * H, 0, 0);
+    const burst = { ...f.summary(100), exhaustedAt: NOW - 4.5 * H };
+    const steady = fixture(5 * H, 5 * H, 50).summary(50);
+    expect(f.rate([burst, steady])).toBeCloseTo(150 / 5.5);
+  });
+  it.each([{ duration: 5 * H, elapsed: 2 * H }, { duration: 168 * H, elapsed: 48 * H }])(
+    'uses live-window samples as the fallback only without a current pace ($duration ms)',
+    ({ duration, elapsed }) => {
+      const f = fixture(duration, elapsed, 42);
+      const history = [{ at: iso(NOW - H), used: { a: { [KEY]: 30 } } }, f.samples[1]!];
+      expect(f.rate([], history)).toBeCloseTo(42 / (elapsed / H));
+      f.credentials[0]!.windows[0]!.usedPercent = null;
+      expect(f.rate([], history)).toBeCloseTo(12);
+    },
+  );
   it('counts consumption across resets in the history prior', () => {
     const f = fixture(5 * H, H / 6, 40);
     const history = [
@@ -104,6 +165,16 @@ describe('forecastRate', () => {
     f.credentials[0]!.windows[0]!.usedPercent = null;
     expect(f.rate([])).toBeNull();
     expect(f.rate([f.summary(0)])).toBe(0);
+  });
+  it('keeps an observation slightly before nominal start when its reset matches within tolerance', () => {
+    const f = fixture(5 * H, 2 * H, 40);
+    const reset = NOW + 3 * H;
+    const start = reset - 5 * H;
+    const history: HistorySample[] = [
+      { at: iso(start - 2000), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: reset - 2000 } } },
+      { at: iso(NOW), used: { a: { [KEY]: 40 } }, resets: { a: { [KEY]: reset } } },
+    ];
+    expect(f.rate([], history)).toBeCloseTo(20 * Math.exp(-(2 * H + 2000) / (1.25 * H)));
   });
 });
 
@@ -134,6 +205,29 @@ describe('sustainedForecastRate', () => {
     const fiveZero = fiveProj.points.find((p) => p.remaining <= 0)?.t;
     expect(weekZero).toBe(weekProj.accounts.get('a')?.runsOutAt);
     expect(fiveZero).toBe(weekZero);
+  });
+
+  it('keeps 5-hour and weekly outage projections consistent during short-window inactivity', () => {
+    const credentials = [{
+      id: 'a', priority: 0, weight: 1, preferred: false, cooldownUntil: null, disabled: false, plan: null,
+      windows: [
+        { key: 'five_hour', usedPercent: 99, resetsAt: iso(NOW + H), durationMs: 5 * H, resetCadence: 'on_use', scoped: false, status: 'allowed' },
+        { key: 'seven_day', usedPercent: 30, resetsAt: iso(NOW + 138 * H), durationMs: 168 * H, resetCadence: 'fixed', scoped: false, status: 'allowed' },
+      ],
+    }] as Credential[];
+    const samples: HistorySample[] = [
+      { at: iso(NOW - 30 * H), used: { a: { five_hour: 0, seven_day: 0 } } },
+      { at: iso(NOW - 2 * H), used: { a: { five_hour: 99, seven_day: 30 } } },
+      { at: iso(NOW), used: { a: { five_hour: 99, seven_day: 30 } } },
+    ];
+    const fiveShares = poolShares(samples, credentials, 'five_hour', []);
+    const weekShares = poolShares(samples, credentials, 'seven_day', []);
+    const weekRate = sustainedForecastRate(samples, [], credentials, 'seven_day', weekShares, 'seven_day', weekShares, NOW, 48)!;
+    const fiveRate = sustainedForecastRate(samples, [], credentials, 'five_hour', fiveShares, 'seven_day', weekShares, NOW, 48)!;
+    const weekProj = project(credentials, 'seven_day', weekRate, NOW, 4, 'soonest-reset', weekShares);
+    const fiveProj = project(credentials, 'five_hour', fiveRate, NOW, 4, 'soonest-reset', fiveShares);
+    expect(fiveProj.stuck?.at).toBe(weekProj.stuck?.at);
+    expect(fiveProj.stuck?.until).toBe(weekProj.stuck?.until);
   });
 
   it('keeps scoped windows on their own forecast rate', () => {

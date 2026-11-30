@@ -1,6 +1,6 @@
 import type { CredentialModel, CredentialRenewResult, ManagementLockout } from '@shared/types';
 
-const optStr = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+export const optStr = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** Reads `{ models: [{ id, display_name?, owned_by? }] }`; rows without an id are dropped. */
 export function parseCredentialModels(data: unknown): CredentialModel[] {

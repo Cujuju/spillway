@@ -1,6 +1,6 @@
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
 import { RESET_CREDIT_OUTCOMES, type CredentialModel, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
-import { parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
+import { optStr, parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
 import { parseUsageSnapshot } from './usageParse';
 
 export { parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';

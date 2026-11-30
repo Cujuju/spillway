@@ -29,6 +29,6 @@ export const countRows = (s: Summary): TipRow[] => {
     { label: 'Cache read', value: compactNumber(s.cachedTokens) },
     { label: 'Cache write', value: compactNumber(s.cacheWriteTokens) },
     { label: 'Cache hit', value: hitRate(s) },
-    ...(speed === null ? [] : [{ label: 'Avg speed', value: tokPerSec(speed) }]),
+    ...(speed === null ? [] : [{ label: 'Estimated speed', value: tokPerSec(speed) }]),
   ];
 };

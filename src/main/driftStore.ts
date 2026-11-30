@@ -3,6 +3,7 @@ import { DAY_KEY } from './activityDb';
 import { scopeClause } from './activityStore';
 import { normalizeScope } from '@shared/activityScope';
 import { localDay } from '@shared/activityCounts';
+import { decodeSample } from '@shared/decodeSpeed';
 import { diffRequestSettings, type RequestSettings } from '@shared/requestSettings';
 import type { DriftQuery, DriftReport, DriftDay, DriftSeries } from '@shared/drift';
 import type { CanaryResult } from '@shared/canary';
@@ -96,12 +97,10 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     }
     if (observed && e.stream === true && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
     if (observed && e.latencyMs != null) { add(stats, 'latencySumMs', e.latencyMs); stats.latencyCount++; }
-    if (observed && e.stream === true
-      && typeof e.outputTokens === 'number' && Number.isFinite(e.outputTokens) && e.outputTokens > 0
-      && typeof e.ttftMs === 'number' && Number.isFinite(e.ttftMs) && e.ttftMs > 0
-      && typeof e.latencyMs === 'number' && Number.isFinite(e.latencyMs) && e.latencyMs > e.ttftMs) {
-      add(stats, 'decodeTokens', e.outputTokens);
-      add(stats, 'decodeMs', e.latencyMs - e.ttftMs);
+    const decode = decodeSample(e);
+    if (decode) {
+      add(stats, 'decodeTokens', decode.tokens);
+      add(stats, 'decodeMs', decode.ms);
       stats.decodeCount++;
     }
   }

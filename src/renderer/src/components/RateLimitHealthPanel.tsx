@@ -10,19 +10,21 @@ const HEALTH_INFO_ROWS: TipRow[] = [
   { label: 'Rate limits', value: 'HTTP 429 or explicit rate-limit errors' },
   { label: 'Overloads', value: 'HTTP 529 / 503 or upstream overload errors' },
   { label: 'Slowdowns', value: 'Est. stream speed ≤ 65% of baseline, or first token ≥ 2× slower (+1 s)' },
-  { label: 'Attribution', value: 'Compares active accounts on the same model (≥ 2 streamed each)' },
+  { label: 'Baseline', value: 'Matches model, account, effort, service tier, and upstream transport' },
+  { label: 'Attribution', value: 'Compares accounts with ≥ 2 matched recent samples each' },
 ];
 
 function statusMeta(row: ModelHealthRow): { label: string; tone: string } {
   if (row.status === 'rate-limited') return { label: 'Rate limited', tone: 'red' };
   if (row.status === 'overloaded') return { label: 'Overloaded', tone: 'amber' };
   if (row.status === 'slowdown') return { label: 'Slowdown', tone: 'amber' };
-  return { label: 'Normal', tone: 'green' };
+  if (row.tpsRatio === null && row.ttftRatio === null) return { label: 'Insufficient timing data', tone: '' };
+  return { label: 'No slowdown detected', tone: 'green' };
 }
 
 function attributionLabel(a: ModelHealthRow['attribution']): string | null {
   if (a === 'account') return 'Account';
-  if (a === 'fleet') return 'Fleet';
+  if (a === 'fleet') return 'Sampled accounts';
   return null;
 }
 
@@ -60,7 +62,7 @@ export function RateLimitHealthPanel(props: {
           <h3 class="section-label">Live rate limits &amp; speed</h3>
           <span class="muted">Last {props.report?.windowMinutes ?? 60}m vs {props.report?.baselineDays ?? 7}d baseline</span>
           <InfoTip title="Live provider health" rows={HEALTH_INFO_ROWS}
-            note="Anthropic, OpenAI, and Google do not emit a header for silent HTTP 200 speed throttling. Comparing each account against its own 7-day baseline separates account-specific throttling from fleet-wide slowdown." />
+            note="Slowdowns are inferred from completed streams. The baseline uses the recent traffic mix so a change in account or request settings alone does not trigger a slowdown." />
           <Show when={flaggedCount() > 0}>
             <span class="badge amber health-summary-badge">
               {flaggedCount()} {flaggedCount() === 1 ? 'model' : 'models'} flagged

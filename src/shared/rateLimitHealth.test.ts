@@ -23,11 +23,11 @@ it.each([
     .toMatchObject({ status: 'slowdown', attribution: 'account', reasons: [reason] });
 });
 
-it('does not attribute a traffic mix shift between steady accounts to an account', () => {
+it('does not flag a traffic mix shift between steady accounts', () => {
   const past = [history('b', 5, 20), history('a', 15)];
   const recent = [...attempts(2), ...attempts(8, { authIndex: 'b', outputTokens: 20 })];
   expect(buildRateLimitHealth(now, recent, past).models[0])
-    .toMatchObject({ status: 'slowdown', baselineTokPerSec: 80, attribution: 'unknown', accounts: [{ tpsRatio: 1 }, { tpsRatio: 1 }] });
+    .toMatchObject({ status: 'ok', recentTokPerSec: 36, baselineTokPerSec: 36, tpsRatio: 1, attribution: null, accounts: [{ tpsRatio: 1 }, { tpsRatio: 1 }] });
 });
 
 it('requires peers in the same metric when decode slows and TTFT spikes', () => {
@@ -37,7 +37,7 @@ it('requires peers in the same metric when decode slows and TTFT spikes', () => 
     ...attempts(6, { authIndex: 'b', ttftMs: 4_000, latencyMs: 5_000, outputTokens: 0 }),
   ];
   expect(buildRateLimitHealth(now, recent, past).models[0]).toMatchObject({
-    status: 'slowdown', tpsRatio: 0.2, ttftRatio: 2, attribution: 'unknown',
+    status: 'slowdown', tpsRatio: 0.2, ttftRatio: 1, attribution: 'unknown',
     accounts: [{ authIndex: 'a', meanTtftMs: 1_000, tpsRatio: 0.2 }, { authIndex: 'b', meanTtftMs: 4_000, decodeCount: 0 }],
   });
 });
@@ -59,6 +59,7 @@ it.each([[1_000, 'account'], [3_000, 'fleet']] as const)('attributes a TTFT-only
 
 it.each([
   [true, 429, 'overloaded', 'rate-limit'], [true, 503, null, 'overload'], [true, 529, null, 'overload'],
+  [true, 503, 'rate limit', 'overload'], [true, 529, 'rate limit', 'overload'],
   [true, null, 'Rate-limit reached', 'rate-limit'], [true, null, 'RESOURCE_EXHAUSTED', 'rate-limit'],
   [true, null, 'usage_limit_reached', 'rate-limit'], [true, null, 'overloaded_error', 'overload'],
   [true, null, 'server_is_overloaded', 'overload'], [true, null, 'service_unavailable', 'overload'],

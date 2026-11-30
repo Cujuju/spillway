@@ -3,6 +3,22 @@ import { expect, it } from 'vitest';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { queryDrift } from './driftStore';
 
+it('counts only successful proxy streams with measured speed', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const day = '2026-11-02';
+    const sample = { provider: 'claude', model: 'opus', stream: true, outputTokens: 12, ttftMs: 100, latencyMs: 180 };
+    for (const patch of [{ failed: false }, { failed: null }, {}, { failed: false, source: 'client-log' }]) {
+      insert.run(day, JSON.stringify({ ...sample, ...patch }));
+    }
+    expect(queryDrift(db, { from: day, to: day, scope: EVERY_REQUEST }).series[0]?.days[0]).toMatchObject({
+      decodeCount: 1, decodeTokens: 12, decodeMs: 80,
+    });
+  } finally { db.close(); }
+});
+
 it('tracks each metadata field and client separately, with versions first at equal times', () => {
   const db = new Database(':memory:');
   try {

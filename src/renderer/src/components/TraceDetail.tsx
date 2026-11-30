@@ -40,7 +40,7 @@ function Stats(props: { n: TraceNode }) {
       <HoverTip layout="block" title="Latency" rows={[
         { label: 'Samples', value: m().latencyCount.toLocaleString(appLocale()) },
         { label: 'TTFT samples', value: m().ttftCount.toLocaleString(appLocale()) },
-        { label: 'Avg speed', value: tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount)) },
+        { label: 'Est. stream speed', value: tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount)) },
         { label: 'Speed samples', value: m().decodeCount.toLocaleString(appLocale()) },
       ]}>
         <div class="stat-cell"><div class="stat-label">Avg latency</div><div class="stat-value">{meanText(m().latencySumMs, m().latencyCount)}</div><div class="stat-sub">TTFT {meanText(m().ttftSumMs, m().ttftCount)}{m().decodeCount > 0 ? ` · ${tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount))}` : ''}</div></div>

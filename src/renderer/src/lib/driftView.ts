@@ -1,4 +1,5 @@
 import { DRIFT_BASELINE_DAYS, DRIFT_FLAG_Z, DRIFT_METRICS, driftPoints, driftValue, type DriftChange, type DriftDay, type DriftMetric, type DriftPoint, type DriftSeries } from '@shared/drift';
+import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { compactNumber, pct, tokPerSec } from './format';
 
 /** The summary's "recent" window: one week evens out the weekday mix of work. */
@@ -14,7 +15,7 @@ export const METRIC_META: Record<DriftMetric, MetricMeta> = {
   meanTtftMs: { label: 'Mean first token', help: 'Mean time to first token over successful streamed proxy attempts.', format: seconds },
   decodeTokPerSec: {
     label: 'Est. stream speed',
-    help: 'Pooled estimated stream throughput (output tokens / seconds after reported TTFT) over streamed proxy attempts. Includes pre-token wait where TTFT marks the first byte.',
+    help: STREAM_SPEED_HELP,
     format: (v: number) => v === 0 ? '0 tok/s' : tokPerSec(v),
   },
   failureRate: { label: 'Failure rate', help: 'Share of attempts that failed.', format: rate },

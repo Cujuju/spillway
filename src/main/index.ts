@@ -27,6 +27,7 @@ async function startNormalApp(): Promise<void> {
   const { exportUsage } = await import('./usageExport');
   const { drainActivity } = await import('./activityShutdown');
   const { registerIpc, requestedStorageDestination } = await import('./ipc');
+  const { restoreMobileAccess, stopMobileAccess } = await import('./mobileService');
   const { startAgentApiService, stopAgentApiService } = await import('./agentApiService');
   const { stopDiagnosticExport } = await import('./diagnosticService');
   const { invalidateEval } = await import('./evalService');
@@ -207,6 +208,7 @@ async function startNormalApp(): Promise<void> {
       priceCatalog.start();
       activityLog.start();
       void startAgentApiService();
+      restoreMobileAccess();
       clickhouseUploader.start();
       exportUsage(true);
       applyLoginItem();
@@ -239,6 +241,7 @@ async function startNormalApp(): Promise<void> {
       const closing = Promise.allSettled([
         thinkingTestRunner.clear().then(() => { priceCatalog.stop(); return stopActivityReprice(); }).then(() => cancelClickHouse(true)).catch(console.error).then(() => drainActivity(() => proxy.stop(), (drain) => activity.stop(drain && !proxy.attached), activityLog)),
         stopDiagnosticExport(),
+        stopMobileAccess(),
       ]);
       void closing.then(async (results) => {
         for (const result of results) if (result.status === 'rejected') console.error(result.reason);

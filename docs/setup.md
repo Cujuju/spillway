@@ -53,3 +53,21 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 - "Start minimized" applies to login launches via `wasOpenedAtLogin`. macOS may ask you to approve the login item in System Settings → General → Login Items.
 - Keys are encrypted with the macOS Keychain; the first launch may ask for access.
 - Data lives in `~/Library/Application Support/Spillway`.
+
+## iPhone companion
+
+The [iPhone app](../mobile/ios/Spillway.xcodeproj) shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. Spillway desktop supplies the data while it runs.
+
+### Simulator demo
+
+1. Set up the desktop checkout and run `pnpm demo --mobile`. This starts the fake proxy and opens desktop Spillway with a throwaway profile.
+2. Open `mobile/ios/Spillway.xcodeproj` in Xcode. Run the **Spillway** scheme on an iPhone simulator. The build bundles the Solid UI from this repo.
+3. In desktop Spillway, open **Settings → Mobile** and copy the simulator code. In the simulator, paste it into **Connection** and tap **Connect**.
+
+### Pair over Tailscale
+
+1. Connect iPhone and desktop to the same tailnet and open **Settings → Mobile** in desktop Spillway. Enable mobile access.
+2. Copy and run the **Tailscale Serve** command from Spillway. Enter the HTTPS origin it prints, including the port if present.
+3. Copy the Tailscale code and paste it into **Connection** on iPhone. For an iPhone build from Xcode, select your signing team in the Spillway target first.
+
+Disabling mobile access revokes previously shared codes. To remove the Serve forwarding rule, run `tailscale serve --https=8443 off`. The iPhone stores its code in Keychain.

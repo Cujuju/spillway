@@ -3,6 +3,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_API_FILE, SESSION_USAGE_PATH, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
+import type { MobilePairing, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
+import { MOBILE_PATH } from '../../src/shared/mobileCompanion.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
 import { launchDemo, type DemoApp } from './launch.mts';
 
@@ -47,9 +49,29 @@ async function checkAgentApi(app: DemoApp, cdp: Cdp, exited: () => string | null
   }, exited).catch((e: unknown) => { throw new Error(`${String(e)}; last answer: ${last}`); });
 }
 
+async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<void> {
+  const code = await until('the simulator pairing code', () =>
+    cdp.eval<MobileServerStatus>('window.api.mobileStatus()').then((status) => status.simulatorPairing), exited);
+  const { token, address } = JSON.parse(Buffer.from(code.split('.')[1]!, 'base64url').toString()) as MobilePairing;
+  const url = address + MOBILE_PATH;
+  const headers = { authorization: `Bearer ${token}` };
+  const anonymous = await fetch(url);
+  if (anonymous.status !== 401) throw new Error('mobile API accepted an unauthenticated request');
+  const mutation = await fetch(url, { method: 'POST', headers });
+  if (mutation.status !== 405) throw new Error('mobile API accepted a write');
+  await until('paired quota and activity from the desktop', async () => {
+    const res = await fetch(url, { headers });
+    if (res.status !== 200) throw new Error(`mobile API returned ${res.status}`);
+    const data = await res.json() as MobileSnapshot;
+    if (data.buckets.some((bucket) => bucket.authIndex || bucket.client || bucket.model)) throw new Error('mobile API exposed request dimensions');
+    return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&
+      data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
+  }, exited);
+}
+
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
-  const app = await launchDemo({ debuggingPort: port });
+  const app = await launchDemo({ debuggingPort: port, mobile: true });
   const exited = () => (app.child.exitCode === null && app.child.signalCode === null ? null : `the app exited (${app.child.exitCode ?? app.child.signalCode})`);
   try {
     const cdp = await Cdp.mainWindow(port, exited);
@@ -67,6 +89,7 @@ export async function smoke(): Promise<string[]> {
       await sleep(PAGE_SETTLE_MS);
     }
     await checkAgentApi(app, cdp, exited);
+    await checkMobileApi(cdp, exited);
     cdp.close();
     const crash = exited();
     if (crash) throw new Error(crash);

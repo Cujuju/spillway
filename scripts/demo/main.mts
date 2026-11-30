@@ -16,7 +16,7 @@ if (args.includes(SMOKE_FLAG)) {
 } else if (args.includes(SCREENSHOTS_FLAG)) {
   for (const file of await capture()) console.log(path.relative(ROOT, file));
 } else {
-  const app = await launchDemo({ theme: args.find((a) => !a.startsWith('--')), clickhouse: args.includes('--clickhouse') });
+  const app = await launchDemo({ theme: args.find((a) => !a.startsWith('--')), clickhouse: args.includes('--clickhouse'), mobile: args.includes('--mobile') });
   console.log(`demo: fake proxy at ${app.proxy.endpoint}, ${app.proxy.eventCount} requests`);
   if (app.clickhouse) console.log(`demo: fake ClickHouse at ${app.clickhouse.endpoint}; enter this origin in Settings → Data → ClickHouse`);
   await app.exited;

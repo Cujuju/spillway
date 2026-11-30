@@ -1,0 +1,62 @@
+import { createMemo, createSignal, Show } from 'solid-js';
+import type { MobileSnapshot } from '@shared/mobileCompanion';
+import type { Theme } from '@shared/themes';
+import { appLocale, appTimeZone } from '@shared/timeFormat';
+import { pooledTokPerSec } from '@shared/decodeSpeed';
+import { ActivityHeatmap } from '@/components/ActivityHeatmap';
+import { ActivityRhythm } from '@/components/ActivityRhythm';
+import { costText, countRows, formatMetric, hitRate, savings } from '@/components/activityFormat';
+import { summarize, type Summary } from '@/lib/activityStats';
+import { compactNumber, tokPerSec, usd } from '@/lib/format';
+
+const tokens = formatMetric('tokens');
+
+function Stat(props: { label: string; value: string; detail?: string }) {
+  return <div class="stat"><span>{props.label}</span><strong>{props.value}</strong><Show when={props.detail}><small>{props.detail}</small></Show></div>;
+}
+
+export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
+  const [rhythm, setRhythm] = createSignal<string>();
+  const [heat, setHeat] = createSignal<string>();
+  const total = createMemo(() => summarize(props.snapshot.buckets));
+  const chartDetail = (title: string, summary: Summary) => `${title} · ${tokens(summary)} tokens`;
+  return (
+    <>
+      <Show when={props.snapshot.olderActivity === 'partial' || props.snapshot.olderActivity === 'unavailable'}>
+        <div class="notice">Some older Activity is missing from this range.</div>
+      </Show>
+      <div class="card stats">
+        <div class="stat-primary">
+          <Stat label="API cost" value={costText(total())} detail={total().unpricedRequests ? 'At list prices · partial pricing' : 'At list prices'} />
+          <Stat label="Tokens" value={compactNumber(total().totalTokens)} detail={`${compactNumber(total().outputTokens)} output`} />
+        </div>
+        <div class="stat-secondary">
+          <Stat label="Requests" value={total().requests.toLocaleString(appLocale())} />
+          <Stat label="Avg speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))} />
+          <Stat label="Cache hit" value={hitRate(total())} />
+          <Stat label="Cache savings" value={usd(savings(total()))} />
+        </div>
+      </div>
+      <Show when={props.snapshot.timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone}>
+        <p class="secondary">The range uses desktop time. Chart hours use iPhone time.</p>
+      </Show>
+      <section class="card chart">
+        <div class="chart-heading"><h2>Rhythm</h2><span>Tokens</span></div>
+        <div class="rhythm-body">
+          <ActivityRhythm rows={props.snapshot.buckets} span={props.snapshot.span} now={props.snapshot.fetchedAt}
+            zipCode={props.snapshot.zipCode} theme={props.theme} metric="tokens" format={tokens} tooltip={countRows}
+            onSelect={(title, summary) => setRhythm(chartDetail(title, summary))} />
+        </div>
+        <Show when={rhythm()}><p class="chart-detail" role="status">{rhythm()}</p></Show>
+      </section>
+      <section class="card chart">
+        <div class="chart-heading"><h2>Heat map</h2><span>Tokens</span></div>
+        <div class="heat-chart-body">
+          <ActivityHeatmap rows={props.snapshot.buckets} span={props.snapshot.span} metric="tokens" format={tokens} tooltip={countRows}
+            onSelect={(title, summary) => setHeat(chartDetail(title, summary))} />
+        </div>
+        <Show when={heat()}><p class="chart-detail" role="status">{heat()}</p></Show>
+      </section>
+    </>
+  );
+}

@@ -4,6 +4,7 @@ import { weekdayHours } from '../lib/activityHeat';
 import type { Span } from '../lib/activityRange';
 import { hourLabel, metricValue, type Metric, type Summary } from '../lib/activityStats';
 import { ChartTip, HoverTip, type TipRow } from './ChartTip';
+import '../styles/heatmap.css';
 import { appLocale } from '@shared/timeFormat';
 
 /** Shades above empty; matches `.heat-cell.l1`–`.l4` in activity.css. */
@@ -29,6 +30,7 @@ export function ActivityHeatmap(props: {
   metric: Metric;
   format: (s: Summary) => string;
   tooltip: (s: Summary) => TipRow[];
+  onSelect?: (title: string, summary: Summary) => void;
 }) {
   const [tip, setTip] = createSignal<{ cell: HTMLElement; title: string; s: Summary } | null>(null);
   const grid = createMemo(() => weekdayHours(props.rows, props.span));
@@ -51,7 +53,10 @@ export function ActivityHeatmap(props: {
                 return (
                   <div class={`heat-cell l${heatLevel(metricValue(s, props.metric), max())}`} role="cell" tabindex="0"
                     aria-label={`${title()}: ${props.format(s)}`}
-                    onPointerEnter={(e) => show(e, title(), s)} onFocus={(e) => show(e, title(), s)} onBlur={() => setTip(null)} />
+                    onPointerEnter={(e) => { if (!props.onSelect || e.pointerType !== 'touch') show(e, title(), s); }}
+                    onFocus={(e) => { if (!props.onSelect) show(e, title(), s); }} onBlur={() => setTip(null)}
+                    onClick={() => props.onSelect?.(title(), s)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') props.onSelect?.(title(), s); }} />
                 );
               }}</For>
             </div>

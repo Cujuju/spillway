@@ -20,6 +20,7 @@ import { management } from './managementClient';
 import { activityStorage, appPaths, PROXY_EXE_NAME } from './paths';
 import { ensureUserConfigFile, readUserConfig } from './proxyLaunch';
 import { deletePlugin, installPlugin, listPlugins, pluginStore, setPluginEnabled } from './plugins';
+import { mobileStatus, mobileTailscalePairing, setMobileEnabled } from './mobileService';
 import { proxy } from './proxySupervisor';
 import { proxyIdentity } from './proxyIdentity';
 import { requestQuit } from './quit';
@@ -120,6 +121,7 @@ const handlers: Handlers = {
   appBuild: () => parseBuildInfo(app.getVersion(), __APP_BUILD__, null),
   getSettings: () => getSettings(),
   setSettings: (next) => applySettings(next),
+  mobileStatus, mobileEnable: setMobileEnabled, mobileTailscalePairing,
   proxyStatus: () => proxy.getStatus(),
   proxyStart: () => proxy.start(REPORT_CONFIG_FAILURE),
   proxyStop: () => proxy.stop(),

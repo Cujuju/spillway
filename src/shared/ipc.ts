@@ -1,3 +1,4 @@
+import type { MobileServerStatus } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
 export interface ActivityImportState { state: 'idle' | 'importing'; filesDone: number; filesTotal: number; recordsImported: number; error: string | null }
@@ -85,6 +86,10 @@ export interface DesktopApi {
   priceCatalog(): Promise<PriceCatalogState>;
   getSettings(): Promise<AppSettings>;
   setSettings(next: AppSettings): Promise<AppSettings>;
+
+  mobileStatus(): Promise<MobileServerStatus>;
+  mobileEnable(enabled: boolean): Promise<MobileServerStatus>;
+  mobileTailscalePairing(origin: string): Promise<string>;
 
   proxyStatus(): Promise<ProxyStatus>;
   proxyStart(): Promise<void>;

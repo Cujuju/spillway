@@ -1,6 +1,6 @@
 import { Sunrise, Sunset } from '@/lib/icons';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { darkTheme, themeTokens } from '@shared/themes';
+import { darkTheme, themeTokens, type Theme } from '@shared/themes';
 import type { ActivityBucket } from '@shared/types';
 import { hourOfDay } from '../lib/activityHeat';
 import { calendarDays, spanDays, type Span } from '../lib/activityRange';
@@ -8,7 +8,6 @@ import { hourLabel, metricValue, type Metric, type Summary } from '../lib/activi
 import { rhythmScene } from '../lib/rhythmScene';
 import { dayWeight, HORIZON_Y, moonPhase, skyGeometry } from '../lib/sky';
 import { createZipCoordinates, fallbackCoordinates, solarTimes } from '../lib/solarTimes';
-import { activeTheme } from '../store';
 import { ChartTip, HoverTip, type TipRow } from './ChartTip';
 import { RhythmSkyBack, RhythmSkyFront } from './RhythmSky';
 import '../styles/rhythm.css';
@@ -35,6 +34,8 @@ export function ActivityRhythm(props: {
   metric: Metric;
   format: (s: Summary) => string;
   tooltip: (s: Summary) => TipRow[];
+  theme: Theme;
+  onSelect?: (title: string, summary: Summary) => void;
 }) {
   let skyEl!: HTMLDivElement;
   const [size, setSize] = createSignal({ width: 0, height: 0 });
@@ -64,7 +65,7 @@ export function ActivityRhythm(props: {
   return (
     <div class="rhythm">
       <div ref={skyEl} class="rhythm-sky" classList={{ 'polar-day': times().sunset - times().sunrise === HOURS_PER_DAY, 'polar-night': times().sunset === times().sunrise }}
-        data-up={upBody() ?? 'none'} style={{ ...themeTokens(darkTheme(activeTheme())), '--sky-gradient': sky().gradient, '--horizon': pct(HORIZON_Y) }} onPointerLeave={() => setTip(null)}>
+        data-up={upBody() ?? 'none'} style={{ ...themeTokens(darkTheme(props.theme)), '--sky-gradient': sky().gradient, '--horizon': pct(HORIZON_Y) }} onPointerLeave={() => setTip(null)}>
         <div class="rhythm-depth" aria-hidden="true" />
         <div class="rhythm-water" aria-hidden="true">
           <div class="night" />
@@ -84,8 +85,10 @@ export function ActivityRhythm(props: {
               tabindex="0"
               aria-label={`${hourLabel(h())}: ${props.format(s)}`}
               style={{ height: barHeight(h()), '--day': pct(dayWeight(h() + 0.5, times())) }}
-              onPointerEnter={(e) => show(e, h())}
-              onFocus={(e) => show(e, h())}
+              onPointerEnter={(e) => { if (!props.onSelect || e.pointerType !== 'touch') show(e, h()); }}
+              onFocus={(e) => { if (!props.onSelect) show(e, h()); }}
+              onClick={() => props.onSelect?.(hourLabel(h()), s)}
+              onKeyDown={(e) => { if (e.key === 'Enter') props.onSelect?.(hourLabel(h()), s); }}
               onBlur={() => setTip(null)}
             >
               <Show when={stats().peak === h()}><span class="rhythm-peak-label" aria-hidden="true">{props.format(s)}</span></Show>

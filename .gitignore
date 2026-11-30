@@ -5,3 +5,4 @@ out-dev/
 resources/bin/
 resources/native/
 *.log
+mobile/ios/**/xcuserdata/

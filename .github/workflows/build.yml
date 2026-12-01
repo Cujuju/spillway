@@ -89,18 +89,18 @@ jobs:
       # The fork has no release tags; the proxy version comes from upstream's reachable v* tags.
       - name: Fetch upstream proxy version tags
         run: git -C ../CLIProxyAPI fetch --no-tags https://github.com/router-for-me/CLIProxyAPI.git "refs/tags/v*:refs/tags/v*"
-      - name: Select Go version file
-        id: go-module
+      # setup-go sets GOTOOLCHAIN=local (no toolchain downloads), so install the newest Go any module built here declares.
+      - name: Select Go version
+        id: go-version
         shell: bash
         run: |
-          if [ -f mobile/transport/go.mod ]; then
-            echo "file=desktop/mobile/transport/go.mod" >> "$GITHUB_OUTPUT"
-          else
-            echo "file=CLIProxyAPI/go.mod" >> "$GITHUB_OUTPUT"
-          fi
+          mods=$(ls ../CLIProxyAPI/go.mod mobile/transport/go.mod 2>/dev/null || true)
+          version=$(sed -n 's/^go //p' $mods | tr -d '\r' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+          echo "Go $version from:" $mods
+          echo "go=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7
         with:
-          go-version-file: ${{ steps.go-module.outputs.file }}
+          go-version: ${{ steps.go-version.outputs.go }}
           cache-dependency-path: |
             CLIProxyAPI/go.sum
             desktop/mobile/transport/go.sum

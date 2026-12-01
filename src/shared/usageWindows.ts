@@ -108,30 +108,32 @@ export interface EarlyReset {
   aheadByMs: number;
 }
 
-/** Early provider reset that opened the window ending at `currentResetsAt`, or null. Idle drift stays in one window; the first real reset decides. */
+/** Early provider reset that opened the window ending at `currentResetsAt` (read at `now`, maybe after the last sample), or null. The first real reset decides. */
 export function earlyResetFor(
   history: readonly HistorySample[],
   id: string,
   key: string,
   currentResetsAt: string | null,
+  now: number,
 ): EarlyReset | null {
-  let windowResetAt = currentResetsAt ? Date.parse(currentResetsAt) : null;
-  for (let i = history.length - 1; i > 0; i--) {
-    const prev = history[i - 1]!;
-    const next = history[i]!;
+  if (!currentResetsAt) return null;
+  let windowResetAt = Date.parse(currentResetsAt);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const prev = history[i]!;
+    const next = history[i + 1];
     const prevReset = prev.resets?.[id]?.[key];
-    const nextReset = next.resets?.[id]?.[key];
-    if (prevReset === undefined || nextReset === undefined || sameReset(prevReset, nextReset)) continue;
-    if (windowResetAt !== null && !sameReset(nextReset, windowResetAt)) return null;
-    const detectedAt = Date.parse(next.at);
+    const nextReset = next ? next.resets?.[id]?.[key] : windowResetAt;
+    if (prevReset === undefined || nextReset === undefined) continue;
+    if (!sameReset(nextReset, windowResetAt)) return null;
+    // Follow small reading shifts too, so they can't add up past the tolerance.
+    windowResetAt = prevReset;
+    if (sameReset(prevReset, nextReset)) continue;
+    const detectedAt = next ? Date.parse(next.at) : now;
     const aheadByMs = prevReset - detectedAt;
     // Reached its scheduled reset, used or idle: the current window opened on time.
     if (aheadByMs < MIN_EARLY_RESET_MS) return null;
     // An unused window is provisional: idle windows report `now + duration`, which moves every reading. Nothing reset.
-    if (!((prev.used[id]?.[key] ?? 0) > 0)) {
-      windowResetAt = prevReset;
-      continue;
-    }
+    if (!((prev.used[id]?.[key] ?? 0) > 0)) continue;
     return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs };
   }
   return null;

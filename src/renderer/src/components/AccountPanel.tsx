@@ -45,7 +45,7 @@ export function AccountPanel(props: { credential: Credential; onClose: () => voi
   const markers = createMemo(() => {
     const c = props.credential;
     return windows().flatMap((w, i) => {
-      const er = earlyResetFor(history(), c.id, w.key, w.resetsAt);
+      const er = earlyResetFor(history(), c.id, w.key, w.resetsAt, now());
       return er ? [{ t: er.detectedAt, label: `${RESET_GLYPH} Early reset`, color: color(i) }] : [];
     });
   });

@@ -36,6 +36,8 @@ final class CompanionController: UIViewController, UITabBarDelegate {
     private let titleItem = UINavigationItem()
     private let refresh = UIRefreshControl()
     private weak var web: WKWebView?
+    private var webBelowTitle: NSLayoutConstraint!
+    private var webBelowStatus: NSLayoutConstraint!
 
     override func loadView() {
         let config = WKWebViewConfiguration()
@@ -63,13 +65,16 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         appearance.configureWithTransparentBackground()
         titleBar.standardAppearance = appearance
         titleBar.scrollEdgeAppearance = appearance
+        titleBar.isHidden = true
         titleBar.setItems([titleItem], animated: false)
         refresh.addTarget(self, action: #selector(refreshData), for: .valueChanged)
 
+        webBelowTitle = web.topAnchor.constraint(equalTo: titleBar.bottomAnchor)
+        webBelowStatus = web.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor)
         NSLayoutConstraint.activate([
             web.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            web.topAnchor.constraint(equalTo: titleBar.bottomAnchor),
+            webBelowStatus,
             web.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             tabs.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             tabs.trailingAnchor.constraint(equalTo: host.trailingAnchor),
@@ -106,8 +111,19 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         if let name = state["tab"], let tab = CompanionTab(rawValue: name),
            let index = CompanionTab.allCases.firstIndex(of: tab) {
             tabs.selectedItem = tabs.items?[index]
+            let showTitle = tab != .dashboard
+            titleBar.isHidden = !showTitle
+            if webBelowTitle.isActive != showTitle {
+                if showTitle {
+                    webBelowStatus.isActive = false
+                    webBelowTitle.isActive = true
+                } else {
+                    webBelowTitle.isActive = false
+                    webBelowStatus.isActive = true
+                }
+            }
             titleItem.title = switch tab {
-            case .dashboard: "Quota"
+            case .dashboard: nil
             case .activity: "Activity"
             case .connection: "Connection"
             }

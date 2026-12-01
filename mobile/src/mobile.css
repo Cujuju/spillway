@@ -96,6 +96,19 @@ h3 { font-size: .94rem; }
 .pool-window > span, .pool-window small { color: var(--color-text-secondary); font-size: .78rem; }
 .pool-window strong { font-size: 1.4rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .pool-window .quota-track { margin-top: var(--spacing-1); }
+.provider-pool-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2_5) var(--spacing-3);
+  font-size: .82rem;
+}
+.provider-pool-row + .provider-pool-row { border-top: 1px solid var(--color-border); }
+.provider-pool-name, .provider-pool-value { display: flex; align-items: center; gap: var(--spacing-1_5); }
+.provider-pool-name { overflow-wrap: anywhere; font-weight: 600; }
+.provider-pool-value { justify-content: end; font-variant-numeric: tabular-nums; }
+.provider-pool-value small { color: var(--color-text-secondary); }
 .quota-as-of { font-variant-numeric: tabular-nums; }
 
 .stats { overflow: hidden; }

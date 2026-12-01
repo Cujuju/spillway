@@ -30,12 +30,23 @@ export interface MobileQuotaPool {
   accounts: number;
 }
 
+export interface MobileQuotaWindows {
+  fiveHour: MobileQuotaPool | null;
+  weekly: MobileQuotaPool | null;
+}
+
+export interface MobileProviderQuota {
+  provider: string;
+  columns: { label: string; pool: MobileQuotaPool | null }[];
+}
+
 export interface MobileSnapshot {
   fetchedAt: number;
   quotaAt: string | null;
   proxyState: ProxyState;
   accounts: MobileAccount[];
-  quotaPools?: { fiveHour: MobileQuotaPool | null; weekly: MobileQuotaPool | null };
+  quotaPools?: MobileQuotaWindows;
+  providerQuotaPools?: MobileProviderQuota[];
   theme: string;
   zipCode: string;
   timeZone: string;

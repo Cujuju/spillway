@@ -42,6 +42,17 @@ function PoolWindow(props: { label: string; pool: MobileQuotaPool | null }) {
   );
 }
 
+function ProviderValue(props: { label: string; pool: MobileQuotaPool | null | undefined }) {
+  return (
+    <span class="provider-pool-value">
+      <small>{props.label}</small>
+      <strong aria-label={props.pool ? `${quotaPercent(props.pool.remaining)} left` : 'No quota data'}>
+        {props.pool ? quotaPercent(props.pool.remaining) : '—'}
+      </strong>
+    </span>
+  );
+}
+
 export function Dashboard(props: { snapshot: MobileSnapshot }) {
   const [provider, setProvider] = createSignal<string | null>(null);
   const providers = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
@@ -60,6 +71,19 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
           </div>
         </section>
       )}</Show>
+      <Show when={props.snapshot.providerQuotaPools && providers().length}>
+        <section class="card provider-pools" aria-label="Quota remaining by provider">
+          <For each={providers()}>{(id) => {
+            const pool = () => props.snapshot.providerQuotaPools?.find((row) => row.provider === id);
+            return (
+              <div class="provider-pool-row">
+                <span class="provider-pool-name"><span aria-hidden="true"><ProviderGlyph provider={id} /></span>{providerLabel(id)}</span>
+                <For each={pool()?.columns}>{(column) => <ProviderValue label={column.label} pool={column.pool} />}</For>
+              </div>
+            );
+          }}</For>
+        </section>
+      </Show>
       <Show when={props.snapshot.proxyState !== 'running'}>
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>

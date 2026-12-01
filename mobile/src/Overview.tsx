@@ -27,21 +27,21 @@ export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
       </Show>
       <div class="card stats">
         <div class="stat-primary">
-          <Stat label="API cost" value={costText(total())} detail={total().unpricedRequests ? 'At list prices · partial pricing' : 'At list prices'} />
+          <Stat label="API cost" value={costText(total())} detail={total().unpricedRequests ? 'List prices · partial' : 'At list prices'} />
           <Stat label="Tokens" value={compactNumber(total().totalTokens)} detail={`${compactNumber(total().outputTokens)} output`} />
         </div>
         <div class="stat-secondary">
           <Stat label="Requests" value={total().requests.toLocaleString(appLocale())} />
-          <Stat label="Avg speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))} />
+          <Stat label="Speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))} />
           <Stat label="Cache hit" value={hitRate(total())} />
-          <Stat label="Cache savings" value={usd(savings(total()))} />
+          <Stat label="Cache saved" value={usd(savings(total()))} />
         </div>
       </div>
-      <Show when={props.snapshot.timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone}>
+      <Show when={props.snapshot.timeZone !== appTimeZone()}>
         <p class="secondary">The range uses desktop time. Chart hours use iPhone time.</p>
       </Show>
       <section class="card chart">
-        <div class="chart-heading"><h2>Rhythm</h2><span>Tokens</span></div>
+        <div class="chart-heading"><h2>Token rhythm</h2></div>
         <div class="rhythm-body">
           <ActivityRhythm rows={props.snapshot.buckets} span={props.snapshot.span} now={props.snapshot.fetchedAt}
             zipCode={props.snapshot.zipCode} theme={props.theme} metric="tokens" format={tokens} tooltip={countRows}
@@ -50,7 +50,7 @@ export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
         <Show when={rhythm()}><p class="chart-detail" role="status">{rhythm()}</p></Show>
       </section>
       <section class="card chart">
-        <div class="chart-heading"><h2>Heat map</h2><span>Tokens</span></div>
+        <div class="chart-heading"><h2>Token heat map</h2></div>
         <div class="heat-chart-body">
           <ActivityHeatmap rows={props.snapshot.buckets} span={props.snapshot.span} metric="tokens" format={tokens} tooltip={countRows}
             onSelect={(title, summary) => setHeat(chartDetail(title, summary))} />

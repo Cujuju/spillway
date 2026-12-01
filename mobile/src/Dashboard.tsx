@@ -39,6 +39,7 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
       <Show when={props.snapshot.proxyState !== 'running'}>
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>
+      <Show when={props.snapshot.quotaAt}>{(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}</Show>
       <Show when={providers().length > 1}>
         <div class="segments provider-segments" aria-label="Provider">
           <button aria-pressed={chosen() === null} onClick={() => setProvider(null)}>All</button>
@@ -48,7 +49,7 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
       <For each={groups()} fallback={<div class="card empty">{props.snapshot.quotaAt ? 'No active subscription accounts.' : 'Waiting for the first quota reading from Spillway.'}</div>}>
         {(group) => (
           <section class="quota-group" style={{ '--group-color': providerVar(group.id) }}>
-            <h2 class="provider-title"><span aria-hidden="true"><ProviderGlyph provider={group.id} /></span>{providerLabel(group.id)} <span>{group.accounts.length}</span></h2>
+            <h2 class="provider-title"><span aria-hidden="true"><ProviderGlyph provider={group.id} /></span>{providerLabel(group.id)} <span>{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span></h2>
             <div class="card provider-card">
               <For each={group.accounts}>{(account) => (
                 <div class="account">
@@ -60,7 +61,6 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
           </section>
         )}
       </For>
-      <Show when={props.snapshot.quotaAt}>{(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}</Show>
     </>
   );
 }

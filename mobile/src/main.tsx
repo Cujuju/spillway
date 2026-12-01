@@ -1,10 +1,8 @@
-import { Network } from '@/lib/icons';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { MOBILE_DEFAULT_RANGE, MOBILE_RANGES, type MobileRange, type MobileSnapshot, type MobileTransport } from '@shared/mobileCompanion';
 import { resolveTheme } from '@shared/themes';
 import { paintTheme } from '@/lib/theme';
-import logo from '../../resources/icon.png';
 import { Dashboard } from './Dashboard';
 import { Overview } from './Overview';
 import { desktop, type MobileTab } from './desktop';
@@ -134,14 +132,10 @@ function App() {
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
       <header class="masthead">
-        <div class="brand"><img src={logo} alt="" /><span>Spillway</span></div>
+        <h1>{tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Connection'}</h1>
       </header>
       <main ref={content}>
         <div class="page">
-          <div class="page-title">
-            <Show when={tab() === 'activity'}><span class="eyebrow">Activity</span></Show>
-            <h1>{tab() === 'dashboard' ? 'Quota Management' : tab() === 'activity' ? 'Overview' : 'Connection'}</h1>
-          </div>
           <Show when={tab() === 'connection'} fallback={
             <Show when={transport()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
               <Show when={failure()}><div class="notice" role="status">{failure()}{visibleSnapshot() ? ' Showing the last successful update.' : ''}</div></Show>
@@ -157,20 +151,20 @@ function App() {
             </Show>
           }>
             <section class="card connection">
-              <div class="connection-icon"><Network size={24} /></div>
               <Show when={transport()} fallback={
                 <form onSubmit={(event) => { event.preventDefault(); document.activeElement instanceof HTMLElement && document.activeElement.blur(); void pair(); }}>
                   <h2>Pair Spillway desktop</h2>
                   <p class="secondary">On your desktop, open Settings → Mobile, enable access, and copy a pairing code.</p>
                   <label for="pair-code">Pairing code</label>
-                  <input id="pair-code" type="password" autocomplete="off" enterkeyhint="go" spellcheck={false} autocapitalize="off"
-                    placeholder="Paste pairing code" onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
-                  <button class="button primary" disabled={!code().trim() || busy()}>Connect</button>
+                  <input id="pair-code" type="password" autocomplete="off" enterkeyhint="go" spellcheck={false} autocapitalize="off" onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
+                  <button class="button primary" disabled={!code().trim() || busy()}>{busy() ? 'Connecting…' : 'Connect'}</button>
                 </form>
               }>
                 {(mode) => <>
-                  <h2>Paired with Spillway</h2>
-                  <p class="secondary">Transport: {TRANSPORT_LABEL[mode()]}</p>
+                  <div class="connection-status">
+                    <h2>Paired with Spillway</h2>
+                    <span class="secondary">{TRANSPORT_LABEL[mode()]}</span>
+                  </div>
                   <button class="button" disabled={busy()} onClick={() => void forget()}>Disconnect iPhone</button>
                 </>}
               </Show>

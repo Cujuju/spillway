@@ -33,6 +33,10 @@ export const appPaths = {
   get observedSpansFile() {
     return path.join(activityStorage().directory, ACTIVITY_FILES.observed);
   },
+  /** Reset-credit balance changes and spends (resetCreditLog.ts). */
+  get resetCreditLogFile() {
+    return path.join(activityStorage().directory, ACTIVITY_FILES.resetCredits);
+  },
   /** Encrypted request log and daily totals (activityDb.ts). */
   get activityDb() {
     return path.join(activityStorage().directory, ACTIVITY_FILES.database);

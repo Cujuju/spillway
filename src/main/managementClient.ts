@@ -46,7 +46,8 @@ export class ManagementError extends Error {
 
 /** A refresh can update some accounts while others fail. Keep both results. */
 export class UsageRefreshError extends Error {
-  constructor(readonly snapshot: UsageSnapshot, failures: string[], message?: string) {
+  /** `outcome` is set when a reset-credit spend got its answer before the refresh failed. */
+  constructor(readonly snapshot: UsageSnapshot, failures: string[], message?: string, readonly outcome?: ResetCreditOutcome) {
     super(message ?? `Could not refresh ${failures.length} account(s): ${[...new Set(failures)].join('; ')}`);
   }
 }
@@ -135,7 +136,7 @@ class ManagementClient {
     if (typeof res.refresh_error === 'string' && res.refresh_error) {
       throw new UsageRefreshError(snapshot, [res.refresh_error], outcome === 'reset'
         ? 'Reset applied, but usage refresh failed. Refresh usage before spending another.'
-        : 'Usage refresh failed. Refresh usage before trying another reset.');
+        : 'Usage refresh failed. Refresh usage before trying another reset.', outcome);
     }
     return { outcome, snapshot };
   }

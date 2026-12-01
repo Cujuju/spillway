@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Credential } from '@shared/types';
 vi.mock('./notifier', () => ({ notify: vi.fn() }));
 vi.mock('./historyStore', () => ({ history: { add: vi.fn() } }));
+vi.mock('./resetCreditLog', () => ({ resetCreditLog: { observe: vi.fn(), use: vi.fn() } }));
 vi.mock('./managementClient', async (original) => ({
   ...await original<typeof import('./managementClient')>(),
   management: { usage: vi.fn(), refreshUsage: vi.fn(), useResetCredit: vi.fn(), startWindow: vi.fn() },
@@ -12,6 +13,7 @@ vi.mock('./usageEvents', () => ({ diffUsage: () => [] }));
 const { usage, usageNotice } = await import('./usagePoller');
 const { management, UsageRefreshError } = await import('./managementClient');
 const { getSettings } = await import('./settingsStore');
+const { resetCreditLog } = await import('./resetCreditLog');
 const snapshot = { strategy: 'soonest-reset', fetchedAt: new Date().toISOString(), credentials: [] };
 const newer = { ...snapshot, strategy: 'newer' };
 usage.on('error', () => undefined);
@@ -99,6 +101,24 @@ it('orders quota mutations without blocking live cache reads', async () => {
   expect(await reset).toBe('reset');
   await start;
   expect(usage.latest()).toEqual(newer);
+});
+
+it('logs every reset-credit spend with its outcome, including one whose follow-up refresh failed', async () => {
+  const account = { id: 'codex-a', authIndex: 'idx', provider: 'codex', windows: [] } as unknown as Credential;
+  vi.mocked(management.refreshUsage).mockResolvedValueOnce({ ...snapshot, credentials: [account] });
+  await usage.refresh();
+  expect(resetCreditLog.observe).toHaveBeenCalledOnce();
+  vi.mocked(management.useResetCredit).mockResolvedValueOnce({ outcome: 'reset', snapshot });
+  await usage.useResetCredit('idx');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, 'reset', null);
+  vi.mocked(management.refreshUsage).mockResolvedValueOnce({ ...snapshot, credentials: [account] });
+  await usage.refresh();
+  vi.mocked(management.useResetCredit).mockRejectedValueOnce(new UsageRefreshError(snapshot, ['down'], 'Reset applied, but usage refresh failed.', 'reset'));
+  await expect(usage.useResetCredit('idx', 'g1')).rejects.toThrow('Reset applied');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, 'g1', 'reset', 'Reset applied, but usage refresh failed.');
+  vi.mocked(management.useResetCredit).mockRejectedValueOnce(new Error('HTTP 500'));
+  await expect(usage.useResetCredit('idx')).rejects.toThrow('HTTP 500');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith({ id: 'idx', provider: 'unknown' }, undefined, null, 'HTTP 500');
 });
 
 it('does not publish a stale read error after a successful refresh', async () => {

@@ -8,6 +8,7 @@ import { rollPastResets } from '@shared/usageWindows';
 import { history } from './historyStore';
 import { management, UsageRefreshError } from './managementClient';
 import { proxy } from './proxySupervisor';
+import { resetCreditLog } from './resetCreditLog';
 import { getSettings } from './settingsStore';
 import { diffUsage, type UsageEvent } from './usageEvents';
 import { notify } from './notifier';
@@ -72,6 +73,7 @@ class UsagePoller extends EventEmitter {
     this.last = snapshot;
     this.lastError = null;
     history.add(snapshot);
+    resetCreditLog.observe(snapshot);
     this.emit('snapshot', snapshot);
     return snapshot;
   }
@@ -127,11 +129,16 @@ class UsagePoller extends EventEmitter {
   async useResetCredit(authIndex: string, grantId?: string): Promise<ResetCreditOutcome> {
     if (!proxy.isRunning()) throw new Error('Start the proxy first');
     return this.enqueue(async () => {
+      // Looked up before the spend: its snapshot may drop the account.
+      const credential = this.last?.credentials.find((c) => c.authIndex === authIndex) ?? { id: authIndex, provider: 'unknown' };
       try {
         const { outcome, snapshot } = await management.useResetCredit(authIndex, grantId);
+        resetCreditLog.use(credential, grantId, outcome, null);
         this.acceptMutation(snapshot);
         return outcome;
       } catch (err) {
+        const outcome = err instanceof UsageRefreshError ? err.outcome ?? null : null;
+        resetCreditLog.use(credential, grantId, outcome, err instanceof Error ? err.message : String(err));
         if (err instanceof UsageRefreshError) this.acceptMutation(err.snapshot);
         throw err;
       }

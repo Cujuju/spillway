@@ -1,7 +1,9 @@
 import { QrCode } from '@/lib/icons';
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { MOBILE_TAILSCALE_PORT, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
+import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl } from '@shared/mobileQuotaActivity';
 import { dateTimeFormat } from '@shared/timeFormat';
+import { settings, updateSettings } from '../store';
 import { MobilePairingQr } from './MobilePairingQr';
 import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
 
@@ -15,6 +17,10 @@ export function MobileSettings() {
   const [qr, setQr] = createSignal<MobilePairingCode>();
   const [editedAddress, setEditedAddress] = createSignal<string>();
   const address = () => editedAddress() ?? detectedAddress() ?? '';
+  const savedRelayUrl = () => settings().mobile.activityRelayUrl;
+  const [editedRelayUrl, setEditedRelayUrl] = createSignal<string>();
+  const relayUrl = () => editedRelayUrl() ?? savedRelayUrl();
+  const relayDirty = () => editedRelayUrl() !== undefined && editedRelayUrl()!.trim() !== savedRelayUrl();
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal<{ error: boolean; text: string }>();
   onMount(() => {
@@ -40,6 +46,14 @@ export function MobileSettings() {
     setMessage({ error: false, text: 'Pairing code copied. Paste it into Spillway on iPhone.' });
   };
   const revoke = (id: string | null) => void run(async () => { mutate(await window.api.mobileRevokePhone(id)); });
+  const saveRelayUrl = (raw: string) => void run(async () => {
+    const trimmed = raw.trim();
+    const next = trimmed ? normalizeActivityRelayUrl(trimmed) : DEFAULT_ACTIVITY_RELAY_URL;
+    if (!next) throw new Error(`Enter an HTTPS relay URL (for example, ${DEFAULT_ACTIVITY_RELAY_URL}).`);
+    await updateSettings((draft) => void (draft.mobile.activityRelayUrl = next));
+    setEditedRelayUrl(undefined);
+    setMessage({ error: false, text: next === DEFAULT_ACTIVITY_RELAY_URL ? 'Live Activity relay URL reset to default.' : 'Live Activity relay URL saved.' });
+  });
 
   return (
     <SettingsGroup title="iPhone companion">
@@ -47,6 +61,14 @@ export function MobileSettings() {
         <button type="button" class="btn" disabled={busy() || status.loading} onClick={() => void run(async () => {
           mutate(await window.api.mobileEnable(!status()?.url));
         })}>{status()?.url ? 'Disable' : 'Enable'}</button>
+      </SettingRow>
+      <SettingRow label="Live Activity relay URL" help={`HTTPS endpoint that signs Apple Push updates for iPhone Live Activities. Defaults to ${DEFAULT_ACTIVITY_RELAY_URL}.`}>
+        <input class="input origin-field" type="url" aria-label="Live Activity relay URL" placeholder={DEFAULT_ACTIVITY_RELAY_URL}
+          value={relayUrl()} onInput={(event) => setEditedRelayUrl(event.currentTarget.value)} />
+        <button type="button" class="btn" disabled={busy() || !relayDirty()} onClick={() => saveRelayUrl(relayUrl())}>Save</button>
+        <Show when={savedRelayUrl() !== DEFAULT_ACTIVITY_RELAY_URL}>
+          <button type="button" class="btn ghost" disabled={busy()} onClick={() => saveRelayUrl('')}>Reset</button>
+        </Show>
       </SettingRow>
       <Show when={status()?.url}>{(url) => <>
         <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>

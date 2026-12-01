@@ -6,6 +6,7 @@ import { DEFAULT_THINKING_BOARD, type ThinkingBoard } from './thinkingBoard';
 import { DEFAULT_NOTICE_CONFIG, type NoticeConfig, type NoticeDelivery, type NoticeStyle } from '@cujuju/electron-notices';
 import type { UpdateChannel } from './updateFeed';
 import { DEFAULT_WINDOW_START, MINUTES_PER_HOUR, type WindowStartSettings } from './windowStartSettings';
+import { DEFAULT_ACTIVITY_RELAY_URL } from './mobileQuotaActivity';
 
 export type RoutingStrategy = 'soonest-reset' | 'fill-first' | 'round-robin' | 'weighted-round-robin';
 /** Whether API keys are routed to before or after subscription logins. */
@@ -138,6 +139,10 @@ export interface AppSettings {
     /** The setting By kind of turn and Alternatives show (settingKey); null, or one not in range, uses the costliest. */
     thinkingSetting: string | null;
   };
+  mobile: {
+    /** HTTPS relay endpoint that signs Apple Push updates for iPhone Live Activities. */
+    activityRelayUrl: string;
+  };
 }
 
 /** Proxy default port, matching upstream config.example.yaml. */
@@ -228,5 +233,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     compareBaseline: null,
     thinkingBoard: DEFAULT_THINKING_BOARD,
     thinkingSetting: null,
+  },
+  mobile: {
+    activityRelayUrl: DEFAULT_ACTIVITY_RELAY_URL,
   },
 };

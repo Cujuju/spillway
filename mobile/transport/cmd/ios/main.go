@@ -18,6 +18,11 @@ func SpillwayTailcatSnapshot(address, token, rangeID *C.char) *C.char {
 	return encode(transport.Snapshot(context.Background(), C.GoString(address), C.GoString(token), C.GoString(rangeID)))
 }
 
+//export SpillwayTailcatActivity
+func SpillwayTailcatActivity(address, token, payload *C.char) *C.char {
+	return encode(transport.RegisterActivity(context.Background(), C.GoString(address), C.GoString(token), C.GoString(payload)))
+}
+
 //export SpillwayTailcatUI
 func SpillwayTailcatUI(address, token *C.char) *C.char {
 	return encode(transport.UI(context.Background(), C.GoString(address), C.GoString(token)))

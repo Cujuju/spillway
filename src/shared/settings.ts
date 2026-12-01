@@ -6,6 +6,7 @@ import { DEFAULT_NOTICE_CONFIG, normalizeNoticeConfig } from '@cujuju/electron-n
 import { THEME_CHOICES } from './themes';
 import { UPDATE_CHANNELS } from './updateFeed';
 import { MINUTES_PER_DAY, normalizeWindowStart } from './windowStartSettings';
+import { normalizeActivityRelayUrl } from './mobileQuotaActivity';
 import {
   DEFAULT_SETTINGS, DEFAULT_TRAY_LOOK, HOURS_PER_DAY, UPDATE_INSTALL_MODES,
   type ApiKeyOrder, type AppSettings, type RoutingStrategy, type ServerErrorAction,
@@ -73,7 +74,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const d = DEFAULT_SETTINGS;
   const r = obj(raw);
   const g = obj(r.general), p = obj(r.proxy), db = obj(r.dashboard), t = obj(r.trayIcons), n = obj(r.notifications), u = obj(r.updates);
-  const a = obj(r.activity);
+  const a = obj(r.activity), m = obj(r.mobile);
   const warn = int(t.warnAtPercentUsed, d.trayIcons.warnAtPercentUsed, 1, 99);
   return {
     general: {
@@ -146,6 +147,9 @@ export function normalizeSettings(raw: unknown): AppSettings {
       compareBaseline: typeof a.compareBaseline === 'string' ? a.compareBaseline : null,
       thinkingBoard: normalizeThinkingBoard(a.thinkingBoard),
       thinkingSetting: typeof a.thinkingSetting === 'string' ? a.thinkingSetting : null,
+    },
+    mobile: {
+      activityRelayUrl: normalizeActivityRelayUrl(m.activityRelayUrl) ?? d.mobile.activityRelayUrl,
     },
   };
 }

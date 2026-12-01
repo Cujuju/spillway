@@ -16,6 +16,8 @@ enum Tailcat {
                         return pairing.invitation?.withCString { invitation in SpillwayTailcatConfirm(address, token, invitation) }
                     case .overview(let range):
                         return range.withCString { rangeID in SpillwayTailcatSnapshot(address, token, rangeID) }
+                    case .registerActivity(let payload):
+                        return payload.withCString { body in SpillwayTailcatActivity(address, token, body) }
                     }
                 }
             }

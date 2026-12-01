@@ -24,6 +24,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var pendingConfirmations: Task<Void, Never>?
     private static let defaultRange = "7d"
     private var lastRange = defaultRange
+    private let quotaActivity = QuotaActivityController()
     private let pairingScanner = PairingScanner()
     private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
     private let session: URLSession = {
@@ -74,8 +75,22 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     self.controller?.loadBundledUI()
                 }
                 return ("null", nil)
+            case "activityStatus":
+                return (try json(quotaActivity.status), nil)
+            case "endActivity":
+                await quotaActivity.end()
+                return ("null", nil)
+            case "setActivity":
+                guard let content = body["content"], let hidden = body["hidden"] else { throw CompanionError.notPaired }
+                let desktops = try PairingStore.load()
+                guard let current = desktops.first(where: { $0.id == activeID }) ?? desktops.first else {
+                    throw CompanionError.notPaired
+                }
+                let ready = try await confirmIfNeeded(current)
+                try await quotaActivity.configure(desktopID: ready.id, content: content, hidden: hidden, register: registrar(ready))
+                return ("null", nil)
             case "forget":
-                try forget(body["id"])
+                try await forget(body["id"])
                 return ("null", nil)
             case "reorder":
                 return (try reorder(body["ids"]), nil)
@@ -87,7 +102,15 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return (nil, "Unknown app request.")
             }
         } catch {
+            if let failure = error as? QuotaActivityController.Failure { return (nil, failure.rawValue) }
             return (nil, (error as? CompanionError)?.localizedDescription ?? CompanionError.unavailable.localizedDescription)
+        }
+    }
+
+    private func registrar(_ desktop: PairedDesktop) -> QuotaActivityController.Register {
+        { [weak self] payload in
+            guard let self, try PairingStore.desktop(desktop.id) == desktop else { throw CompanionError.notPaired }
+            _ = try await self.request(desktop.pairing, operation: .registerActivity(payload))
         }
     }
 
@@ -105,7 +128,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         return try json(DesktopList(desktops: list, canPair: page == bundledPage, startPairing: startPairing))
     }
 
-    private func forget(_ rawID: String?) throws {
+    private func forget(_ rawID: String?) async throws {
         var desktops = try PairingStore.load()
         let id = if let rawID { UUID(uuidString: rawID) } else { activeID ?? desktops.first?.id }
         if rawID == nil && id == nil { return }
@@ -113,7 +136,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         let desktop = desktops.remove(at: index)
         try PairingStore.save(desktops)
         results[desktop.id] = nil
+        quotaActivity.clearDesktop(desktop.id)
         if activeID == desktop.id { activeID = nil }
+        if desktops.isEmpty { await quotaActivity.end() }
         if rawID == nil || desktops.isEmpty { controller?.loadBundledUI() }
     }
 
@@ -227,6 +252,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     guard activeID == initialActive || activeID == ready.id else { break }
                     let ordered = try PairingStore.load()
                     setActive(ready)
+                    quotaActivity.sync(desktopID: ready.id, register: registrar(ready))
                     for desktop in ordered.drop(while: { $0.id != ready.id }).dropFirst() where results[desktop.id] != .rejected {
                         results[desktop.id] = nil
                     }
@@ -283,6 +309,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     remaining = current[...]
                 } else if let (ready, _) = result {
                     setActive(ready)
+                    quotaActivity.sync(desktopID: ready.id, register: registrar(ready))
                     controller?.refreshData()
                     return
                 }
@@ -306,6 +333,10 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         request.httpMethod = operation.method
         if case .confirm = operation {
             request.setValue(pairing.invitation, forHTTPHeaderField: "X-Spillway-Pairing-Code")
+        }
+        if case .registerActivity(let payload) = operation {
+            request.httpBody = Data(payload.utf8)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)

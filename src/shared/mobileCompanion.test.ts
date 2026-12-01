@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMobilePairing, type MobilePairing } from './mobileCompanion';
+import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl, quotaActivityContent, quotaWindowID } from './mobileQuotaActivity';
+import { normalizeSettings } from './settings';
 
 const PREFIX = 'spillway1.';
 
@@ -10,5 +12,37 @@ describe('encodeMobilePairing', () => {
     expect(code.startsWith(PREFIX)).toBe(true);
     expect(code.slice(PREFIX.length)).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(JSON.parse(Buffer.from(code.slice(PREFIX.length), 'base64url').toString('utf8'))).toEqual(pairing);
+  });
+});
+
+describe('mobileQuotaActivity', () => {
+  it('accepts HTTPS relay URLs and rejects HTTP, credentials, fragments, or garbage', () => {
+    expect(normalizeActivityRelayUrl(`  ${DEFAULT_ACTIVITY_RELAY_URL}  `)).toBe(DEFAULT_ACTIVITY_RELAY_URL);
+    expect(normalizeActivityRelayUrl('https://relay.example.com/v1/activity')).toBe('https://relay.example.com/v1/activity');
+    expect(normalizeActivityRelayUrl('http://spillway.cujuju.foo/v1/activity')).toBeNull();
+    expect(normalizeActivityRelayUrl('https://user:pass@spillway.cujuju.foo/v1/activity')).toBeNull();
+    expect(normalizeActivityRelayUrl('https://spillway.cujuju.foo/v1/activity#frag')).toBeNull();
+    expect(normalizeActivityRelayUrl('')).toBeNull();
+    expect(normalizeActivityRelayUrl('not a url')).toBeNull();
+  });
+
+  it('normalizes mobile.activityRelayUrl in settings with default fallback', () => {
+    expect(normalizeSettings({}).mobile.activityRelayUrl).toBe(DEFAULT_ACTIVITY_RELAY_URL);
+    expect(normalizeSettings({ mobile: { activityRelayUrl: 'http://insecure.example/v1' } }).mobile.activityRelayUrl).toBe(DEFAULT_ACTIVITY_RELAY_URL);
+    expect(normalizeSettings({ mobile: { activityRelayUrl: 'https://custom.example/v1/activity' } }).mobile.activityRelayUrl).toBe('https://custom.example/v1/activity');
+  });
+
+  it('filters hidden provider windows and converts quotaAt to epoch seconds', () => {
+    const hidden = [quotaWindowID('claude', 'Weekly')];
+    const content = quotaActivityContent({
+      quotaAt: '2026-12-01T12:00:00.000Z',
+      providerQuotaPools: [
+        { provider: 'claude', columns: [{ label: '5-hour', pool: { remaining: 82, accounts: 2 } }, { label: 'Weekly', pool: { remaining: 40, accounts: 2 } }] },
+      ],
+    }, hidden);
+    expect(content).toEqual({
+      providers: [{ name: 'Claude', readings: [{ label: '5-hour', remaining: 82 }] }],
+      quotaTime: Date.parse('2026-12-01T12:00:00.000Z') / 1000,
+    });
   });
 });

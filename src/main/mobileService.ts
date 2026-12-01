@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { tailscaleOrigin, type MobilePairingCode, type MobileServerStatus, type MobileTransport } from '@shared/mobileCompanion';
+import { mobileActivityPush } from './mobileActivityPush';
 import { createMobilePairing } from './mobilePairing';
 import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
@@ -15,6 +16,7 @@ const TOKEN_BYTES = 32;
 const demo = () => !app.isPackaged && app.commandLine.hasSwitch('mobile-demo') &&
   app.commandLine.hasSwitch('user-data-dir') && app.commandLine.hasSwitch('proxy-endpoint');
 let running: Awaited<ReturnType<typeof startMobileServer>> | null = null;
+let pushes: ReturnType<typeof mobileActivityPush> | null = null;
 let pairing: ReturnType<typeof createMobilePairing> | null = null;
 let tailcat: Awaited<ReturnType<typeof startMobileTailcat>> | null = null;
 let tailcatStarting = false;
@@ -49,6 +51,7 @@ export function mobileTailscaleAddress(): Promise<string | null> {
 
 export async function mobileRevokePhone(id: string | null): Promise<MobileServerStatus> {
   await revokeMobilePhone(id);
+  pushes?.revoke(id);
   return mobileStatus();
 }
 
@@ -65,7 +68,10 @@ async function listen(key: string): Promise<void> {
     stylesheet: readFileSync(path.join(root, 'app.css'), 'utf8'),
   };
   const access = createMobilePairing(key);
-  running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui);
+  const sender = mobileActivityPush();
+  try { running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui, sender.register); }
+  catch (error) { sender.close(); throw error; }
+  pushes = sender;
   pairing = access;
 }
 
@@ -96,6 +102,8 @@ export async function retryMobileTailcat(): Promise<MobileServerStatus> {
 }
 
 async function close(): Promise<void> {
+  pushes?.close();
+  pushes = null;
   const previous = running;
   running = null;
   pairing = null;

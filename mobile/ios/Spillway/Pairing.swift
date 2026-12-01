@@ -23,18 +23,20 @@ enum CompanionRequest: Sendable {
     case overview(String)
     case ui
     case confirm
+    case registerActivity(String)
 
     var path: String {
         switch self {
         case .overview: "/v1/overview"
         case .ui: "/v1/ui"
         case .confirm: "/v1/pairing/confirm"
+        case .registerActivity: "/v1/live-activity"
         }
     }
 
     var method: String {
         switch self {
-        case .confirm: "POST"
+        case .confirm, .registerActivity: "POST"
         case .overview, .ui: "GET"
         }
     }

@@ -36,12 +36,12 @@ export function createMobilePairing(epoch: string) {
     phones(): MobilePhone[] {
       return phones().map(({ id, pairedAt, transport }) => ({ id, pairedAt, transport }));
     },
-    authorize(authorization: string): boolean {
+    authorize(authorization: string): string | null | false {
       const bearer = BEARER.exec(authorization)?.[1];
       if (!bearer || getSecrets().mobileAccess !== epoch) return false;
       const candidate = hash(bearer);
-      if (!getSecrets().mobileLegacyRevoked && timingSafeEqual(candidate, hash(epoch))) return true;
-      return phones().some((phone) => matches(candidate, phone.tokenHash));
+      if (!getSecrets().mobileLegacyRevoked && timingSafeEqual(candidate, hash(epoch))) return null;
+      return phones().find((phone) => matches(candidate, phone.tokenHash))?.id ?? false;
     },
     async confirm(authorization: string, invitation: string): Promise<boolean> {
       const bearer = BEARER.exec(authorization)?.[1];

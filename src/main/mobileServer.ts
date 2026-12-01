@@ -1,8 +1,10 @@
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 
 const LOOPBACK = '127.0.0.1';
 const HEADER_TIMEOUT_MS = 5_000;
+const ACTIVITY_PATH = '/v1/live-activity';
+const MAX_REGISTRATION_BYTES = 8_192;
 
 function reply(res: ServerResponse, status: number, value: unknown): void {
   if (res.destroyed) return;
@@ -10,7 +12,30 @@ function reply(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value));
 }
 
-export async function startMobileServer(port: number, access: { authorize: (header: string) => boolean; confirm: (header: string, invitation: string) => Promise<boolean> }, overview: (range: MobileRange) => Promise<MobileSnapshot>, ui?: MobileUIBundle) {
+export type ActivityRegister = (payload: { id: string; token: string; hidden: string[]; sandbox?: boolean }, phoneId: string | null) => Promise<void>;
+
+async function acceptRegistration(req: IncomingMessage, res: ServerResponse, register: ActivityRegister, phoneId: string | null): Promise<void> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buf.length;
+      if (size > MAX_REGISTRATION_BYTES) return reply(res, 413, {});
+      chunks.push(buf);
+    }
+    await register(JSON.parse(Buffer.concat(chunks).toString('utf8')), phoneId);
+    return reply(res, 200, {});
+  } catch { return reply(res, 503, { error: 'Live Activity registration failed.' }); }
+}
+
+export async function startMobileServer(
+  port: number,
+  access: { authorize: (header: string) => string | null | false; confirm: (header: string, invitation: string) => Promise<boolean> },
+  overview: (range: MobileRange) => Promise<MobileSnapshot>,
+  ui?: MobileUIBundle,
+  register?: ActivityRegister,
+) {
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
   const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
     const authorization = req.headers.authorization ?? '';
@@ -22,7 +47,12 @@ export async function startMobileServer(port: number, access: { authorize: (head
       );
       return;
     }
-    if (!access.authorize(authorization)) return reply(res, 401, { error: 'Pair with Spillway again.' });
+    const caller = access.authorize(authorization);
+    if (caller === false) return reply(res, 401, { error: 'Pair with Spillway again.' });
+    if (register && req.method === 'POST' && req.url === ACTIVITY_PATH) {
+      void acceptRegistration(req, res, register, caller);
+      return;
+    }
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
     const [pathname, search] = req.url.split('?', 2);

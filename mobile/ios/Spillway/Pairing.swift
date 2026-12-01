@@ -2,18 +2,19 @@ import Foundation
 import Security
 
 enum CompanionError: LocalizedError {
-    case invalidCode, expiredCode, notPaired, rejected, unavailable, keychain, cameraUnavailable, cameraDenied
+    case invalidCode, expiredCode, notPaired, rejected, unavailable, keychain, cameraUnavailable, cameraDenied, listChanged
 
     var errorDescription: String? {
         switch self {
         case .invalidCode: "This pairing code is invalid. Copy a new one from Spillway desktop."
         case .expiredCode: "This pairing code has expired or been replaced. Open a new QR code on Spillway desktop."
         case .notPaired: "Pair with Spillway desktop first."
-        case .rejected: "Desktop access was revoked. Disconnect and pair again."
+        case .rejected: "Desktop access was revoked. Remove the desktop in Settings and pair again."
         case .unavailable: "Couldn’t reach Spillway desktop. Check the desktop app and your connection."
         case .cameraUnavailable: "The camera is unavailable. Paste a pairing code instead."
         case .cameraDenied: "Allow camera access in iPhone Settings, or paste a pairing code."
         case .keychain: "The iPhone couldn’t access the stored pairing."
+        case .listChanged: "The desktop list changed. Try again."
         }
     }
 }
@@ -40,12 +41,23 @@ enum CompanionRequest: Sendable {
 }
 
 struct Pairing: Codable, Sendable, Equatable {
+    private static let desktopNameMax = 64
     let version: Int
     let transport: String
     let address: String
     let token: String
     let deviceId: UUID?
     let invitation: String?
+    let name: String?
+
+    var displayName: String {
+        if let name { return name }
+        if transport == "simulator" { return "Simulator" }
+        if transport == "tailscale", let label = URLComponents(string: address)?.host?.split(separator: ".").first {
+            return String(label)
+        }
+        return "Spillway desktop"
+    }
 
     func pending() throws -> Pairing {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -54,11 +66,12 @@ struct Pairing: Codable, Sendable, Equatable {
         }
         let credential = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        return Pairing(version: version, transport: transport, address: address, token: credential, deviceId: deviceId, invitation: token)
+        return Pairing(version: version, transport: transport, address: address, token: credential,
+                       deviceId: deviceId, invitation: token, name: name)
     }
 
     var confirmed: Pairing {
-        Pairing(version: version, transport: transport, address: address, token: token, deviceId: nil, invitation: nil)
+        Pairing(version: version, transport: transport, address: address, token: token, deviceId: nil, invitation: nil, name: name)
     }
 
     static func parse(_ code: String) throws -> Pairing {
@@ -69,6 +82,11 @@ struct Pairing: Codable, Sendable, Equatable {
         guard let bytes = Data(base64Encoded: base64), let pairing = try? JSONDecoder().decode(Pairing.self, from: bytes),
               pairing.version == 1, pairing.invitation == nil, pairing.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw CompanionError.invalidCode
+        }
+        if let name = pairing.name {
+            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  name.unicodeScalars.count <= desktopNameMax,
+                  name.rangeOfCharacter(from: .controlCharacters) == nil else { throw CompanionError.invalidCode }
         }
         if pairing.transport == "tailcat" {
             guard pairing.address.range(of: "^tc[A-Za-z0-9_-]+$", options: .regularExpression) != nil else {
@@ -102,23 +120,60 @@ struct Pairing: Codable, Sendable, Equatable {
     }
 }
 
-enum PairingStore {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "com.cujuju.spillway.mobile",
-        kSecAttrAccount as String: "desktop"
-    ]
+struct PairedDesktop: Codable, Equatable {
+    let id: UUID
+    var pairing: Pairing
+}
 
-    static func load() throws -> Pairing? {
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query.merging([kSecReturnData as String: true]) { _, new in new } as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw CompanionError.keychain }
-        return try JSONDecoder().decode(Pairing.self, from: data)
+struct DesktopList: Encodable {
+    struct Desktop: Encodable {
+        let id: UUID
+        let name: String
+        let transport: String
+        let state: String
+    }
+    let desktops: [Desktop]
+    let canPair: Bool
+    let startPairing: Bool
+}
+
+@MainActor
+enum PairingStore {
+    private static let listAccount = "desktops"
+    private static let legacyAccount = "desktop"
+
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.cujuju.spillway.mobile",
+         kSecAttrAccount as String: account]
     }
 
-    static func save(_ pairing: Pairing) throws {
-        let data = try JSONEncoder().encode(pairing)
+    static func load() throws -> [PairedDesktop] {
+        if let data = try read(listAccount) { return try JSONDecoder().decode([PairedDesktop].self, from: data) }
+        guard let data = try read(legacyAccount) else { return [] }
+        let desktops = [PairedDesktop(id: UUID(), pairing: try JSONDecoder().decode(Pairing.self, from: data))]
+        try save(desktops)
+        let status = SecItemDelete(query(legacyAccount) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw CompanionError.keychain }
+        return desktops
+    }
+
+    static func desktop(_ id: UUID) throws -> PairedDesktop? {
+        try load().first { $0.id == id }
+    }
+
+    private static func read(_ account: String) throws -> Data? {
+        var item: CFTypeRef?
+        let match = query(account).merging([kSecReturnData as String: true]) { _, new in new }
+        let status = SecItemCopyMatching(match as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else { throw CompanionError.keychain }
+        return data
+    }
+
+    static func save(_ desktops: [PairedDesktop]) throws {
+        let query = query(listAccount)
+        let data = try JSONEncoder().encode(desktops)
         let attributes = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecSuccess { return }
@@ -126,10 +181,5 @@ enum PairingStore {
         let item = query.merging(attributes) { _, new in new }
             .merging([kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { _, new in new }
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw CompanionError.keychain }
-    }
-
-    static func forget() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw CompanionError.keychain }
     }
 }

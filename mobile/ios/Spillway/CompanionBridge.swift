@@ -15,8 +15,17 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     weak var controller: CompanionController?
     var page: URL?
     var bundledPage: URL?
+    private var activeID: UUID?
+    private enum DesktopResult { case success, rejected, unreachable }
+    private var results: [UUID: DesktopResult] = [:]
+    private var holdBundled = false
+    private var startPairing = false
+    private var promotion: Task<Void, Never>?
+    private var pendingConfirmations: Task<Void, Never>?
+    private static let defaultRange = "7d"
+    private var lastRange = defaultRange
     private let pairingScanner = PairingScanner()
-    private let ranges: Set<String> = ["24h", "7d", "30d", "90d"]
+    private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForResource = 15
@@ -38,7 +47,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 self.controller?.desktopUIReady()
                 return ("null", nil)
             case "status":
-                return (try json(PairingStore.load()?.transport), nil)
+                let desktops = try PairingStore.load()
+                let desktop = desktops.first { $0.id == activeID } ?? desktops.first
+                return (try json(desktop?.pairing.transport), nil)
+            case "desktops":
+                return (try desktopList(PairingStore.load()), nil)
             case "scanSupported":
                 return (try json(DataScannerViewController.isSupported), nil)
             case "scan":
@@ -46,20 +59,30 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return (try await json(pairingScanner.scan(from: controller)), nil)
             case "pair":
                 guard page == bundledPage else { throw CompanionError.invalidCode }
-                let (pairing, payload) = try await pair(Pairing.parse(body["code"] ?? ""))
-                self.controller?.loadDesktopUI(pairing)
-                let mode = try json(pairing.transport)
-                return ("{\"transport\":\(mode),\"snapshot\":\(payload)}", nil)
-            case "forget":
-                try PairingStore.forget()
-                self.controller?.loadBundledUI()
+                let (desktop, payload) = try await pair(Pairing.parse(body["code"] ?? ""))
+                holdBundled = false
+                if let activeID, let active = try PairingStore.desktop(activeID) {
+                    self.controller?.loadDesktopUI(active)
+                } else {
+                    setActive(desktop)
+                }
+                return ("{\"snapshot\":\(payload)}", nil)
+            case "addDesktop":
+                if page != bundledPage {
+                    startPairing = true
+                    holdBundled = true
+                    self.controller?.loadBundledUI()
+                }
                 return ("null", nil)
+            case "forget":
+                try forget(body["id"])
+                return ("null", nil)
+            case "reorder":
+                return (try reorder(body["ids"]), nil)
             case "snapshot":
                 guard let range = body["range"], ranges.contains(range) else { return (nil, "Invalid time range.") }
-                guard let pairing = try PairingStore.load() else { throw CompanionError.notPaired }
-                let ready = try await confirmIfNeeded(pairing)
-                if pairing.invitation != nil { self.controller?.loadDesktopUI(ready) }
-                return (try await request(ready, operation: .overview(range)), nil)
+                lastRange = range
+                return (try await snapshot(range), nil)
             default:
                 return (nil, "Unknown app request.")
             }
@@ -68,40 +91,213 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         }
     }
 
-    private func pair(_ pairing: Pairing) async throws -> (Pairing, String) {
+    private func desktopList(_ desktops: [PairedDesktop]) throws -> String {
+        let list = desktops.map { desktop in
+            let state: String = switch results[desktop.id] {
+            case .rejected: "revoked"
+            case .unreachable: "unreachable"
+            case .success, nil: desktop.id == activeID ? "connected" : "standby"
+            }
+            return DesktopList.Desktop(id: desktop.id, name: desktop.pairing.displayName,
+                                       transport: desktop.pairing.transport, state: state)
+        }
+        defer { startPairing = false }
+        return try json(DesktopList(desktops: list, canPair: page == bundledPage, startPairing: startPairing))
+    }
+
+    private func forget(_ rawID: String?) throws {
+        var desktops = try PairingStore.load()
+        let id = if let rawID { UUID(uuidString: rawID) } else { activeID ?? desktops.first?.id }
+        if rawID == nil && id == nil { return }
+        guard let index = desktops.firstIndex(where: { $0.id == id }) else { throw CompanionError.listChanged }
+        let desktop = desktops.remove(at: index)
+        try PairingStore.save(desktops)
+        results[desktop.id] = nil
+        if activeID == desktop.id { activeID = nil }
+        if rawID == nil || desktops.isEmpty { controller?.loadBundledUI() }
+    }
+
+    private func reorder(_ rawIDs: String?) throws -> String {
+        let desktops = try PairingStore.load()
+        guard let rawIDs else { throw CompanionError.listChanged }
+        let parts = rawIDs.isEmpty ? [] : rawIDs.split(separator: ",", omittingEmptySubsequences: false)
+        let ids = parts.compactMap { UUID(uuidString: String($0)) }
+        let byID = Dictionary(uniqueKeysWithValues: desktops.map { ($0.id, $0) })
+        guard ids.count == parts.count, ids.count == desktops.count, Set(ids) == Set(byID.keys) else {
+            throw CompanionError.listChanged
+        }
+        let ordered = ids.compactMap { byID[$0] }
+        try PairingStore.save(ordered)
+        promote(lastRange)
+        return try desktopList(ordered)
+    }
+
+    private func pair(_ pairing: Pairing) async throws -> (PairedDesktop, String) {
+        var desktops = try PairingStore.load()
+        let sameDesktop: (PairedDesktop) -> Bool = { $0.pairing.transport == pairing.transport && $0.pairing.address == pairing.address }
+        let previous = desktops.first(where: sameDesktop)
+        let payload: String?
+        let pendingPairing: Pairing
         if pairing.deviceId == nil {
-            let payload = try await request(pairing, operation: .overview("7d"))
-            try PairingStore.save(pairing)
-            return (pairing, payload)
-        }
-        let previous = try PairingStore.load()
-        let pending: Pairing
-        if let previous, previous.invitation == pairing.token, previous.deviceId == pairing.deviceId {
-            pending = previous
+            payload = try await request(pairing, operation: .overview(Self.defaultRange))
+            desktops = try PairingStore.load()
+            guard desktops.first(where: sameDesktop) == previous else { throw CompanionError.listChanged }
+            pendingPairing = pairing
         } else {
-            pending = try pairing.pending()
+            payload = nil
+            if let previous, previous.pairing.invitation == pairing.token, previous.pairing.deviceId == pairing.deviceId {
+                pendingPairing = previous.pairing
+            } else {
+                pendingPairing = try pairing.pending()
+            }
         }
-        try PairingStore.save(pending)
+        let pending = PairedDesktop(id: previous?.id ?? UUID(), pairing: pendingPairing)
+        if let index = desktops.firstIndex(where: { $0.id == pending.id }) { desktops[index] = pending }
+        else { desktops.append(pending) }
+        try PairingStore.save(desktops)
+        if let payload {
+            results[pending.id] = .success
+            return (pending, payload)
+        }
+        let previousResult = results[pending.id]
         do {
             let ready = try await confirmIfNeeded(pending)
-            let payload = try? await request(ready, operation: .overview("7d"))
+            let payload = try? await overview(ready, range: Self.defaultRange).1
+            guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
             return (ready, payload ?? "null")
         } catch CompanionError.rejected {
-            if try PairingStore.load() == pending {
-                if let previous, previous != pending { try PairingStore.save(previous) }
-                else { try PairingStore.forget() }
+            desktops = try PairingStore.load()
+            if let index = desktops.firstIndex(of: pending) {
+                let restored = previous == pending ? nil : previous
+                if let restored { desktops[index] = restored }
+                else { desktops.remove(at: index) }
+                try PairingStore.save(desktops)
+                results[pending.id] = restored == nil ? nil : previousResult
+                if restored == nil && activeID == pending.id { activeID = nil }
             }
             throw CompanionError.expiredCode
         }
     }
 
-    func confirmIfNeeded(_ pairing: Pairing) async throws -> Pairing {
-        guard pairing.invitation != nil else { return pairing }
-        _ = try await request(pairing, operation: .confirm)
-        let stored = try PairingStore.load()
-        if stored == pairing { try PairingStore.save(pairing.confirmed) }
-        else if stored != pairing.confirmed { throw CompanionError.notPaired }
-        return pairing.confirmed
+    func confirmIfNeeded(_ desktop: PairedDesktop) async throws -> PairedDesktop {
+        let stored = try PairingStore.desktop(desktop.id)
+        let confirmed = PairedDesktop(id: desktop.id, pairing: desktop.pairing.confirmed)
+        if stored == confirmed { return confirmed }
+        guard stored == desktop else { throw CompanionError.notPaired }
+        _ = try await request(desktop.pairing, operation: .confirm)
+        var desktops = try PairingStore.load()
+        guard let index = desktops.firstIndex(where: { $0.id == desktop.id }) else { throw CompanionError.notPaired }
+        if desktops[index] == desktop {
+            desktops[index] = confirmed
+            try PairingStore.save(desktops)
+        } else if desktops[index] != confirmed {
+            throw CompanionError.notPaired
+        }
+        return confirmed
+    }
+
+    private func overview(_ desktop: PairedDesktop, range: String) async throws -> (PairedDesktop, String) {
+        var ready = desktop
+        do {
+            ready = try await confirmIfNeeded(desktop)
+            let payload = try await request(ready.pairing, operation: .overview(range))
+            guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
+            results[ready.id] = .success
+            return (ready, payload)
+        } catch {
+            if try PairingStore.desktop(ready.id) == ready {
+                results[ready.id] = (error as? CompanionError) == .rejected ? .rejected : .unreachable
+            }
+            throw error
+        }
+    }
+
+    private func snapshot(_ range: String) async throws -> String {
+        while true {
+            var desktops = try PairingStore.load()
+            guard !desktops.isEmpty else { throw CompanionError.notPaired }
+            let initialActive = activeID
+            if let index = desktops.firstIndex(where: { $0.id == initialActive }) {
+                desktops.insert(desktops.remove(at: index), at: 0)
+            }
+            var allRejected = true
+            for desktop in desktops {
+                do {
+                    let (ready, payload) = try await overview(desktop, range: range)
+                    guard activeID == initialActive || activeID == ready.id else { break }
+                    let ordered = try PairingStore.load()
+                    setActive(ready)
+                    for desktop in ordered.drop(while: { $0.id != ready.id }).dropFirst() where results[desktop.id] != .rejected {
+                        results[desktop.id] = nil
+                    }
+                    confirmPendingDesktops(ordered)
+                    promote(range)
+                    return payload
+                } catch {
+                    allRejected = allRejected && (error as? CompanionError) == .rejected
+                    if activeID != initialActive { break }
+                }
+            }
+            if activeID == initialActive { throw allRejected ? CompanionError.rejected : .unavailable }
+        }
+    }
+
+    private func confirmPendingDesktops(_ desktops: [PairedDesktop]) {
+        guard pendingConfirmations == nil else { return }
+        let pending = desktops.filter { $0.id != activeID && $0.pairing.invitation != nil }
+        guard !pending.isEmpty else { return }
+        pendingConfirmations = Task {
+            defer { pendingConfirmations = nil }
+            for desktop in pending where desktop.id != activeID {
+                do {
+                    _ = try await confirmIfNeeded(desktop)
+                } catch CompanionError.rejected {
+                    if (try? PairingStore.desktop(desktop.id)) == desktop {
+                        results[desktop.id] = .rejected
+                    }
+                } catch {
+                    continue
+                }
+            }
+        }
+    }
+
+    private func higherPriority() throws -> [PairedDesktop] {
+        guard let activeID else { return [] }
+        let desktops = try PairingStore.load()
+        guard let index = desktops.firstIndex(where: { $0.id == activeID }) else { return [] }
+        return Array(desktops[..<index])
+    }
+
+    private func promote(_ range: String) {
+        guard promotion == nil, let candidates = try? higherPriority(), !candidates.isEmpty else { return }
+        promotion = Task {
+            defer { promotion = nil }
+            var ordered = candidates
+            var remaining = candidates[...]
+            while let desktop = remaining.popFirst() {
+                let result = try? await overview(desktop, range: range)
+                guard let current = try? higherPriority() else { return }
+                if current.map(\.id) != ordered.map(\.id) {
+                    ordered = current
+                    remaining = current[...]
+                } else if let (ready, _) = result {
+                    setActive(ready)
+                    controller?.refreshData()
+                    return
+                }
+            }
+        }
+    }
+
+    private func setActive(_ desktop: PairedDesktop) {
+        guard activeID != desktop.id else { return }
+        activeID = desktop.id
+        if canLoadDesktopUI(desktop) { controller?.loadDesktopUI(desktop) }
+    }
+
+    func canLoadDesktopUI(_ desktop: PairedDesktop) -> Bool {
+        page == bundledPage && !holdBundled && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
     }
 
     func request(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {

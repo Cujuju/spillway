@@ -61,6 +61,10 @@ The [iPhone app](../mobile/ios/Spillway.xcodeproj) requires iOS 26 or later and 
 
 The paired desktop serves the iPhone UI on launch. Desktop releases can update the UI without reinstalling the iPhone app. The iPhone bundles a copy for pairing and for when the desktop is unreachable. Changes to the native iOS shell or Tailcat still require a new signed iPhone build.
 
+### Several desktops
+
+The iPhone can pair with more than one desktop. **Settings** lists them in priority order: the iPhone tries each desktop in that order and uses the first that responds. It keeps using that desktop while it answers, and switches back when a desktop higher in the list responds again. Use the arrows to reorder desktops, **Add desktop** to pair another, and the remove button to forget one. Pairing a desktop that is already listed replaces its credential and keeps its place. Desktops show their computer name. A desktop paired from an older release shows its Tailscale host name, or "Spillway desktop" over Tailcat, until you pair it again. Managing the list needs a desktop release that includes it; an older desktop serves a UI that shows only one pairing.
+
 ### Simulator demo
 
 1. Set up the desktop checkout and run `pnpm demo --mobile`. This starts the fake proxy and opens desktop Spillway with a throwaway profile.

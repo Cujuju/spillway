@@ -12,13 +12,19 @@ const FULL_QUOTA = 100;
 function Limit(props: { limit: MobileAccount['windows'][number] }) {
   const limit = () => props.limit;
   const exhausted = () => isExhausted(limit().usedPercent, limit().status === 'rejected');
-  const percent = () => exhausted() ? FULL_QUOTA : Math.min(FULL_QUOTA, Math.max(0, limit().usedPercent ?? 0));
+  const reading = () => {
+    const used = limit().usedPercent;
+    if (used === null) return exhausted() ? 'Limit reached' : 'Awaiting data';
+    return `${quotaPercent(used)} used${exhausted() ? ' · Limit reached' : ''}`;
+  };
   return (
     <div class="limit">
-      <div class="line"><span>{limit().label}</span><strong>{exhausted() ? 'Limit reached' : limit().usedPercent === null ? 'Awaiting data' : `${quotaPercent(limit().usedPercent!)} used`}</strong></div>
-      <div class="quota-track" aria-hidden="true">
-        <div style={{ width: `${percent()}%`, background: quotaColor(limit().usedPercent, exhausted()) }} />
-      </div>
+      <div class="line"><span>{limit().label}</span><strong>{reading()}</strong></div>
+      <Show when={limit().usedPercent !== null}>
+        <div class="quota-track" aria-hidden="true">
+          <div style={{ width: `${Math.min(FULL_QUOTA, Math.max(0, limit().usedPercent!))}%`, background: quotaColor(limit().usedPercent, exhausted()) }} />
+        </div>
+      </Show>
       <div class="secondary limit-meta">
         <Show when={limit().resetsAt}>{(reset) => <span>Resets {dateTime(reset())}</span>}</Show>
         <Show when={limit().scoped}><span>Scoped limit</span></Show>
@@ -31,8 +37,8 @@ function ProviderValue(props: { label: string; pool: MobileQuotaPool | null | un
   return (
     <span class="provider-pool-value">
       <small>{props.label}</small>
-      <strong aria-label={props.pool ? `${quotaPercent(props.pool.remaining)} left` : 'No quota data'}>
-        {props.pool ? quotaPercent(props.pool.remaining) : '—'}
+      <strong aria-label={props.pool ? undefined : 'No quota data'}>
+        {props.pool ? `${quotaPercent(props.pool.remaining)} left` : '—'}
       </strong>
     </span>
   );

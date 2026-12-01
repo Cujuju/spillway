@@ -20,8 +20,10 @@ export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boole
     provider: c.provider,
     label: showEmails ? c.label : maskEmails(c.label),
     plan: c.plan && maskEmails(c.plan.label),
-    windows: c.windows.map(({ label, usedPercent, resetsAt, status, scoped }) => ({
-      label: maskEmails(label), usedPercent, resetsAt, status, scoped,
+    windows: c.windows.map(({ key, label, usedPercent, resetsAt, status, scoped }) => ({
+      label: c.provider === 'antigravity' && (key === 'ag_summary:gemini-weekly' || key === 'ag_summary:gemini-5h')
+        ? `Gemini · ${maskEmails(label)}` : maskEmails(label),
+      usedPercent, resetsAt, status, scoped,
     })),
   }));
 }

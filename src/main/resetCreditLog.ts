@@ -57,13 +57,17 @@ class ResetCreditLog {
   private lastHeld: Map<string, string> | null = null;
   /** Entries a failed write left behind (storage folder offline), written first on the next append. */
   private pending: ResetCreditEntry[] = [];
+  /** The file may end mid-line (a write cut short, now or before a restart); the next write starts a new line. */
+  private lineOpen = false;
 
   private held(): Map<string, string> {
     if (this.lastHeld) return this.lastHeld;
     this.lastHeld = new Map();
     try {
       if (!existsSync(appPaths.resetCreditLogFile)) return this.lastHeld;
-      for (const line of readFileSync(appPaths.resetCreditLogFile, 'utf8').split('\n')) {
+      const text = readFileSync(appPaths.resetCreditLogFile, 'utf8');
+      this.lineOpen = text.length > 0 && !text.endsWith('\n');
+      for (const line of text.split('\n')) {
         const entry = parseLine(line);
         if (entry?.kind === 'balance') this.lastHeld.set(entry.credentialId, heldKey(entry.balance));
       }
@@ -76,13 +80,14 @@ class ResetCreditLog {
   private append(entries: ResetCreditEntry[]): void {
     this.pending.push(...entries);
     if (!this.pending.length) return;
+    this.held();
     try {
       activityStorage().verifyActive();
-      // A failed write may have left part of a line; start clean so it can't swallow the next entry.
-      const lead = this.pending.length > entries.length ? '\n' : '';
-      appendFileSync(appPaths.resetCreditLogFile, lead + this.pending.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      appendFileSync(appPaths.resetCreditLogFile, (this.lineOpen ? '\n' : '') + this.pending.map((e) => `${JSON.stringify(e)}\n`).join(''));
       this.pending = [];
+      this.lineOpen = false;
     } catch (err) {
+      this.lineOpen = true;
       console.error(`[reset-credits] could not write log, keeping ${this.pending.length} entries for the next try:`, err);
     }
   }

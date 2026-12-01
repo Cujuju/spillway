@@ -53,9 +53,12 @@ it('appends balances and spends, keeps them through a partly failed write, and r
   storage.offline = false;
   resetCreditLog.observe(snap('2026-12-01T10:10:00Z', { ...codex, resetCredits: credits(2) }));
   expect(logged().map((l) => [l.kind, l.balance?.available ?? l.outcome])).toEqual([['balance', 3], ['use', 'reset'], ['balance', 2]]);
-  // A fresh process reads the last balance back from the file.
+  // The process stopped mid-write; a fresh one reads the last balance back and starts a new line.
+  appendFileSync(file, '{"at":"2026-12-01T10:11:00Z","ki');
   vi.resetModules();
   const reloaded = (await import('./resetCreditLog')).resetCreditLog;
   reloaded.observe(snap('2026-12-01T10:15:00Z', { ...codex, resetCredits: credits(2) }));
   expect(logged()).toHaveLength(3);
+  reloaded.observe(snap('2026-12-01T10:20:00Z', { ...codex, resetCredits: credits(1) }));
+  expect(logged().map((l) => l.balance?.available ?? l.outcome)).toEqual([3, 'reset', 2, 1]);
 });

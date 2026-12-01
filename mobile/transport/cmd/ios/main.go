@@ -15,7 +15,15 @@ import (
 
 //export SpillwayTailcatSnapshot
 func SpillwayTailcatSnapshot(address, token, rangeID *C.char) *C.char {
-	reply, err := transport.Snapshot(context.Background(), C.GoString(address), C.GoString(token), C.GoString(rangeID))
+	return encode(transport.Snapshot(context.Background(), C.GoString(address), C.GoString(token), C.GoString(rangeID)))
+}
+
+//export SpillwayTailcatUI
+func SpillwayTailcatUI(address, token *C.char) *C.char {
+	return encode(transport.UI(context.Background(), C.GoString(address), C.GoString(token)))
+}
+
+func encode(reply transport.Reply, err error) *C.char {
 	if err != nil {
 		return nil
 	}

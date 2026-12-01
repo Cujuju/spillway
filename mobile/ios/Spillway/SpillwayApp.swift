@@ -32,7 +32,15 @@ private enum CompanionTab: String, CaseIterable {
 
 final class CompanionController: UIViewController, UITabBarDelegate {
     private static let tabBarHeight: CGFloat = 49
+    private static let desktopUIStartupTimeout = Duration.seconds(5)
     private let bridge = CompanionBridge()
+    private let desktopUIRoot = FileManager.default.temporaryDirectory.appendingPathComponent("spillway-desktop-ui", isDirectory: true)
+    private var startupCheck: Task<Void, Never>?
+
+    private struct DesktopUI: Decodable {
+        let javascript: String
+        let stylesheet: String
+    }
     private let tabs = UITabBar()
     private let titleBar = UINavigationBar()
     private let titleItem = UINavigationItem()
@@ -92,12 +100,59 @@ final class CompanionController: UIViewController, UITabBarDelegate {
             web.loadHTMLString("Spillway app assets are missing.", baseURL: nil)
             return
         }
-        bridge.page = page
+        bridge.bundledPage = page
+        try? FileManager.default.removeItem(at: desktopUIRoot)
         config.userContentController.addUserScript(WKUserScript(
             source: "document.documentElement.style.setProperty('--native-tab-bar', '\(Self.tabBarHeight)px')",
             injectionTime: .atDocumentEnd, forMainFrameOnly: true
         ))
-        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        loadBundledUI()
+        if let pairing = try? PairingStore.load() { loadDesktopUI(pairing) }
+    }
+
+    func loadBundledUI() {
+        startupCheck?.cancel()
+        guard let page = bridge.bundledPage, bridge.page != page else { return }
+        load(page)
+        try? FileManager.default.removeItem(at: desktopUIRoot)
+    }
+
+    func loadDesktopUI(_ pairing: Pairing) {
+        Task { [weak self] in
+            guard let self, let shell = bridge.bundledPage,
+                  let payload = try? await bridge.request(pairing, range: nil),
+                  (try? PairingStore.load()) == pairing,
+                  let ui = try? JSONDecoder().decode(DesktopUI.self, from: Data(payload.utf8)),
+                  !ui.javascript.isEmpty, !ui.stylesheet.isEmpty else { return }
+            let folder = desktopUIRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let page = folder.appendingPathComponent("index.html")
+            do {
+                let files = FileManager.default
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                try files.copyItem(at: shell, to: page)
+                try ui.javascript.write(to: folder.appendingPathComponent("app.js"), atomically: true, encoding: .utf8)
+                try ui.stylesheet.write(to: folder.appendingPathComponent("app.css"), atomically: true, encoding: .utf8)
+                load(page)
+                startupCheck?.cancel()
+                startupCheck = Task { [weak self] in
+                    do { try await Task.sleep(for: Self.desktopUIStartupTimeout) }
+                    catch { return }
+                    self?.loadBundledUI()
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+    }
+
+    func desktopUIReady() {
+        startupCheck?.cancel()
+        startupCheck = nil
+    }
+
+    private func load(_ page: URL) {
+        bridge.page = page
+        web?.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
 
     func applyChrome(_ state: [String: String]) {

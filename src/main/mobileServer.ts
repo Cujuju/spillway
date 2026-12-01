@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
-import { MOBILE_DEFAULT_RANGE, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+import { MOBILE_DEFAULT_RANGE, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 
 const LOOPBACK = '127.0.0.1';
 const digest = (value: string) => createHash('sha256').update(value).digest();
@@ -12,7 +12,7 @@ function reply(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value));
 }
 
-export async function startMobileServer(port: number, token: string, overview: (range: MobileRange) => Promise<MobileSnapshot>) {
+export async function startMobileServer(port: number, token: string, overview: (range: MobileRange) => Promise<MobileSnapshot>, ui?: MobileUIBundle) {
   const expected = digest(`Bearer ${token}`);
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
   const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
@@ -20,6 +20,7 @@ export async function startMobileServer(port: number, token: string, overview: (
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
     const [pathname, search] = req.url.split('?', 2);
+    if (pathname === MOBILE_UI_PATH && ui) return reply(res, 200, ui);
     if (pathname !== MOBILE_PATH) return reply(res, 404, { error: 'Unknown path.' });
     const range = new URLSearchParams(search).get('range') ?? MOBILE_DEFAULT_RANGE;
     if (!MOBILE_RANGES.includes(range as MobileRange)) return reply(res, 400, { error: 'Unknown time range.' });

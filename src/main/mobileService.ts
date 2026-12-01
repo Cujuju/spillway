@@ -1,5 +1,7 @@
 import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { encodeMobilePairing, tailscaleOrigin, type MobileServerStatus } from '@shared/mobileCompanion';
 import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
@@ -42,7 +44,12 @@ function change(next: () => Promise<void>): Promise<void> {
 }
 
 async function listen(key: string): Promise<void> {
-  running = await startMobileServer(demo() ? 0 : MOBILE_PORT, key, mobileOverview);
+  const root = path.join(app.getAppPath(), 'out', 'mobile-ui');
+  const ui = {
+    javascript: readFileSync(path.join(root, 'app.js'), 'utf8'),
+    stylesheet: readFileSync(path.join(root, 'app.css'), 'utf8'),
+  };
+  running = await startMobileServer(demo() ? 0 : MOBILE_PORT, key, mobileOverview, ui);
   token = key;
 }
 

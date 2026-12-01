@@ -1,5 +1,8 @@
 import type { ActivityBucket, LimitWindow, ProxyState } from './types';
 
+export const MOBILE_UI_PATH = '/v1/ui';
+export interface MobileUIBundle { javascript: string; stylesheet: string }
+
 export const MOBILE_PATH = '/v1/overview';
 export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];

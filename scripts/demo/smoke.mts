@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_API_FILE, SESSION_USAGE_PATH, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
 import type { MobilePairing, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
-import { MOBILE_PATH } from '../../src/shared/mobileCompanion.ts';
+import { MOBILE_PATH, MOBILE_UI_PATH, type MobileUIBundle } from '../../src/shared/mobileCompanion.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
 import { launchDemo, type DemoApp } from './launch.mts';
 
@@ -57,6 +57,14 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
   const headers = { authorization: `Bearer ${token}` };
   const anonymous = await fetch(url);
   if (anonymous.status !== 401) throw new Error('mobile API accepted an unauthenticated request');
+  const addressUI = address + MOBILE_UI_PATH;
+  if ((await fetch(addressUI)).status !== 401) throw new Error('mobile UI accepted an unauthenticated request');
+  const assets = await fetch(addressUI, { headers });
+  if (!assets.ok) throw new Error(`mobile UI returned ${assets.status}`);
+  const bundle = await assets.json() as MobileUIBundle;
+  if (!bundle.javascript.includes('spillway-tab') || !bundle.stylesheet.includes('.provider-pool-row')) {
+    throw new Error('mobile UI assets are missing');
+  }
   const mutation = await fetch(url, { method: 'POST', headers });
   if (mutation.status !== 405) throw new Error('mobile API accepted a write');
   await until('paired quota and activity from the desktop', async () => {

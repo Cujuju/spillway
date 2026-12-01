@@ -15,7 +15,7 @@ enum CompanionError: LocalizedError {
     }
 }
 
-struct Pairing: Codable, Sendable {
+struct Pairing: Codable, Sendable, Equatable {
     let version: Int
     let transport: String
     let address: String
@@ -40,7 +40,7 @@ struct Pairing: Codable, Sendable {
         return pairing
     }
 
-    func url(range: String) throws -> URL {
+    func url(range: String?) throws -> URL {
         guard var origin = URLComponents(string: address), origin.user == nil, origin.password == nil,
               origin.path.isEmpty, origin.query == nil, origin.fragment == nil else { throw CompanionError.invalidCode }
         switch transport {
@@ -53,8 +53,8 @@ struct Pairing: Codable, Sendable {
         default:
             throw CompanionError.invalidCode
         }
-        origin.path = "/v1/overview"
-        origin.queryItems = [URLQueryItem(name: "range", value: range)]
+        origin.path = range == nil ? "/v1/ui" : "/v1/overview"
+        origin.queryItems = range.map { [URLQueryItem(name: "range", value: $0)] }
         guard let url = origin.url else { throw CompanionError.invalidCode }
         return url
     }

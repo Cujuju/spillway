@@ -58,6 +58,9 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 
 The [iPhone app](../mobile/ios/Spillway.xcodeproj) requires iOS 26 or later and shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. On iPhone, Quota starts with a table of remaining quota by provider. Pull down on Quota or Activity to refresh. Spillway desktop supplies the data while it runs. Building the companion or the desktop Tailcat host requires Go 1.27.1 or newer.
 
+
+The paired desktop serves the iPhone UI on launch. Desktop releases can update the UI without reinstalling the iPhone app. The iPhone bundles a copy for pairing and for when the desktop is unreachable. Changes to the native iOS shell or Tailcat still require a new signed iPhone build.
+
 ### Simulator demo
 
 1. Set up the desktop checkout and run `pnpm demo --mobile`. This starts the fake proxy and opens desktop Spillway with a throwaway profile.

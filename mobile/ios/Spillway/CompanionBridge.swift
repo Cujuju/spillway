@@ -13,6 +13,7 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     weak var controller: CompanionController?
     var page: URL?
+    var bundledPage: URL?
     private let ranges: Set<String> = ["24h", "7d", "30d", "90d"]
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -32,22 +33,26 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             switch action {
             case "chrome":
                 self.controller?.applyChrome(body)
+                self.controller?.desktopUIReady()
                 return ("null", nil)
             case "status":
                 return (try json(PairingStore.load()?.transport), nil)
             case "pair":
+                guard page == bundledPage else { throw CompanionError.invalidCode }
                 let pairing = try Pairing.parse(body["code"] ?? "")
-                let payload = try await snapshot(pairing, range: "7d")
+                let payload = try await request(pairing, range: "7d")
                 try PairingStore.save(pairing)
+                self.controller?.loadDesktopUI(pairing)
                 let mode = try json(pairing.transport)
                 return ("{\"transport\":\(mode),\"snapshot\":\(payload)}", nil)
             case "forget":
                 try PairingStore.forget()
+                self.controller?.loadBundledUI()
                 return ("null", nil)
             case "snapshot":
                 guard let range = body["range"], ranges.contains(range) else { return (nil, "Invalid time range.") }
                 guard let pairing = try PairingStore.load() else { throw CompanionError.notPaired }
-                return (try await snapshot(pairing, range: range), nil)
+                return (try await request(pairing, range: range), nil)
             default:
                 return (nil, "Unknown app request.")
             }
@@ -56,8 +61,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         }
     }
 
-    private func snapshot(_ pairing: Pairing, range: String) async throws -> String {
-        if pairing.transport == "tailcat" { return try await Tailcat.snapshot(pairing, range: range) }
+    func request(_ pairing: Pairing, range: String?) async throws -> String {
+        if pairing.transport == "tailcat" { return try await Tailcat.request(pairing, range: range) }
         var request = URLRequest(url: try pairing.url(range: range), cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)

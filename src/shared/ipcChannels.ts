@@ -81,6 +81,7 @@ export const INVOKE = {
   pluginStore: 'plugins:store',
   installPlugin: 'plugins:install',
   setPluginEnabled: 'plugins:enabled',
+  setPluginSettings: 'plugins:settings',
   deletePlugin: 'plugins:delete',
   apiProviders: 'providers:list',
   setApiKeyEnabled: 'providers:key-enabled',

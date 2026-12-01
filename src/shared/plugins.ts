@@ -3,6 +3,19 @@ export interface PluginOAuthProvider {
   label: string;
 }
 
+export type PluginSettingValue = string | number | boolean;
+/** Array and object values travel as YAML text. */
+export type PluginSettingType = 'string' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'object';
+
+export interface PluginSetting {
+  name: string;
+  type: PluginSettingType;
+  description: string;
+  defaultValue: PluginSettingValue | null;
+  options: string[];
+  value: PluginSettingValue | null;
+}
+
 export interface InstalledPlugin {
   id: string;
   name: string;
@@ -10,6 +23,7 @@ export interface InstalledPlugin {
   enabled: boolean;
   loaded: boolean;
   oauthProviders: PluginOAuthProvider[];
+  settings: PluginSetting[];
 }
 
 export interface PluginList {

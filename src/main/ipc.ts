@@ -19,7 +19,7 @@ import { history } from './historyStore';
 import { management } from './managementClient';
 import { activityStorage, appPaths, PROXY_EXE_NAME } from './paths';
 import { ensureUserConfigFile, readUserConfig } from './proxyLaunch';
-import { deletePlugin, installPlugin, listPlugins, pluginStore, setPluginEnabled } from './plugins';
+import { deletePlugin, installPlugin, listPlugins, pluginStore, setPluginEnabled, setPluginSettings } from './plugins';
 import { mobilePairingCode, mobileRevokePhone, mobileStatus, mobileTailscaleAddress, retryMobileTailcat, setMobileEnabled } from './mobileService';
 import { proxy } from './proxySupervisor';
 import { proxyIdentity } from './proxyIdentity';
@@ -235,7 +235,7 @@ const handlers: Handlers = {
   },
   credentialModels: (id) => management.credentialModels(credentialName(id)),
   plugins: () => listPlugins(),
-  pluginStore, installPlugin, setPluginEnabled, deletePlugin,
+  pluginStore, installPlugin, setPluginEnabled, setPluginSettings, deletePlugin,
   apiProviders: () => listApiProviders(),
   setApiKeyEnabled: async (family, name, id, enabled) => readGroups(await editUserConfig((doc) => setKeyEnabled(doc, family, name, id, enabled))),
   saveApiProvider: async (draft, target) => readGroups(await editUserConfig((doc) => applyDraft(doc, draft, target))),

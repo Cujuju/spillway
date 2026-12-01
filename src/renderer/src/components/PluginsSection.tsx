@@ -1,6 +1,7 @@
-import { Trash2 } from '@/lib/icons';
+import { SlidersHorizontal, Trash2 } from '@/lib/icons';
 import { createResource, createSignal, For, Show } from 'solid-js';
 import type { InstalledPlugin, PluginList } from '@shared/plugins';
+import { PluginSettingsDialog } from './PluginSettingsDialog';
 import { PluginStoreDialog } from './PluginStoreDialog';
 import { Dialog, Notice, Toggle } from './ui';
 
@@ -10,6 +11,7 @@ export function PluginsSection() {
   const [list, { mutate }] = createResource(() => window.api.plugins());
   const [storeOpen, setStoreOpen] = createSignal(false);
   const [deleting, setDeleting] = createSignal<InstalledPlugin | null>(null);
+  const [editing, setEditing] = createSignal<InstalledPlugin | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const current = () => list.error ? undefined : list();
@@ -91,6 +93,17 @@ export function PluginsSection() {
                     </td>
                     <td class="row-actions">
                       <div class="row-actions-bar">
+                        <Show when={plugin.settings.length > 0}>
+                          <button
+                            class="btn ghost icon-btn"
+                            title="Settings"
+                            aria-label={`${plugin.name} settings`}
+                            disabled={busy()}
+                            onClick={() => setEditing(plugin)}
+                          >
+                            <SlidersHorizontal size={ICON_PX} />
+                          </button>
+                        </Show>
                         <button
                           class="btn ghost icon-btn"
                           title="Remove"
@@ -112,6 +125,9 @@ export function PluginsSection() {
 
       <Show when={storeOpen()}>
         <PluginStoreDialog onClose={() => setStoreOpen(false)} onChanged={mutate} />
+      </Show>
+      <Show when={editing()}>
+        {(plugin) => <PluginSettingsDialog plugin={plugin()} onClose={() => setEditing(null)} onSaved={mutate} />}
       </Show>
       <Show when={deleting()}>
         {(plugin) => (

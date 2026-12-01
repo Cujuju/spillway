@@ -203,8 +203,13 @@
 }
 
 
+.dialog.mobile-pairing-dialog {
+  --pairing-qr-width: 320px;
+  --dialog-max-width: calc(var(--pairing-qr-width) + 2 * (var(--page-pad) + var(--border-width)));
+}
+
 .mobile-pairing-qr {
   display: block;
-  width: min(320px, 100%);
+  width: min(var(--pairing-qr-width), 100%);
   margin: var(--spacing-3) auto 0;
 }

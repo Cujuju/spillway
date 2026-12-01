@@ -1,4 +1,4 @@
-import type { MobileServerStatus } from './mobileCompanion';
+import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
 export interface ActivityImportState { state: 'idle' | 'importing'; filesDone: number; filesTotal: number; recordsImported: number; error: string | null }
@@ -90,7 +90,9 @@ export interface DesktopApi {
   mobileStatus(): Promise<MobileServerStatus>;
   mobileRetryTailcat(): Promise<MobileServerStatus>;
   mobileEnable(enabled: boolean): Promise<MobileServerStatus>;
-  mobileTailscalePairing(origin: string): Promise<string>;
+  mobilePairingCode(transport: Exclude<MobileTransport, 'simulator'>, origin?: string): Promise<MobilePairingCode>;
+  mobileTailscaleAddress(): Promise<string | null>;
+  mobileRevokePhone(id: string | null): Promise<MobileServerStatus>;
 
   proxyStatus(): Promise<ProxyStatus>;
   proxyStart(): Promise<void>;

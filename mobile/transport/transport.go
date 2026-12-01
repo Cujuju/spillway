@@ -18,6 +18,7 @@ import (
 const (
 	overviewPath     = "/v1/overview"
 	uiPath           = "/v1/ui"
+	confirmPath      = "/v1/pairing/confirm"
 	tunnelPort       = 8787
 	RequestTimeout   = 15 * time.Second
 	maxSnapshotBytes = 32 << 20
@@ -69,7 +70,9 @@ func StartHost(ctx context.Context, config HostConfig) (*Host, error) {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.Transport = &http.Transport{ResponseHeaderTimeout: RequestTimeout}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || (r.URL.Path != overviewPath && r.URL.Path != uiPath) {
+		read := r.Method == http.MethodGet && (r.URL.Path == overviewPath || r.URL.Path == uiPath)
+		confirm := r.Method == http.MethodPost && r.URL.RequestURI() == confirmPath
+		if !read && !confirm {
 			http.NotFound(w, r)
 			return
 		}
@@ -98,14 +101,18 @@ func Snapshot(ctx context.Context, address, token, rangeID string) (Reply, error
 	default:
 		return Reply{}, errors.New("invalid time range")
 	}
-	return request(ctx, address, token, overviewPath+"?range="+rangeID)
+	return request(ctx, address, token, http.MethodGet, overviewPath+"?range="+rangeID, "")
 }
 
 func UI(ctx context.Context, address, token string) (Reply, error) {
-	return request(ctx, address, token, uiPath)
+	return request(ctx, address, token, http.MethodGet, uiPath, "")
 }
 
-func request(ctx context.Context, address, token, suffix string) (Reply, error) {
+func Confirm(ctx context.Context, address, token, invitation string) (Reply, error) {
+	return request(ctx, address, token, http.MethodPost, confirmPath, invitation)
+}
+
+func request(ctx context.Context, address, token, method, suffix, invitation string) (Reply, error) {
 	info, err := tailcat.ParseAddr(tailcat.Addr(address))
 	if err != nil || info.PresharedKey.IsZero() {
 		return Reply{}, errors.New("invalid Tailcat address")
@@ -121,11 +128,14 @@ func request(ctx context.Context, address, token, suffix string) (Reply, error) 
 		Transport: transport, Timeout: RequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://spillway.tailcat"+suffix, nil)
+	req, err := http.NewRequestWithContext(ctx, method, "http://spillway.tailcat"+suffix, nil)
 	if err != nil {
 		return Reply{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if invitation != "" {
+		req.Header.Set("X-Spillway-Pairing-Code", invitation)
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return Reply{}, err

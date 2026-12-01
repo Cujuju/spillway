@@ -1,5 +1,8 @@
 import type { ActivityBucket, LimitWindow, ProxyState } from './types';
 
+export const MOBILE_INVITE_HEADER = 'x-spillway-pairing-code';
+export const MOBILE_CONFIRM_PATH = '/v1/pairing/confirm';
+export const MOBILE_TAILSCALE_PORT = 8443;
 export const MOBILE_UI_PATH = '/v1/ui';
 export interface MobileUIBundle { javascript: string; stylesheet: string }
 
@@ -14,13 +17,28 @@ export interface MobilePairing {
   transport: MobileTransport;
   address: string;
   token: string;
+  deviceId?: string;
 }
+
+export interface MobilePairingCode {
+  code: string;
+  deviceId: string;
+}
+
+export interface MobilePhone {
+  id: string;
+  pairedAt: number;
+  transport: MobileTransport;
+}
+
 export interface MobileServerStatus {
   url: string | null;
-  tailcatPairing: string | null;
+  tailcatReady: boolean;
   tailcatStarting: boolean;
   tailcatError: string | null;
   simulatorPairing: string | null;
+  phones: MobilePhone[];
+  legacyAccess: boolean;
 }
 export interface MobileAccount {
   provider: string;

@@ -1,18 +1,32 @@
-import { createResource, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { MOBILE_TAILSCALE_PORT, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
+import { dateTimeFormat } from '@shared/timeFormat';
 import { MobilePairingQr } from './MobilePairingQr';
 import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
 
+const STATUS_REFRESH_MS = 2_000;
+const pairedDate = (date: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 'medium' }).format(date);
+const transportLabel: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
+
 export function MobileSettings() {
   const [status, { mutate, refetch }] = createResource(() => window.api.mobileStatus());
-  const STATUS_REFRESH_MS = 2_000;
+  const [detectedAddress] = createResource(() => status()?.url, () => window.api.mobileTailscaleAddress());
+  const [qr, setQr] = createSignal<MobilePairingCode>();
+  const [editedAddress, setEditedAddress] = createSignal<string>();
+  const address = () => editedAddress() ?? detectedAddress() ?? '';
+  const [busy, setBusy] = createSignal(false);
+  const [message, setMessage] = createSignal<{ error: boolean; text: string }>();
   onMount(() => {
     const timer = setInterval(() => { if (!busy()) void refetch(); }, STATUS_REFRESH_MS);
     onCleanup(() => clearInterval(timer));
   });
-  const [qr, setQr] = createSignal('');
-  const [address, setAddress] = createSignal('');
-  const [busy, setBusy] = createSignal(false);
-  const [message, setMessage] = createSignal<{ error: boolean; text: string }>();
+  createEffect(() => {
+    const open = qr();
+    if (open && status()?.phones.some((phone) => phone.id === open.deviceId)) {
+      setQr(undefined);
+      setMessage({ error: false, text: 'iPhone paired.' });
+    }
+  });
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setMessage(undefined);
@@ -22,37 +36,39 @@ export function MobileSettings() {
   };
   const copy = async (code: string) => {
     await window.api.copyText(code);
-    setQr('');
     setMessage({ error: false, text: 'Pairing code copied. Paste it into Spillway on iPhone.' });
   };
+  const revoke = (id: string | null) => void run(async () => { mutate(await window.api.mobileRevokePhone(id)); });
 
   return (
     <SettingsGroup title="iPhone companion">
-      <SettingRow label="Mobile access" help={status()?.url ? 'Disabling access revokes existing pairing codes.' : 'Share quota and Activity Overview with your iPhone.'}>
+      <SettingRow label="Mobile access" help={status()?.url ? 'Disabling access revokes all paired phones and pairing codes.' : 'Share quota and Activity Overview with your iPhone.'}>
         <button type="button" class="btn" disabled={busy() || status.loading} onClick={() => void run(async () => {
           mutate(await window.api.mobileEnable(!status()?.url));
         })}>{status()?.url ? 'Disable' : 'Enable'}</button>
       </SettingRow>
       <Show when={status()?.url}>{(url) => <>
         <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>
-          <Show when={status()?.tailcatPairing} fallback={
+          <Show when={status()?.tailcatReady} fallback={
             <button type="button" class="btn" disabled={busy() || status()?.tailcatStarting} onClick={() => void run(async () => {
               mutate(await window.api.mobileRetryTailcat());
             })}>{status()?.tailcatStarting ? 'Starting Tailcat…' : 'Start Tailcat'}</button>
           }>
-            {(code) => <button type="button" class="btn" disabled={busy()} onClick={() => setQr(code())}>Show Tailcat QR code</button>}
+            <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
+              setQr(await window.api.mobilePairingCode('tailcat'));
+            })}>Show Tailcat QR code</button>
           </Show>
         </SettingRow>
-        <SettingRow label="Tailscale" help="With both devices on your tailnet, run the command below and enter the HTTPS address it prints.">
+        <SettingRow label="Tailscale" help="Connect both devices to your tailnet. Run the Serve command to make Spillway reachable.">
           <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
-            await window.api.copyText(`tailscale serve --bg --https=8443 ${url()}`);
+            await window.api.copyText(`tailscale serve --bg --https=${MOBILE_TAILSCALE_PORT} ${url()}`);
             setMessage({ error: false, text: 'Tailscale Serve command copied.' });
           })}>Copy Serve command</button>
         </SettingRow>
         <SettingRow label="Tailscale HTTPS address" stacked>
-          <input type="url" aria-label="Tailscale HTTPS address" placeholder="https://machine.tailnet.ts.net:8443" value={address()} onInput={(event) => setAddress(event.currentTarget.value)} />
+          <input type="url" aria-label="Tailscale HTTPS address" placeholder={`https://machine.tailnet.ts.net:${MOBILE_TAILSCALE_PORT}`} value={address()} onInput={(event) => setEditedAddress(event.currentTarget.value)} />
           <button type="button" class="btn" disabled={busy() || !address().trim()} onClick={() => void run(async () => {
-            setQr(await window.api.mobileTailscalePairing(address().trim()));
+            setQr(await window.api.mobilePairingCode('tailscale', address().trim()));
           })}>Show Tailscale QR code</button>
         </SettingRow>
         <Show when={status()?.simulatorPairing}>{(code) => (
@@ -60,17 +76,28 @@ export function MobileSettings() {
             <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy simulator code</button>
           </SettingRow>
         )}</Show>
+        <For each={status()?.phones}>{(phone) => (
+          <SettingRow label={phone.transport === 'simulator' ? 'Paired iPhone Simulator' : 'Paired iPhone'} help={`${transportLabel[phone.transport]} · ${pairedDate(phone.pairedAt)}`}>
+            <button type="button" class="btn" disabled={busy()} onClick={() => revoke(phone.id)} aria-label={`Revoke iPhone paired at ${pairedDate(phone.pairedAt)}`}>Revoke</button>
+          </SettingRow>
+        )}</For>
+        <Show when={status()?.legacyAccess}>
+          <SettingRow label="Older pairings" help="These phones share one key. Revoke it to disconnect them all.">
+            <button type="button" class="btn" disabled={busy()} onClick={() => revoke(null)}>Revoke older pairings</button>
+          </SettingRow>
+        </Show>
       </>}</Show>
-      <Show when={qr()}>{(code) => (
-        <Dialog title="Pair Spillway on iPhone" onClose={() => setQr('')} actions={<>
-          <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy code</button>
-          <button type="button" class="btn" onClick={() => setQr('')}>Done</button>
+      <Show when={qr()}>{(pending) => (
+        <Dialog class="mobile-pairing-dialog" title="Pair Spillway on iPhone" onClose={() => setQr(undefined)} actions={<>
+          <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(pending().code))}>Copy code</button>
+          <button type="button" class="btn" onClick={() => setQr(undefined)}>Done</button>
         </>}>
-          <p>On iPhone, open Spillway → Settings → Scan QR code.</p>
-          <MobilePairingQr code={code()} />
+          <p>In Spillway on iPhone, open Settings → Scan QR code.</p>
+          <MobilePairingQr code={pending().code} />
+          <Show when={message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
         </Dialog>
       )}</Show>
-      <Show when={message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
+      <Show when={!qr() && message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
     </SettingsGroup>
   );
 }

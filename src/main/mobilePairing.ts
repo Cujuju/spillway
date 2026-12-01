@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { encodeMobilePairing, type MobilePairingCode, type MobilePhone, type MobileTransport } from '@shared/mobileCompanion';
+import { hostname } from 'node:os';
+import { encodeMobilePairing, MOBILE_DESKTOP_NAME_MAX, type MobilePairingCode, type MobilePhone, type MobileTransport } from '@shared/mobileCompanion';
 import { getSecrets, saveMobilePhone } from './settingsStore';
 
 const TOKEN_BYTES = 32;
@@ -26,7 +27,9 @@ export function createMobilePairing(epoch: string) {
       if (reuse && previous && previous.expiresAt > Date.now()) return previous;
       const deviceId = randomUUID();
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
-      const code = encodeMobilePairing({ version: 1, token, address, transport, deviceId });
+      const [label = ''] = hostname().split('.');
+      const name = Array.from(label.trim()).slice(0, MOBILE_DESKTOP_NAME_MAX).join('');
+      const code = encodeMobilePairing({ version: 1, token, address, transport, deviceId, name: name || undefined });
       invites.set(transport, { code, deviceId, tokenHash: hash(token).toString('hex'), expiresAt: Date.now() + CODE_TTL_MS });
       return { code, deviceId };
     },

@@ -1,20 +1,21 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { render } from 'solid-js/web';
-import { MOBILE_DEFAULT_RANGE, MOBILE_RANGES, type MobileRange, type MobileSnapshot, type MobileTransport } from '@shared/mobileCompanion';
+import { MOBILE_DEFAULT_RANGE, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 import { resolveTheme } from '@shared/themes';
 import { paintTheme } from '@/lib/theme';
+import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
 import { Overview } from './Overview';
-import { desktop, type MobileTab } from './desktop';
+import { desktop, type MobileDesktop, type MobileDesktops, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
 import './mobile.css';
 
 const REFRESH_MS = 30_000;
 const RANGE_LABEL: Record<MobileRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
-const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
 function App() {
   const [tab, select] = createSignal<MobileTab>('dashboard');
-  const [transport, setTransport] = createSignal<MobileTransport | null>(null);
+  const [list, setList] = createSignal<MobileDesktops>();
+  const paired = () => (list()?.desktops.length ?? 0) > 0;
   const [snapshot, setSnapshot] = createSignal<MobileSnapshot>();
   const [range, setRange] = createSignal<MobileRange>(MOBILE_DEFAULT_RANGE);
   const [loadedRange, setLoadedRange] = createSignal<MobileRange>();
@@ -24,7 +25,6 @@ function App() {
   const [connectionError, setConnectionError] = createSignal('');
   const [editing, setEditing] = createSignal(false);
   const [canScan, setCanScan] = createSignal(false);
-  const [code, setCode] = createSignal('');
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
   const [dark, setDark] = createSignal(colorScheme.matches);
   const visibleSnapshot = () => tab() === 'dashboard' || loadedRange() === range() ? snapshot() : undefined;
@@ -41,12 +41,24 @@ function App() {
       background: theme().palette.background,
       tab: tab(),
       editing: editing() ? 'true' : 'false',
-      refresh: transport() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
+      refresh: paired() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
     }).catch(() => undefined);
   });
 
+  async function loadDesktops(): Promise<MobileDesktops | undefined> {
+    try {
+      const value = await desktop.desktops();
+      setList(value);
+      if (value.startPairing) open('connection');
+      return value;
+    } catch (error) {
+      setConnectionError(error instanceof Error ? error.message : String(error));
+      return undefined;
+    }
+  }
+
   async function refresh(): Promise<void> {
-    if (!transport()) return;
+    if (!paired()) return;
     const id = ++generation;
     const selected = range();
     setLoading(true);
@@ -60,6 +72,7 @@ function App() {
       if (id === generation) setFailure(error instanceof Error ? error.message : String(error));
     } finally {
       if (id === generation) setLoading(false);
+      void loadDesktops();
     }
   }
 
@@ -68,48 +81,55 @@ function App() {
     window.scrollTo(0, 0);
   }
 
-  async function pair(scan = false): Promise<void> {
+  async function act(action: () => Promise<void>): Promise<void> {
     setBusy(true);
     setConnectionError('');
-    try {
-      const value = scan ? await desktop.scan() : code().trim();
-      if (!value) return;
-      const paired = await desktop.pair(value);
-      setTransport(paired.transport);
-      setSnapshot(paired.snapshot ?? undefined);
-      setLoadedRange(paired.snapshot ? MOBILE_DEFAULT_RANGE : undefined);
-      setRange(MOBILE_DEFAULT_RANGE);
-      setCode('');
-      open('dashboard');
-      if (!paired.snapshot) void refresh();
-    } catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
+    try { await action(); }
+    catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   }
 
-  async function forget(): Promise<void> {
-    setBusy(true);
-    setConnectionError('');
-    try {
-      await desktop.forget();
-      generation++;
-      setTransport(null);
-      setSnapshot(undefined);
-      setLoadedRange(undefined);
-      setFailure('');
-      setLoading(false);
-    } catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
-    finally { setBusy(false); }
+  async function pair(code: string | null): Promise<boolean> {
+    let done = false;
+    await act(async () => {
+      const value = code ?? await desktop.scan();
+      if (!value) return;
+      const result = await desktop.pair(value);
+      done = true;
+      // A desktop added below others leaves Settings open on the updated list.
+      if ((await loadDesktops())?.desktops.length !== 1) return;
+      setSnapshot(result.snapshot ?? undefined);
+      setLoadedRange(result.snapshot ? MOBILE_DEFAULT_RANGE : undefined);
+      setRange(MOBILE_DEFAULT_RANGE);
+      open('dashboard');
+      if (!result.snapshot) void refresh();
+    });
+    // A failed confirmation can still leave the desktop saved, pending a retry.
+    if (!done) void loadDesktops();
+    return done;
   }
+
+  const forget = (removed: MobileDesktop) => act(async () => {
+    await desktop.forget(removed.id);
+    const next = await loadDesktops();
+    if (next?.desktops.length) {
+      if (removed.state === 'connected') void refresh();
+      return;
+    }
+    generation++;
+    setSnapshot(undefined);
+    setLoadedRange(undefined);
+    setFailure('');
+    setLoading(false);
+  });
+
+  const reorder = (ids: string[]) => act(async () => { setList(await desktop.reorder(ids)); });
+  const addDesktop = () => act(async () => { await desktop.addDesktop(); });
 
   onMount(() => {
     void desktop.scanSupported().then(setCanScan).catch(() => undefined);
-    void desktop.status().then((mode) => {
-      setTransport(mode);
-      if (mode) return refresh();
-      open('connection');
-      setLoading(false);
-    }).catch((error: unknown) => {
-      setConnectionError(String(error));
+    void loadDesktops().then((value) => {
+      if (value?.desktops.length) return refresh();
       open('connection');
       setLoading(false);
     });
@@ -117,6 +137,7 @@ function App() {
     const switchTab = (event: Event) => {
       const value: unknown = event instanceof CustomEvent ? event.detail : null;
       if (value === 'dashboard' || value === 'activity' || value === 'connection') open(value);
+      if (value === 'connection') void loadDesktops();
     };
     const reload = () => { if (!loading()) void refresh(); };
     window.addEventListener('spillway-tab', switchTab);
@@ -139,7 +160,7 @@ function App() {
       <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
         <div class="page">
           <Show when={tab() === 'connection'} fallback={
-            <Show when={transport()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
+            <Show when={paired()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
               <Show when={failure()}><div class="notice" role="status">{failure()}{visibleSnapshot() ? ' Showing the last successful update.' : ''}</div></Show>
               <Show when={tab() === 'activity'}>
                 <div class="segments ranges" aria-label="Activity range">
@@ -152,29 +173,8 @@ function App() {
               </Show>
             </Show>
           }>
-            <section class="card connection">
-              <Show when={transport()} fallback={
-                <form onSubmit={(event) => { event.preventDefault(); document.activeElement instanceof HTMLElement && document.activeElement.blur(); void pair(); }}>
-                  <h2>Pair Spillway desktop</h2>
-                  <p class="secondary">On your desktop, open Settings → Mobile and enable access.</p>
-                  <Show when={canScan()}>
-                    <button type="button" class="button primary" disabled={busy()} onClick={() => void pair(true)}>Scan QR code</button>
-                  </Show>
-                  <label for="pair-code">Pairing code</label>
-                  <input id="pair-code" type="password" autocomplete="off" enterkeyhint="go" spellcheck={false} autocapitalize="off" onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
-                  <button class="button" classList={{ primary: !canScan() }} disabled={!code().trim() || busy()}>{busy() ? 'Connecting…' : 'Connect'}</button>
-                </form>
-              }>
-                {(mode) => <>
-                  <div class="connection-status">
-                    <h2>Paired with Spillway</h2>
-                    <span class="secondary">{TRANSPORT_LABEL[mode()]}</span>
-                  </div>
-                  <button class="button" disabled={busy()} onClick={() => void forget()}>Disconnect iPhone</button>
-                </>}
-              </Show>
-              <Show when={connectionError()}><p class="notice" role="alert">{connectionError()}</p></Show>
-            </section>
+            <Connection list={list()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
+              onPair={pair} onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
           </Show>
         </div>
       </main>

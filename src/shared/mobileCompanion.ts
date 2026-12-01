@@ -11,6 +11,7 @@ export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];
 export const MOBILE_DEFAULT_RANGE: MobileRange = '7d';
 
+export const MOBILE_DESKTOP_NAME_MAX = 64;
 export type MobileTransport = 'tailcat' | 'tailscale' | 'simulator';
 export interface MobilePairing {
   version: 1;
@@ -18,6 +19,7 @@ export interface MobilePairing {
   address: string;
   token: string;
   deviceId?: string;
+  name?: string;
 }
 
 export interface MobilePairingCode {
@@ -71,7 +73,9 @@ export interface MobileSnapshot {
 }
 
 export function encodeMobilePairing(pairing: MobilePairing): string {
-  return 'spillway1.' + btoa(JSON.stringify(pairing)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const bytes = new TextEncoder().encode(JSON.stringify(pairing));
+  const base64 = btoa(String.fromCharCode(...bytes));
+  return 'spillway1.' + base64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
 /** An HTTPS Serve origin on the tailnet. Funnel is unnecessary. */

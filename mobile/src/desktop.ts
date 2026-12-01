@@ -10,11 +10,20 @@ type Chrome = {
   refresh: 'hidden' | 'ready' | 'busy';
 };
 
+export type MobileDesktopState = 'connected' | 'standby' | 'unreachable' | 'revoked';
+export interface MobileDesktop { id: string; name: string; transport: MobileTransport; state: MobileDesktopState }
+/** Paired desktops in priority order. `legacy`: an iPhone app that keeps one pairing and can't add or reorder. */
+export interface MobileDesktops { desktops: MobileDesktop[]; canPair: boolean; startPairing: boolean; legacy: boolean }
+
 type Command =
-  | { action: 'status' | 'forget' | 'scanSupported' | 'scan' }
+  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' }
+  | { action: 'forget'; id?: string }
+  | { action: 'reorder'; ids: string }
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
   | ({ action: 'chrome' } & Chrome);
+
+const LEGACY_NAME = 'Spillway desktop';
 
 async function invoke<T>(command: Command): Promise<T> {
   const native = (window as Window & {
@@ -24,12 +33,26 @@ async function invoke<T>(command: Command): Promise<T> {
   return JSON.parse(await native.postMessage(command)) as T;
 }
 
+/** Desktop releases serve this UI to older iPhone apps, which only answer `status`. */
+async function desktops(): Promise<MobileDesktops> {
+  try {
+    return { ...await invoke<Omit<MobileDesktops, 'legacy'>>({ action: 'desktops' }), legacy: false };
+  } catch {
+    const transport = await invoke<MobileTransport | null>({ action: 'status' });
+    const only: MobileDesktop[] = transport ? [{ id: '', name: LEGACY_NAME, transport, state: 'connected' }] : [];
+    return { desktops: only, canPair: false, startPairing: false, legacy: true };
+  }
+}
+
 export const desktop = {
-  status: () => invoke<MobileTransport | null>({ action: 'status' }),
+  desktops,
   scanSupported: () => invoke<boolean>({ action: 'scanSupported' }),
   scan: () => invoke<string | null>({ action: 'scan' }),
-  pair: (code: string) => invoke<{ transport: MobileTransport; snapshot: MobileSnapshot | null }>({ action: 'pair', code }),
-  forget: () => invoke<null>({ action: 'forget' }),
+  pair: (code: string) => invoke<{ snapshot: MobileSnapshot | null }>({ action: 'pair', code }),
+  addDesktop: () => invoke<null>({ action: 'addDesktop' }),
+  /** An empty id forgets the desktop in use. */
+  forget: (id: string) => invoke<null>(id ? { action: 'forget', id } : { action: 'forget' }),
+  reorder: async (ids: string[]) => ({ ...await invoke<Omit<MobileDesktops, 'legacy'>>({ action: 'reorder', ids: ids.join(',') }), legacy: false }),
   snapshot: (range: MobileRange) => invoke<MobileSnapshot>({ action: 'snapshot', range }),
   chrome: (state: Chrome) => invoke<null>({ action: 'chrome', ...state }),
 };

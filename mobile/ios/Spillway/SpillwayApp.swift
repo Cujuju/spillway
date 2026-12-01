@@ -107,7 +107,6 @@ final class CompanionController: UIViewController, UITabBarDelegate {
             injectionTime: .atDocumentEnd, forMainFrameOnly: true
         ))
         loadBundledUI()
-        if let pairing = try? PairingStore.load() { loadDesktopUI(pairing) }
     }
 
     func loadBundledUI() {
@@ -117,12 +116,13 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         try? FileManager.default.removeItem(at: desktopUIRoot)
     }
 
-    func loadDesktopUI(_ saved: Pairing) {
+    func loadDesktopUI(_ saved: PairedDesktop) {
         Task { [weak self] in
             guard let self, let shell = bridge.bundledPage,
-                  let pairing = try? await bridge.confirmIfNeeded(saved),
-                  let payload = try? await bridge.request(pairing, operation: .ui),
-                  (try? PairingStore.load()) == pairing,
+                  bridge.canLoadDesktopUI(saved),
+                  let ready = try? await bridge.confirmIfNeeded(saved),
+                  let payload = try? await bridge.request(ready.pairing, operation: .ui),
+                  bridge.canLoadDesktopUI(ready),
                   let ui = try? JSONDecoder().decode(DesktopUI.self, from: Data(payload.utf8)),
                   !ui.javascript.isEmpty, !ui.stylesheet.isEmpty else { return }
             let folder = desktopUIRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -203,7 +203,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('spillway-tab', {detail: '\(tab.rawValue)'}))")
     }
 
-    @objc private func refreshData() {
+    @objc func refreshData() {
         web?.evaluateJavaScript("window.dispatchEvent(new Event('spillway-refresh'))")
     }
 

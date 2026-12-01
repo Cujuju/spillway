@@ -1,5 +1,6 @@
 import { createResource, createSignal, onCleanup, onMount, Show } from 'solid-js';
-import { Notice, SettingRow, SettingsGroup } from './ui';
+import { MobilePairingQr } from './MobilePairingQr';
+import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
 
 export function MobileSettings() {
   const [status, { mutate, refetch }] = createResource(() => window.api.mobileStatus());
@@ -8,6 +9,7 @@ export function MobileSettings() {
     const timer = setInterval(() => { if (!busy()) void refetch(); }, STATUS_REFRESH_MS);
     onCleanup(() => clearInterval(timer));
   });
+  const [qr, setQr] = createSignal('');
   const [address, setAddress] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal<{ error: boolean; text: string }>();
@@ -20,6 +22,7 @@ export function MobileSettings() {
   };
   const copy = async (code: string) => {
     await window.api.copyText(code);
+    setQr('');
     setMessage({ error: false, text: 'Pairing code copied. Paste it into Spillway on iPhone.' });
   };
 
@@ -37,7 +40,7 @@ export function MobileSettings() {
               mutate(await window.api.mobileRetryTailcat());
             })}>{status()?.tailcatStarting ? 'Starting Tailcat…' : 'Start Tailcat'}</button>
           }>
-            {(code) => <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy Tailcat code</button>}
+            {(code) => <button type="button" class="btn" disabled={busy()} onClick={() => setQr(code())}>Show Tailcat QR code</button>}
           </Show>
         </SettingRow>
         <SettingRow label="Tailscale" help="With both devices on your tailnet, run the command below and enter the HTTPS address it prints.">
@@ -49,8 +52,8 @@ export function MobileSettings() {
         <SettingRow label="Tailscale HTTPS address" stacked>
           <input type="url" aria-label="Tailscale HTTPS address" placeholder="https://machine.tailnet.ts.net:8443" value={address()} onInput={(event) => setAddress(event.currentTarget.value)} />
           <button type="button" class="btn" disabled={busy() || !address().trim()} onClick={() => void run(async () => {
-            await copy(await window.api.mobileTailscalePairing(address().trim()));
-          })}>Copy Tailscale code</button>
+            setQr(await window.api.mobileTailscalePairing(address().trim()));
+          })}>Show Tailscale QR code</button>
         </SettingRow>
         <Show when={status()?.simulatorPairing}>{(code) => (
           <SettingRow label="iPhone Simulator" help="Connect to this demo desktop on the same Mac.">
@@ -58,6 +61,15 @@ export function MobileSettings() {
           </SettingRow>
         )}</Show>
       </>}</Show>
+      <Show when={qr()}>{(code) => (
+        <Dialog title="Pair Spillway on iPhone" onClose={() => setQr('')} actions={<>
+          <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy code</button>
+          <button type="button" class="btn" onClick={() => setQr('')}>Done</button>
+        </>}>
+          <p>On iPhone, open Spillway → Settings → Scan QR code.</p>
+          <MobilePairingQr code={code()} />
+        </Dialog>
+      )}</Show>
       <Show when={message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
     </SettingsGroup>
   );

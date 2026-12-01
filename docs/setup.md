@@ -70,7 +70,7 @@ The paired desktop serves the iPhone UI on launch. Desktop releases can update t
 ### Pair over Tailcat
 
 1. Open **Settings → Mobile** in desktop Spillway. Enable mobile access and start Tailcat.
-2. Copy the Tailcat code and paste it into **Settings** on iPhone. Tailcat works without a separate Tailscale app or account.
+2. Select **Show Tailcat QR code**, then open **Settings → Scan QR code** in Spillway on iPhone. Tailcat works without a separate Tailscale app or account.
 3. For an iPhone build from Xcode, select your signing team in the Spillway target.
 
 Desktop Spillway restores its Tailcat connection after restart. Disabling mobile access revokes the pairing, so generate a new code when you enable access again.
@@ -79,6 +79,6 @@ Desktop Spillway restores its Tailcat connection after restart. Disabling mobile
 
 1. Connect iPhone and desktop to the same tailnet and open **Settings → Mobile** in desktop Spillway. Enable mobile access.
 2. Copy and run the **Tailscale Serve** command from Spillway. Enter the HTTPS origin it prints, including the port if present.
-3. Copy the Tailscale code and paste it into **Settings** on iPhone.
+3. Select **Show Tailscale QR code**, then scan it in Spillway on iPhone.
 
-Disabling mobile access revokes previously shared codes. To remove the Serve forwarding rule, run `tailscale serve --https=8443 off`. The iPhone stores its code in Keychain.
+If you cannot scan, select **Copy code** in the QR dialog and paste it into **Settings** on iPhone. Disabling mobile access revokes previously shared codes. To remove the Serve forwarding rule, run `tailscale serve --https=8443 off`. The iPhone stores its code in Keychain.

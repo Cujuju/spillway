@@ -23,6 +23,7 @@ function App() {
   const [failure, setFailure] = createSignal('');
   const [connectionError, setConnectionError] = createSignal('');
   const [editing, setEditing] = createSignal(false);
+  const [canScan, setCanScan] = createSignal(false);
   const [code, setCode] = createSignal('');
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
   const [dark, setDark] = createSignal(colorScheme.matches);
@@ -67,11 +68,13 @@ function App() {
     window.scrollTo(0, 0);
   }
 
-  async function pair(): Promise<void> {
+  async function pair(scan = false): Promise<void> {
     setBusy(true);
     setConnectionError('');
     try {
-      const paired = await desktop.pair(code().trim());
+      const value = scan ? await desktop.scan() : code().trim();
+      if (!value) return;
+      const paired = await desktop.pair(value);
       setTransport(paired.transport);
       setSnapshot(paired.snapshot);
       setLoadedRange(MOBILE_DEFAULT_RANGE);
@@ -98,6 +101,7 @@ function App() {
   }
 
   onMount(() => {
+    void desktop.scanSupported().then(setCanScan).catch(() => undefined);
     void desktop.status().then((mode) => {
       setTransport(mode);
       if (mode) return refresh();
@@ -151,10 +155,13 @@ function App() {
               <Show when={transport()} fallback={
                 <form onSubmit={(event) => { event.preventDefault(); document.activeElement instanceof HTMLElement && document.activeElement.blur(); void pair(); }}>
                   <h2>Pair Spillway desktop</h2>
-                  <p class="secondary">On your desktop, open Settings → Mobile, enable access, and copy a pairing code.</p>
+                  <p class="secondary">On your desktop, open Settings → Mobile and enable access.</p>
+                  <Show when={canScan()}>
+                    <button type="button" class="button primary" disabled={busy()} onClick={() => void pair(true)}>Scan QR code</button>
+                  </Show>
                   <label for="pair-code">Pairing code</label>
                   <input id="pair-code" type="password" autocomplete="off" enterkeyhint="go" spellcheck={false} autocapitalize="off" onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
-                  <button class="button primary" disabled={!code().trim() || busy()}>{busy() ? 'Connecting…' : 'Connect'}</button>
+                  <button class="button" classList={{ primary: !canScan() }} disabled={!code().trim() || busy()}>{busy() ? 'Connecting…' : 'Connect'}</button>
                 </form>
               }>
                 {(mode) => <>

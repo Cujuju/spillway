@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum CompanionError: LocalizedError {
-    case invalidCode, notPaired, rejected, unavailable, keychain
+    case invalidCode, notPaired, rejected, unavailable, keychain, cameraUnavailable, cameraDenied
 
     var errorDescription: String? {
         switch self {
@@ -10,6 +10,8 @@ enum CompanionError: LocalizedError {
         case .notPaired: "Pair with Spillway desktop first."
         case .rejected: "Desktop access was revoked. Disconnect and pair again."
         case .unavailable: "Couldn’t reach Spillway desktop. Check the desktop app and your connection."
+        case .cameraUnavailable: "The camera is unavailable. Paste a pairing code instead."
+        case .cameraDenied: "Allow camera access in iPhone Settings, or paste a pairing code."
         case .keychain: "The iPhone couldn’t access the stored pairing."
         }
     }

@@ -11,7 +11,7 @@ type Chrome = {
 };
 
 type Command =
-  | { action: 'status' | 'forget' }
+  | { action: 'status' | 'forget' | 'scanSupported' | 'scan' }
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
   | ({ action: 'chrome' } & Chrome);
@@ -26,6 +26,8 @@ async function invoke<T>(command: Command): Promise<T> {
 
 export const desktop = {
   status: () => invoke<MobileTransport | null>({ action: 'status' }),
+  scanSupported: () => invoke<boolean>({ action: 'scanSupported' }),
+  scan: () => invoke<string | null>({ action: 'scan' }),
   pair: (code: string) => invoke<{ transport: MobileTransport; snapshot: MobileSnapshot }>({ action: 'pair', code }),
   forget: () => invoke<null>({ action: 'forget' }),
   snapshot: (range: MobileRange) => invoke<MobileSnapshot>({ action: 'snapshot', range }),

@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import WebKit
+import VisionKit
 
 final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -14,6 +15,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     weak var controller: CompanionController?
     var page: URL?
     var bundledPage: URL?
+    private let pairingScanner = PairingScanner()
     private let ranges: Set<String> = ["24h", "7d", "30d", "90d"]
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -37,6 +39,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return ("null", nil)
             case "status":
                 return (try json(PairingStore.load()?.transport), nil)
+            case "scanSupported":
+                return (try json(DataScannerViewController.isSupported), nil)
+            case "scan":
+                guard page == bundledPage, let controller = self.controller else { throw CompanionError.cameraUnavailable }
+                return (try await json(pairingScanner.scan(from: controller)), nil)
             case "pair":
                 guard page == bundledPage else { throw CompanionError.invalidCode }
                 let pairing = try Pairing.parse(body["code"] ?? "")

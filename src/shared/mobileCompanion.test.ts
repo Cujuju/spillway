@@ -45,4 +45,15 @@ describe('mobileQuotaActivity', () => {
       quotaTime: Date.parse('2026-12-01T12:00:00.000Z') / 1000,
     });
   });
+
+  it.each<[number, number | null]>([[100.00000000000001, 100], [-Number.EPSILON, 0], [-0, 0], [NaN, null], [Infinity, null]])(
+    'normalizes a pooled reading of %s to %s',
+    (remaining, expected) => {
+      const content = quotaActivityContent({
+        quotaAt: null,
+        providerQuotaPools: [{ provider: 'claude', columns: [{ label: '5-hour', pool: { remaining, accounts: 2 } }] }],
+      }, []);
+      expect(content.providers[0]?.readings[0]?.remaining).toBe(expected);
+    },
+  );
 });

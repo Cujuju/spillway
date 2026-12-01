@@ -110,7 +110,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private func registrar(_ desktop: PairedDesktop) -> QuotaActivityController.Register {
         { [weak self] payload in
             guard let self, try PairingStore.desktop(desktop.id) == desktop else { throw CompanionError.notPaired }
-            _ = try await self.request(desktop.pairing, operation: .registerActivity(payload))
+            let reply = try await self.request(desktop.pairing, operation: .registerActivity(payload))
+            guard try PairingStore.desktop(desktop.id) == desktop else { throw CompanionError.notPaired }
+            return reply
         }
     }
 
@@ -136,9 +138,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         let desktop = desktops.remove(at: index)
         try PairingStore.save(desktops)
         results[desktop.id] = nil
-        quotaActivity.clearDesktop(desktop.id)
         if activeID == desktop.id { activeID = nil }
         if desktops.isEmpty { await quotaActivity.end() }
+        else { await quotaActivity.clearDesktop(desktop.id) }
         if rawID == nil || desktops.isEmpty { controller?.loadBundledUI() }
     }
 

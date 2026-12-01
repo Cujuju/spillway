@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 final class QuotaActivityController {
     typealias Quota = Activity<QuotaAttributes>
-    typealias Register = (String) async throws -> Void
+    typealias Register = (String) async throws -> String
 
     struct Status: Encodable {
         let active: Bool
@@ -19,40 +19,120 @@ final class QuotaActivityController {
 
     private struct Registration: Encodable {
         let id: String
-        #if DEBUG
-        let sandbox = true
-        #else
-        let sandbox = false
-        #endif
+        let sandbox: Bool
         let token: String
         let hidden: [String]
     }
 
+    private struct RegistrationReply: Decodable {
+        let content: QuotaAttributes.ContentState?
+    }
+
+    private struct Binding {
+        let activityID: String
+        let desktopID: UUID
+    }
+
+    private static let sandbox: Bool = {
+        guard let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") else {
+            #if DEBUG
+            return true
+            #else
+            return false
+            #endif
+        }
+        guard let data = try? Data(contentsOf: profile),
+              let start = data.range(of: Data("<plist".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound),
+                                                                      options: [], format: nil),
+              let profile = plist as? [String: Any],
+              let entitlements = profile["Entitlements"] as? [String: Any] else { return false }
+        return entitlements["aps-environment"] as? String == "development"
+    }()
+
     private let preference = "quotaActivityHiddenWindows"
+    private let bindingPreference = "quotaActivityBinding"
     private var observer: Task<Void, Never>?
     private var observedID: String?
-    private var registeredDesktopID: UUID?
-    private var activity: Quota? { Quota.activities.first { [.active, .stale].contains($0.activityState) } }
+    private var change: (desktopID: UUID, task: Task<Void, Error>)?
+    private var stagedID: String?
+    private var ending = false
+    private var binding: Binding? {
+        get {
+            guard let value = UserDefaults.standard.dictionary(forKey: bindingPreference),
+                  let activityID = value["activityID"] as? String,
+                  let rawDesktopID = value["desktopID"] as? String,
+                  let desktopID = UUID(uuidString: rawDesktopID) else { return nil }
+            return Binding(activityID: activityID, desktopID: desktopID)
+        }
+        set {
+            if let value = newValue {
+                UserDefaults.standard.set(["activityID": value.activityID, "desktopID": value.desktopID.uuidString],
+                                          forKey: bindingPreference)
+            } else {
+                UserDefaults.standard.removeObject(forKey: bindingPreference)
+            }
+        }
+    }
+    private var activity: Quota? {
+        guard !ending else { return nil }
+        let boundID = binding?.activityID
+        return Quota.activities.first { activity in
+            (boundID.map { $0 == activity.id } ?? (activity.id != stagedID)) &&
+                [.active, .stale].contains(activity.activityState)
+        }
+    }
     var status: Status { Status(active: activity != nil, hidden: UserDefaults.standard.stringArray(forKey: preference) ?? []) }
 
     func configure(desktopID: UUID, content: String, hidden: String, register: @escaping Register) async throws {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw Failure.disabled }
+        guard !ending, change == nil else { throw Failure.registration }
         let state = try JSONDecoder().decode(QuotaAttributes.ContentState.self, from: Data(content.utf8))
         let selection = try JSONDecoder().decode([String].self, from: Data(hidden.utf8))
+        try await startChange(desktopID: desktopID, state: state, selection: selection, register: register).value
+    }
+
+    private func startChange(desktopID: UUID, state: QuotaAttributes.ContentState, selection: [String],
+                             register: @escaping Register) -> Task<Void, Error> {
+        let task = Task {
+            defer { change = nil }
+            try await registerActivity(desktopID: desktopID, state: state, selection: selection, register: register)
+        }
+        change = (desktopID, task)
+        return task
+    }
+
+    private func registerActivity(desktopID: UUID, state: QuotaAttributes.ContentState, selection: [String],
+                                  register: @escaping Register) async throws {
+        try Task.checkCancellation()
         let content = ActivityContent(state: state, staleDate: nil)
-        let existing = activity
+        let existing = binding?.desktopID == desktopID ? activity : nil
         let current = try existing ?? Quota.request(attributes: QuotaAttributes(), content: content, pushType: .token)
+        if existing == nil { stagedID = current.id }
         do {
+            if existing != nil {
+                let previousObserver = observer
+                stopObserving()
+                await previousObserver?.value
+            }
+            try Task.checkCancellation()
             let token = try await pushToken(for: current)
-            try await send(token, current.id, selection, register)
+            try Task.checkCancellation()
+            let freshState = try await send(token, current.id, selection, register) ?? state
+            try Task.checkCancellation()
+            stopObserving()
+            binding = Binding(activityID: current.id, desktopID: desktopID)
+            stagedID = nil
+            UserDefaults.standard.set(selection, forKey: preference)
+            await current.update(ActivityContent(state: freshState, staleDate: nil))
+            await endOtherActivities(current)
+            if !Task.isCancelled { observe(current, register: register) }
         } catch {
             if existing == nil { await current.end(nil, dismissalPolicy: .immediate) }
+            stagedID = nil
             throw error
         }
-        UserDefaults.standard.set(selection, forKey: preference)
-        if existing != nil { await current.update(content) }
-        registeredDesktopID = desktopID
-        observe(current, desktopID: desktopID, register: register)
     }
 
     private func pushToken(for current: Quota) async throws -> Data {
@@ -72,59 +152,79 @@ final class QuotaActivityController {
         }
     }
 
-    private func send(_ token: Data, _ id: String, _ selection: [String], _ register: Register) async throws {
-        let registration = Registration(id: id, token: token.map { String(format: "%02x", $0) }.joined(), hidden: selection)
+    private func send(_ token: Data, _ id: String, _ selection: [String], _ register: Register) async throws -> QuotaAttributes.ContentState? {
+        let registration = Registration(id: id, sandbox: Self.sandbox, token: token.map { String(format: "%02x", $0) }.joined(),
+                                        hidden: selection)
         let payload = try JSONEncoder().encode(registration)
-        do { try await register(String(decoding: payload, as: UTF8.self)) }
+        do {
+            let reply = try await register(String(decoding: payload, as: UTF8.self))
+            return try JSONDecoder().decode(RegistrationReply.self, from: Data(reply.utf8)).content
+        }
         catch { throw Failure.registration }
     }
 
     func sync(desktopID: UUID, register: @escaping Register) {
+        if let change {
+            if change.desktopID != desktopID { change.task.cancel() }
+            return
+        }
         guard let current = activity else { return }
-        if registeredDesktopID == desktopID && current.id == observedID { return }
-        let needsSend = registeredDesktopID != desktopID
-        observe(current, desktopID: desktopID, sendCurrent: needsSend, register: register)
+        if binding?.desktopID != desktopID {
+            _ = startChange(desktopID: desktopID, state: current.content.state, selection: status.hidden, register: register)
+        } else if observedID != current.id {
+            observe(current, sendCurrent: true, register: register)
+        }
     }
 
-    func clearDesktop(_ desktopID: UUID) {
-        guard registeredDesktopID == desktopID else { return }
+    func clearDesktop(_ desktopID: UUID) async {
+        if change?.desktopID == desktopID { change?.task.cancel() }
+        if binding?.desktopID == desktopID { await end() }
+    }
+
+    private func stopObserving() {
         observer?.cancel()
         observer = nil
         observedID = nil
-        registeredDesktopID = nil
     }
 
-    private func observe(_ current: Quota, desktopID: UUID, sendCurrent: Bool = false, register: @escaping Register) {
-        observer?.cancel()
+    private func observe(_ current: Quota, sendCurrent: Bool = false, register: @escaping Register) {
+        stopObserving()
         observedID = current.id
         observer = Task {
-            if sendCurrent, let token = current.pushToken {
-                do {
-                    try await send(token, current.id, status.hidden, register)
-                    registeredDesktopID = desktopID
-                } catch {
+            defer {
+                if !Task.isCancelled {
+                    observer = nil
                     observedID = nil
-                    return
                 }
             }
-            for await token in current.pushTokenUpdates {
-                guard !Task.isCancelled else { return }
-                do {
-                    try await send(token, current.id, status.hidden, register)
-                    registeredDesktopID = desktopID
-                } catch {
-                    observedID = nil
-                    return
+            do {
+                if sendCurrent {
+                    await endOtherActivities(current)
+                    try Task.checkCancellation()
+                    if let token = current.pushToken { _ = try await send(token, current.id, status.hidden, register) }
                 }
-            }
+                for await token in current.pushTokenUpdates {
+                    try Task.checkCancellation()
+                    _ = try await send(token, current.id, status.hidden, register)
+                }
+            } catch { return }
+        }
+    }
+
+    private func endOtherActivities(_ current: Quota) async {
+        let others = Quota.activities.filter { $0.id != current.id && $0.id != stagedID }
+        for activity in others {
+            await activity.end(nil, dismissalPolicy: .immediate)
         }
     }
 
     func end() async {
-        observer?.cancel()
-        observer = nil
-        observedID = nil
-        registeredDesktopID = nil
+        guard !ending else { return }
+        ending = true
+        defer { ending = false }
+        change?.task.cancel()
+        stopObserving()
         for activity in Quota.activities { await activity.end(nil, dismissalPolicy: .immediate) }
+        binding = nil
     }
 }

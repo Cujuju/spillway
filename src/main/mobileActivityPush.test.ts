@@ -1,0 +1,151 @@
+import { setImmediate } from 'node:timers/promises';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
+import { mobileActivityPush } from './mobileActivityPush';
+import { mobileQuotaSnapshot } from './mobileData';
+import { startMobileServer } from './mobileServer';
+import { usage } from './usagePoller';
+
+vi.mock('./mobileData', () => ({ mobileQuotaSnapshot: vi.fn() }));
+vi.mock('./settingsStore', () => ({ getSettings: () => ({ mobile: {} }) }));
+vi.mock('./usagePoller', async () => {
+  const { EventEmitter } = await import('node:events');
+  return { usage: new EventEmitter() };
+});
+
+const relay = vi.fn<typeof fetch>();
+const request = globalThis.fetch;
+const takeSnapshot = vi.mocked(mobileQuotaSnapshot);
+const registration = { id: 'activity-id', token: 'ab', hidden: [] };
+const phone = 'phone-id';
+const authorized = () => true;
+const start = new Date('2026-12-01T12:00:00Z');
+const lookupInterval = 15 * 60 * 1000;
+const snapshot = (time: number, remaining = 80) => ({
+  quotaAt: new Date(Number(start) + time).toISOString(),
+  providerQuotaPools: [{ provider: 'claude', columns: [{ label: '5-hour', pool: { remaining, accounts: 1 } }] }],
+});
+const contentAt = (call: number): QuotaActivityContent => JSON.parse(String(relay.mock.calls[call]?.[1]?.body)).content;
+let sender: ReturnType<typeof mobileActivityPush>;
+
+async function refresh() {
+  usage.emit('snapshot');
+  await setImmediate();
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => { resolve = finish; });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(start);
+  vi.stubGlobal('fetch', relay);
+  relay.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+  takeSnapshot.mockReset().mockResolvedValue(snapshot(0));
+  sender = mobileActivityPush();
+});
+
+afterEach(() => {
+  sender.close();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('refreshes an updated timestamp with unchanged bars at most once per quota lookup interval', async () => {
+  await sender.register(registration, phone, authorized);
+  takeSnapshot.mockResolvedValue(snapshot(lookupInterval - 1));
+  vi.setSystemTime(Number(start) + lookupInterval - 1);
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
+
+  takeSnapshot.mockResolvedValue(snapshot(lookupInterval));
+  vi.setSystemTime(Number(start) + lookupInterval);
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  expect(contentAt(1).providers).toEqual(contentAt(0).providers);
+  expect(contentAt(1).quotaTime).toBe((Number(start) + lookupInterval) / 1000);
+
+  vi.setSystemTime(Number(start) + 2 * lookupInterval);
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+});
+
+it('keeps sending to the old registration until a replacement succeeds', async () => {
+  const content = await sender.register(registration, phone, authorized);
+  expect(content).toEqual(contentAt(0));
+  const previous = relay.mock.calls[0]?.[1]?.signal;
+  const replacement = { ...registration, token: 'cd' };
+  relay.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(sender.register(replacement, phone, authorized)).rejects.toThrow('delivery failed');
+  expect(previous?.aborted).toBe(false);
+
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(String(relay.mock.calls[2]?.[1]?.body))).toMatchObject({ token: registration.token });
+  expect(contentAt(2).providers[0]?.readings[0]?.remaining).toBe(60);
+
+  await sender.register(replacement, phone, authorized);
+  expect(previous?.aborted).toBe(true);
+  takeSnapshot.mockResolvedValue(snapshot(2, 40));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(5);
+  expect(JSON.parse(String(relay.mock.calls[4]?.[1]?.body))).toMatchObject({ token: replacement.token });
+});
+
+it('aborts both an active registration and a pending replacement when the phone is revoked', async () => {
+  await sender.register(registration, phone, authorized);
+  const accepted = relay.mock.calls[0]?.[1]?.signal;
+  const delivery = deferred<Response>();
+  relay.mockReturnValueOnce(delivery.promise);
+  const replacement = sender.register({ ...registration, token: 'cd' }, phone, authorized);
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+  const inFlight = relay.mock.calls[1]?.[1]?.signal;
+  sender.revoke(phone);
+  expect(accepted?.aborted).toBe(true);
+  expect(inFlight?.aborted).toBe(true);
+  delivery.resolve(new Response(null, { status: 204 }));
+  await expect(replacement).rejects.toThrow();
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+});
+
+it('rechecks authorization after loading the snapshot and before sending', async () => {
+  let allowed = true;
+  const ready = deferred<Awaited<ReturnType<typeof mobileQuotaSnapshot>>>();
+  takeSnapshot.mockReturnValueOnce(ready.promise);
+  const registrationResult = sender.register(registration, phone, () => allowed);
+  await vi.waitFor(() => expect(takeSnapshot).toHaveBeenCalledTimes(1));
+  allowed = false;
+  ready.resolve(snapshot(0));
+  await expect(registrationResult).rejects.toThrow('authorization revoked');
+  expect(relay).not.toHaveBeenCalled();
+});
+
+it('returns the delivered content over HTTP and responds 401 if authorization changes during delivery', async () => {
+  let allowed = true;
+  const server = await startMobileServer(0, {
+    authorize: () => allowed ? phone : false,
+    confirm: async () => false,
+  }, () => Promise.reject(new Error('Unexpected overview request.')), undefined, sender.register);
+  const post = () => request(`${server.url}/v1/live-activity`, { method: 'POST', body: JSON.stringify(registration) });
+  try {
+    const accepted = await post();
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ content: contentAt(0) });
+
+    const delivery = deferred<Response>();
+    relay.mockReturnValueOnce(delivery.promise);
+    const replacement = post();
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+    allowed = false;
+    delivery.resolve(new Response(null, { status: 204 }));
+    expect((await replacement).status).toBe(401);
+    expect(relay.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+  } finally {
+    await server.close();
+  }
+});

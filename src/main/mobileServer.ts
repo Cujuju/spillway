@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 
 const LOOPBACK = '127.0.0.1';
 const HEADER_TIMEOUT_MS = 5_000;
@@ -12,21 +13,31 @@ function reply(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value));
 }
 
-export type ActivityRegister = (payload: { id: string; token: string; hidden: string[]; sandbox?: boolean }, phoneId: string | null) => Promise<void>;
+export type ActivityRegister = (
+  payload: { id: string; token: string; hidden: string[]; sandbox?: boolean },
+  phoneId: string | null,
+  isAuthorized: () => boolean,
+) => Promise<QuotaActivityContent>;
 
-async function acceptRegistration(req: IncomingMessage, res: ServerResponse, register: ActivityRegister, phoneId: string | null): Promise<void> {
+async function acceptRegistration(
+  req: IncomingMessage, res: ServerResponse, register: ActivityRegister, phoneId: string | null, isAuthorized: () => boolean,
+): Promise<void> {
   const chunks: Buffer[] = [];
   let size = 0;
+  const unauthorized = () => reply(res, 401, { error: 'Pair with Spillway again.' });
   try {
     for await (const chunk of req) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buf.length;
-      if (size > MAX_REGISTRATION_BYTES) return reply(res, 413, {});
+      if (size > MAX_REGISTRATION_BYTES) return isAuthorized() ? reply(res, 413, {}) : unauthorized();
       chunks.push(buf);
     }
-    await register(JSON.parse(Buffer.concat(chunks).toString('utf8')), phoneId);
-    return reply(res, 200, {});
-  } catch { return reply(res, 503, { error: 'Live Activity registration failed.' }); }
+    if (!isAuthorized()) return unauthorized();
+    const content = await register(JSON.parse(Buffer.concat(chunks).toString('utf8')), phoneId, isAuthorized);
+    return isAuthorized() ? reply(res, 200, { content }) : unauthorized();
+  } catch {
+    return isAuthorized() ? reply(res, 503, { error: 'Live Activity registration failed.' }) : unauthorized();
+  }
 }
 
 export async function startMobileServer(
@@ -50,7 +61,7 @@ export async function startMobileServer(
     const caller = access.authorize(authorization);
     if (caller === false) return reply(res, 401, { error: 'Pair with Spillway again.' });
     if (register && req.method === 'POST' && req.url === ACTIVITY_PATH) {
-      void acceptRegistration(req, res, register, caller);
+      void acceptRegistration(req, res, register, caller, () => access.authorize(authorization) === caller);
       return;
     }
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });

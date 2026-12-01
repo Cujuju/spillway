@@ -4,8 +4,19 @@ import { getSettings } from './settingsStore';
 import { usage } from './usagePoller';
 
 interface Registration { id: string; token: string; hidden: string[]; sandbox?: boolean }
+type Snapshot = Awaited<ReturnType<typeof mobileQuotaSnapshot>>;
+interface Entry {
+  registration: Registration;
+  phoneId: string | null;
+  isAuthorized: () => boolean;
+  controller: AbortController;
+  expires: number;
+  last?: { bars: string; quotaTime: number | null; sentAt: number };
+  sending?: Promise<unknown>;
+}
 const ACTIVITY_LIFETIME_MS = 8 * 60 * 60 * 1000;
 const RELAY_TIMEOUT_MS = 15_000;
+const TIMESTAMP_REFRESH_MS = 15 * 60 * 1000;
 
 function resolveRelayEndpoint(): string {
   const override = process.env.SPILLWAY_ACTIVITY_RELAY_URL?.trim();
@@ -16,50 +27,89 @@ function resolveRelayEndpoint(): string {
 }
 
 export function mobileActivityPush() {
-  const activities = new Map<string, { registration: Registration; phoneId: string | null; expires: number; last: string }>();
+  const activities = new Map<string, Entry>();
+  const candidates = new Map<string, Entry>();
   const shutdown = new AbortController();
   let pending = Promise.resolve();
-  async function deliver(id: string, entry: NonNullable<ReturnType<typeof activities.get>>, snapshot: Awaited<ReturnType<typeof mobileQuotaSnapshot>>) {
-    if (activities.get(id) !== entry) return;
-    if (entry.expires <= Date.now()) { activities.delete(id); return; }
-    const content = quotaActivityContent(snapshot, entry.registration.hidden);
+
+  function checkAuthorization(entry: Entry) {
+    shutdown.signal.throwIfAborted();
+    entry.controller.signal.throwIfAborted();
+    if (!entry.isAuthorized()) throw new Error('Live Activity authorization revoked.');
+  }
+
+  async function deliver(entry: Entry, snapshot: Snapshot) {
+    checkAuthorization(entry);
+    const { id, hidden, token, sandbox } = entry.registration;
+    const content = quotaActivityContent(snapshot, hidden);
     const bars = JSON.stringify(content.providers);
-    if (entry.last === bars) return;
+    const last = entry.last;
+    if (last?.bars === bars && (last.quotaTime === content.quotaTime || Date.now() - last.sentAt < TIMESTAMP_REFRESH_MS)) return content;
     const endpoint = resolveRelayEndpoint();
     const response = await fetch(endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: entry.registration.token, sandbox: entry.registration.sandbox === true, content }),
+      method: 'POST', redirect: 'error',
+      signal: AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, sandbox: sandbox === true, content }),
     });
-    if (response.status === 410 && activities.get(id) === entry) activities.delete(id);
+    if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry);
     if (!response.ok) throw new Error('Live Activity delivery failed.');
-    entry.last = bars;
+    entry.last = { bars, quotaTime: content.quotaTime, sentAt: Date.now() };
+    return content;
   }
+
+  function remove(entries: Map<string, Entry>, key: string, entry: Entry) {
+    entries.delete(key);
+    entry.controller.abort();
+  }
+
+  async function refreshEntry(id: string, entry: Entry, snapshot: Snapshot) {
+    if (activities.get(id) !== entry || candidates.has(id)) return;
+    if (entry.expires <= Date.now() || !entry.isAuthorized()) return remove(activities, id, entry);
+    entry.sending = deliver(entry, snapshot).finally(() => { entry.sending = undefined; });
+    return entry.sending;
+  }
+
   function refresh() {
     if (!activities.size) return;
     pending = pending.then(async () => {
-      if (!activities.size) return;
+      const entries = [...activities];
+      if (!entries.length) return;
       const snapshot = await mobileQuotaSnapshot();
-      await Promise.allSettled([...activities].map(([id, entry]) => deliver(id, entry, snapshot)));
+      await Promise.allSettled(entries.map(([id, entry]) => refreshEntry(id, entry, snapshot)));
     }).catch(() => undefined);
   }
   usage.on('snapshot', refresh);
   return {
-    async register(registration: Registration, phoneId: string | null) {
+    async register(registration: Registration, phoneId: string | null, isAuthorized: () => boolean) {
       const { id, token, hidden } = registration;
       if (typeof id !== 'string' || !id.length || id.length > 128 || typeof token !== 'string' ||
         !/^(?:[0-9a-f]{2}){1,512}$/.test(token) || !Array.isArray(hidden) || !hidden.every((v) => typeof v === 'string')) {
         throw new Error('Invalid Live Activity registration.');
       }
-      const entry = { registration, phoneId, expires: Date.now() + ACTIVITY_LIFETIME_MS, last: '' };
-      activities.set(id, entry);
-      try { await deliver(id, entry, await mobileQuotaSnapshot()); }
-      catch (error) { if (activities.get(id) === entry) activities.delete(id); throw error; }
-    },
-    revoke(phoneId: string | null) {
-      for (const [id, entry] of activities) {
-        if (entry.phoneId === phoneId) activities.delete(id);
+      if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');
+      const entry: Entry = { registration, phoneId, isAuthorized, controller: new AbortController(), expires: Date.now() + ACTIVITY_LIFETIME_MS };
+      checkAuthorization(entry);
+      candidates.set(id, entry);
+      try {
+        const previous = activities.get(id);
+        // An older refresh must finish before the new selection is sent.
+        await previous?.sending?.catch(() => undefined);
+        const content = await deliver(entry, await mobileQuotaSnapshot());
+        checkAuthorization(entry);
+        previous?.controller.abort();
+        activities.set(id, entry);
+        return content;
+      } finally {
+        if (candidates.get(id) === entry) candidates.delete(id);
       }
     },
-    close() { usage.off('snapshot', refresh); activities.clear(); shutdown.abort(); },
+    revoke(phoneId: string | null) {
+      for (const entries of [activities, candidates]) {
+        for (const [key, entry] of entries) {
+          if (entry.phoneId === phoneId) remove(entries, key, entry);
+        }
+      }
+    },
+    close() { usage.off('snapshot', refresh); shutdown.abort(); activities.clear(); candidates.clear(); },
   };
 }

@@ -28,9 +28,10 @@ export function quotaActivityContent(
   hidden: readonly string[],
 ): QuotaActivityContent {
   const providers = (snapshot.providerQuotaPools ?? []).flatMap(({ provider, columns }) => {
-    const readings = columns.filter(({ label }) => !hidden.includes(quotaWindowID(provider, label))).map(({ label, pool }) => ({
-      label, remaining: pool?.remaining ?? null,
-    }));
+    const readings = columns.filter(({ label }) => !hidden.includes(quotaWindowID(provider, label))).map(({ label, pool }) => {
+      const remaining = pool?.remaining;
+      return { label, remaining: remaining !== undefined && Number.isFinite(remaining) ? Math.max(0, Math.min(100, remaining)) : null };
+    });
     return readings.length ? [{ name: providerLabel(provider), readings }] : [];
   });
   const milliseconds = Date.parse(snapshot.quotaAt ?? '');

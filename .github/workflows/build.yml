@@ -89,9 +89,18 @@ jobs:
       # The fork has no release tags; the proxy version comes from upstream's reachable v* tags.
       - name: Fetch upstream proxy version tags
         run: git -C ../CLIProxyAPI fetch --no-tags https://github.com/router-for-me/CLIProxyAPI.git "refs/tags/v*:refs/tags/v*"
+      - name: Select Go version file
+        id: go-module
+        shell: bash
+        run: |
+          if [ -f mobile/transport/go.mod ]; then
+            echo "file=desktop/mobile/transport/go.mod" >> "$GITHUB_OUTPUT"
+          else
+            echo "file=CLIProxyAPI/go.mod" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v7
         with:
-          go-version-file: desktop/mobile/transport/go.mod
+          go-version-file: ${{ steps.go-module.outputs.file }}
           cache-dependency-path: |
             CLIProxyAPI/go.sum
             desktop/mobile/transport/go.sum

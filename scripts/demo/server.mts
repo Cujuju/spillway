@@ -32,6 +32,13 @@ const DEMO_PLUGINS = [
   { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli' },
   { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit' },
 ];
+const AUDIT_CONFIG_FIELDS = [
+  { name: 'include-bodies', type: 'boolean', default: false, description: 'Include request bodies in audit records.' },
+  { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'], description: 'Audit log level.' },
+  { name: 'max-entries', type: 'integer', default: 500, description: 'Maximum audit records to keep.' },
+  { name: 'sample-rate', type: 'number', default: 1, description: 'Fraction of requests to record.' },
+  { name: 'label', type: 'string', default: '', description: 'Label to add to each audit record.' },
+];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -97,6 +104,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         supports_oauth: !!provider, oauth_provider: provider, oauth_providers: provider ? [provider] : [],
         oauth_provider_entries: provider ? [{ identifier: provider, name }] : [],
         metadata: { name, version, author, github_repository: repository },
+        config_fields: effectiveEnabled && id === 'request-audit' ? AUDIT_CONFIG_FIELDS : undefined,
       };
     });
     return { plugins_enabled, plugins_dir: DEMO_PLUGINS_DIR, plugins };

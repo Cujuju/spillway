@@ -3,6 +3,18 @@ export interface PluginOAuthProvider {
   label: string;
 }
 
+export type PluginSettingValue = string | number | boolean;
+export type PluginSettingType = 'string' | 'number' | 'integer' | 'boolean' | 'enum';
+
+export interface PluginSetting {
+  name: string;
+  type: PluginSettingType;
+  description: string;
+  defaultValue: PluginSettingValue | null;
+  options: string[];
+  value: PluginSettingValue | null;
+}
+
 export interface InstalledPlugin {
   id: string;
   name: string;
@@ -10,6 +22,7 @@ export interface InstalledPlugin {
   enabled: boolean;
   loaded: boolean;
   oauthProviders: PluginOAuthProvider[];
+  settings: PluginSetting[];
 }
 
 export interface PluginList {

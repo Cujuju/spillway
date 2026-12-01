@@ -23,6 +23,7 @@ interface PluginEntry {
   oauth_provider_entries?: { identifier: string; name: string }[];
   oauth_providers?: string[];
   metadata?: { name?: string; version?: string };
+  config_fields?: { name: string; type: string; default?: unknown; enum_values?: string[] | null; description?: string }[];
 }
 
 interface PluginStoreEntry {

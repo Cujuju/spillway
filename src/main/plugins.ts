@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isMap, isScalar, parseDocument, type Document } from 'yaml';
-import type { InstalledPlugin, PluginList, StorePlugin } from '@shared/plugins';
+import type { InstalledPlugin, PluginList, PluginSetting, PluginSettingValue, StorePlugin } from '@shared/plugins';
 import { providerLabel } from '@shared/trayValues';
 import { parseForEdit } from './apiProviders';
 import { ManagementError, management } from './managementClient';
@@ -16,10 +16,27 @@ const PLUGIN_CONFIGS = [...PLUGINS, 'configs'];
 const PLUGINS_ENABLED = [...PLUGINS, 'enabled'];
 const pluginPath = (id: string) => [...PLUGIN_CONFIGS, id];
 
+/** Keys the proxy host or the store owns in a plugin's config node (fork `PluginInstanceConfig`); never plugin settings. */
+const HOST_PLUGIN_KEYS = new Set(['enabled', 'priority', 'store']);
+
 const optionalString = (value: unknown) => typeof value === 'string' && value ? value : null;
 
-function preparePluginEdit(doc: Document, enabled: boolean): void {
-  for (const path of [PLUGINS, PLUGIN_CONFIGS]) {
+function fitsSetting(setting: PluginSetting, value: PluginSettingValue): boolean {
+  switch (setting.type) {
+    case 'boolean': return typeof value === 'boolean';
+    case 'number': return typeof value === 'number' && Number.isFinite(value);
+    case 'integer': return Number.isInteger(value);
+    case 'enum': return typeof value === 'string' && setting.options.includes(value);
+    case 'string': return typeof value === 'string';
+  }
+}
+
+function settingValue(value: unknown): PluginSettingValue | null {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : null;
+}
+
+function preparePluginEdit(doc: Document, plugin: string[], enabled: boolean): void {
+  for (const path of [PLUGINS, PLUGIN_CONFIGS, plugin]) {
     if (doc.getIn(path) === null) doc.setIn(path, doc.createNode({}));
   }
   if (enabled) doc.setIn(PLUGINS_ENABLED, true);
@@ -48,19 +65,32 @@ export async function listPlugins(timeoutMs?: number): Promise<PluginList> {
   return {
     supported: process.platform === 'win32' || cgo,
     plugins: entries.map((entry) => {
-      const storePath = [...pluginPath(entry.id), 'store'];
-      const storeValue = (key: string) => doc.errors.length ? undefined : doc.getIn([...storePath, key]);
+      const path = pluginPath(entry.id);
+      const configValue = (...keys: string[]) => doc.errors.length ? undefined : doc.getIn([...path, ...keys]);
       const loaded = entry.registered;
       return {
         id: entry.id,
-        name: optionalString(entry.metadata?.name) ?? optionalString(storeValue('name')) ?? entry.id,
-        version: optionalString(entry.metadata?.version) ?? optionalString(storeValue('version')),
+        name: optionalString(entry.metadata?.name) ?? optionalString(configValue('store', 'name')) ?? entry.id,
+        version: optionalString(entry.metadata?.version) ?? optionalString(configValue('store', 'version')),
         enabled: entry.enabled,
         loaded,
         oauthProviders: loaded
           ? entry.oauth_provider_entries?.map(({ identifier, name }) => ({ id: identifier, label: name }))
             ?? (entry.oauth_providers ?? []).map((id) => ({ id, label: providerLabel(id) }))
           : [],
+        settings: (entry.config_fields ?? []).flatMap((field): PluginSetting[] => {
+          const { name, type } = field;
+          if (HOST_PLUGIN_KEYS.has(name)) return [];
+          if (type !== 'string' && type !== 'number' && type !== 'integer' && type !== 'boolean' && type !== 'enum') return [];
+          return [{
+            name,
+            type,
+            description: field.description ?? '',
+            defaultValue: settingValue(field.default),
+            options: field.enum_values ?? [],
+            value: settingValue(configValue(name)),
+          }];
+        }),
       };
     }),
   };
@@ -103,8 +133,9 @@ async function listAfterReload(id: string, enabled: boolean): Promise<PluginList
 
 export async function installPlugin(id: string): Promise<PluginList> {
   const edit = (doc: Document, config: Record<string, unknown>) => {
-    preparePluginEdit(doc, true);
-    copyPluginConfig(doc, pluginPath(id), config);
+    const path = pluginPath(id);
+    preparePluginEdit(doc, path, true);
+    copyPluginConfig(doc, path, config);
   };
   edit(parseForEdit(readUserConfig()), {});
 
@@ -134,8 +165,7 @@ export async function installPlugin(id: string): Promise<PluginList> {
 async function editPluginEnabled(id: string, enabled: boolean): Promise<void> {
   await editUserConfig((doc) => {
     const path = pluginPath(id);
-    preparePluginEdit(doc, enabled);
-    if (doc.getIn(path) === null) doc.setIn(path, doc.createNode({}));
+    preparePluginEdit(doc, path, enabled);
     doc.setIn([...path, 'enabled'], enabled);
   });
 }
@@ -143,6 +173,28 @@ async function editPluginEnabled(id: string, enabled: boolean): Promise<void> {
 export async function setPluginEnabled(id: string, enabled: boolean): Promise<PluginList> {
   await editPluginEnabled(id, enabled);
   return listAfterReload(id, enabled);
+}
+
+/** Saves values for the plugin's declared settings only; null clears one back to the plugin's default. */
+export async function setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginList> {
+  const plugin = (await listPlugins()).plugins.find((entry) => entry.id === id);
+  if (!plugin) throw new Error(`Plugin ${id} is not installed.`);
+  const settings = new Map(plugin.settings.map((setting) => [setting.name, setting]));
+  for (const [name, value] of Object.entries(values)) {
+    const setting = settings.get(name);
+    if (!setting) throw new Error(`${plugin.name} has no setting named ${name}.`);
+    if (value !== null && !fitsSetting(setting, value)) throw new Error(`${plugin.name} setting ${name} must be a valid ${setting.type}.`);
+  }
+  await editUserConfig((doc) => {
+    const path = pluginPath(id);
+    preparePluginEdit(doc, path, false);
+    for (const [name, value] of Object.entries(values)) {
+      const key = [...path, name];
+      if (value === null) doc.deleteIn(key);
+      else doc.setIn(key, value);
+    }
+  });
+  return listPlugins();
 }
 
 export async function deletePlugin(id: string): Promise<PluginList> {

@@ -56,7 +56,7 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 
 ## iPhone companion
 
-The [iPhone app](../mobile/ios/Spillway.xcodeproj) shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. Spillway desktop supplies the data while it runs. Building the companion or the desktop Tailcat host requires Go 1.27.1 or newer.
+The [iPhone app](../mobile/ios/Spillway.xcodeproj) requires iOS 26 or later and shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. Spillway desktop supplies the data while it runs. Building the companion or the desktop Tailcat host requires Go 1.27.1 or newer.
 
 ### Simulator demo
 

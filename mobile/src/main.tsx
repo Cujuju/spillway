@@ -1,4 +1,4 @@
-import { Activity, Gauge, RefreshCw, Settings, Network } from '@/lib/icons';
+import { Network } from '@/lib/icons';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { MOBILE_DEFAULT_RANGE, MOBILE_RANGES, type MobileRange, type MobileSnapshot, type MobileTransport } from '@shared/mobileCompanion';
@@ -7,22 +7,15 @@ import { paintTheme } from '@/lib/theme';
 import logo from '../../resources/icon.png';
 import { Dashboard } from './Dashboard';
 import { Overview } from './Overview';
-import { desktop } from './desktop';
+import { desktop, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
 import './mobile.css';
 
 const REFRESH_MS = 30_000;
 const RANGE_LABEL: Record<MobileRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
 const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
-const TABS = [
-  { id: 'dashboard', label: 'Dashboard', icon: Gauge },
-  { id: 'activity', label: 'Activity', icon: Activity },
-  { id: 'connection', label: 'Connection', icon: Settings },
-] as const;
-type Tab = (typeof TABS)[number]['id'];
-
 function App() {
-  const [tab, select] = createSignal<Tab>('dashboard');
+  const [tab, select] = createSignal<MobileTab>('dashboard');
   const [transport, setTransport] = createSignal<MobileTransport | null>(null);
   const [snapshot, setSnapshot] = createSignal<MobileSnapshot>();
   const [range, setRange] = createSignal<MobileRange>(MOBILE_DEFAULT_RANGE);
@@ -31,6 +24,7 @@ function App() {
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
   const [connectionError, setConnectionError] = createSignal('');
+  const [editing, setEditing] = createSignal(false);
   const [code, setCode] = createSignal('');
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
   const [dark, setDark] = createSignal(colorScheme.matches);
@@ -41,7 +35,15 @@ function App() {
 
   createEffect(() => {
     paintTheme(document.documentElement, theme());
-    void desktop.theme(snapshot()?.theme === 'system' ? 'system' : theme().scheme).catch(() => undefined);
+  });
+  createEffect(() => {
+    void desktop.chrome({
+      scheme: snapshot()?.theme === 'system' ? 'system' : theme().scheme,
+      accent: theme().palette.accentLight,
+      tab: tab(),
+      editing: editing() ? 'true' : 'false',
+      refresh: transport() ? loading() ? 'busy' : 'ready' : 'hidden',
+    }).catch(() => undefined);
   });
 
   async function refresh(): Promise<void> {
@@ -62,7 +64,7 @@ function App() {
     }
   }
 
-  function open(tab: Tab): void {
+  function open(tab: MobileTab): void {
     select(tab);
     content.scrollTop = 0;
   }
@@ -109,24 +111,30 @@ function App() {
       setLoading(false);
     });
     const current = () => { if (!document.hidden && !loading() && !busy()) void refresh(); };
+    const switchTab = (event: Event) => {
+      const value: unknown = event instanceof CustomEvent ? event.detail : null;
+      if (value === 'dashboard' || value === 'activity' || value === 'connection') open(value);
+    };
+    const reload = () => void refresh();
+    window.addEventListener('spillway-tab', switchTab);
+    window.addEventListener('spillway-refresh', reload);
     const scheme = () => setDark(colorScheme.matches);
     const timer = window.setInterval(current, REFRESH_MS);
     document.addEventListener('visibilitychange', current);
     colorScheme.addEventListener('change', scheme);
     onCleanup(() => {
       window.clearInterval(timer);
+      window.removeEventListener('spillway-tab', switchTab);
+      window.removeEventListener('spillway-refresh', reload);
       document.removeEventListener('visibilitychange', current);
       colorScheme.removeEventListener('change', scheme);
     });
   });
 
   return (
-    <div class="app-shell">
+    <div class="app-shell" classList={{ editing: editing() }}>
       <header class="masthead">
         <div class="brand"><img src={logo} alt="" /><span>Spillway</span></div>
-        <Show when={transport()}>
-          <button class="icon-button" aria-label="Refresh desktop data" disabled={loading()} onClick={() => void refresh()}><RefreshCw size={19} /></button>
-        </Show>
       </header>
       <main ref={content}>
         <div class="page">
@@ -156,7 +164,7 @@ function App() {
                   <p class="secondary">On your desktop, open Settings → Mobile, enable access, and copy a pairing code.</p>
                   <label for="pair-code">Pairing code</label>
                   <input id="pair-code" type="password" autocomplete="off" enterkeyhint="go" spellcheck={false} autocapitalize="off"
-                    placeholder="Paste pairing code" value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
+                    placeholder="Paste pairing code" onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
                   <button class="button primary" disabled={!code().trim() || busy()}>Connect</button>
                 </form>
               }>
@@ -171,13 +179,6 @@ function App() {
           </Show>
         </div>
       </main>
-      <nav aria-label="Spillway">
-        <For each={TABS}>{(item) => (
-          <button aria-current={tab() === item.id ? 'page' : undefined} onClick={() => open(item.id)}>
-            <item.icon size={21} /><span>{item.label}</span>
-          </button>
-        )}</For>
-      </nav>
     </div>
   );
 }

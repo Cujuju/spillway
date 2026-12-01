@@ -30,13 +30,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
               let body = message.body as? [String: String], let action = body["action"] else { return (nil, "Invalid app request.") }
         do {
             switch action {
-            case "theme":
-                self.controller?.overrideUserInterfaceStyle = switch body["scheme"] {
-                case "dark": .dark
-                case "light": .light
-                default: .unspecified
-                }
-                self.controller?.setNeedsStatusBarAppearanceUpdate()
+            case "chrome":
+                self.controller?.applyChrome(body)
                 return ("null", nil)
             case "status":
                 return (try json(PairingStore.load()?.transport), nil)

@@ -13,7 +13,7 @@ export default defineConfig({
     dedupe: ['solid-js'],
   },
   build: {
-    target: 'safari17',
+    target: 'safari26',
     copyPublicDir: false,
     license: { fileName: 'npm.LICENSE.md' },
     lib: { entry: path('./src/main.tsx'), name: 'Spillway', formats: ['iife'], fileName: () => 'app.js', cssFileName: 'app' },

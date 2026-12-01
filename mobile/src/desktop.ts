@@ -1,10 +1,19 @@
 import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 
+export type MobileTab = 'dashboard' | 'activity' | 'connection';
+type Chrome = {
+  scheme: 'dark' | 'light' | 'system';
+  tab: MobileTab;
+  accent: string;
+  editing: 'true' | 'false';
+  refresh: 'hidden' | 'ready' | 'busy';
+};
+
 type Command =
   | { action: 'status' | 'forget' }
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
-  | { action: 'theme'; scheme: 'dark' | 'light' | 'system' };
+  | ({ action: 'chrome' } & Chrome);
 
 async function invoke<T>(command: Command): Promise<T> {
   const native = (window as Window & {
@@ -19,5 +28,5 @@ export const desktop = {
   pair: (code: string) => invoke<{ transport: MobileTransport; snapshot: MobileSnapshot }>({ action: 'pair', code }),
   forget: () => invoke<null>({ action: 'forget' }),
   snapshot: (range: MobileRange) => invoke<MobileSnapshot>({ action: 'snapshot', range }),
-  theme: (scheme: 'dark' | 'light' | 'system') => invoke<null>({ action: 'theme', scheme }),
+  chrome: (state: Chrome) => invoke<null>({ action: 'chrome', ...state }),
 };

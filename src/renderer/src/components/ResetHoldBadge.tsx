@@ -7,11 +7,13 @@ import { dateTime } from '../lib/format';
 import { createHoldBinding } from '../lib/resetGrants';
 import { now } from '../store';
 
-/** Spending a credit cannot be undone, so it takes a deliberate four-second hold. */
-const RESET_HOLD_MS = 4_000;
+/** Spending a credit cannot be undone, so it takes a deliberate two-second hold. */
+const RESET_HOLD_MS = 2_000;
 const HOLD_SECONDS = RESET_HOLD_MS / 1_000;
 /** One step above the badge's 10px text, so the glyph reads at badge height. */
 const STATE_ICON_PX = 11;
+/** The fill starts at the cap's right edge; the cap is `--badge-height` wide (`pool.css`). */
+const FILL_START_STYLE = { left: 'var(--badge-height)' };
 
 /**
  * One spendable kind of reset as a badge. Holding it spends `target()`, the ID bound when the hold
@@ -88,7 +90,7 @@ export function ResetHoldBadge(props: {
           onClick={(e) => hold.shouldSuppressClick() && e.preventDefault()}
         >
           <Show when={hold.holding()}>
-            <HoldIndicator progress={hold.progress} shape="bar" stroke="var(--color-accent-border)" />
+            <HoldIndicator progress={hold.progress} shape="bar" style={FILL_START_STYLE} stroke="var(--color-accent-border)" />
           </Show>
           <span class="hold-cap">
             {usable() ? <RotateCcw size={STATE_ICON_PX} aria-hidden="true" /> : <Lock size={STATE_ICON_PX} aria-hidden="true" />}

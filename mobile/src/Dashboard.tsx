@@ -27,21 +27,6 @@ function Limit(props: { limit: MobileAccount['windows'][number] }) {
   );
 }
 
-function PoolWindow(props: { label: string; pool: MobileQuotaPool | null }) {
-  const remaining = () => Math.min(FULL_QUOTA, Math.max(0, props.pool?.remaining ?? 0));
-  return (
-    <div class="pool-window">
-      <span>{props.label}</span>
-      <Show when={props.pool} fallback={<small>No quota data</small>}>
-        <strong>{quotaPercent(remaining())} <small>left</small></strong>
-        <div class="quota-track" aria-hidden="true">
-          <div style={{ width: `${remaining()}%`, background: quotaColor(FULL_QUOTA - remaining(), false) }} />
-        </div>
-      </Show>
-    </div>
-  );
-}
-
 function ProviderValue(props: { label: string; pool: MobileQuotaPool | null | undefined }) {
   return (
     <span class="provider-pool-value">
@@ -62,15 +47,6 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
   })));
   return (
     <>
-      <Show when={props.snapshot.quotaPools}>{(pools) => (
-        <section class="card pool" aria-label="Shared quota pool">
-          <h2>Shared quota pool</h2>
-          <div class="pool-windows">
-            <PoolWindow label="5-hour" pool={pools().fiveHour} />
-            <PoolWindow label="Weekly" pool={pools().weekly} />
-          </div>
-        </section>
-      )}</Show>
       <Show when={props.snapshot.providerQuotaPools && providers().length}>
         <section class="card provider-pools" aria-label="Quota remaining by provider">
           <For each={providers()}>{(id) => {

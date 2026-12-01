@@ -3,7 +3,7 @@ import { rollPastResets } from '@shared/usageWindows';
 import { antigravityWindowFamily, windowBucket, FIVE_HOUR_MS, WEEK_MS } from '@shared/quotaValue';
 import { appTimeZone } from '@shared/timeFormat';
 import { maskEmails } from '@shared/privacy';
-import type { MobileAccount, MobileProviderQuota, MobileQuotaWindows, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
+import type { MobileAccount, MobileProviderQuota, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
 import { accountsFor, remainingOf } from '../renderer/src/lib/forecastState';
 import { poolShares, preparePoolEvidence } from '../renderer/src/lib/poolCapacity';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
@@ -42,7 +42,7 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
   return [...totals.values()];
 }
 
-export function mobileQuotaPools(snapshot: UsageSnapshot | null, samples: HistorySample[], buckets: ActivityBucket[]) {
+export function mobileProviderQuotaPools(snapshot: UsageSnapshot | null, samples: HistorySample[], buckets: ActivityBucket[]) {
   const credentials = (snapshot?.credentials ?? []).filter((c) => !c.disabled && !c.apiKey);
   const evidence = preparePoolEvidence(samples, buckets);
   const summarize = (group: Credential[], keyFor: (c: Credential) => string | undefined) => {
@@ -53,7 +53,7 @@ export function mobileQuotaPools(snapshot: UsageSnapshot | null, samples: Histor
     });
     return accounts.length ? { remaining: remainingOf(accounts), accounts: accounts.length } : null;
   };
-  const window = (group: Credential[], kind: keyof MobileQuotaWindows) =>
+  const window = (group: Credential[], kind: 'fiveHour' | 'weekly') =>
     summarize(group, (c) => c.windows.find((w) => !w.scoped && w.usedPercent !== null && windowBucket(c.provider, w) === kind)?.key);
   const scopedPool = (group: Credential[], family: NonNullable<ReturnType<typeof antigravityWindowFamily>>) => {
     const read = (duration: number | null) => summarize(group, (c) =>
@@ -63,9 +63,6 @@ export function mobileQuotaPools(snapshot: UsageSnapshot | null, samples: Histor
     if (short && long) return short.remaining <= long.remaining ? short : long;
     return short ?? long ?? read(null);
   };
-  const windows = (group: Credential[]): MobileQuotaWindows => ({
-    fiveHour: window(group, 'fiveHour'), weekly: window(group, 'weekly'),
-  });
   const providerQuotaPools: MobileProviderQuota[] = [...new Set(credentials.map((c) => c.provider))].map((provider) => {
     const group = credentials.filter((c) => c.provider === provider);
     const columns = provider === 'antigravity' ? [
@@ -77,7 +74,7 @@ export function mobileQuotaPools(snapshot: UsageSnapshot | null, samples: Histor
     ];
     return { provider, columns };
   });
-  return { quotaPools: windows(credentials), providerQuotaPools };
+  return providerQuotaPools;
 }
 
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
@@ -98,7 +95,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
     accounts: mobileAccounts(current, settings.dashboard.showEmails),
-    ...mobileQuotaPools(current, history.all(), forecast),
+    providerQuotaPools: mobileProviderQuotaPools(current, history.all(), forecast),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,
     timeZone: appTimeZone(),

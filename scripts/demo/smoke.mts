@@ -64,7 +64,6 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
     if (res.status !== 200) throw new Error(`mobile API returned ${res.status}`);
     const data = await res.json() as MobileSnapshot;
     if (data.buckets.some((bucket) => bucket.authIndex || bucket.client || bucket.model)) throw new Error('mobile API exposed request dimensions');
-    if (!data.quotaPools?.fiveHour?.accounts || !data.quotaPools.weekly?.accounts) return null;
     if (!['claude', 'codex', 'antigravity'].every((provider) =>
       data.providerQuotaPools?.some((row) => row.provider === provider && row.columns.length === 2 && row.columns.every((column) => column.pool?.accounts)))) return null;
     return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&

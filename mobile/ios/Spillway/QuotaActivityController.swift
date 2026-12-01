@@ -55,6 +55,7 @@ final class QuotaActivityController {
     private let bindingPreference = "quotaActivityBinding"
     private var observer: Task<Void, Never>?
     private var observedID: String?
+    private var needsSync = false
     private var change: (desktopID: UUID, task: Task<Void, Error>)?
     private var stagedID: String?
     private var ending = false
@@ -123,6 +124,7 @@ final class QuotaActivityController {
             try Task.checkCancellation()
             stopObserving()
             binding = Binding(activityID: current.id, desktopID: desktopID)
+            needsSync = false
             stagedID = nil
             UserDefaults.standard.set(selection, forKey: preference)
             await current.update(ActivityContent(state: freshState, staleDate: nil))
@@ -175,7 +177,7 @@ final class QuotaActivityController {
         guard let current = activity else { return }
         if binding?.desktopID != desktopID {
             _ = startChange(desktopID: desktopID, state: current.content.state, selection: status.hidden, register: register)
-        } else if observedID != current.id {
+        } else if observedID != current.id || needsSync {
             observe(current, sendCurrent: true, register: register)
         }
     }
@@ -203,13 +205,17 @@ final class QuotaActivityController {
             }
             do {
                 if sendCurrent {
+                    needsSync = true
                     await endOtherActivities(current)
                     try Task.checkCancellation()
-                    if let token = current.pushToken { _ = try? await send(token, current.id, status.hidden, register) }
+                    if let token = current.pushToken, (try? await send(token, current.id, status.hidden, register)) != nil {
+                        needsSync = false
+                    }
                 }
                 for await token in current.pushTokenUpdates {
                     try Task.checkCancellation()
                     _ = try await send(token, current.id, status.hidden, register)
+                    needsSync = false
                 }
             } catch { return }
         }
@@ -229,6 +235,7 @@ final class QuotaActivityController {
         change?.task.cancel()
         stopObserving()
         for activity in Quota.activities { await activity.end(nil, dismissalPolicy: .immediate) }
+        needsSync = false
         binding = nil
     }
 }

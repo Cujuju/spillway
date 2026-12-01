@@ -12,8 +12,6 @@ interface Entry {
   controller: AbortController;
   expires: number;
   last?: { bars: string; quotaTime: number | null; sentAt: number };
-  /** Earliest wall-clock ms for a recovery push so the relay stamps a newer APNs second. */
-  minSendAt?: number;
   sending?: Promise<unknown>;
 }
 const ACTIVITY_LIFETIME_MS = 8 * 60 * 60 * 1000;
@@ -34,6 +32,7 @@ function resolveRelayEndpoint(): string {
 export function mobileActivityPush() {
   const activities = new Map<string, Entry>();
   const candidates = new Map<string, Entry>();
+  const minSendAtByToken = new Map<string, number>();
   const shutdown = new AbortController();
   let pending = Promise.resolve();
 
@@ -61,8 +60,9 @@ export function mobileActivityPush() {
     const bars = JSON.stringify(content.providers);
     const last = entry.last;
     if (last?.bars === bars && (last.quotaTime === content.quotaTime || Date.now() - last.sentAt < TIMESTAMP_REFRESH_MS)) return content;
-    if (entry.minSendAt) {
-      await delay(entry.minSendAt - Date.now(), signal ?? AbortSignal.any([shutdown.signal, entry.controller.signal]));
+    const minSendAt = minSendAtByToken.get(token);
+    if (minSendAt) {
+      await delay(minSendAt - Date.now(), signal ?? AbortSignal.any([shutdown.signal, entry.controller.signal]));
       checkAuthorization(entry);
       signal?.throwIfAborted();
     }
@@ -74,13 +74,14 @@ export function mobileActivityPush() {
     });
     if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry);
     if (!response.ok) throw new Error('Live Activity delivery failed.');
-    entry.minSendAt = undefined;
+    if (minSendAtByToken.get(token) === minSendAt) minSendAtByToken.delete(token);
     entry.last = { bars, quotaTime: content.quotaTime, sentAt: Date.now() };
     return content;
   }
 
   function remove(entries: Map<string, Entry>, key: string, entry: Entry) {
     entries.delete(key);
+    minSendAtByToken.delete(entry.registration.token);
     entry.controller.abort();
   }
 
@@ -137,9 +138,9 @@ export function mobileActivityPush() {
         previous?.controller.abort();
         return content;
       } catch (error) {
-        if (attempted && previous && activities.get(id) === previous && previous.registration.token === token) {
-          previous.last = undefined;
-          previous.minSendAt = Math.max(previous.minSendAt ?? 0, Date.now() + RECOVERY_TIMESTAMP_GAP_MS);
+        if (attempted) {
+          minSendAtByToken.set(token, Math.max(minSendAtByToken.get(token) ?? 0, Date.now() + RECOVERY_TIMESTAMP_GAP_MS));
+          if (previous && activities.get(id) === previous && previous.registration.token === token) previous.last = undefined;
         }
         throw error;
       } finally {
@@ -155,6 +156,6 @@ export function mobileActivityPush() {
         }
       }
     },
-    close() { usage.off('snapshot', refresh); shutdown.abort(); activities.clear(); candidates.clear(); },
+    close() { usage.off('snapshot', refresh); shutdown.abort(); activities.clear(); candidates.clear(); minSendAtByToken.clear(); },
   };
 }

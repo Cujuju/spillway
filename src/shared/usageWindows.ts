@@ -108,26 +108,30 @@ export interface EarlyReset {
   aheadByMs: number;
 }
 
-/** Most recent early provider reset still matching `currentResetsAt`, or null. */
+/** Early provider reset that opened the window ending at `currentResetsAt`, or null. Idle drift stays in one window; the first real reset decides. */
 export function earlyResetFor(
   history: readonly HistorySample[],
   id: string,
   key: string,
   currentResetsAt: string | null,
 ): EarlyReset | null {
-  const currentMs = currentResetsAt ? Date.parse(currentResetsAt) : null;
+  let windowResetAt = currentResetsAt ? Date.parse(currentResetsAt) : null;
   for (let i = history.length - 1; i > 0; i--) {
     const prev = history[i - 1]!;
     const next = history[i]!;
     const prevReset = prev.resets?.[id]?.[key];
     const nextReset = next.resets?.[id]?.[key];
     if (prevReset === undefined || nextReset === undefined || sameReset(prevReset, nextReset)) continue;
-    // An unused window is provisional: idle Codex reports `now + duration`, which moves every reading. Nothing reset.
-    if (!((prev.used[id]?.[key] ?? 0) > 0)) continue;
+    if (windowResetAt !== null && !sameReset(nextReset, windowResetAt)) return null;
     const detectedAt = Date.parse(next.at);
     const aheadByMs = prevReset - detectedAt;
-    if (aheadByMs < MIN_EARLY_RESET_MS) continue;
-    if (currentMs !== null && !sameReset(nextReset, currentMs)) return null;
+    // Reached its scheduled reset, used or idle: the current window opened on time.
+    if (aheadByMs < MIN_EARLY_RESET_MS) return null;
+    // An unused window is provisional: idle windows report `now + duration`, which moves every reading. Nothing reset.
+    if (!((prev.used[id]?.[key] ?? 0) > 0)) {
+      windowResetAt = prevReset;
+      continue;
+    }
     return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs };
   }
   return null;

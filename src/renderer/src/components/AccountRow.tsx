@@ -4,7 +4,7 @@ import { accountState } from '@shared/accountState';
 import type { Credential } from '@shared/types';
 import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
 import type { AccountForecast } from '../lib/forecast';
-import { timeAgo } from '../lib/format';
+import { dateTime, timeAgo } from '../lib/format';
 import { isExhausted } from '../lib/quotaColor';
 import { now, proxyStatus, setPage } from '../store';
 import { LimitBar } from './LimitBar';
@@ -34,6 +34,11 @@ export function AccountRow(props: {
   const shownEmail = () => (c().email && c().email !== c().label ? c().email : null);
   const [busy, setBusy] = createSignal(false);
   const state = () => accountState(c(), now());
+  /** Windows the provider reset ahead of schedule, with when the reset was seen. */
+  const earlyResets = () => c().windows.flatMap((w) => {
+    const early = props.earlyResetOf?.(w.key);
+    return early ? [{ label: w.label, early }] : [];
+  });
   /** Limited with no spent window to show it (e.g. a cooldown after errors): the reset goes in the meta lines. */
   const limitedUnshown = () => state() === 'limited' && !c().windows.some((w) => isExhausted(w.usedPercent, w.status === 'rejected'));
   /** The proxy may not report last use; the line is hidden then. */
@@ -70,8 +75,10 @@ export function AccountRow(props: {
           <Show when={state() === 'next-pick'}>
             <span class="badge green" title="Picked for new conversations">Next pick</span>
           </Show>
-          <Show when={c().windows.some((w) => props.earlyResetOf?.(w.key))}>
-            <span class="badge accent" title="Provider reset a quota window ahead of schedule">Reset early</span>
+          <Show when={earlyResets().length > 0}>
+            <HoverTip title="Early reset" rows={earlyResets().map(({ label, early }) => ({ label, value: dateTime(early.detectedAt) }))}>
+              <span class="badge accent">Early reset</span>
+            </HoverTip>
           </Show>
           <Show when={c().canRefresh}>
             <button class="btn ghost icon-btn" disabled={busy()} onClick={() => void refresh()} title="Refresh quota" aria-label="Refresh quota">

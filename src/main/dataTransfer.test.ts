@@ -41,7 +41,7 @@ it('round trips encrypted activity and history, and replays idempotently without
   expect(await exportData(a.file, key, a.log, records)).toBe(1);
   const before = vi.fn();
   importData(a.file, key, b.log, before);
-  expect(before).toHaveBeenCalledWith(records);
+  expect(before).toHaveBeenCalledWith(records, []);
   expect(b.log.totalsList()).toEqual(a.log.totalsList());
   const totals = b.log.totalsList();
   importData(a.file, key, b.log, before);
@@ -50,6 +50,17 @@ it('round trips encrypted activity and history, and replays idempotently without
   const db = openActivityDb(b.config.activityDb, b.config.databaseKey);
   try { expect(db.prepare('SELECT * FROM client_log_checkpoints').all()).toEqual([]); }
   finally { db.close(); }
+});
+it('carries the reset-credit log to the import', async () => {
+  const a = fixture(); const b = fixture();
+  const credits = [
+    { at: '2026-12-01T10:00:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-01T10:00:00Z', balance: { available: 1, applicable: 1, expiries: [] } },
+    { at: '2026-12-01T10:01:00Z', kind: 'use' as const, credentialId: 'c', provider: 'claude', grantId: 'g', outcome: 'reset' as const, error: null },
+  ];
+  await exportData(a.file, key, a.log, empty, credits);
+  const before = vi.fn();
+  importData(a.file, key, b.log, before);
+  expect(before).toHaveBeenCalledWith(empty, credits);
 });
 it('transfers a pruned identity with its historically accounted cost', async () => {
   const a = fixture(); const b = fixture();

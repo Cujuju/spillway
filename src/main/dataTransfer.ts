@@ -8,6 +8,7 @@ import { ActivityLog } from './activityStore';
 import { history } from './historyStore';
 import { mergeHistory, type TransferHistory } from './historyMerge';
 import { activityStorage, appPaths } from './paths';
+import { mergeResetCreditLogs, readResetCreditLog, serializeEntries, type ResetCreditEntry } from './resetCreditLog';
 import { getSecrets, getSettings, loadSecrets, writeFileAtomic } from './settingsStore';
 
 export const TRANSFER_EXIT = { ok: 0, failed: 1, appRunning: 20, invalidArguments: 21 } as const;
@@ -15,7 +16,8 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const IMPORT_BATCH_SIZE = 1000;
 const VERSION = 1;
-interface TransferHeader { version: number; app: string; history: TransferHistory }
+/** `resetCredits` is absent from files exported before the reset-credit log existed. */
+interface TransferHeader { version: number; app: string; history: TransferHistory; resetCredits?: ResetCreditEntry[] }
 
 export const hasTransferSwitch = (): boolean => app.commandLine.hasSwitch('data-export') || app.commandLine.hasSwitch('data-import');
 export function transferKey(value: string | undefined): Buffer {
@@ -23,14 +25,14 @@ export function transferKey(value: string | undefined): Buffer {
   return Buffer.from(value, 'hex');
 }
 
-export async function exportData(file: string, key: Buffer, log: ActivityLog, records: TransferHistory): Promise<number> {
+export async function exportData(file: string, key: Buffer, log: ActivityLog, records: TransferHistory, resetCredits: ResetCreditEntry[] = []): Promise<number> {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const output = await open(file, 'wx', 0o600);
   let count = 0;
   try {
     await output.writeFile(iv);
-    const header: TransferHeader = { version: VERSION, app: APP_NAME, history: records };
+    const header: TransferHeader = { version: VERSION, app: APP_NAME, history: records, resetCredits };
     await output.writeFile(cipher.update(`${JSON.stringify(header)}\n`));
     for (const event of log.exportEvents()) {
       await output.writeFile(cipher.update(`${JSON.stringify(event)}\n`));
@@ -51,13 +53,15 @@ export function decryptData(file: string, key: Buffer): { header: TransferHeader
   const lines = plaintext.toString('utf8').trimEnd().split('\n');
   const header = JSON.parse(lines.shift()!) as TransferHeader;
   if (header.version !== VERSION || typeof header.app !== 'string' || !Array.isArray(header.history?.samples)
-    || !Array.isArray(header.history?.summaries) || !Array.isArray(header.history?.observed)) throw new Error('Invalid transfer header');
+    || !Array.isArray(header.history?.summaries) || !Array.isArray(header.history?.observed)
+    || (header.resetCredits !== undefined && !Array.isArray(header.resetCredits))) throw new Error('Invalid transfer header');
   return { header, lines };
 }
 
-export function importData(file: string, key: Buffer, log: ActivityLog, beforeWrite: (records: TransferHistory) => void): number {
+export function importData(file: string, key: Buffer, log: ActivityLog,
+  beforeWrite: (records: TransferHistory, resetCredits: ResetCreditEntry[]) => void): number {
   const { header, lines } = decryptData(file, key);
-  beforeWrite(header.history);
+  beforeWrite(header.history, header.resetCredits ?? []);
   for (let start = 0; start < lines.length; start += IMPORT_BATCH_SIZE) {
     log.importEvents(lines.slice(start, start + IMPORT_BATCH_SIZE).map((line) => JSON.parse(line) as ActivityEvent));
   }
@@ -67,7 +71,7 @@ export function importData(file: string, key: Buffer, log: ActivityLog, beforeWr
 function backupData(): string[] {
   const suffix = `.pre-merge-${Date.now()}`;
   const files = [appPaths.activityDb, `${appPaths.activityDb}-wal`, `${appPaths.activityDb}-shm`,
-    appPaths.historyFile, appPaths.windowSummariesFile, appPaths.observedSpansFile];
+    appPaths.historyFile, appPaths.windowSummariesFile, appPaths.observedSpansFile, appPaths.resetCreditLogFile];
   return files.filter(existsSync).map((file) => {
     const backup = `${file}${suffix}`;
     copyFileSync(file, backup, constants.COPYFILE_EXCL);
@@ -104,18 +108,21 @@ export async function runTransferMode(): Promise<void> {
     log = new ActivityLog({ activityDb: appPaths.activityDb, legacyActivityDir: appPaths.legacyActivityDir,
       databaseKey: getSecrets().databaseKey, retentionDays: getSettings().activity.retentionDays });
     if (exporting) {
-      const count = await exportData(file, key, log, readHistory());
+      const count = await exportData(file, key, log, readHistory(), readResetCreditLog());
       console.log(`${APP_NAME}: exported ${count} activity events from ${appPaths.root}`);
     } else {
       let merged: TransferHistory | undefined;
-      const count = importData(file, key, log, (incoming) => {
+      let credits: ResetCreditEntry[] = [];
+      const count = importData(file, key, log, (incoming, incomingCredits) => {
         for (const backup of backupData()) console.log(`Backup: ${backup}`);
         merged = mergeHistory(readHistory(), incoming);
+        credits = mergeResetCreditLogs(readResetCreditLog(), incomingCredits);
       });
       writeFileAtomic(appPaths.historyFile, JSON.stringify(merged!.samples));
       writeFileAtomic(appPaths.windowSummariesFile, JSON.stringify(merged!.summaries));
       writeFileAtomic(appPaths.observedSpansFile, JSON.stringify(merged!.observed));
-      console.log(`${APP_NAME}: replayed ${count} activity events; merged ${merged!.samples.length} samples, ${merged!.summaries.length} summaries, ${merged!.observed.length} spans into ${appPaths.root}`);
+      writeFileAtomic(appPaths.resetCreditLogFile, serializeEntries(credits));
+      console.log(`${APP_NAME}: replayed ${count} activity events; merged ${merged!.samples.length} samples, ${merged!.summaries.length} summaries, ${merged!.observed.length} spans, ${credits.length} reset-credit entries into ${appPaths.root}`);
     }
     code = TRANSFER_EXIT.ok;
   } catch (err) { console.error(`${APP_NAME} data transfer: ${String(err)}`); }

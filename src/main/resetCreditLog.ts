@@ -42,6 +42,16 @@ export function balanceChanges(snapshot: UsageSnapshot, last: Map<string, string
   return out;
 }
 
+/** One log line, or null for a blank or partly written one. */
+function parseLine(line: string): ResetCreditEntry | null {
+  if (!line.trim()) return null;
+  try {
+    return JSON.parse(line) as ResetCreditEntry;
+  } catch {
+    return null;
+  }
+}
+
 /** Append-only log of reset-credit balances and spends, beside the usage history. Never pruned: it grows only on changes. */
 class ResetCreditLog {
   private lastHeld: Map<string, string> | null = null;
@@ -54,9 +64,8 @@ class ResetCreditLog {
     try {
       if (!existsSync(appPaths.resetCreditLogFile)) return this.lastHeld;
       for (const line of readFileSync(appPaths.resetCreditLogFile, 'utf8').split('\n')) {
-        if (!line.trim()) continue;
-        const entry = JSON.parse(line) as ResetCreditEntry;
-        if (entry.kind === 'balance') this.lastHeld.set(entry.credentialId, heldKey(entry.balance));
+        const entry = parseLine(line);
+        if (entry?.kind === 'balance') this.lastHeld.set(entry.credentialId, heldKey(entry.balance));
       }
     } catch (err) {
       console.error('[reset-credits] unreadable log, logging every balance again:', err);
@@ -69,7 +78,9 @@ class ResetCreditLog {
     if (!this.pending.length) return;
     try {
       activityStorage().verifyActive();
-      appendFileSync(appPaths.resetCreditLogFile, this.pending.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      // A failed write may have left part of a line; start clean so it can't swallow the next entry.
+      const lead = this.pending.length > entries.length ? '\n' : '';
+      appendFileSync(appPaths.resetCreditLogFile, lead + this.pending.map((e) => `${JSON.stringify(e)}\n`).join(''));
       this.pending = [];
     } catch (err) {
       console.error(`[reset-credits] could not write log, keeping ${this.pending.length} entries for the next try:`, err);

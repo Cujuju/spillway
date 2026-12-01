@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
@@ -20,7 +20,8 @@ const snap = (fetchedAt: string, ...credentials: Partial<Credential>[]): UsageSn
   ({ fetchedAt, strategy: '', credentials: credentials as Credential[] });
 const grant = (id: string, available: number, applicable = 0) =>
   ({ id, label: id, scope: 'general' as const, available, applicable, expiresAt: null, clears: [], givesBackWeekly: null, unavailableReason: null });
-const logged = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+/** Whole entries in the log; a partly written line is skipped, as replay skips it. */
+const logged = () => readFileSync(file, 'utf8').split('\n').filter((l) => l.endsWith('}')).map((l) => JSON.parse(l));
 
 it('logs a balance once per change in held credits, for any provider that reports them', () => {
   const last = new Map<string, string>();
@@ -39,7 +40,7 @@ it('logs a balance once per change in held credits, for any provider that report
   expect(balanceChanges(snap('t4', { ...claude, resetCredits: credits(1, 0, [grant('h', 1), grant('g', 0)]) }), last)).toEqual([]);
 });
 
-it('appends balances and spends, keeps them through a failed write, and resumes from the file', async () => {
+it('appends balances and spends, keeps them through a partly failed write, and resumes from the file', async () => {
   const codex = { id: 'codex-a', provider: 'codex' as const, resetCredits: credits(3) };
   resetCreditLog.observe(snap('2026-12-01T10:00:00Z', codex));
   resetCreditLog.observe(snap('2026-12-01T10:05:00Z', codex));
@@ -47,6 +48,8 @@ it('appends balances and spends, keeps them through a failed write, and resumes 
   resetCreditLog.use(codex, undefined, 'reset', null);
   resetCreditLog.observe(snap('2026-12-01T10:06:00Z', { ...codex, resetCredits: credits(2) }));
   expect(logged()).toHaveLength(1);
+  // The failed write got part of a line out before it stopped.
+  appendFileSync(file, '{"at":"2026-12-01T10:06:00Z","kind":"us');
   storage.offline = false;
   resetCreditLog.observe(snap('2026-12-01T10:10:00Z', { ...codex, resetCredits: credits(2) }));
   expect(logged().map((l) => [l.kind, l.balance?.available ?? l.outcome])).toEqual([['balance', 3], ['use', 'reset'], ['balance', 2]]);

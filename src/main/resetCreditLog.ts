@@ -25,7 +25,8 @@ export function balanceOf(c: Credential): LoggedBalance | null {
 }
 
 /** Held counts only; `applicable` follows limits being hit and cleared, not the balance. */
-const heldKey = (b: LoggedBalance): string => JSON.stringify([b.available, (b.grants ?? []).map((g) => [g.id, g.available])]);
+const heldKey = (b: LoggedBalance): string =>
+  JSON.stringify([b.available, (b.grants ?? []).map((g) => `${g.id}=${g.available}`).sort()]);
 
 /** Balance entries for credentials whose held credits differ from `last`, which is updated in place. */
 export function balanceChanges(snapshot: UsageSnapshot, last: Map<string, string>): ResetCreditEntry[] {
@@ -44,6 +45,8 @@ export function balanceChanges(snapshot: UsageSnapshot, last: Map<string, string
 /** Append-only log of reset-credit balances and spends, beside the usage history. Never pruned: it grows only on changes. */
 class ResetCreditLog {
   private lastHeld: Map<string, string> | null = null;
+  /** Entries a failed write left behind (storage folder offline), written first on the next append. */
+  private pending: ResetCreditEntry[] = [];
 
   private held(): Map<string, string> {
     if (this.lastHeld) return this.lastHeld;
@@ -62,12 +65,14 @@ class ResetCreditLog {
   }
 
   private append(entries: ResetCreditEntry[]): void {
-    if (!entries.length) return;
+    this.pending.push(...entries);
+    if (!this.pending.length) return;
     try {
       activityStorage().verifyActive();
-      appendFileSync(appPaths.resetCreditLogFile, entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      appendFileSync(appPaths.resetCreditLogFile, this.pending.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      this.pending = [];
     } catch (err) {
-      console.error('[reset-credits] could not write log:', err);
+      console.error(`[reset-credits] could not write log, keeping ${this.pending.length} entries for the next try:`, err);
     }
   }
 

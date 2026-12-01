@@ -6,7 +6,11 @@ import type { Credential, ResetCredits, UsageSnapshot } from '@shared/types';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'reset-credits-'));
 const file = path.join(dir, 'reset-credits.jsonl');
-vi.mock('./paths', () => ({ appPaths: { resetCreditLogFile: file }, activityStorage: () => ({ verifyActive: () => undefined }) }));
+const storage = { offline: false };
+vi.mock('./paths', () => ({
+  appPaths: { resetCreditLogFile: file },
+  activityStorage: () => ({ verifyActive: () => { if (storage.offline) throw new Error('storage offline'); } }),
+}));
 const { balanceChanges, resetCreditLog } = await import('./resetCreditLog');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -16,6 +20,7 @@ const snap = (fetchedAt: string, ...credentials: Partial<Credential>[]): UsageSn
   ({ fetchedAt, strategy: '', credentials: credentials as Credential[] });
 const grant = (id: string, available: number, applicable = 0) =>
   ({ id, label: id, scope: 'general' as const, available, applicable, expiresAt: null, clears: [], givesBackWeekly: null, unavailableReason: null });
+const logged = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
 it('logs a balance once per change in held credits, for any provider that reports them', () => {
   const last = new Map<string, string>();
@@ -30,14 +35,24 @@ it('logs a balance once per change in held credits, for any provider that report
     { at: 't3', kind: 'balance', credentialId: 'codex-a', provider: 'codex', balance: { available: 1 } },
     { at: 't3', kind: 'balance', credentialId: 'claude-a', balance: { grants: [{ id: 'g', available: 0 }, { id: 'h', available: 1 }] } },
   ]);
+  // Same grants in another order: no change.
+  expect(balanceChanges(snap('t4', { ...claude, resetCredits: credits(1, 0, [grant('h', 1), grant('g', 0)]) }), last)).toEqual([]);
 });
 
-it('appends balances and spends to the file and resumes from it without repeating a balance', () => {
+it('appends balances and spends, keeps them through a failed write, and resumes from the file', async () => {
   const codex = { id: 'codex-a', provider: 'codex' as const, resetCredits: credits(3) };
   resetCreditLog.observe(snap('2026-12-01T10:00:00Z', codex));
   resetCreditLog.observe(snap('2026-12-01T10:05:00Z', codex));
+  storage.offline = true;
   resetCreditLog.use(codex, undefined, 'reset', null);
   resetCreditLog.observe(snap('2026-12-01T10:06:00Z', { ...codex, resetCredits: credits(2) }));
-  const lines = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  expect(lines.map((l) => [l.kind, l.balance?.available ?? l.outcome])).toEqual([['balance', 3], ['use', 'reset'], ['balance', 2]]);
+  expect(logged()).toHaveLength(1);
+  storage.offline = false;
+  resetCreditLog.observe(snap('2026-12-01T10:10:00Z', { ...codex, resetCredits: credits(2) }));
+  expect(logged().map((l) => [l.kind, l.balance?.available ?? l.outcome])).toEqual([['balance', 3], ['use', 'reset'], ['balance', 2]]);
+  // A fresh process reads the last balance back from the file.
+  vi.resetModules();
+  const reloaded = (await import('./resetCreditLog')).resetCreditLog;
+  reloaded.observe(snap('2026-12-01T10:15:00Z', { ...codex, resetCredits: credits(2) }));
+  expect(logged()).toHaveLength(3);
 });

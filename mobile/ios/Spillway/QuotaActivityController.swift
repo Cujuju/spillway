@@ -132,7 +132,7 @@ final class QuotaActivityController {
             if existing == nil {
                 await current.end(nil, dismissalPolicy: .immediate)
             } else if !ending && binding?.activityID == current.id && binding?.desktopID == desktopID {
-                observe(current, register: register)
+                observe(current, sendCurrent: true, register: register)
             }
             stagedID = nil
             throw error
@@ -205,7 +205,7 @@ final class QuotaActivityController {
                 if sendCurrent {
                     await endOtherActivities(current)
                     try Task.checkCancellation()
-                    if let token = current.pushToken { _ = try await send(token, current.id, status.hidden, register) }
+                    if let token = current.pushToken { _ = try? await send(token, current.id, status.hidden, register) }
                 }
                 for await token in current.pushTokenUpdates {
                     try Task.checkCancellation()

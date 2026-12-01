@@ -12,12 +12,16 @@ interface Entry {
   controller: AbortController;
   expires: number;
   last?: { bars: string; quotaTime: number | null; sentAt: number };
+  /** Earliest wall-clock ms for a recovery push so the relay stamps a newer APNs second. */
+  minSendAt?: number;
   sending?: Promise<unknown>;
 }
 const ACTIVITY_LIFETIME_MS = 8 * 60 * 60 * 1000;
 const RELAY_TIMEOUT_MS = 15_000;
 const REGISTER_TIMEOUT_MS = 10_000; // Leave time to respond before the phone's 15-second deadline.
 const TIMESTAMP_REFRESH_MS = 15 * 60 * 1000;
+/** Exceeds 1 second so the relay's integer-second aps.timestamp advances past an uncertain push. */
+const RECOVERY_TIMESTAMP_GAP_MS = 1_500;
 
 function resolveRelayEndpoint(): string {
   const override = process.env.SPILLWAY_ACTIVITY_RELAY_URL?.trim();
@@ -39,6 +43,16 @@ export function mobileActivityPush() {
     if (!entry.isAuthorized()) throw new Error('Live Activity authorization revoked.');
   }
 
+  function delay(ms: number, signal: AbortSignal): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) { reject(signal.reason); return; }
+      const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
   async function deliver(entry: Entry, snapshot: Snapshot, signal?: AbortSignal) {
     checkAuthorization(entry);
     signal?.throwIfAborted();
@@ -47,6 +61,11 @@ export function mobileActivityPush() {
     const bars = JSON.stringify(content.providers);
     const last = entry.last;
     if (last?.bars === bars && (last.quotaTime === content.quotaTime || Date.now() - last.sentAt < TIMESTAMP_REFRESH_MS)) return content;
+    if (entry.minSendAt) {
+      await delay(entry.minSendAt - Date.now(), signal ?? AbortSignal.any([shutdown.signal, entry.controller.signal]));
+      checkAuthorization(entry);
+      signal?.throwIfAborted();
+    }
     const endpoint = resolveRelayEndpoint();
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error',
@@ -55,6 +74,7 @@ export function mobileActivityPush() {
     });
     if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry);
     if (!response.ok) throw new Error('Live Activity delivery failed.');
+    entry.minSendAt = undefined;
     entry.last = { bars, quotaTime: content.quotaTime, sentAt: Date.now() };
     return content;
   }
@@ -117,7 +137,10 @@ export function mobileActivityPush() {
         previous?.controller.abort();
         return content;
       } catch (error) {
-        if (attempted && previous && activities.get(id) === previous) previous.last = undefined;
+        if (attempted && previous && activities.get(id) === previous && previous.registration.token === token) {
+          previous.last = undefined;
+          previous.minSendAt = Math.max(previous.minSendAt ?? 0, Date.now() + RECOVERY_TIMESTAMP_GAP_MS);
+        }
         throw error;
       } finally {
         clearTimeout(timer);

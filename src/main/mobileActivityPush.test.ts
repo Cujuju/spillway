@@ -150,13 +150,27 @@ it('cancels the replacement relay fetch when the phone disconnects', async () =>
   }
 });
 
-it('re-pushes the retained selection on an unchanged snapshot after an uncertain replacement delivery', async () => {
+it('re-pushes the retained selection on a strictly newer second after an uncertain same-second replacement', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.setSystemTime(start);
+  const sendSeconds: number[] = [];
+  relay.mockImplementation(async () => {
+    sendSeconds.push(Math.floor(Date.now() / 1000));
+    return new Response(null, { status: 204 });
+  });
   await sender.register(registration, phone, authorized);
-  relay.mockRejectedValueOnce(new Error('network reset after relay write'));
+  relay.mockImplementationOnce(async () => {
+    sendSeconds.push(Math.floor(Date.now() / 1000));
+    throw new Error('network reset after relay write');
+  });
   await expect(sender.register({ ...registration, hidden: ['["claude","5-hour"]'] }, phone, authorized)).rejects.toThrow();
   await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1_500);
+  await setImmediate();
   expect(relay).toHaveBeenCalledTimes(3);
   expect(contentAt(2)).toEqual(contentAt(0));
+  expect(sendSeconds[2]).toBeGreaterThan(sendSeconds[1]!);
 });
 
 it('shares one registration deadline across the previous send and snapshot lookup', async () => {

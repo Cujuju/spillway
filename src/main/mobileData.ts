@@ -1,10 +1,14 @@
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { rollPastResets } from '@shared/usageWindows';
+import { windowBucket } from '@shared/quotaValue';
 import { appTimeZone } from '@shared/timeFormat';
 import { maskEmails } from '@shared/privacy';
 import type { MobileAccount, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
+import { accountsFor, remainingOf } from '../renderer/src/lib/forecastState';
+import { poolShares, preparePoolEvidence } from '../renderer/src/lib/poolCapacity';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
-import type { ActivityBucket, UsageSnapshot } from '@shared/types';
+import type { ActivityBucket, HistorySample, UsageSnapshot } from '@shared/types';
+import { history } from './historyStore';
 import { activityLog } from './activityService';
 import { clickhouseActivityReader } from './clickhouseService';
 import { proxy } from './proxySupervisor';
@@ -38,23 +42,41 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
   return [...totals.values()];
 }
 
+export function mobileQuotaPools(snapshot: UsageSnapshot | null, samples: HistorySample[], buckets: ActivityBucket[]): NonNullable<MobileSnapshot['quotaPools']> {
+  const credentials = (snapshot?.credentials ?? []).filter((c) => !c.disabled && !c.apiKey);
+  const evidence = preparePoolEvidence(samples, buckets);
+  const summarize = (kind: 'fiveHour' | 'weekly') => {
+    const keyFor = (c: (typeof credentials)[number]) =>
+      c.windows.find((w) => !w.scoped && w.usedPercent !== null && windowBucket(c.provider, w) === kind)?.key;
+    const shares = poolShares(samples, credentials, keyFor, buckets, evidence);
+    const accounts = credentials.flatMap((c) => {
+      const key = keyFor(c);
+      return key === undefined ? [] : accountsFor([c], key, shares);
+    });
+    return accounts.length ? { remaining: remainingOf(accounts), accounts: accounts.length } : null;
+  };
+  return { fiveHour: summarize('fiveHour'), weekly: summarize('weekly') };
+}
+
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
   const fetchedAt = Date.now();
   const span = rangeSpan(range, fetchedAt, { from: '', to: '' }, null);
-  const [local, older] = await Promise.all([
-    activityLog.call('buckets', daysToFetch(range, span, fetchedAt)),
+  const [{ held: local, forecast }, older] = await Promise.all([
+    activityLog.call('bucketSnapshot', daysToFetch(range, span, fetchedAt)),
     clickhouseActivityReader.buckets(span),
   ]);
   const earliest = local.reduce((min, row) => Math.min(min, row.start), Infinity);
   const boundary = Number.isFinite(earliest) ? floorTo(earliest, 'day') : earliest;
   const archive = older.state === 'ok' ? older.buckets.filter((row) => row.start < boundary) : [];
   const snapshot = usage.latest();
+  const current = snapshot && rollPastResets(snapshot, fetchedAt);
   const settings = getSettings();
   return {
     fetchedAt, span,
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
-    accounts: mobileAccounts(snapshot && rollPastResets(snapshot, fetchedAt), settings.dashboard.showEmails),
+    accounts: mobileAccounts(current, settings.dashboard.showEmails),
+    quotaPools: mobileQuotaPools(current, history.all(), forecast),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,
     timeZone: appTimeZone(),

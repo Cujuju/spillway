@@ -29,7 +29,6 @@ function App() {
   const visibleSnapshot = () => tab() === 'dashboard' || loadedRange() === range() ? snapshot() : undefined;
   const theme = createMemo(() => resolveTheme(snapshot()?.theme ?? 'tonal', dark()));
   let generation = 0;
-  let content!: HTMLElement;
 
   createEffect(() => {
     paintTheme(document.documentElement, theme());
@@ -38,9 +37,10 @@ function App() {
     void desktop.chrome({
       scheme: snapshot()?.theme === 'system' ? 'system' : theme().scheme,
       accent: theme().palette.accentLight,
+      background: theme().palette.background,
       tab: tab(),
       editing: editing() ? 'true' : 'false',
-      refresh: transport() ? loading() ? 'busy' : 'ready' : 'hidden',
+      refresh: transport() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
     }).catch(() => undefined);
   });
 
@@ -64,7 +64,7 @@ function App() {
 
   function open(tab: MobileTab): void {
     select(tab);
-    content.scrollTop = 0;
+    window.scrollTo(0, 0);
   }
 
   async function pair(): Promise<void> {
@@ -113,7 +113,7 @@ function App() {
       const value: unknown = event instanceof CustomEvent ? event.detail : null;
       if (value === 'dashboard' || value === 'activity' || value === 'connection') open(value);
     };
-    const reload = () => void refresh();
+    const reload = () => { if (!loading()) void refresh(); };
     window.addEventListener('spillway-tab', switchTab);
     window.addEventListener('spillway-refresh', reload);
     const scheme = () => setDark(colorScheme.matches);
@@ -131,10 +131,7 @@ function App() {
 
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
-      <header class="masthead">
-        <h1>{tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Connection'}</h1>
-      </header>
-      <main ref={content}>
+      <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Connection'}>
         <div class="page">
           <Show when={tab() === 'connection'} fallback={
             <Show when={transport()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>

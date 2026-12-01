@@ -3,6 +3,7 @@ import { emptyCounts } from '@shared/activityCounts';
 import type { ActivityBucket, Credential, CredentialPlan, HistorySample } from '@shared/types';
 import { consumedBetween } from '@shared/usageWindows';
 import { measuredSessionUsd, poolShares, preparePoolEvidence } from './poolCapacity';
+import { accountsFor, remainingOf } from './forecastState';
 import { poolSummary, project } from './forecast';
 import { pastSeries } from './poolHistory';
 import { poolSegments } from './poolWindows';
@@ -30,6 +31,17 @@ describe('poolShares', () => {
     expect(shares.get('pro')!.share).toBeCloseTo(1 / 6);
     // 1% of the pool is 6/5% of the Max session window and 6% of the Pro one.
     expect(shares.get('pro')!.cost.five_hour).toBeCloseTo(6);
+  });
+  it('normalizes capacity across providers whose equivalent windows have different keys', () => {
+    const claude = account('max', MAX_5X);
+    const codex = { ...account('pro', PRO), provider: 'codex' };
+    claude.windows[0]!.usedPercent = 20;
+    codex.windows[0]!.key = 'primary';
+    codex.windows[0]!.usedPercent = 50;
+    const keyFor = (c: Credential) => c.windows[0]!.key;
+    const creds = [claude, codex];
+    const shares = poolShares([], creds, keyFor, []);
+    expect(remainingOf(creds.flatMap((c) => accountsFor([c], keyFor(c), shares)))).toBeCloseTo((5 * 80 + 50) / 6);
   });
   it('sizes weekly windows from each account\'s own 5-hour-to-weekly ratio', () => {
     // Pro: 50% of a session moved weekly 5% (10:1). Max 5x: 50% moved weekly 7.1% (7:1).

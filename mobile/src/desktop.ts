@@ -5,6 +5,7 @@ type Chrome = {
   scheme: 'dark' | 'light' | 'system';
   tab: MobileTab;
   accent: string;
+  background: string;
   editing: 'true' | 'false';
   refresh: 'hidden' | 'ready' | 'busy';
 };

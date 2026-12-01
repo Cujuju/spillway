@@ -25,11 +25,17 @@ export interface MobileAccount {
   plan: string | null;
   windows: Pick<LimitWindow, 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'>[];
 }
+export interface MobileQuotaPool {
+  remaining: number;
+  accounts: number;
+}
+
 export interface MobileSnapshot {
   fetchedAt: number;
   quotaAt: string | null;
   proxyState: ProxyState;
   accounts: MobileAccount[];
+  quotaPools?: { fiveHour: MobileQuotaPool | null; weekly: MobileQuotaPool | null };
   theme: string;
   zipCode: string;
   timeZone: string;

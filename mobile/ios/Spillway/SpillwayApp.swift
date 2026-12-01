@@ -32,7 +32,9 @@ final class CompanionController: UIViewController, UITabBarDelegate {
     private static let tabBarHeight: CGFloat = 49
     private let bridge = CompanionBridge()
     private let tabs = UITabBar()
-    private let refresh = UIButton(configuration: .glass())
+    private let titleBar = UINavigationBar()
+    private let titleItem = UINavigationItem()
+    private let refresh = UIRefreshControl()
     private weak var web: WKWebView?
 
     override func loadView() {
@@ -41,13 +43,13 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = bridge
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.scrollView.bounces = false
+        web.scrollView.alwaysBounceVertical = true
         web.underPageBackgroundColor = .systemBackground
         self.web = web
 
         let host = UIView()
         view = host
-        [web, tabs, refresh].forEach {
+        [web, titleBar, tabs].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             host.addSubview($0)
         }
@@ -57,25 +59,25 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         }
         tabs.selectedItem = tabs.items?.first
         tabs.isHidden = true
-        refresh.isHidden = true
-        refresh.configuration?.image = UIImage(systemName: "arrow.clockwise")
-        refresh.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-        refresh.accessibilityLabel = "Refresh desktop data"
-        refresh.addTarget(self, action: #selector(refreshData), for: .touchUpInside)
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        titleBar.standardAppearance = appearance
+        titleBar.scrollEdgeAppearance = appearance
+        titleBar.setItems([titleItem], animated: false)
+        refresh.addTarget(self, action: #selector(refreshData), for: .valueChanged)
 
         NSLayoutConstraint.activate([
             web.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            web.topAnchor.constraint(equalTo: host.topAnchor),
+            web.topAnchor.constraint(equalTo: titleBar.bottomAnchor),
             web.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             tabs.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             tabs.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             tabs.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             tabs.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -Self.tabBarHeight),
-            refresh.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: 6),
-            refresh.trailingAnchor.constraint(equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            refresh.widthAnchor.constraint(equalToConstant: 44),
-            refresh.heightAnchor.constraint(equalTo: refresh.widthAnchor),
+            titleBar.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
+            titleBar.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            titleBar.trailingAnchor.constraint(equalTo: host.trailingAnchor),
         ])
 
         bridge.controller = self
@@ -98,20 +100,32 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         default: .unspecified
         }
         setNeedsStatusBarAppearanceUpdate()
-        if let accent = state["accent"], accent.count == 7, accent.first == "#",
-           let rgb = UInt32(accent.dropFirst(), radix: 16) {
-            let scale = CGFloat(UInt8.max)
-            tabs.tintColor = UIColor(red: CGFloat((rgb >> 16) & 255) / scale,
-                                     green: CGFloat((rgb >> 8) & 255) / scale,
-                                     blue: CGFloat(rgb & 255) / scale, alpha: 1)
-        }
+        view.backgroundColor = color(state["background"]) ?? .systemBackground
+        tabs.tintColor = color(state["accent"])
+
         if let name = state["tab"], let tab = CompanionTab(rawValue: name),
            let index = CompanionTab.allCases.firstIndex(of: tab) {
             tabs.selectedItem = tabs.items?[index]
+            titleItem.title = switch tab {
+            case .dashboard: "Quota"
+            case .activity: "Activity"
+            case .connection: "Connection"
+            }
         }
         tabs.isHidden = state["editing"] == "true"
-        refresh.isHidden = state["refresh"] == "hidden"
-        refresh.isEnabled = state["refresh"] == "ready"
+        let mode = state["refresh"]
+        if mode != "busy", refresh.isRefreshing { refresh.endRefreshing() }
+        let control = mode == "hidden" ? nil : refresh
+        if web?.scrollView.refreshControl !== control { web?.scrollView.refreshControl = control }
+    }
+
+    private func color(_ value: String?) -> UIColor? {
+        guard let value, value.count == 7, value.first == "#",
+              let rgb = UInt32(value.dropFirst(), radix: 16) else { return nil }
+        let scale = CGFloat(UInt8.max)
+        return UIColor(red: CGFloat(UInt8(truncatingIfNeeded: rgb >> 16)) / scale,
+                       green: CGFloat(UInt8(truncatingIfNeeded: rgb >> 8)) / scale,
+                       blue: CGFloat(UInt8(truncatingIfNeeded: rgb)) / scale, alpha: 1)
     }
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {

@@ -17,27 +17,15 @@ button:disabled { opacity: var(--opacity-disabled); }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--color-accent-light); outline-offset: 2px; }
 h1, h2, h3, p { margin: 0; }
 
-.app-shell { height: 100%; display: flex; flex-direction: column; }
-.masthead {
-  display: flex;
-  align-items: center;
-  min-height: calc(env(safe-area-inset-top) + 56px);
-  padding: env(safe-area-inset-top) max(env(safe-area-inset-right), var(--phone-pad)) 0 max(env(safe-area-inset-left), var(--phone-pad));
-  padding-right: calc(max(env(safe-area-inset-right), var(--phone-pad)) + var(--touch) + var(--spacing-3));
-  border-bottom: 1px solid var(--color-border);
-}
-main { min-height: 0; flex: 1; overflow-y: auto; }
 .page {
   display: grid;
   align-content: start;
   gap: var(--spacing-3);
-  min-height: 100%;
   max-width: 680px;
   margin: auto;
   padding: var(--spacing-4) max(env(safe-area-inset-right), var(--phone-pad)) calc(var(--spacing-6) + var(--native-tab-bar, 0px) + env(safe-area-inset-bottom)) max(env(safe-area-inset-left), var(--phone-pad));
 }
 .app-shell.editing .page { padding-bottom: var(--spacing-6); }
-h1 { font-size: 1.5rem; letter-spacing: -.025em; line-height: 1.15; }
 h2 { font-size: 1.05rem; }
 h3 { font-size: .94rem; }
 .secondary, .stat small { color: var(--color-text-secondary); font-size: .82rem; }
@@ -101,6 +89,13 @@ h3 { font-size: .94rem; }
 .quota-track div { height: 100%; border-radius: inherit; }
 .limit-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-top: 3px; font-size: .71rem; }
 .limit-meta:empty { display: none; }
+.pool h2 { padding: var(--spacing-3) var(--spacing-4) 0; font-size: .84rem; }
+.pool-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pool-window { display: grid; gap: var(--spacing-1); padding: var(--spacing-2) var(--spacing-4) var(--spacing-3); }
+.pool-window + .pool-window { border-inline-start: 1px solid var(--color-border); }
+.pool-window > span, .pool-window small { color: var(--color-text-secondary); font-size: .78rem; }
+.pool-window strong { font-size: 1.4rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.pool-window .quota-track { margin-top: var(--spacing-1); }
 .quota-as-of { font-variant-numeric: tabular-nums; }
 
 .stats { overflow: hidden; }

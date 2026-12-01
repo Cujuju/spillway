@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
+import type { MobileAccount, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { dateTime, quotaPercent } from '@/lib/format';
@@ -27,6 +27,21 @@ function Limit(props: { limit: MobileAccount['windows'][number] }) {
   );
 }
 
+function PoolWindow(props: { label: string; pool: MobileQuotaPool | null }) {
+  const remaining = () => Math.min(FULL_QUOTA, Math.max(0, props.pool?.remaining ?? 0));
+  return (
+    <div class="pool-window">
+      <span>{props.label}</span>
+      <Show when={props.pool} fallback={<small>No quota data</small>}>
+        <strong>{quotaPercent(remaining())} <small>left</small></strong>
+        <div class="quota-track" aria-hidden="true">
+          <div style={{ width: `${remaining()}%`, background: quotaColor(FULL_QUOTA - remaining(), false) }} />
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 export function Dashboard(props: { snapshot: MobileSnapshot }) {
   const [provider, setProvider] = createSignal<string | null>(null);
   const providers = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
@@ -36,6 +51,15 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
   })));
   return (
     <>
+      <Show when={props.snapshot.quotaPools}>{(pools) => (
+        <section class="card pool" aria-label="Shared quota pool">
+          <h2>Shared quota pool</h2>
+          <div class="pool-windows">
+            <PoolWindow label="5-hour" pool={pools().fiveHour} />
+            <PoolWindow label="Weekly" pool={pools().weekly} />
+          </div>
+        </section>
+      )}</Show>
       <Show when={props.snapshot.proxyState !== 'running'}>
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>

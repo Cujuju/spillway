@@ -91,7 +91,7 @@ jobs:
         run: git -C ../CLIProxyAPI fetch --no-tags https://github.com/router-for-me/CLIProxyAPI.git "refs/tags/v*:refs/tags/v*"
       - uses: actions/setup-go@v7
         with:
-          go-version-file: CLIProxyAPI/go.mod
+          go-version-file: desktop/mobile/transport/go.mod
           cache-dependency-path: |
             CLIProxyAPI/go.sum
             desktop/mobile/transport/go.sum

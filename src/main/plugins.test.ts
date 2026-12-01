@@ -32,14 +32,11 @@ const BASE = `${ENDPOINT}/v8/management`;
 const fetch = vi.fn<typeof globalThis.fetch>();
 const plugin = (enabled: boolean, registered: boolean) => ({ id: 'gemini-cli', enabled, registered, effective_enabled: enabled && registered });
 const listing = (plugins: object[], support = '0') => Response.json({ plugins }, { headers: { 'X-CPA-SUPPORT-PLUGIN': support } });
-const withFields = {
-  ...plugin(true, true),
-  config_fields: [
-    { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'] },
-    { name: 'max-entries', type: 'integer', default: 100 },
-    { name: 'priority', type: 'integer', default: 0 },
-  ],
-};
+// `priority` is host-owned, so listings hide it and saves refuse it.
+const withFields = { ...plugin(true, true), config_fields: [
+  { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'] },
+  { name: 'max-entries', type: 'integer', default: 100 }, { name: 'priority', type: 'integer', default: 0 },
+] };
 const requests = () => fetch.mock.calls.map(([url, options]) => `${options?.method} ${String(url).slice(BASE.length)}`);
 const restartRequired = () => Response.json({
   error: 'plugin_update_requires_restart',
@@ -213,9 +210,7 @@ it('hides host-owned keys and refuses undeclared, host-owned or mistyped values 
   const before = fixture.yaml;
   expect((await listPlugins()).plugins[0]?.settings.map((s) => s.name)).toEqual(['log-level', 'max-entries']);
   const refused: Record<string, PluginSettingValue>[] = [{ priority: 5 }, { enabled: false }, { unknown: 'x' }, { 'log-level': 'verbose' }, { 'max-entries': 1.5 }, { 'max-entries': '5' }];
-  for (const values of refused) {
-    await expect(setPluginSettings('gemini-cli', values)).rejects.toThrow();
-  }
+  for (const values of refused) await expect(setPluginSettings('gemini-cli', values)).rejects.toThrow();
   await expect(setPluginSettings('missing', {})).rejects.toThrow('not installed');
   expect(fixture.yaml).toBe(before);
   expect(fixture.applyConfig).not.toHaveBeenCalled();

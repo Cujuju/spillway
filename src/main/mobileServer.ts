@@ -17,6 +17,7 @@ export type ActivityRegister = (
   payload: { id: string; token: string; hidden: string[]; sandbox?: boolean },
   phoneId: string | null,
   isAuthorized: () => boolean,
+  signal: AbortSignal,
 ) => Promise<QuotaActivityContent>;
 
 async function acceptRegistration(
@@ -25,6 +26,9 @@ async function acceptRegistration(
   const chunks: Buffer[] = [];
   let size = 0;
   const unauthorized = () => reply(res, 401, { error: 'Pair with Spillway again.' });
+  const disconnect = new AbortController();
+  const onClose = () => { if (!res.writableEnded) disconnect.abort(); };
+  res.once('close', onClose);
   try {
     for await (const chunk of req) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -33,10 +37,12 @@ async function acceptRegistration(
       chunks.push(buf);
     }
     if (!isAuthorized()) return unauthorized();
-    const content = await register(JSON.parse(Buffer.concat(chunks).toString('utf8')), phoneId, isAuthorized);
+    const content = await register(JSON.parse(Buffer.concat(chunks).toString('utf8')), phoneId, isAuthorized, disconnect.signal);
     return isAuthorized() ? reply(res, 200, { content }) : unauthorized();
   } catch {
     return isAuthorized() ? reply(res, 503, { error: 'Live Activity registration failed.' }) : unauthorized();
+  } finally {
+    res.off('close', onClose);
   }
 }
 

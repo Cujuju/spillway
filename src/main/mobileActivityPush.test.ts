@@ -21,6 +21,7 @@ const phone = 'phone-id';
 const authorized = () => true;
 const start = new Date('2026-12-01T12:00:00Z');
 const lookupInterval = 15 * 60 * 1000;
+const registrationTimeoutMs = 10_000;
 const snapshot = (time: number, remaining = 80) => ({
   quotaAt: new Date(Number(start) + time).toISOString(),
   providerQuotaPools: [{ provider: 'claude', columns: [{ label: '5-hour', pool: { remaining, accounts: 1 } }] }],
@@ -31,6 +32,13 @@ let sender: ReturnType<typeof mobileActivityPush>;
 async function refresh() {
   usage.emit('snapshot');
   await setImmediate();
+}
+
+async function expectPreviousRefresh(callCount: number) {
+  takeSnapshot.mockResolvedValue(snapshot(2, 40));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(callCount);
+  expect(JSON.parse(String(relay.mock.lastCall?.[1]?.body))).toMatchObject({ token: registration.token });
 }
 
 function deferred<T>() {
@@ -94,6 +102,76 @@ it('keeps sending to the old registration until a replacement succeeds', async (
   await refresh();
   expect(relay).toHaveBeenCalledTimes(5);
   expect(JSON.parse(String(relay.mock.calls[4]?.[1]?.body))).toMatchObject({ token: replacement.token });
+});
+
+it('cancels a replacement waiting for a previous send without aborting that send', async () => {
+  await sender.register(registration, phone, authorized);
+  const delivery = deferred<Response>();
+  relay.mockReturnValueOnce(delivery.promise);
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  const previousSignal = relay.mock.lastCall?.[1]?.signal;
+
+  const disconnect = new AbortController();
+  const replacement = sender.register({ ...registration, token: 'cd' }, phone, authorized, disconnect.signal);
+  disconnect.abort();
+  await expect(replacement).rejects.toMatchObject({ name: 'AbortError' });
+  expect(previousSignal?.aborted).toBe(false);
+  expect(relay).toHaveBeenCalledTimes(2);
+
+  delivery.resolve(new Response(null, { status: 204 }));
+  await expectPreviousRefresh(3);
+});
+
+it('cancels the replacement relay fetch when the phone disconnects', async () => {
+  await sender.register(registration, phone, authorized);
+  const server = await startMobileServer(0, {
+    authorize: () => phone,
+    confirm: async () => false,
+  }, () => Promise.reject(new Error('Unexpected overview request.')), undefined, sender.register);
+  try {
+    const delivery = deferred<Response>();
+    relay.mockReturnValueOnce(delivery.promise);
+    const disconnect = new AbortController();
+    const post = request(`${server.url}/v1/live-activity`, {
+      method: 'POST', body: JSON.stringify({ ...registration, token: 'cd' }), signal: disconnect.signal,
+    });
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+    const relaySignal = relay.mock.lastCall?.[1]?.signal;
+    disconnect.abort();
+    await expect(post).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(relaySignal?.aborted).toBe(true));
+
+    delivery.resolve(new Response(null, { status: 204 }));
+    await expectPreviousRefresh(3);
+  } finally {
+    await server.close();
+  }
+});
+
+it('shares one registration deadline across the previous send and snapshot lookup', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  await sender.register(registration, phone, authorized);
+  const delivery = deferred<Response>();
+  relay.mockReturnValueOnce(delivery.promise);
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+
+  const ready = deferred<Awaited<ReturnType<typeof mobileQuotaSnapshot>>>();
+  takeSnapshot.mockReturnValueOnce(ready.promise);
+  const replacement = sender.register({ ...registration, token: 'cd' }, phone, authorized);
+  const rejected = expect(replacement).rejects.toMatchObject({ name: 'TimeoutError' });
+  await vi.advanceTimersByTimeAsync(registrationTimeoutMs - 1);
+  delivery.resolve(new Response(null, { status: 204 }));
+  await setImmediate();
+  expect(takeSnapshot).toHaveBeenCalledTimes(3);
+
+  await vi.advanceTimersByTimeAsync(1);
+  await rejected;
+  ready.resolve(snapshot(1, 60));
+  await expectPreviousRefresh(3);
 });
 
 it('aborts both an active registration and a pending replacement when the phone is revoked', async () => {

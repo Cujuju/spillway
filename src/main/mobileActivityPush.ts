@@ -16,6 +16,7 @@ interface Entry {
 }
 const ACTIVITY_LIFETIME_MS = 8 * 60 * 60 * 1000;
 const RELAY_TIMEOUT_MS = 15_000;
+const REGISTER_TIMEOUT_MS = 10_000; // Leave time to respond before the phone's 15-second deadline.
 const TIMESTAMP_REFRESH_MS = 15 * 60 * 1000;
 
 function resolveRelayEndpoint(): string {
@@ -38,8 +39,9 @@ export function mobileActivityPush() {
     if (!entry.isAuthorized()) throw new Error('Live Activity authorization revoked.');
   }
 
-  async function deliver(entry: Entry, snapshot: Snapshot) {
+  async function deliver(entry: Entry, snapshot: Snapshot, signal?: AbortSignal) {
     checkAuthorization(entry);
+    signal?.throwIfAborted();
     const { id, hidden, token, sandbox } = entry.registration;
     const content = quotaActivityContent(snapshot, hidden);
     const bars = JSON.stringify(content.providers);
@@ -48,7 +50,7 @@ export function mobileActivityPush() {
     const endpoint = resolveRelayEndpoint();
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error',
-      signal: AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
+      signal: signal ?? AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, sandbox: sandbox === true, content }),
     });
     if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry);
@@ -80,7 +82,7 @@ export function mobileActivityPush() {
   }
   usage.on('snapshot', refresh);
   return {
-    async register(registration: Registration, phoneId: string | null, isAuthorized: () => boolean) {
+    async register(registration: Registration, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
       const { id, token, hidden } = registration;
       if (typeof id !== 'string' || !id.length || id.length > 128 || typeof token !== 'string' ||
         !/^(?:[0-9a-f]{2}){1,512}$/.test(token) || !Array.isArray(hidden) || !hidden.every((v) => typeof v === 'string')) {
@@ -89,17 +91,32 @@ export function mobileActivityPush() {
       if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');
       const entry: Entry = { registration, phoneId, isAuthorized, controller: new AbortController(), expires: Date.now() + ACTIVITY_LIFETIME_MS };
       checkAuthorization(entry);
+      signal?.throwIfAborted();
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort(new DOMException('Live Activity registration timed out.', 'TimeoutError')), REGISTER_TIMEOUT_MS);
+      const registerSignal = AbortSignal.any([shutdown.signal, entry.controller.signal, deadline.signal, ...(signal ? [signal] : [])]);
+      let onAbort!: () => void;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(registerSignal.reason);
+        registerSignal.addEventListener('abort', onAbort, { once: true });
+      });
+      const wait = <T>(result: T | Promise<T>) => Promise.race([result, aborted]);
       candidates.set(id, entry);
       try {
         const previous = activities.get(id);
         // An older refresh must finish before the new selection is sent.
-        await previous?.sending?.catch(() => undefined);
-        const content = await deliver(entry, await mobileQuotaSnapshot());
+        await wait(previous?.sending?.catch(() => undefined));
+        registerSignal.throwIfAborted();
+        const snapshot = await wait(mobileQuotaSnapshot());
+        const content = await wait(deliver(entry, snapshot, registerSignal));
         checkAuthorization(entry);
-        previous?.controller.abort();
+        registerSignal.throwIfAborted();
         activities.set(id, entry);
+        previous?.controller.abort();
         return content;
       } finally {
+        clearTimeout(timer);
+        registerSignal.removeEventListener('abort', onAbort);
         if (candidates.get(id) === entry) candidates.delete(id);
       }
     },

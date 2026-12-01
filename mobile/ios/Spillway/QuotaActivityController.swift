@@ -129,7 +129,11 @@ final class QuotaActivityController {
             await endOtherActivities(current)
             if !Task.isCancelled { observe(current, register: register) }
         } catch {
-            if existing == nil { await current.end(nil, dismissalPolicy: .immediate) }
+            if existing == nil {
+                await current.end(nil, dismissalPolicy: .immediate)
+            } else if !ending && !Task.isCancelled && binding?.activityID == current.id && binding?.desktopID == desktopID {
+                observe(current, register: register)
+            }
             stagedID = nil
             throw error
         }

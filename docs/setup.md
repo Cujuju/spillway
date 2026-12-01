@@ -65,11 +65,11 @@ The paired desktop serves the iPhone UI on launch. Desktop releases can update t
 
 1. Set up the desktop checkout and run `pnpm demo --mobile`. This starts the fake proxy and opens desktop Spillway with a throwaway profile.
 2. Open `mobile/ios/Spillway.xcodeproj` in Xcode. Run the **Spillway** scheme on an iPhone simulator. The build bundles the Solid UI from this repo.
-3. In desktop Spillway, open **Settings → Mobile** and copy the simulator code. In the simulator, paste it into **Settings** and tap **Connect**.
+3. In desktop Spillway, open **Settings → System → Mobile** and copy the simulator code. In the simulator, paste it into **Settings** and tap **Connect**.
 
 ### Pair over Tailcat
 
-1. Open **Settings → Mobile** in desktop Spillway. Enable mobile access and start Tailcat.
+1. Open **Settings → System → Mobile** in desktop Spillway. Enable mobile access and start Tailcat.
 2. Select **Show Tailcat QR code**, then open **Settings → Scan QR code** in Spillway on iPhone. Tailcat works without a separate Tailscale app or account.
 3. For an iPhone build from Xcode, select your signing team in the Spillway target.
 
@@ -77,8 +77,8 @@ Desktop Spillway restores its Tailcat connection after restart. Disabling mobile
 
 ### Pair over Tailscale
 
-1. Connect iPhone and desktop to the same tailnet and open **Settings → Mobile** in desktop Spillway. Enable mobile access.
+1. Connect iPhone and desktop to the same tailnet and open **Settings → System → Mobile** in desktop Spillway. Enable mobile access.
 2. Copy and run the **Tailscale Serve** command from Spillway. Enter the HTTPS origin it prints, including the port if present.
-3. Select **Show Tailscale QR code**, then scan it in Spillway on iPhone.
+3. Select the QR icon beside the HTTPS address, then scan the code in Spillway on iPhone.
 
 If you cannot scan, select **Copy code** in the QR dialog and paste it into **Settings** on iPhone. Disabling mobile access revokes previously shared codes. To remove the Serve forwarding rule, run `tailscale serve --https=8443 off`. The iPhone stores its code in Keychain.

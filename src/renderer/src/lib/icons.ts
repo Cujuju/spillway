@@ -44,6 +44,7 @@ export { default as Pencil } from 'lucide-solid/icons/pencil';
 export { default as Play } from 'lucide-solid/icons/play';
 export { default as Plus } from 'lucide-solid/icons/plus';
 export { default as Power } from 'lucide-solid/icons/power';
+export { default as QrCode } from 'lucide-solid/icons/qr-code';
 export { default as RefreshCw } from 'lucide-solid/icons/refresh-cw';
 export { default as RotateCcw } from 'lucide-solid/icons/rotate-ccw';
 export { default as RotateCw } from 'lucide-solid/icons/rotate-cw';

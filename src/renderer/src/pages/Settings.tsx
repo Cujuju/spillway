@@ -19,10 +19,10 @@ import { setSettingsSection as setSection, settings, settingsSection as section,
 const ICON_PX = 14;
 
 const NAV: NavGroup<SettingsSection>[] = [
-  { group: 'App', items: [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'notifications', label: 'Notifications' }, { id: 'startup', label: 'Startup' }, { id: 'mobile', label: 'Mobile' }] },
+  { group: 'App', items: [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'notifications', label: 'Notifications' }, { id: 'startup', label: 'Startup' }] },
   { group: 'Proxy', items: [{ id: 'proxy', label: 'Routing & server' }, { id: 'windowStart', label: 'Rolling windows' }, { id: 'dashboard', label: 'Dashboard' }] },
   { group: 'Data', items: [{ id: 'storage', label: 'Storage' }, { id: 'capture', label: 'Request capture' }, { id: 'clickhouse', label: 'ClickHouse', title: 'ClickHouse export' }] },
-  { group: 'System', items: [{ id: 'updates', label: 'Updates' }, { id: 'about', label: 'About', gapBefore: true }] },
+  { group: 'System', items: [{ id: 'mobile', label: 'Mobile' }, { id: 'updates', label: 'Updates' }, { id: 'about', label: 'About', gapBefore: true }] },
 ];
 
 const STRATEGIES: { value: RoutingStrategy; label: string; help: string }[] = [

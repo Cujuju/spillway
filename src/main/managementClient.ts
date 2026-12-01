@@ -19,6 +19,7 @@ interface PluginEntry {
   id: string;
   enabled: boolean;
   effective_enabled: boolean;
+  registered: boolean;
   oauth_provider_entries?: { identifier: string; name: string }[];
   oauth_providers?: string[];
   metadata?: { name?: string; version?: string };
@@ -37,7 +38,7 @@ interface PluginStoreEntry {
 }
 
 export class ManagementError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code: string | null = null) {
     super(message);
   }
 }
@@ -93,7 +94,8 @@ class ManagementClient {
     if (!res.ok) {
       const detail = typeof data === 'object' ? data as { error?: unknown; message?: unknown } | null : null;
       const message = optStr(detail?.message) ?? (detail?.error === undefined ? `HTTP ${res.status}` : String(detail.error));
-      throw new ManagementError(message, res.status);
+      const code = typeof detail?.error === 'string' ? detail.error : null;
+      throw new ManagementError(message, res.status, code);
     }
     return { data, text, headers: res.headers };
   }
@@ -256,8 +258,11 @@ class ManagementClient {
     try {
       await this.request('POST', '/routing/move-session', { session_id: sessionId, auth_index: authIndex });
     } catch (e) {
-      const text = e instanceof ManagementError ? MOVE_FAILURE_TEXT[e.status] : undefined;
-      throw text ? new ManagementError(text, (e as ManagementError).status) : e;
+      if (e instanceof ManagementError) {
+        const text = MOVE_FAILURE_TEXT[e.status];
+        if (text) throw new ManagementError(text, e.status, e.code);
+      }
+      throw e;
     }
   }
 }

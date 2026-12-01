@@ -90,9 +90,10 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
     const plugins_enabled = doc?.getIn(['plugins', 'enabled']) === true;
     const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, version, author, repository }) => {
       const enabled = doc?.getIn(['plugins', 'configs', id, 'enabled']) !== false;
+      const effectiveEnabled = plugins_enabled && enabled;
       const provider = id === 'gemini-cli' ? id : '';
       return {
-        id, path: pluginPath(id), configured: true, registered: true, enabled, effective_enabled: plugins_enabled && enabled,
+        id, path: pluginPath(id), configured: true, registered: effectiveEnabled, enabled, effective_enabled: effectiveEnabled,
         supports_oauth: !!provider, oauth_provider: provider, oauth_providers: provider ? [provider] : [],
         oauth_provider_entries: provider ? [{ identifier: provider, name }] : [],
         metadata: { name, version, author, github_repository: repository },

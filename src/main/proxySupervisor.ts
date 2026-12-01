@@ -44,6 +44,7 @@ class ProxySupervisor extends EventEmitter {
   private logFile: WriteStream | null = null;
   private userConfigWatcher: FSWatcher | null = null;
   private readonly configApplication = new ProxyConfigApplication({
+    isLive: () => this.attached || (this.proc !== null && !this.stopping),
     getChild: () => this.proc,
     getLastError: () => this.status.lastError,
     setStatus: (patch) => this.setStatus(patch),
@@ -64,9 +65,11 @@ class ProxySupervisor extends EventEmitter {
 
   /** Applies the current settings and overlay. Concurrent live calls share one retry window. */
   applyConfig(): Promise<void> {
-    const child = this.proc;
-    if (!this.attached && (!child || this.stopping)) return Promise.resolve();
-    return this.configApplication.apply(child);
+    return this.configApplication.apply();
+  }
+
+  holdConfig<T>(run: () => Promise<T>): Promise<T> {
+    return this.configApplication.hold(run);
   }
 
   /** True when the proxy was started elsewhere (`--proxy-endpoint`): the app never stops it, so its event stream doesn't end on quit. */

@@ -83,6 +83,32 @@ describe('applying proxy config', () => {
     expect(proxy.getStatus().lastError).toBeNull();
   });
 
+  it('applies once after a hold writes the user config', async () => {
+    await proxy.start();
+    writeProxyConfig.mockClear();
+    let userConfig = '';
+    const writtenConfigs: string[] = [];
+    writeProxyConfig.mockImplementation(() => { writtenConfigs.push(userConfig); return null; });
+    let finishInstall!: () => void;
+    const installFinished = new Promise<void>((resolve) => { finishInstall = resolve; });
+    const holding = proxy.holdConfig(async () => {
+      await installFinished;
+      userConfig = 'installed plugin';
+      return userConfig;
+    });
+    const settled = vi.fn();
+    const applies = [proxy.applyConfig().then(settled), proxy.applyConfig().then(settled)];
+
+    await Promise.resolve();
+    expect(writeProxyConfig).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+
+    finishInstall();
+    await expect(holding).resolves.toBe('installed plugin');
+    await Promise.all(applies);
+    expect(writtenConfigs).toEqual(['installed plugin']);
+  });
+
   it('reports an exhausted retry and clears its error on a later apply', async () => {
     vi.stubGlobal('process', { ...process, platform: 'win32' });
     await proxy.start();

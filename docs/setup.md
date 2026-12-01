@@ -53,3 +53,32 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 - "Start minimized" applies to login launches via `wasOpenedAtLogin`. macOS may ask you to approve the login item in System Settings → General → Login Items.
 - Keys are encrypted with the macOS Keychain; the first launch may ask for access.
 - Data lives in `~/Library/Application Support/Spillway`.
+
+## iPhone companion
+
+The [iPhone app](../mobile/ios/Spillway.xcodeproj) requires iOS 26 or later and shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. On iPhone, Quota starts with a table of remaining quota by provider. Pull down on Quota or Activity to refresh. Spillway desktop supplies the data while it runs. Building the companion or the desktop Tailcat host requires Go 1.27.1 or newer.
+
+
+The paired desktop serves the iPhone UI on launch. Desktop releases can update the UI without reinstalling the iPhone app. The iPhone bundles a copy for pairing and for when the desktop is unreachable. Changes to the native iOS shell or Tailcat still require a new signed iPhone build.
+
+### Simulator demo
+
+1. Set up the desktop checkout and run `pnpm demo --mobile`. This starts the fake proxy and opens desktop Spillway with a throwaway profile.
+2. Open `mobile/ios/Spillway.xcodeproj` in Xcode. Run the **Spillway** scheme on an iPhone simulator. The build bundles the Solid UI from this repo.
+3. In desktop Spillway, open **Settings → Mobile** and copy the simulator code. In the simulator, paste it into **Settings** and tap **Connect**.
+
+### Pair over Tailcat
+
+1. Open **Settings → Mobile** in desktop Spillway. Enable mobile access and start Tailcat.
+2. Select **Show Tailcat QR code**, then open **Settings → Scan QR code** in Spillway on iPhone. Tailcat works without a separate Tailscale app or account.
+3. For an iPhone build from Xcode, select your signing team in the Spillway target.
+
+Desktop Spillway restores its Tailcat connection after restart. Disabling mobile access revokes the pairing, so generate a new code when you enable access again.
+
+### Pair over Tailscale
+
+1. Connect iPhone and desktop to the same tailnet and open **Settings → Mobile** in desktop Spillway. Enable mobile access.
+2. Copy and run the **Tailscale Serve** command from Spillway. Enter the HTTPS origin it prints, including the port if present.
+3. Select **Show Tailscale QR code**, then scan it in Spillway on iPhone.
+
+If you cannot scan, select **Copy code** in the QR dialog and paste it into **Settings** on iPhone. Disabling mobile access revokes previously shared codes. To remove the Serve forwarding rule, run `tailscale serve --https=8443 off`. The iPhone stores its code in Keychain.

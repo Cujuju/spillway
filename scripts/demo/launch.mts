@@ -59,6 +59,7 @@ export interface DemoOptions {
   /** Chrome DevTools Protocol port for scripted control (screenshots). */
   debuggingPort?: number;
   clickhouse?: boolean;
+  mobile?: boolean;
 }
 
 /** The maintainer's UI settings; behaviour that would reach past the throwaway profile (login item, tray, notifications, updates) stays off. */
@@ -120,7 +121,7 @@ function olderFacts(data: DemoData): DemoClickHouseRow[] {
 const SCRATCH_RM_RETRIES = 10;
 const SCRATCH_RM_RETRY_DELAY_MS = 100;
 
-export async function launchDemo({ theme = DARK_THEME, debuggingPort, clickhouse: withClickHouse }: DemoOptions = {}): Promise<DemoApp> {
+export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, clickhouse: withClickHouse }: DemoOptions = {}): Promise<DemoApp> {
   const data = generate(Date.now());
   const scratch = mkdtempSync(path.join(tmpdir(), 'spillway-demo-'));
   const profile = path.join(scratch, 'profile');
@@ -139,6 +140,7 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, clickhouse
   const args = ['.', `--user-data-dir=${profile}`, `--proxy-endpoint=${proxy.endpoint}`];
   // The throwaway home has no login keychain, so macOS would block startup on a Keychain prompt; Chromium's mock keychain stands in.
   if (process.platform === 'darwin') args.push('--use-mock-keychain');
+  if (mobile) args.push('--mobile-demo');
   if (debuggingPort) args.push(`--remote-debugging-port=${debuggingPort}`);
   const child = spawn(electron, args, { cwd: ROOT, env, stdio: 'inherit' });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));

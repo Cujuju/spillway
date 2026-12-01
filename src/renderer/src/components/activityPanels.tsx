@@ -6,7 +6,7 @@ import { accountKey, clientKey } from '@shared/activityScope';
 import { clientLabel } from '../lib/accountScope';
 import type { ActivityBucket } from '@shared/types';
 import { metricValue, type AccountRow, type ClientRow, type ModelEffortRow, type ModelRow, type SeriesPoint, type Summary } from '../lib/activityStats';
-import { settings } from '../store';
+import { activeTheme, settings } from '../store';
 import { pct } from '../lib/format';
 import type { BucketUnit, Span } from '../lib/activityRange';
 import { ActivityHeatmap } from './ActivityHeatmap';
@@ -141,7 +141,7 @@ export const PANELS: Record<ActivityPanelKind, PanelDef> = {
     switchesMetric: true,
     minSize: { width: 380, height: 220 },
     createBody: (spec, data) => (
-      <ActivityRhythm zipCode={settings().activity.zipCode} rows={data.rows()} span={data.span()} now={data.now()} metric={spec().metric}
+      <ActivityRhythm theme={activeTheme()} zipCode={settings().activity.zipCode} rows={data.rows()} span={data.span()} now={data.now()} metric={spec().metric}
         format={(s) => formatMetric(spec().metric)(s)} tooltip={countRows} />
     ),
   },

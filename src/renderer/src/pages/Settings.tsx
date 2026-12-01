@@ -4,6 +4,7 @@ import { AboutSection } from '../components/AboutSection';
 import { ActivityStorageSettings } from '../components/ActivityStorage';
 import { ClickHouseSettings } from '../components/ClickHouseSettings';
 import { RequestCaptureSettings } from '../components/RequestCapture';
+import { MobileSettings } from '../components/MobileSettings';
 import { NotificationSettings } from '../components/NotificationSettings';
 import { SectionedPage, type NavGroup } from '../components/SectionedPage';
 import { ThemePicker } from '../components/ThemePicker';
@@ -18,7 +19,7 @@ import { setSettingsSection as setSection, settings, settingsSection as section,
 const ICON_PX = 14;
 
 const NAV: NavGroup<SettingsSection>[] = [
-  { group: 'App', items: [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'notifications', label: 'Notifications' }, { id: 'startup', label: 'Startup' }] },
+  { group: 'App', items: [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'notifications', label: 'Notifications' }, { id: 'startup', label: 'Startup' }, { id: 'mobile', label: 'Mobile' }] },
   { group: 'Proxy', items: [{ id: 'proxy', label: 'Routing & server' }, { id: 'windowStart', label: 'Rolling windows' }, { id: 'dashboard', label: 'Dashboard' }] },
   { group: 'Data', items: [{ id: 'storage', label: 'Storage' }, { id: 'capture', label: 'Request capture' }, { id: 'clickhouse', label: 'ClickHouse', title: 'ClickHouse export' }] },
   { group: 'System', items: [{ id: 'updates', label: 'Updates' }, { id: 'about', label: 'About', gapBefore: true }] },
@@ -187,6 +188,7 @@ export function Settings() {
     <SectionedPage nav={NAV} section={section()} onSelect={setSection}>
       <Switch>
         <Match when={section() === 'general'}><General /></Match>
+        <Match when={section() === 'mobile'}><MobileSettings /></Match>
         <Match when={section() === 'appearance'}><Appearance /></Match>
         <Match when={section() === 'startup'}><Startup /></Match>
         <Match when={section() === 'proxy'}><ProxySection /></Match>

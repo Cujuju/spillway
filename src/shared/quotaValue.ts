@@ -82,6 +82,12 @@ export function windowBucket(provider: string, w: { key: string; durationMs: num
   return null;
 }
 
+export function antigravityWindowFamily(key: string): 'gemini' | 'thirdParty' | null {
+  if (AG_SUMMARY_GEMINI.test(key) || key === 'ag_gemini') return 'gemini';
+  if (AG_SUMMARY_3P.test(key) || key === 'ag_claude') return 'thirdParty';
+  return null;
+}
+
 /** True when requests for `model` on `provider` draw from `windowKey`. */
 export function windowAppliesToModel(provider: string, windowKey: string, model: string): boolean {
   const m = model.trim().toLowerCase();
@@ -91,8 +97,8 @@ export function windowAppliesToModel(provider: string, windowKey: string, model:
     return windowKey === 'five_hour' || windowKey === 'seven_day';
   }
   if (provider === 'antigravity') {
-    if (AG_SUMMARY_GEMINI.test(windowKey) || windowKey === 'ag_gemini') return GEMINI_MODEL.test(m);
-    if (AG_SUMMARY_3P.test(windowKey) || windowKey === 'ag_claude') return !GEMINI_MODEL.test(m);
+    const family = antigravityWindowFamily(windowKey);
+    if (family) return GEMINI_MODEL.test(m) === (family === 'gemini');
     return false;
   }
   if (provider === 'codex') {

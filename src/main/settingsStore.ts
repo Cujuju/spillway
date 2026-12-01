@@ -14,6 +14,8 @@ interface Secrets {
   managementKey: string;
   /** Hex key of the encrypted activity database (activityDb.ts). Losing it sets that database aside. */
   databaseKey: string;
+  mobileAccess?: string;
+  mobileTailcat?: Record<string, unknown>;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
 
@@ -87,6 +89,8 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       clientApiKey: parsed.clientApiKey,
       managementKey: present(parsed.managementKey) ? parsed.managementKey : newSecret(),
       databaseKey: present(parsed.databaseKey) ? parsed.databaseKey : newDatabaseKey(),
+      ...(parsed.mobileTailcat && typeof parsed.mobileTailcat === 'object' ? { mobileTailcat: parsed.mobileTailcat } : {}),
+      ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(clickhouse ? { clickhouse } : {}),
     },
     // Files from older versions lack later keys; they get them and are rewritten.
@@ -162,4 +166,12 @@ export async function regenerateClientApiKey(): Promise<string> {
 export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endpoint = ''): Promise<void> {
   const credentials = raw === null ? undefined : { ...validateClickHouseCredentials(raw), endpoint };
   return mutateSecrets((value) => ({ ...value, clickhouse: credentials }));
+}
+
+export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, mobileAccess, mobileTailcat: mobileAccess ? value.mobileTailcat : undefined }));
+}
+
+export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, mobileTailcat }));
 }

@@ -67,9 +67,11 @@ function putCached<V>(cache: Map<string, V>, key: string, value: V): void {
   cache.set(key, value);
 }
 
+export const appTimeZone = (): string => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 /** Invalidates cached date formatters when the effective IANA time zone changes. */
 function invalidateIfTimeZoneChanged(): void {
-  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = appTimeZone();
   if (cachedTimeZone === undefined) {
     cachedTimeZone = timeZone;
     return;

@@ -92,7 +92,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: CLIProxyAPI/go.mod
-          cache-dependency-path: CLIProxyAPI/go.sum
+          cache-dependency-path: |
+            CLIProxyAPI/go.sum
+            desktop/mobile/transport/go.sum
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: desktop/package.json

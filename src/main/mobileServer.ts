@@ -1,0 +1,48 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { createServer, type ServerResponse } from 'node:http';
+import { MOBILE_DEFAULT_RANGE, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+
+const LOOPBACK = '127.0.0.1';
+const digest = (value: string) => createHash('sha256').update(value).digest();
+const HEADER_TIMEOUT_MS = 5_000;
+
+function reply(res: ServerResponse, status: number, value: unknown): void {
+  if (res.destroyed) return;
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(value));
+}
+
+export async function startMobileServer(port: number, token: string, overview: (range: MobileRange) => Promise<MobileSnapshot>, ui?: MobileUIBundle) {
+  const expected = digest(`Bearer ${token}`);
+  const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
+  const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
+    if (!timingSafeEqual(digest(req.headers.authorization ?? ''), expected)) return reply(res, 401, { error: 'Pair with Spillway again.' });
+    if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
+    if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
+    const [pathname, search] = req.url.split('?', 2);
+    if (pathname === MOBILE_UI_PATH && ui) return reply(res, 200, ui);
+    if (pathname !== MOBILE_PATH) return reply(res, 404, { error: 'Unknown path.' });
+    const range = new URLSearchParams(search).get('range') ?? MOBILE_DEFAULT_RANGE;
+    if (!MOBILE_RANGES.includes(range as MobileRange)) return reply(res, 400, { error: 'Unknown time range.' });
+    const validRange = range as MobileRange;
+    let snapshot = pending.get(validRange);
+    if (!snapshot) {
+      snapshot = Promise.resolve().then(() => overview(validRange)).finally(() => pending.delete(validRange));
+      pending.set(validRange, snapshot);
+    }
+    void snapshot.then((data) => reply(res, 200, data), (error: unknown) => {
+      console.error('[mobile] overview failed:', error);
+      reply(res, 503, { error: 'Activity is temporarily unavailable.' });
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, LOOPBACK, resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('Mobile listener address unavailable.');
+  return {
+    url: `http://${LOOPBACK}:${address.port}`,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
+}

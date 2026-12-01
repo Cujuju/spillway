@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Arch, type Configuration } from 'electron-builder';
@@ -20,7 +21,7 @@ const config: Configuration = {
     // Proxy binary for this platform and arch, built by `pnpm proxy:build`.
     // Folders match scripts/build-proxy.mjs and src/main/paths.ts.
     // Only the binary: backup copies left beside it during proxy swaps must not ship.
-    { from: 'resources/bin/${platform}-${arch}', to: 'bin', filter: ['cli-proxy-api', 'cli-proxy-api.exe'] },
+    { from: 'resources/bin/${platform}-${arch}', to: 'bin', filter: ['cli-proxy-api', 'cli-proxy-api.exe', 'spillway-tailcat', 'spillway-tailcat.exe'] },
     // Notification and macOS/Linux tray icon (.png); Windows window and tray icon (.ico). Main reads them from process.resourcesPath.
     { from: 'resources/icon.png', to: 'icon.png' },
     { from: 'resources/icon.ico', to: 'icon.ico' },
@@ -29,12 +30,15 @@ const config: Configuration = {
     { from: 'resources/bin/${platform}-${arch}/LICENSE', to: 'licenses/CLIProxyAPI.txt' },
     // The proxy's compiled-in Go modules (scripts/build-proxy.mjs) and the npm packages bundled into the app (electron.vite.config.ts).
     { from: 'resources/bin/${platform}-${arch}/licenses', to: 'licenses/CLIProxyAPI-dependencies' },
+    { from: 'resources/bin/${platform}-${arch}/Tailcat.LICENSE.txt', to: 'licenses/Tailcat.LICENSE.txt' },
     { from: 'out/licenses', to: 'licenses', filter: ['npm-*.txt'] },
     { from: 'src/renderer/src/assets/providers/LICENSE', to: 'licenses/LobeHub-Icons.txt' },
   ],
   // electron-builder only warns on a missing extraResources source; nothing ships without its license notices.
   beforePack: (context) => {
-    const proxyDir = path.join(import.meta.dirname, 'resources', 'bin', `${context.electronPlatformName}-${Arch[context.arch]}`);
+    const target = `${context.electronPlatformName}-${Arch[context.arch]}`;
+    execFileSync(process.execPath, [path.join(import.meta.dirname, 'scripts', 'build-mobile-transport.mjs'), target], { stdio: 'inherit' });
+    const proxyDir = path.join(import.meta.dirname, 'resources', 'bin', target);
     const npmDir = path.join(import.meta.dirname, 'out', 'licenses');
     const required = [
       { file: path.join(proxyDir, 'LICENSE'), fix: 'pnpm proxy:build for this target' },

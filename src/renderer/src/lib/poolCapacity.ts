@@ -167,8 +167,16 @@ function sizesFromEvidence(accounts: Credential[], evidence: PoolEvidence): Map<
  * Per-account share of the pool for `key` and the cost of 1 pool-percent in each window.
  * Uses all of `samples` and `buckets`: plans change rarely.
  */
-export function poolShares(samples: HistorySample[], credentials: Credential[], key: string, buckets: ActivityBucket[], evidence = preparePoolEvidence(samples, buckets)): Map<string, AccountShare> {
-  const accounts = credentials.filter((c) => !c.disabled && c.windows.some((w) => w.key === key && w.usedPercent !== null));
+export function poolShares(samples: HistorySample[], credentials: Credential[], key: string | ((c: Credential) => string | undefined), buckets: ActivityBucket[], evidence = preparePoolEvidence(samples, buckets)): Map<string, AccountShare> {
+  const keyFor = typeof key === 'string' ? () => key : key;
+  const keys = new Map<string, string>();
+  const accounts = credentials.filter((c) => {
+    if (c.disabled) return false;
+    const selected = keyFor(c);
+    if (selected === undefined || !c.windows.some((w) => w.key === selected && w.usedPercent !== null)) return false;
+    keys.set(c.id, selected);
+    return true;
+  });
   const measured = new Map<string, Map<string, number>>();
   for (const c of accounts) {
     const session = sessionWindow(c);
@@ -197,12 +205,13 @@ export function poolShares(samples: HistorySample[], credentials: Credential[], 
       return [w.key, { size: multiplier * (ratio ?? 1), known: ratio !== null }] as const;
     }))] as const;
   }));
-  const total = accounts.reduce((sum, c) => sum + sizes.get(c.id)!.get(key)!.size, 0);
+  const total = accounts.reduce((sum, c) => sum + sizes.get(c.id)!.get(keys.get(c.id)!)!.size, 0);
   return new Map(accounts.map((c) => {
     const size = sizes.get(c.id)!;
     // Two windows cap each other only when both sizes are measured against the session window.
-    const keyKnown = size.get(key)!.known;
-    const cost = [...size].filter(([k, x]) => k === key || (keyKnown && x.known)).map(([k, x]) => [k, total / x.size] as const);
-    return [c.id, { share: size.get(key)!.size / total, cost: Object.fromEntries(cost) }];
+    const target = keys.get(c.id)!;
+    const keyKnown = size.get(target)!.known;
+    const cost = [...size].filter(([k, x]) => k === target || (keyKnown && x.known)).map(([k, x]) => [k, total / x.size] as const);
+    return [c.id, { share: size.get(target)!.size / total, cost: Object.fromEntries(cost) }];
   }));
 }

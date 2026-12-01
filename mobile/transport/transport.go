@@ -120,6 +120,9 @@ func RegisterActivity(ctx context.Context, address, token, payload string) (Repl
 }
 
 func request(ctx context.Context, address, token, method, suffix, invitation string, payload io.Reader) (Reply, error) {
+	if err := ctx.Err(); err != nil {
+		return Reply{}, err
+	}
 	info, err := tailcat.ParseAddr(tailcat.Addr(address))
 	if err != nil || info.PresharedKey.IsZero() {
 		return Reply{}, errors.New("invalid Tailcat address")
@@ -127,6 +130,8 @@ func request(ctx context.Context, address, token, method, suffix, invitation str
 	tunnel := tailcat.NewClient(tailcat.Addr(address))
 	tunnel.Logf = discardLog
 	defer tunnel.Close()
+	stop := context.AfterFunc(ctx, func() { tunnel.Close() })
+	defer stop()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return tunnel.DialTCPPort(ctx, tunnelPort)
 	}}

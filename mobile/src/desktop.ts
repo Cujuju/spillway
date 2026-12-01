@@ -1,3 +1,4 @@
+import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 
 export type MobileTab = 'dashboard' | 'activity' | 'connection';
@@ -16,7 +17,8 @@ export interface MobileDesktop { id: string; name: string; transport: MobileTran
 export interface MobileDesktops { desktops: MobileDesktop[]; canPair: boolean; startPairing: boolean; legacy: boolean }
 
 type Command =
-  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' }
+  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'activityStatus' | 'endActivity' }
+  | { action: 'setActivity'; hidden: string; content: string }
   | { action: 'forget'; id?: string }
   | { action: 'reorder'; ids: string }
   | { action: 'pair'; code: string }
@@ -46,6 +48,10 @@ async function desktops(): Promise<MobileDesktops> {
 
 export const desktop = {
   desktops,
+  activityStatus: () => invoke<{ active: boolean; hidden: string[] }>({ action: 'activityStatus' }),
+  endActivity: () => invoke<null>({ action: 'endActivity' }),
+  setActivity: (hidden: string[], content: QuotaActivityContent) =>
+    invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content) }),
   scanSupported: () => invoke<boolean>({ action: 'scanSupported' }),
   scan: () => invoke<string | null>({ action: 'scan' }),
   pair: (code: string) => invoke<{ snapshot: MobileSnapshot | null }>({ action: 'pair', code }),

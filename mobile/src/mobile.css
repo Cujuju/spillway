@@ -134,7 +134,7 @@ h3 { font-size: .94rem; }
 .connection { padding: var(--spacing-4); }
 .connection-status { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); }
 .connection label { font-size: .82rem; }
-.connection input, .button {
+.connection input[type=password], .button {
   min-height: var(--touch);
   padding: 0 var(--spacing-3);
   border-radius: var(--radius-card);

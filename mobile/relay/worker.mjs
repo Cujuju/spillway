@@ -1,0 +1,64 @@
+// Adapted from RX Ledger's Cloudflare Worker APNs sender.
+const encode = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+const jsonPart = value => encode(new TextEncoder().encode(JSON.stringify(value)));
+const lifetimeSeconds = 50 * 60;
+let cached;
+
+async function sign(env, now) {
+  const header = jsonPart({ alg: 'ES256', kid: env.APNS_KEY_ID });
+  const claims = jsonPart({ iss: env.APNS_TEAM_ID, iat: now });
+  const pem = env.APNS_KEY_P8.replace(/-----[^-]+-----/g, '').replace(/\s/g, '');
+  const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), c => c.charCodeAt(0)),
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const input = header + '.' + claims;
+  const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(input));
+  return input + '.' + encode(signature);
+}
+
+function valid(content) {
+  return content && (content.quotaTime === null || Number.isFinite(content.quotaTime)) &&
+    Array.isArray(content.providers) && content.providers.every(p => p && typeof p.name === 'string' &&
+      Array.isArray(p.readings) && p.readings.every(r => r && typeof r.label === 'string' &&
+        (r.remaining === null || Number.isFinite(r.remaining) && r.remaining >= 0 && r.remaining <= 100)));
+}
+
+const empty = status => new Response(null, { status });
+export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname !== '/v1/activity') return empty(404);
+    if (request.method !== 'POST') return empty(405);
+    const { success } = await env.PUSH_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' });
+    if (!success) return empty(429);
+    if (!request.body) return empty(400);
+    const reader = request.body.getReader();
+    const bytes = new Uint8Array(8192);
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > bytes.length) { await reader.cancel(); return empty(413); }
+      bytes.set(value, size);
+      size += value.length;
+    }
+    let input;
+    try { input = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size))); } catch { return empty(400); }
+    if (!input || typeof input.token !== 'string' || !/^(?:[a-f0-9]{2}){1,512}$/.test(input.token) || !valid(input.content)) return empty(400);
+    const now = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({ aps: { timestamp: now, event: 'update', 'content-state': input.content } });
+    if (new TextEncoder().encode(payload).length > 4096) return empty(413);
+    try {
+      if (!cached || now >= cached.expires || cached.kid !== env.APNS_KEY_ID) {
+        cached = { token: sign(env, now), expires: now + lifetimeSeconds, kid: env.APNS_KEY_ID };
+      }
+      const host = input.sandbox === true ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
+      const result = await fetch('https://' + host + '/3/device/' + input.token, {
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000), body: payload,
+        headers: { authorization: 'bearer ' + await cached.token, 'apns-topic': 'com.cujuju.spillway.push-type.liveactivity',
+          'apns-push-type': 'liveactivity', 'apns-priority': '5', 'content-type': 'application/json' },
+      });
+      if (result.ok) return empty(204);
+      if (result.status === 410 || (await result.json()).reason === 'BadDeviceToken') return empty(410);
+      return empty(502);
+    } catch { cached = undefined; return empty(503); }
+  },
+};

@@ -1,0 +1,9 @@
+# Spillway Live Activity relay
+
+This independent Cloudflare Worker follows the RX Ledger relay's ES256 signing and gateway pattern. The paired desktop sends only the activity token, delivery environment and selected quota readings. The token authorizes delivery to that individual activity. The Worker fixes the APNs topic and update event, limits payload size and rate-limits senders by IP.
+
+Deploy the Spillway Worker from this directory with Wrangler (`wrangler deploy`), which binds the custom domain `spillway.cujuju.foo` (`https://spillway.cujuju.foo/v1/activity`). Set Worker secrets `APNS_KEY_P8`, `APNS_KEY_ID` and `APNS_TEAM_ID` using Wrangler's secret prompt. Use an APNs key authorized for the Spillway bundle (`com.cujuju.spillway`) and enable Push Notifications for the iPhone app identifier and provisioning profile. Debug iPhone builds target the APNs sandbox and distributed builds target production.
+
+Desktops default to `https://spillway.cujuju.foo/v1/activity`, configurable in Settings → Mobile (or overridden with `SPILLWAY_ACTIVITY_RELAY_URL`).
+
+Verify delivery on a paired, signed iPhone by starting a Live Activity, locking the device and changing a selected provider's quota. Apple schedules low-priority delivery. Desktop mobile access must stay enabled. Restarting the desktop clears in-memory subscriptions; reopen Settings and update the activity to register again.

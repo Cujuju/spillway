@@ -5,6 +5,7 @@ import { resolveTheme } from '@shared/themes';
 import { paintTheme } from '@/lib/theme';
 import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
+import { LiveActivitySettings } from './LiveActivitySettings';
 import { Overview } from './Overview';
 import { desktop, type MobileDesktop, type MobileDesktops, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
@@ -175,6 +176,7 @@ function App() {
           }>
             <Connection list={list()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
               onPair={pair} onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
+            <Show when={paired() && snapshot()}>{(data) => <LiveActivitySettings snapshot={data()} />}</Show>
           </Show>
         </div>
       </main>

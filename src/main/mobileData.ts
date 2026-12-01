@@ -42,6 +42,13 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
   return [...totals.values()];
 }
 
+export async function mobileQuotaSnapshot() {
+  const { forecast } = await activityLog.call('bucketSnapshot', null, false);
+  const snapshot = usage.latest();
+  const current = snapshot && rollPastResets(snapshot, Date.now());
+  return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), forecast) };
+}
+
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
   const fetchedAt = Date.now();
   const span = rangeSpan(range, fetchedAt, { from: '', to: '' }, null);

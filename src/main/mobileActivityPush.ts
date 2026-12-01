@@ -102,18 +102,23 @@ export function mobileActivityPush() {
       });
       const wait = <T>(result: T | Promise<T>) => Promise.race([result, aborted]);
       candidates.set(id, entry);
+      let attempted = false;
+      const previous = activities.get(id);
       try {
-        const previous = activities.get(id);
         // An older refresh must finish before the new selection is sent.
         await wait(previous?.sending?.catch(() => undefined));
         registerSignal.throwIfAborted();
         const snapshot = await wait(mobileQuotaSnapshot());
+        attempted = true;
         const content = await wait(deliver(entry, snapshot, registerSignal));
         checkAuthorization(entry);
         registerSignal.throwIfAborted();
         activities.set(id, entry);
         previous?.controller.abort();
         return content;
+      } catch (error) {
+        if (attempted && previous && activities.get(id) === previous) previous.last = undefined;
+        throw error;
       } finally {
         clearTimeout(timer);
         registerSignal.removeEventListener('abort', onAbort);

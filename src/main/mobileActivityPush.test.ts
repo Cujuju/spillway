@@ -150,6 +150,15 @@ it('cancels the replacement relay fetch when the phone disconnects', async () =>
   }
 });
 
+it('re-pushes the retained selection on an unchanged snapshot after an uncertain replacement delivery', async () => {
+  await sender.register(registration, phone, authorized);
+  relay.mockRejectedValueOnce(new Error('network reset after relay write'));
+  await expect(sender.register({ ...registration, hidden: ['["claude","5-hour"]'] }, phone, authorized)).rejects.toThrow();
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(3);
+  expect(contentAt(2)).toEqual(contentAt(0));
+});
+
 it('shares one registration deadline across the previous send and snapshot lookup', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   await sender.register(registration, phone, authorized);

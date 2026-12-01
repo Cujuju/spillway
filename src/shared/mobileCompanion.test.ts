@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeMobilePairing, type MobilePairing } from './mobileCompanion';
+import { encodeMobilePairing, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
 import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl, quotaActivityContent, quotaWindowID } from './mobileQuotaActivity';
 import { normalizeSettings } from './settings';
 
@@ -12,6 +12,16 @@ describe('encodeMobilePairing', () => {
     expect(code.startsWith(PREFIX)).toBe(true);
     expect(code.slice(PREFIX.length)).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(JSON.parse(Buffer.from(code.slice(PREFIX.length), 'base64url').toString('utf8'))).toEqual(pairing);
+  });
+
+  it('puts the encoded pairing code in the Universal Link fragment', () => {
+    const pairing: MobilePairing = { version: 1, transport: 'tailcat', address: 'tcExample', token: 'a'.repeat(43) };
+    const code = encodeMobilePairing(pairing);
+    const url = new URL(mobilePairingUrl(code));
+    expect(url.search).toBe('');
+    expect(url.hash).toBe('#' + code);
+    url.hash = '';
+    expect(url.href).toBe('https://spillway.cujuju.foo/pair');
   });
 });
 

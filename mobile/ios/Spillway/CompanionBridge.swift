@@ -20,6 +20,14 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var results: [UUID: DesktopResult] = [:]
     private var holdBundled = false
     private var startPairing = false
+    private var visitedConnection = false
+    private struct PendingLink {
+        let id: UUID
+        let code: String
+        let pairing: Pairing
+    }
+    private var pendingLink: PendingLink?
+    private var inFlightPairingCode: String?
     private var promotion: Task<Void, Never>?
     private var pendingConfirmations: Task<Void, Never>?
     private static let defaultRange = "7d"
@@ -34,6 +42,21 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
+    func handleUniversalLink(_ url: URL) {
+        guard let pairing = try? Pairing.parse(url.absoluteString) else { return }
+        let code = url.absoluteString
+        guard code != pendingLink?.code, code != inFlightPairingCode else { return }
+        pendingLink = PendingLink(id: UUID(), code: code, pairing: pairing)
+        holdBundled = true
+        if bundledPage == nil || page != bundledPage { startPairing = true }
+        if bundledPage != nil && page != bundledPage {
+            visitedConnection = false
+            controller?.loadBundledUI()
+        } else {
+            controller?.notifyPairingLink()
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         navigationAction.request.url == page && navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel
     }
@@ -46,6 +69,13 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case "chrome":
                 self.controller?.applyChrome(body)
                 self.controller?.desktopUIReady()
+                if body["tab"] == "connection" { visitedConnection = true }
+                if holdBundled && visitedConnection && !startPairing && pendingLink == nil && inFlightPairingCode == nil && body["tab"] != "connection" {
+                    holdBundled = false
+                    if let activeID, let active = try? PairingStore.desktop(activeID) {
+                        self.controller?.loadDesktopUI(active)
+                    }
+                }
                 return ("null", nil)
             case "status":
                 let desktops = try PairingStore.load()
@@ -58,20 +88,45 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case "scan":
                 guard page == bundledPage, let controller = self.controller else { throw CompanionError.cameraUnavailable }
                 return (try await json(pairingScanner.scan(from: controller)), nil)
-            case "pair":
-                guard page == bundledPage else { throw CompanionError.invalidCode }
-                let (desktop, payload) = try await pair(Pairing.parse(body["code"] ?? ""))
+            case "pendingPairingLink":
+                guard page == bundledPage, let pending = pendingLink else { return ("null", nil) }
+                startPairing = false
+                let pairing = pending.pairing
+                let destination = pairing.transport == "tailcat" ? nil : pairing.address
+                return (try json(PendingPairingLink(id: pending.id, name: pairing.displayName, transport: pairing.transport, destination: destination)), nil)
+            case "confirmPairingLink":
+                guard page == bundledPage, let id = body["id"], let pending = pendingLink, pending.id.uuidString == id else {
+                    throw CompanionError.listChanged
+                }
+                pendingLink = nil
+                inFlightPairingCode = pending.code
+                defer { inFlightPairingCode = nil }
+                let (desktop, payload) = try await pair(pending.pairing)
+                try finishPairing(desktop)
+                return ("{\"snapshot\":\(payload)}", nil)
+            case "dismissPairingLink":
+                guard page == bundledPage, let id = body["id"], pendingLink?.id.uuidString == id else { return ("null", nil) }
+                pendingLink = nil
+                startPairing = false
+                visitedConnection = false
                 holdBundled = false
                 if let activeID, let active = try PairingStore.desktop(activeID) {
                     self.controller?.loadDesktopUI(active)
-                } else {
-                    setActive(desktop)
                 }
+                return ("null", nil)
+            case "pair":
+                guard page == bundledPage else { throw CompanionError.invalidCode }
+                let code = body["code"]
+                inFlightPairingCode = code
+                defer { inFlightPairingCode = nil }
+                let (desktop, payload) = try await pair(Pairing.parse(code ?? ""))
+                try finishPairing(desktop)
                 return ("{\"snapshot\":\(payload)}", nil)
             case "addDesktop":
                 if page != bundledPage {
                     startPairing = true
                     holdBundled = true
+                    visitedConnection = false
                     self.controller?.loadBundledUI()
                 }
                 return ("null", nil)
@@ -104,6 +159,18 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         } catch {
             if let failure = error as? QuotaActivityController.Failure { return (nil, failure.rawValue) }
             return (nil, (error as? CompanionError)?.localizedDescription ?? CompanionError.unavailable.localizedDescription)
+        }
+    }
+
+    private func finishPairing(_ desktop: PairedDesktop) throws {
+        holdBundled = pendingLink != nil
+        startPairing = false
+        visitedConnection = false
+        let desktops = try PairingStore.load()
+        if let activeID, let active = desktops.first(where: { $0.id == activeID }) {
+            controller?.loadDesktopUI(active)
+        } else if desktops.count == 1, desktops[0].id == desktop.id {
+            setActive(desktop)
         }
     }
 
@@ -163,6 +230,24 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         var desktops = try PairingStore.load()
         let sameDesktop: (PairedDesktop) -> Bool = { $0.pairing.transport == pairing.transport && $0.pairing.address == pairing.address }
         let previous = desktops.first(where: sameDesktop)
+        if let previous, previous.pairing.invitation == nil, pairing.deviceId != nil {
+            let pendingPairing = try pairing.pending()
+            do {
+                _ = try await request(pendingPairing, operation: .confirm)
+            } catch CompanionError.rejected {
+                throw CompanionError.expiredCode
+            }
+            desktops = try PairingStore.load()
+            guard let index = desktops.firstIndex(where: sameDesktop), desktops[index] == previous else {
+                throw CompanionError.listChanged
+            }
+            let ready = PairedDesktop(id: previous.id, pairing: pendingPairing.confirmed)
+            desktops[index] = ready
+            try PairingStore.save(desktops)
+            let payload = try? await overview(ready, range: Self.defaultRange).1
+            guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
+            return (ready, payload ?? "null")
+        }
         let payload: String?
         let pendingPairing: Pairing
         if pairing.deviceId == nil {

@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import type { MobileTransport } from '@shared/mobileCompanion';
 import { ChevronDown, ChevronUp, X } from '@/lib/icons';
-import type { MobileDesktop, MobileDesktopState, MobileDesktops } from './desktop';
+import type { MobileDesktop, MobileDesktopState, MobileDesktops, MobilePendingPairing } from './desktop';
 
 const ICON_SIZE = 20;
 const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
@@ -9,12 +9,15 @@ const STATE_LABEL: Record<MobileDesktopState, string> = { connected: 'In use', s
 
 export function Connection(props: {
   list: MobileDesktops | undefined;
+  pendingLink: MobilePendingPairing | null;
   busy: boolean;
   canScan: boolean;
   error: string;
   onEditing: (editing: boolean) => void;
   /** A null code scans a QR code. Resolves true once paired. */
   onPair: (code: string | null) => Promise<boolean>;
+  onConfirmLink: (id: string) => void;
+  onDismissLink: (id: string) => void;
   onForget: (desktop: MobileDesktop) => void;
   onReorder: (ids: string[]) => void;
   onAdd: () => void;
@@ -51,6 +54,21 @@ export function Connection(props: {
 
   return (
     <>
+      <Show when={props.pendingLink} keyed>{(link) => (
+        <section class="card connection">
+          <h2>Pair with {link.name}?</h2>
+          <p class="secondary">
+            {TRANSPORT_LABEL[link.transport]}
+            {link.destination ? ` · ${link.destination}` : ''}
+          </p>
+          <button type="button" class="button primary" disabled={props.busy} onClick={() => props.onConfirmLink(link.id)}>
+            {props.busy ? 'Connecting…' : 'Connect'}
+          </button>
+          <button type="button" class="button" disabled={props.busy} onClick={() => props.onDismissLink(link.id)}>
+            Cancel
+          </button>
+        </section>
+      )}</Show>
       <Show when={desktops().length} fallback={<section class="card connection">{pairForm('Pair Spillway desktop')}</section>}>
         <section class="card connection">
           <h2>Desktops</h2>

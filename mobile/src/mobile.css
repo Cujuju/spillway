@@ -132,6 +132,7 @@ h3 { font-size: .94rem; }
 
 .connection, .connection form { display: grid; gap: var(--spacing-3); }
 .connection { padding: var(--spacing-4); }
+.connection .secondary { overflow-wrap: anywhere; }
 .connection-status { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); }
 .connection label { font-size: .82rem; }
 .connection input[type=password], .button {

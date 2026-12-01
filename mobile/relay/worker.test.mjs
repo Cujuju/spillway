@@ -3,6 +3,48 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from './worker.mjs';
 
+const associationPath = '/.well-known/apple-app-site-association';
+const requestPage = (path, method) => worker.fetch(new Request('https://spillway.cujuju.foo' + path, { method }), {});
+
+test('associates only the pairing path with the Spillway iPhone app', async () => {
+  const response = await requestPage(associationPath, 'GET');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/json');
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=3600');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(await response.json(), {
+    applinks: { details: [{ appIDs: ['LZK9QL2X7T.com.cujuju.spillway'], components: [{ '/': '/pair' }] }] },
+  });
+});
+
+test('serves a static pairing fallback with privacy headers', async () => {
+  const response = await requestPage('/pair?code=unused', 'GET');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'");
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  const html = await response.text();
+  assert.match(html, /<title>Pair with Spillway<\/title>/);
+  assert.match(html, /scan the QR code again/);
+  assert.match(html, /prefers-color-scheme: dark/);
+  assert.doesNotMatch(html, /unused|<script\b/i);
+});
+
+test('supports HEAD and rejects unsupported methods on both pairing routes', async () => {
+  for (const path of [associationPath, '/pair']) {
+    const get = await requestPage(path, 'GET');
+    const head = await requestPage(path, 'HEAD');
+    assert.equal(head.status, 200);
+    assert.deepEqual([...head.headers], [...get.headers]);
+    assert.equal(await head.text(), '');
+    const post = await requestPage(path, 'POST');
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  }
+});
+
 test('sends the selected quota bars as a signed ActivityKit update', async context => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const content = { quotaTime: 1, providers: [{ name: 'Claude', readings: [{ label: 'Week', remaining: 72 }] }] };

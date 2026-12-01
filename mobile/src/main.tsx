@@ -7,7 +7,7 @@ import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
 import { LiveActivitySettings } from './LiveActivitySettings';
 import { Overview } from './Overview';
-import { desktop, type MobileDesktop, type MobileDesktops, type MobileTab } from './desktop';
+import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
 import './mobile.css';
 
@@ -26,6 +26,7 @@ function App() {
   const [connectionError, setConnectionError] = createSignal('');
   const [editing, setEditing] = createSignal(false);
   const [canScan, setCanScan] = createSignal(false);
+  const [pendingLink, setPendingLink] = createSignal<MobilePendingPairing | null>(null);
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
   const [dark, setDark] = createSignal(colorScheme.matches);
   const visibleSnapshot = () => tab() === 'dashboard' || loadedRange() === range() ? snapshot() : undefined;
@@ -90,6 +91,29 @@ function App() {
     finally { setBusy(false); }
   }
 
+  const updatePendingLink = (link: MobilePendingPairing | null) =>
+    setPendingLink((current) => (current?.id && link?.id && current.id === link.id ? current : link));
+
+  async function loadPendingLink(): Promise<MobilePendingPairing | null> {
+    const link = await desktop.pendingPairingLink();
+    updatePendingLink(link);
+    if (link) {
+      setConnectionError('');
+      open('connection');
+    }
+    return link;
+  }
+
+  async function finishPair(result: { snapshot: MobileSnapshot | null }): Promise<void> {
+    // A desktop added below others leaves Settings open on the updated list.
+    if ((await loadDesktops())?.desktops.length !== 1) return;
+    setSnapshot(result.snapshot ?? undefined);
+    setLoadedRange(result.snapshot ? MOBILE_DEFAULT_RANGE : undefined);
+    setRange(MOBILE_DEFAULT_RANGE);
+    if (!pendingLink()) open('dashboard');
+    if (!result.snapshot) void refresh();
+  }
+
   async function pair(code: string | null): Promise<boolean> {
     let done = false;
     await act(async () => {
@@ -97,18 +121,36 @@ function App() {
       if (!value) return;
       const result = await desktop.pair(value);
       done = true;
-      // A desktop added below others leaves Settings open on the updated list.
-      if ((await loadDesktops())?.desktops.length !== 1) return;
-      setSnapshot(result.snapshot ?? undefined);
-      setLoadedRange(result.snapshot ? MOBILE_DEFAULT_RANGE : undefined);
-      setRange(MOBILE_DEFAULT_RANGE);
-      open('dashboard');
-      if (!result.snapshot) void refresh();
+      await finishPair(result);
     });
     // A failed confirmation can still leave the desktop saved, pending a retry.
     if (!done) void loadDesktops();
     return done;
   }
+
+  async function confirmPendingLink(id: string): Promise<void> {
+    let done = false;
+    await act(async () => {
+      try {
+        const result = await desktop.confirmPairingLink(id);
+        done = true;
+        setPendingLink((current) => current?.id === id ? null : current);
+        await finishPair(result);
+      } finally {
+        setPendingLink((current) => current?.id === id ? null : current);
+      }
+    });
+    if (!done) {
+      void loadDesktops();
+      void desktop.pendingPairingLink().then(updatePendingLink);
+    }
+  }
+
+  const dismissPendingLink = (id: string) => act(async () => {
+    await desktop.dismissPairingLink(id);
+    setPendingLink((current) => current?.id === id ? null : current);
+    updatePendingLink(await desktop.pendingPairingLink());
+  });
 
   const forget = (removed: MobileDesktop) => act(async () => {
     await desktop.forget(removed.id);
@@ -129,7 +171,7 @@ function App() {
 
   onMount(() => {
     void desktop.scanSupported().then(setCanScan).catch(() => undefined);
-    void loadDesktops().then((value) => {
+    void Promise.all([loadDesktops(), loadPendingLink()]).then(([value]) => {
       if (value?.desktops.length) return refresh();
       open('connection');
       setLoading(false);
@@ -141,8 +183,10 @@ function App() {
       if (value === 'connection') void loadDesktops();
     };
     const reload = () => { if (!loading()) void refresh(); };
+    const pairingLink = () => { void loadPendingLink(); };
     window.addEventListener('spillway-tab', switchTab);
     window.addEventListener('spillway-refresh', reload);
+    window.addEventListener('spillway-pairing', pairingLink);
     const scheme = () => setDark(colorScheme.matches);
     const timer = window.setInterval(current, REFRESH_MS);
     document.addEventListener('visibilitychange', current);
@@ -151,6 +195,7 @@ function App() {
       window.clearInterval(timer);
       window.removeEventListener('spillway-tab', switchTab);
       window.removeEventListener('spillway-refresh', reload);
+      window.removeEventListener('spillway-pairing', pairingLink);
       document.removeEventListener('visibilitychange', current);
       colorScheme.removeEventListener('change', scheme);
     });
@@ -174,8 +219,9 @@ function App() {
               </Show>
             </Show>
           }>
-            <Connection list={list()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
-              onPair={pair} onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
+            <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
+              onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
+              onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
             <Show when={paired() && snapshot()}>{(data) => <LiveActivitySettings snapshot={data()} />}</Show>
           </Show>
         </div>

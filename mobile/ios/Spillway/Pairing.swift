@@ -44,6 +44,9 @@ enum CompanionRequest: Sendable {
 
 struct Pairing: Codable, Sendable, Equatable {
     private static let desktopNameMax = 64
+    private static let codePrefix = "spillway1."
+    static let pairingHost = "spillway.cujuju.foo"
+    static let pairingPath = "/pair"
     let version: Int
     let transport: String
     let address: String
@@ -76,10 +79,22 @@ struct Pairing: Codable, Sendable, Equatable {
         Pairing(version: version, transport: transport, address: address, token: token, deviceId: nil, invitation: nil, name: name)
     }
 
-    static func parse(_ code: String) throws -> Pairing {
-        let prefix = "spillway1."
-        guard code.hasPrefix(prefix), code.utf8.count <= 8192 else { throw CompanionError.invalidCode }
-        var base64 = String(code.dropFirst(prefix.count)).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    static func isPairingURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == pairingHost && url.port == nil && url.path() == pairingPath
+    }
+
+    static func code(from url: URL) -> String? {
+        guard isPairingURL(url), url.user == nil, url.password == nil, url.query == nil,
+              let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
+              fragment.hasPrefix(codePrefix) else { return nil }
+        return fragment
+    }
+
+    static func parse(_ input: String) throws -> Pairing {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = trimmed.hasPrefix(codePrefix) ? trimmed : URL(string: trimmed).flatMap { Self.code(from: $0) }
+        guard let code, code.utf8.count <= 8192 else { throw CompanionError.invalidCode }
+        var base64 = String(code.dropFirst(codePrefix.count)).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
         guard let bytes = Data(base64Encoded: base64), let pairing = try? JSONDecoder().decode(Pairing.self, from: bytes),
               pairing.version == 1, pairing.invitation == nil, pairing.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
@@ -119,6 +134,23 @@ struct Pairing: Codable, Sendable, Equatable {
         }
         guard let url = origin.url else { throw CompanionError.invalidCode }
         return url
+    }
+}
+
+struct PendingPairingLink: Encodable, Equatable {
+    let id: UUID
+    let name: String
+    let transport: String
+    let destination: String?
+
+    private enum CodingKeys: String, CodingKey { case id, name, transport, destination }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(transport, forKey: .transport)
+        try container.encode(destination, forKey: .destination)
     }
 }
 

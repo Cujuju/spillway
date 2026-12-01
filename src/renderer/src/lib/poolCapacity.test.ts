@@ -7,6 +7,7 @@ import { accountsFor, remainingOf } from './forecastState';
 import { poolSummary, project } from './forecast';
 import { pastSeries } from './poolHistory';
 import { poolSegments } from './poolWindows';
+import { mobileProviderQuotaPools } from '../../../main/mobileProviderQuotaPools';
 import { readTray } from '@shared/trayValues';
 
 const H = 3_600_000;
@@ -23,6 +24,17 @@ const account = (id: string, plan: CredentialPlan | null): Credential => ({
   ],
 });
 const at = (t: number, used: HistorySample['used']): HistorySample => ({ at: new Date(t).toISOString(), used });
+
+it('reports a weekly-only Codex primary window ahead of a durationless secondary slot', () => {
+  const c = account('codex', null);
+  c.provider = 'codex';
+  Object.assign(c.windows[0]!, { key: 'secondary', durationMs: null });
+  Object.assign(c.windows[1]!, { key: 'primary', usedPercent: 87 });
+  const snapshot = { fetchedAt: '', strategy: '', credentials: [c] };
+  expect(mobileProviderQuotaPools(snapshot, [], [])).toEqual([
+    { provider: 'codex', columns: [{ label: 'Week', pool: { remaining: 13, accounts: 1 } }] },
+  ]);
+});
 
 describe('poolShares', () => {
   it('sizes the 5-hour pool by plan multiple', () => {

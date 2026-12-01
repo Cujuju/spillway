@@ -98,6 +98,7 @@ h3 { font-size: .94rem; }
   font-size: .82rem;
 }
 .provider-pool-row + .provider-pool-row { border-top: 1px solid var(--color-border); }
+.provider-pool-value:last-child { grid-column: -2; }
 .provider-pool-name, .provider-pool-value { display: flex; align-items: center; gap: var(--spacing-1_5); }
 .provider-pool-name { overflow-wrap: anywhere; font-weight: 600; }
 .provider-pool-value { justify-content: end; font-variant-numeric: tabular-nums; }

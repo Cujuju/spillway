@@ -1,9 +1,7 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
-import { MOBILE_DEFAULT_RANGE, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+import { MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 
 const LOOPBACK = '127.0.0.1';
-const digest = (value: string) => createHash('sha256').update(value).digest();
 const HEADER_TIMEOUT_MS = 5_000;
 
 function reply(res: ServerResponse, status: number, value: unknown): void {
@@ -12,11 +10,19 @@ function reply(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value));
 }
 
-export async function startMobileServer(port: number, token: string, overview: (range: MobileRange) => Promise<MobileSnapshot>, ui?: MobileUIBundle) {
-  const expected = digest(`Bearer ${token}`);
+export async function startMobileServer(port: number, access: { authorize: (header: string) => boolean; confirm: (header: string, invitation: string) => Promise<boolean> }, overview: (range: MobileRange) => Promise<MobileSnapshot>, ui?: MobileUIBundle) {
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
   const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
-    if (!timingSafeEqual(digest(req.headers.authorization ?? ''), expected)) return reply(res, 401, { error: 'Pair with Spillway again.' });
+    const authorization = req.headers.authorization ?? '';
+    if (req.method === 'POST' && req.url === MOBILE_CONFIRM_PATH) {
+      const invite = req.headers[MOBILE_INVITE_HEADER];
+      void access.confirm(authorization, typeof invite === 'string' ? invite : '').then(
+        (confirmed) => confirmed ? reply(res, 200, null) : reply(res, 401, { error: 'This pairing code has expired or been replaced.' }),
+        () => reply(res, 503, { error: 'Could not save pairing. Try again.' }),
+      );
+      return;
+    }
+    if (!access.authorize(authorization)) return reply(res, 401, { error: 'Pair with Spillway again.' });
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
     const [pathname, search] = req.url.split('?', 2);

@@ -2,11 +2,12 @@ import Foundation
 import Security
 
 enum CompanionError: LocalizedError {
-    case invalidCode, notPaired, rejected, unavailable, keychain, cameraUnavailable, cameraDenied
+    case invalidCode, expiredCode, notPaired, rejected, unavailable, keychain, cameraUnavailable, cameraDenied
 
     var errorDescription: String? {
         switch self {
         case .invalidCode: "This pairing code is invalid. Copy a new one from Spillway desktop."
+        case .expiredCode: "This pairing code has expired or been replaced. Open a new QR code on Spillway desktop."
         case .notPaired: "Pair with Spillway desktop first."
         case .rejected: "Desktop access was revoked. Disconnect and pair again."
         case .unavailable: "Couldn’t reach Spillway desktop. Check the desktop app and your connection."
@@ -17,11 +18,48 @@ enum CompanionError: LocalizedError {
     }
 }
 
+enum CompanionRequest: Sendable {
+    case overview(String)
+    case ui
+    case confirm
+
+    var path: String {
+        switch self {
+        case .overview: "/v1/overview"
+        case .ui: "/v1/ui"
+        case .confirm: "/v1/pairing/confirm"
+        }
+    }
+
+    var method: String {
+        switch self {
+        case .confirm: "POST"
+        case .overview, .ui: "GET"
+        }
+    }
+}
+
 struct Pairing: Codable, Sendable, Equatable {
     let version: Int
     let transport: String
     let address: String
     let token: String
+    let deviceId: UUID?
+    let invitation: String?
+
+    func pending() throws -> Pairing {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw CompanionError.keychain
+        }
+        let credential = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return Pairing(version: version, transport: transport, address: address, token: credential, deviceId: deviceId, invitation: token)
+    }
+
+    var confirmed: Pairing {
+        Pairing(version: version, transport: transport, address: address, token: token, deviceId: nil, invitation: nil)
+    }
 
     static func parse(_ code: String) throws -> Pairing {
         let prefix = "spillway1."
@@ -29,7 +67,7 @@ struct Pairing: Codable, Sendable, Equatable {
         var base64 = String(code.dropFirst(prefix.count)).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
         guard let bytes = Data(base64Encoded: base64), let pairing = try? JSONDecoder().decode(Pairing.self, from: bytes),
-              pairing.version == 1, pairing.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+              pairing.version == 1, pairing.invitation == nil, pairing.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw CompanionError.invalidCode
         }
         if pairing.transport == "tailcat" {
@@ -37,12 +75,12 @@ struct Pairing: Codable, Sendable, Equatable {
                 throw CompanionError.invalidCode
             }
         } else {
-            _ = try pairing.url(range: "7d")
+            _ = try pairing.url(for: .overview("7d"))
         }
         return pairing
     }
 
-    func url(range: String?) throws -> URL {
+    func url(for operation: CompanionRequest) throws -> URL {
         guard var origin = URLComponents(string: address), origin.user == nil, origin.password == nil,
               origin.path.isEmpty, origin.query == nil, origin.fragment == nil else { throw CompanionError.invalidCode }
         switch transport {
@@ -55,8 +93,10 @@ struct Pairing: Codable, Sendable, Equatable {
         default:
             throw CompanionError.invalidCode
         }
-        origin.path = range == nil ? "/v1/ui" : "/v1/overview"
-        origin.queryItems = range.map { [URLQueryItem(name: "range", value: $0)] }
+        origin.path = operation.path
+        if case .overview(let range) = operation {
+            origin.queryItems = [URLQueryItem(name: "range", value: range)]
+        }
         guard let url = origin.url else { throw CompanionError.invalidCode }
         return url
     }

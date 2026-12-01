@@ -46,9 +46,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return (try await json(pairingScanner.scan(from: controller)), nil)
             case "pair":
                 guard page == bundledPage else { throw CompanionError.invalidCode }
-                let pairing = try Pairing.parse(body["code"] ?? "")
-                let payload = try await request(pairing, range: "7d")
-                try PairingStore.save(pairing)
+                let (pairing, payload) = try await pair(Pairing.parse(body["code"] ?? ""))
                 self.controller?.loadDesktopUI(pairing)
                 let mode = try json(pairing.transport)
                 return ("{\"transport\":\(mode),\"snapshot\":\(payload)}", nil)
@@ -59,7 +57,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case "snapshot":
                 guard let range = body["range"], ranges.contains(range) else { return (nil, "Invalid time range.") }
                 guard let pairing = try PairingStore.load() else { throw CompanionError.notPaired }
-                return (try await request(pairing, range: range), nil)
+                let ready = try await confirmIfNeeded(pairing)
+                if pairing.invitation != nil { self.controller?.loadDesktopUI(ready) }
+                return (try await request(ready, operation: .overview(range)), nil)
             default:
                 return (nil, "Unknown app request.")
             }
@@ -68,9 +68,49 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         }
     }
 
-    func request(_ pairing: Pairing, range: String?) async throws -> String {
-        if pairing.transport == "tailcat" { return try await Tailcat.request(pairing, range: range) }
-        var request = URLRequest(url: try pairing.url(range: range), cachePolicy: .reloadIgnoringLocalCacheData)
+    private func pair(_ pairing: Pairing) async throws -> (Pairing, String) {
+        if pairing.deviceId == nil {
+            let payload = try await request(pairing, operation: .overview("7d"))
+            try PairingStore.save(pairing)
+            return (pairing, payload)
+        }
+        let previous = try PairingStore.load()
+        let pending: Pairing
+        if let previous, previous.invitation == pairing.token, previous.deviceId == pairing.deviceId {
+            pending = previous
+        } else {
+            pending = try pairing.pending()
+        }
+        try PairingStore.save(pending)
+        do {
+            let ready = try await confirmIfNeeded(pending)
+            let payload = try? await request(ready, operation: .overview("7d"))
+            return (ready, payload ?? "null")
+        } catch CompanionError.rejected {
+            if try PairingStore.load() == pending {
+                if let previous, previous != pending { try PairingStore.save(previous) }
+                else { try PairingStore.forget() }
+            }
+            throw CompanionError.expiredCode
+        }
+    }
+
+    func confirmIfNeeded(_ pairing: Pairing) async throws -> Pairing {
+        guard pairing.invitation != nil else { return pairing }
+        _ = try await request(pairing, operation: .confirm)
+        let stored = try PairingStore.load()
+        if stored == pairing { try PairingStore.save(pairing.confirmed) }
+        else if stored != pairing.confirmed { throw CompanionError.notPaired }
+        return pairing.confirmed
+    }
+
+    func request(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {
+        if pairing.transport == "tailcat" { return try await Tailcat.request(pairing, operation: operation) }
+        var request = URLRequest(url: try pairing.url(for: operation), cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = operation.method
+        if case .confirm = operation {
+            request.setValue(pairing.invitation, forHTTPHeaderField: "X-Spillway-Pairing-Code")
+        }
         request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw CompanionError.unavailable }

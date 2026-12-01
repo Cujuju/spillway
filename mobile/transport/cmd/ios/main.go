@@ -23,6 +23,11 @@ func SpillwayTailcatUI(address, token *C.char) *C.char {
 	return encode(transport.UI(context.Background(), C.GoString(address), C.GoString(token)))
 }
 
+//export SpillwayTailcatConfirm
+func SpillwayTailcatConfirm(address, token, invitation *C.char) *C.char {
+	return encode(transport.Confirm(context.Background(), C.GoString(address), C.GoString(token), C.GoString(invitation)))
+}
+
 func encode(reply transport.Reply, err error) *C.char {
 	if err != nil {
 		return nil

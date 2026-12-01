@@ -76,11 +76,12 @@ function App() {
       if (!value) return;
       const paired = await desktop.pair(value);
       setTransport(paired.transport);
-      setSnapshot(paired.snapshot);
-      setLoadedRange(MOBILE_DEFAULT_RANGE);
+      setSnapshot(paired.snapshot ?? undefined);
+      setLoadedRange(paired.snapshot ? MOBILE_DEFAULT_RANGE : undefined);
       setRange(MOBILE_DEFAULT_RANGE);
       setCode('');
       open('dashboard');
+      if (!paired.snapshot) void refresh();
     } catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   }

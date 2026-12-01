@@ -6,12 +6,17 @@ enum Tailcat {
         let body: String
     }
 
-    static func request(_ pairing: Pairing, range: String?) async throws -> String {
+    static func request(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {
         try await Task.detached {
             let raw = pairing.address.withCString { address in
                 pairing.token.withCString { token in
-                    guard let range else { return SpillwayTailcatUI(address, token) }
-                    return range.withCString { rangeID in SpillwayTailcatSnapshot(address, token, rangeID) }
+                    switch operation {
+                    case .ui: return SpillwayTailcatUI(address, token)
+                    case .confirm:
+                        return pairing.invitation?.withCString { invitation in SpillwayTailcatConfirm(address, token, invitation) }
+                    case .overview(let range):
+                        return range.withCString { rangeID in SpillwayTailcatSnapshot(address, token, rangeID) }
+                    }
                 }
             }
             guard let raw else { throw CompanionError.unavailable }

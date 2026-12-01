@@ -2,18 +2,20 @@ import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { encodeMobilePairing, tailscaleOrigin, type MobileServerStatus } from '@shared/mobileCompanion';
+import { tailscaleOrigin, type MobilePairingCode, type MobileServerStatus, type MobileTransport } from '@shared/mobileCompanion';
+import { createMobilePairing } from './mobilePairing';
 import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
+import { detectTailscaleAddress } from './mobileTailscale';
 import { startMobileTailcat } from './mobileTailcat';
-import { getSecrets, setMobileAccess, setMobileTailcat } from './settingsStore';
+import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileTailcat } from './settingsStore';
 
 const MOBILE_PORT = 47329;
 const TOKEN_BYTES = 32;
 const demo = () => !app.isPackaged && app.commandLine.hasSwitch('mobile-demo') &&
   app.commandLine.hasSwitch('user-data-dir') && app.commandLine.hasSwitch('proxy-endpoint');
 let running: Awaited<ReturnType<typeof startMobileServer>> | null = null;
-let token: string | null = null;
+let pairing: ReturnType<typeof createMobilePairing> | null = null;
 let tailcat: Awaited<ReturnType<typeof startMobileTailcat>> | null = null;
 let tailcatStarting = false;
 let tailcatError: string | null = null;
@@ -23,18 +25,31 @@ export function mobileStatus(): MobileServerStatus {
   const url = running?.url ?? null;
   return {
     url,
-    tailcatPairing: token && tailcat?.active ? encodeMobilePairing({ version: 1, transport: 'tailcat', address: tailcat.address, token }) : null,
+    tailcatReady: tailcat?.active === true,
     tailcatStarting,
     tailcatError: tailcatError ?? (tailcat && !tailcat.active ? 'Tailcat stopped. Try starting it again.' : null),
-    simulatorPairing: demo() && url && token ? encodeMobilePairing({ version: 1, transport: 'simulator', address: url, token }) : null,
+    simulatorPairing: demo() && url && pairing ? pairing.issue('simulator', url, true).code : null,
+    phones: pairing?.phones() ?? [],
+    legacyAccess: !!url && !getSecrets().mobileLegacyRevoked,
   };
 }
 
-export function mobileTailscalePairing(origin: string): string {
-  if (!token || !running) throw new Error('Enable mobile access first.');
-  const address = tailscaleOrigin(origin);
+export function mobilePairingCode(transport: Exclude<MobileTransport, 'simulator'>, origin?: string): MobilePairingCode {
+  if (!pairing || !running) throw new Error('Enable mobile access first.');
+  if (transport === 'tailcat' && tailcat?.active) return pairing.issue(transport, tailcat.address);
+  if (transport !== 'tailscale') throw new Error('Start Tailcat before pairing.');
+  const address = tailscaleOrigin(origin ?? '');
   if (!address) throw new Error('Enter the HTTPS address Tailscale Serve printed.');
-  return encodeMobilePairing({ version: 1, transport: 'tailscale', address, token });
+  return pairing.issue(transport, address);
+}
+
+export function mobileTailscaleAddress(): Promise<string | null> {
+  return running ? detectTailscaleAddress(running.url) : Promise.resolve(null);
+}
+
+export async function mobileRevokePhone(id: string | null): Promise<MobileServerStatus> {
+  await revokeMobilePhone(id);
+  return mobileStatus();
 }
 
 function change(next: () => Promise<void>): Promise<void> {
@@ -49,8 +64,9 @@ async function listen(key: string): Promise<void> {
     javascript: readFileSync(path.join(root, 'app.js'), 'utf8'),
     stylesheet: readFileSync(path.join(root, 'app.css'), 'utf8'),
   };
-  running = await startMobileServer(demo() ? 0 : MOBILE_PORT, key, mobileOverview, ui);
-  token = key;
+  const access = createMobilePairing(key);
+  running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui);
+  pairing = access;
 }
 
 async function openTailcat(): Promise<void> {
@@ -82,7 +98,7 @@ export async function retryMobileTailcat(): Promise<MobileServerStatus> {
 async function close(): Promise<void> {
   const previous = running;
   running = null;
-  token = null;
+  pairing = null;
   const previousTailcat = tailcat;
   tailcat = null;
   tailcatError = null;

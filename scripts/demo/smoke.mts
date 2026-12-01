@@ -1,10 +1,11 @@
 /** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page, queries the agent API; fails on a crash, missing window or renderer error. */
 
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_API_FILE, SESSION_USAGE_PATH, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
 import type { MobilePairing, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
-import { MOBILE_PATH, MOBILE_UI_PATH, type MobileUIBundle } from '../../src/shared/mobileCompanion.ts';
+import { MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle } from '../../src/shared/mobileCompanion.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
 import { launchDemo, type DemoApp } from './launch.mts';
 
@@ -52,13 +53,25 @@ async function checkAgentApi(app: DemoApp, cdp: Cdp, exited: () => string | null
 async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<void> {
   const code = await until('the simulator pairing code', () =>
     cdp.eval<MobileServerStatus>('window.api.mobileStatus()').then((status) => status.simulatorPairing), exited);
-  const { token, address } = JSON.parse(Buffer.from(code.split('.')[1]!, 'base64url').toString()) as MobilePairing;
+  const decodePairing = (value: string) => JSON.parse(Buffer.from(value.split('.')[1]!, 'base64url').toString()) as MobilePairing;
+  const { token: invitation, address, deviceId } = decodePairing(code);
   const url = address + MOBILE_PATH;
-  const headers = { authorization: `Bearer ${token}` };
+  const phoneHeaders = () => ({ authorization: `Bearer ${randomBytes(32).toString('base64url')}` });
+  const headers = phoneHeaders();
   const anonymous = await fetch(url);
   if (anonymous.status !== 401) throw new Error('mobile API accepted an unauthenticated request');
   const addressUI = address + MOBILE_UI_PATH;
   if ((await fetch(addressUI)).status !== 401) throw new Error('mobile UI accepted an unauthenticated request');
+  const confirm = (phone: typeof headers, invite: string) => fetch(address + MOBILE_CONFIRM_PATH, {
+    headers: { ...phone, [MOBILE_INVITE_HEADER]: invite }, method: 'POST',
+  });
+  if ((await fetch(url, { headers })).status !== 401) throw new Error('unconfirmed pairing had access to mobile data');
+  const confirmations = await Promise.all([confirm(headers, invitation), confirm(headers, invitation)]);
+  if (confirmations.some((response) => !response.ok)) throw new Error('pairing confirmation failed');
+  if ((await confirm(phoneHeaders(), invitation)).status !== 401) throw new Error('used QR code authorized a second phone');
+  if ((await fetch(url, { headers: { authorization: `Bearer ${invitation}` } })).status !== 401) throw new Error('QR code had ongoing access to mobile data');
+  const status = () => cdp.eval<MobileServerStatus>('window.api.mobileStatus()');
+  if ((await status()).phones.filter((phone) => phone.id === deviceId).length !== 1) throw new Error('pairing was not recorded exactly once');
   const assets = await fetch(addressUI, { headers });
   if (!assets.ok) throw new Error(`mobile UI returned ${assets.status}`);
   const bundle = await assets.json() as MobileUIBundle;
@@ -77,6 +90,16 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
     return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&
       data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
   }, exited);
+
+  const issue = () => cdp.eval<MobilePairingCode>("window.api.mobilePairingCode('tailscale', 'https://spillway-pairing.example.ts.net')");
+  const replaced = decodePairing((await issue()).code).token;
+  const current = decodePairing((await issue()).code).token;
+  const other = phoneHeaders();
+  if ((await confirm(other, replaced)).status !== 401) throw new Error('replaced QR code could still pair');
+  if (!(await confirm(other, current)).ok) throw new Error('second phone could not pair');
+  await cdp.eval(`window.api.mobileRevokePhone(${JSON.stringify(deviceId)})`);
+  if ((await fetch(url, { headers })).status !== 401 || (await confirm(headers, invitation)).status !== 401) throw new Error('revoked phone could still access or confirm its pairing');
+  if (!(await fetch(url, { headers: other })).ok) throw new Error('revocation disconnected another phone');
 }
 
 export async function smoke(): Promise<string[]> {

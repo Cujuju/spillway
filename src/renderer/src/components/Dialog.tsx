@@ -19,14 +19,14 @@ function centreOnWholePixel(panel: HTMLElement) {
 }
 
 /** Modal rendered on <body>, so it never inherits styles from where it's opened (e.g. a right-aligned table cell). */
-export function Dialog(props: { title: string; onClose: () => void; children: JSX.Element; actions?: JSX.Element }) {
+export function Dialog(props: { title: string; onClose: () => void; children: JSX.Element; actions?: JSX.Element; class?: string }) {
   const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
   onMount(() => window.addEventListener('keydown', onKey));
   onCleanup(() => window.removeEventListener('keydown', onKey));
   return (
     <Portal>
       <div class="dialog-backdrop" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
-        <div class="dialog" role="dialog" aria-label={props.title} ref={centreOnWholePixel}>
+        <div class={props.class ? `dialog ${props.class}` : 'dialog'} role="dialog" aria-label={props.title} ref={centreOnWholePixel}>
           <h2 class="card-title">{props.title}</h2>
           {props.children}
           <Show when={props.actions}>

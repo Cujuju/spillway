@@ -117,10 +117,11 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         try? FileManager.default.removeItem(at: desktopUIRoot)
     }
 
-    func loadDesktopUI(_ pairing: Pairing) {
+    func loadDesktopUI(_ saved: Pairing) {
         Task { [weak self] in
             guard let self, let shell = bridge.bundledPage,
-                  let payload = try? await bridge.request(pairing, range: nil),
+                  let pairing = try? await bridge.confirmIfNeeded(saved),
+                  let payload = try? await bridge.request(pairing, operation: .ui),
                   (try? PairingStore.load()) == pairing,
                   let ui = try? JSONDecoder().decode(DesktopUI.self, from: Data(payload.utf8)),
                   !ui.javascript.isEmpty, !ui.stylesheet.isEmpty else { return }

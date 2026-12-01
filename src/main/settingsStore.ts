@@ -3,8 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
+import type { MobilePhone } from '@shared/mobileCompanion';
 import { appPaths } from './paths';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
+
+type StoredMobilePhone = MobilePhone & { tokenHash: string };
 
 /** Stored using the platform's existing secrets mechanism; destination credentials stay in the main process. */
 interface Secrets {
@@ -15,6 +18,8 @@ interface Secrets {
   /** Hex key of the encrypted activity database (activityDb.ts). Losing it sets that database aside. */
   databaseKey: string;
   mobileAccess?: string;
+  mobileLegacyRevoked?: boolean;
+  mobilePhones?: StoredMobilePhone[];
   mobileTailcat?: Record<string, unknown>;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
@@ -65,6 +70,12 @@ const newSecret = () => randomBytes(SECRET_BYTES).toString('base64url');
 const newDatabaseKey = () => randomBytes(SECRET_BYTES).toString('hex');
 const present = (v: unknown): v is string => typeof v === 'string' && v !== '';
 
+function validMobilePhone(phone: StoredMobilePhone | null): phone is StoredMobilePhone {
+  return !!phone && present(phone.id) && Number.isSafeInteger(phone.pairedAt) && !Number.isNaN(new Date(phone.pairedAt).getTime())
+    && ['tailcat', 'tailscale', 'simulator'].includes(phone.transport)
+    && typeof phone.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(phone.tokenHash);
+}
+
 async function encode(value: Secrets): Promise<Buffer> {
   const json = JSON.stringify(value);
   // safeStorage uses DPAPI on Windows; without it the file still stays in the user profile.
@@ -90,6 +101,8 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       managementKey: present(parsed.managementKey) ? parsed.managementKey : newSecret(),
       databaseKey: present(parsed.databaseKey) ? parsed.databaseKey : newDatabaseKey(),
       ...(parsed.mobileTailcat && typeof parsed.mobileTailcat === 'object' ? { mobileTailcat: parsed.mobileTailcat } : {}),
+      ...(parsed.mobileLegacyRevoked === true ? { mobileLegacyRevoked: true } : {}),
+      ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(clickhouse ? { clickhouse } : {}),
     },
@@ -169,7 +182,23 @@ export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endp
 }
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
-  return mutateSecrets((value) => ({ ...value, mobileAccess, mobileTailcat: mobileAccess ? value.mobileTailcat : undefined }));
+  return mutateSecrets((value) => {
+    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobilePhones: undefined, mobileLegacyRevoked: undefined };
+    return { ...value, mobileAccess, mobileLegacyRevoked: value.mobileAccess ? value.mobileLegacyRevoked : true };
+  });
+}
+
+export function saveMobilePhone(epoch: string, phone: StoredMobilePhone): Promise<void> {
+  return mutateSecrets((value) => {
+    if (value.mobileAccess !== epoch) throw new Error('Mobile access changed.');
+    return { ...value, mobilePhones: [...(value.mobilePhones ?? []), phone] };
+  });
+}
+
+export function revokeMobilePhone(id: string | null): Promise<void> {
+  return mutateSecrets((value) => id === null
+    ? { ...value, mobileLegacyRevoked: true }
+    : { ...value, mobilePhones: value.mobilePhones?.filter((phone) => phone.id !== id) });
 }
 
 export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promise<void> {

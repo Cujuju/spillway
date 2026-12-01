@@ -1,3 +1,4 @@
+import { QrCode } from '@/lib/icons';
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { MOBILE_TAILSCALE_PORT, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
 import { dateTimeFormat } from '@shared/timeFormat';
@@ -65,11 +66,11 @@ export function MobileSettings() {
             setMessage({ error: false, text: 'Tailscale Serve command copied.' });
           })}>Copy Serve command</button>
         </SettingRow>
-        <SettingRow label="Tailscale HTTPS address" stacked>
-          <input type="url" aria-label="Tailscale HTTPS address" placeholder={`https://machine.tailnet.ts.net:${MOBILE_TAILSCALE_PORT}`} value={address()} onInput={(event) => setEditedAddress(event.currentTarget.value)} />
-          <button type="button" class="btn" disabled={busy() || !address().trim()} onClick={() => void run(async () => {
+        <SettingRow label="Tailscale HTTPS address">
+          <input class="input origin-field" type="url" aria-label="Tailscale HTTPS address" placeholder={`https://machine.tailnet.ts.net:${MOBILE_TAILSCALE_PORT}`} value={address()} onInput={(event) => setEditedAddress(event.currentTarget.value)} />
+          <button type="button" class="btn icon-btn" title="Show Tailscale QR code" aria-label="Show Tailscale QR code" disabled={busy() || !address().trim()} onClick={() => void run(async () => {
             setQr(await window.api.mobilePairingCode('tailscale', address().trim()));
-          })}>Show Tailscale QR code</button>
+          })}><QrCode size="1em" aria-hidden="true" /></button>
         </SettingRow>
         <Show when={status()?.simulatorPairing}>{(code) => (
           <SettingRow label="iPhone Simulator" help="Connect to this demo desktop on the same Mac.">

@@ -109,19 +109,19 @@ describe('earlyResetFor', () => {
       sample('2026-11-23T22:00:27Z', '2026-11-29T08:30:14Z'),
       sample('2026-11-23T22:05:27Z', '2026-11-30T20:03:03Z'),
     ];
-    const er = earlyResetFor(history, 'a', 'w', '2026-11-30T20:03:03Z', last(history));
+    const er = earlyResetFor(history, 'a', 'w', '2026-11-30T20:03:03Z', last(history), last(history));
     expect(er).not.toBeNull();
     expect(er!.previousResetAt).toBe(Date.parse('2026-11-29T08:30:14Z'));
     expect(er!.newResetAt).toBe(Date.parse('2026-11-30T20:03:03Z'));
     expect(er!.aheadByMs).toBeGreaterThan(5 * 24 * 3_600_000);
   });
 
-  it('returns null after the window rolls over to a later reset', () => {
+  it('returns null after the window rolls over to a later reset, even from a snapshot fetched days earlier', () => {
     const history = [
       sample('2026-11-23T22:00:27Z', '2026-11-29T08:30:14Z'),
       sample('2026-11-23T22:05:27Z', '2026-11-30T20:03:03Z'),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-12-07T20:03:03Z', Date.parse('2026-11-30T20:05:00Z'))).toBeNull();
+    expect(earlyResetFor(history, 'a', 'w', '2026-12-07T20:03:03Z', last(history), Date.parse('2026-11-30T20:05:00Z'))).toBeNull();
   });
 
   it('ignores normal resets occurring after the prior reset passed', () => {
@@ -129,7 +129,7 @@ describe('earlyResetFor', () => {
       sample('2026-11-23T18:40:00Z', '2026-11-23T18:41:16Z'),
       sample('2026-11-23T19:02:24Z', '2026-11-23T23:41:16Z'),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-11-23T23:41:16Z', last(history))).toBeNull();
+    expect(earlyResetFor(history, 'a', 'w', '2026-11-23T23:41:16Z', last(history), last(history))).toBeNull();
   });
 
   const at = (iso: string, resetIso: string, used: number) => ({ ...sample(iso, resetIso), used: { a: { w: used } } });
@@ -144,7 +144,7 @@ describe('earlyResetFor', () => {
       at('2026-11-24T21:10:00Z', '2026-12-01T21:05:13Z', 0),
       at('2026-11-24T21:25:00Z', '2026-12-01T21:20:49Z', 0),
     ];
-    const er = earlyResetFor(history, 'a', 'w', '2026-12-01T21:20:49Z', last(history));
+    const er = earlyResetFor(history, 'a', 'w', '2026-12-01T21:20:49Z', last(history), last(history));
     expect(er?.previousResetAt).toBe(Date.parse('2026-11-24T21:08:05Z'));
     expect(er?.newResetAt).toBe(Date.parse('2026-12-01T20:50:10Z'));
   });
@@ -159,7 +159,7 @@ describe('earlyResetFor', () => {
       at('2026-12-01T09:47:00Z', '2026-12-08T09:41:00Z', 0.04),
       at('2026-12-01T09:52:00Z', '2026-12-08T09:41:00Z', 0.17),
     ];
-    const er = earlyResetFor(history, 'a', 'w', '2026-12-08T09:41:00Z', last(history));
+    const er = earlyResetFor(history, 'a', 'w', '2026-12-08T09:41:00Z', last(history), last(history));
     expect(er?.detectedAt).toBe(Date.parse('2026-11-30T22:23:00Z'));
     expect(er?.previousResetAt).toBe(Date.parse('2026-12-02T23:01:00Z'));
   });
@@ -171,7 +171,7 @@ describe('earlyResetFor', () => {
       at('2026-11-27T10:05:00Z', '2026-12-04T10:00:00Z', 0),
       at('2026-11-27T10:10:00Z', '2026-12-04T10:05:00Z', 5),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-12-04T10:05:00Z', last(history))).toBeNull();
+    expect(earlyResetFor(history, 'a', 'w', '2026-12-04T10:05:00Z', last(history), last(history))).toBeNull();
   });
 
   const gemini = () => [
@@ -181,12 +181,22 @@ describe('earlyResetFor', () => {
   ];
 
   it('keeps an early reset when the live idle reading is newer than the stored history', () => {
-    const er = earlyResetFor(gemini(), 'a', 'w', '2026-12-07T22:25:00Z', Date.parse('2026-11-30T22:30:00Z'));
+    const er = earlyResetFor(gemini(), 'a', 'w', '2026-12-07T22:25:00Z', Date.parse('2026-11-30T22:30:00Z'), Date.parse('2026-11-30T22:31:00Z'));
     expect(er?.detectedAt).toBe(Date.parse('2026-11-30T22:23:00Z'));
   });
 
+  it('times a live reading by its fetch, so it reads the same every minute and once stored', () => {
+    const fetched = Date.parse('2026-11-30T22:23:00Z');
+    const before = gemini().slice(0, 1);
+    const live = (minutes: number) => earlyResetFor(before, 'a', 'w', '2026-12-07T22:18:00Z', fetched, fetched + minutes * 60_000);
+    const stored = earlyResetFor(gemini().slice(0, 2), 'a', 'w', '2026-12-07T22:18:00Z', fetched, fetched + 5 * 60_000);
+    expect(live(0)).not.toBeNull();
+    expect(live(4)).toEqual(live(0));
+    expect(stored).toEqual(live(0));
+  });
+
   it('returns null once the window has no reset pending', () => {
-    expect(earlyResetFor(gemini(), 'a', 'w', null, Date.parse('2026-12-09T00:00:00Z'))).toBeNull();
+    expect(earlyResetFor(gemini(), 'a', 'w', null, Date.parse('2026-12-09T00:00:00Z'), Date.parse('2026-12-09T00:00:00Z'))).toBeNull();
   });
 
   it('follows reading shifts within tolerance that add up past it', () => {
@@ -196,6 +206,6 @@ describe('earlyResetFor', () => {
       at('2026-11-20T10:10:00Z', '2026-11-27T10:00:50Z', 5),
       at('2026-11-20T10:15:00Z', '2026-11-27T10:01:40Z', 5),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-11-27T10:01:40Z', last(history))?.previousResetAt).toBe(Date.parse('2026-11-22T10:00:00Z'));
+    expect(earlyResetFor(history, 'a', 'w', '2026-11-27T10:01:40Z', last(history), last(history))?.previousResetAt).toBe(Date.parse('2026-11-22T10:00:00Z'));
   });
 });

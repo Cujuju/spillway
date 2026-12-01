@@ -11,7 +11,7 @@ test('sends the selected quota bars as a signed ActivityKit update', async conte
     assert.equal(url, 'https://api.push.apple.com/3/device/' + token);
     const [header, claims, signature] = options.headers.authorization.slice(7).split('.');
     assert.ok(verify('sha256', Buffer.from(header + '.' + claims), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')));
-    assert.equal(options.headers['apns-topic'], 'com.cujuju.spillway.mobile.push-type.liveactivity');
+    assert.equal(options.headers['apns-topic'], 'com.cujuju.spillway.push-type.liveactivity');
     assert.equal(options.headers['apns-push-type'], 'liveactivity');
     assert.deepEqual(JSON.parse(options.body).aps['content-state'], content);
     return new Response(null, { status: 200 });

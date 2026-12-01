@@ -328,7 +328,7 @@
 				INFOPLIST_FILE = QuotaActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.mobile.QuotaActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.QuotaActivity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -347,7 +347,7 @@
 				INFOPLIST_FILE = QuotaActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.mobile.QuotaActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.QuotaActivity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -490,7 +490,7 @@
 					"\"$(DERIVED_FILE_DIR)/libSpillwayTailcat.a\"",
 					"-lresolv",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway;
 				PRODUCT_NAME = Spillway;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = Spillway/Tailcat.h;
@@ -518,7 +518,7 @@
 					"\"$(DERIVED_FILE_DIR)/libSpillwayTailcat.a\"",
 					"-lresolv",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway;
 				PRODUCT_NAME = Spillway;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = Spillway/Tailcat.h;

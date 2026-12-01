@@ -146,7 +146,7 @@ enum PairingStore {
 
     private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.cujuju.spillway.mobile",
+         kSecAttrService as String: "com.cujuju.spillway",
          kSecAttrAccount as String: account]
     }
 

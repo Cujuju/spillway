@@ -53,7 +53,7 @@ export default {
       const host = input.sandbox === true ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
       const result = await fetch('https://' + host + '/3/device/' + input.token, {
         method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000), body: payload,
-        headers: { authorization: 'bearer ' + await cached.token, 'apns-topic': 'com.cujuju.spillway.mobile.push-type.liveactivity',
+        headers: { authorization: 'bearer ' + await cached.token, 'apns-topic': 'com.cujuju.spillway.push-type.liveactivity',
           'apns-push-type': 'liveactivity', 'apns-priority': '5', 'content-type': 'application/json' },
       });
       if (result.ok) return empty(204);

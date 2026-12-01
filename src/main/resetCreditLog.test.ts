@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
@@ -11,7 +11,12 @@ vi.mock('./paths', () => ({
   appPaths: { resetCreditLogFile: file },
   activityStorage: () => ({ verifyActive: () => { if (storage.offline) throw new Error('storage offline'); } }),
 }));
-const { balanceChanges, resetCreditLog } = await import('./resetCreditLog');
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, writeSync: vi.fn(fs.writeSync) };
+});
+const actualFs = await vi.importActual<typeof import('node:fs')>('node:fs');
+const { balanceChanges, mergeResetCreditLogs, resetCreditLog } = await import('./resetCreditLog');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const credits = (available: number, applicable = 0, grants?: ResetCredits['grants']): ResetCredits =>
@@ -20,8 +25,10 @@ const snap = (fetchedAt: string, ...credentials: Partial<Credential>[]): UsageSn
   ({ fetchedAt, strategy: '', credentials: credentials as Credential[] });
 const grant = (id: string, available: number, applicable = 0) =>
   ({ id, label: id, scope: 'general' as const, available, applicable, expiresAt: null, clears: [], givesBackWeekly: null, unavailableReason: null });
-/** Whole entries in the log; a partly written line is skipped, as replay skips it. */
-const logged = () => readFileSync(file, 'utf8').split('\n').filter((l) => l.endsWith('}')).map((l) => JSON.parse(l));
+/** Every line in the log, parsed; throws on a broken one. */
+const logged = () => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** Bytes a disk-full write gets out before it fails: part of the first entry. */
+const SHORT_WRITE_BYTES = 10;
 
 it('logs a balance once per change in held credits, for any provider that reports them', () => {
   const last = new Map<string, string>();
@@ -40,17 +47,26 @@ it('logs a balance once per change in held credits, for any provider that report
   expect(balanceChanges(snap('t4', { ...claude, resetCredits: credits(1, 0, [grant('h', 1), grant('g', 0)]) }), last)).toEqual([]);
 });
 
-it('appends balances and spends, keeps them through a partly failed write, and resumes from the file', async () => {
+it('merges two logs with each entry once, oldest first', () => {
+  const entry = (at: string, available: number) =>
+    ({ at, kind: 'balance' as const, credentialId: 'c', provider: 'codex', checkedAt: at, balance: { available, applicable: 0, expiries: [] } });
+  const shared = entry('2026-12-01T10:00:00Z', 3);
+  const merged = mergeResetCreditLogs([shared, entry('2026-12-01T12:00:00Z', 1)], [entry('2026-12-01T11:00:00Z', 2), { ...shared }]);
+  expect(merged.map((e) => e.at)).toEqual(['2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T12:00:00Z']);
+});
+
+it('keeps entries through failed and short writes without repeating or splitting one, and resumes from the file', async () => {
   const codex = { id: 'codex-a', provider: 'codex' as const, resetCredits: credits(3) };
   resetCreditLog.observe(snap('2026-12-01T10:00:00Z', codex));
   resetCreditLog.observe(snap('2026-12-01T10:05:00Z', codex));
   storage.offline = true;
   resetCreditLog.use(codex, undefined, 'reset', null);
-  resetCreditLog.observe(snap('2026-12-01T10:06:00Z', { ...codex, resetCredits: credits(2) }));
   expect(logged()).toHaveLength(1);
-  // The failed write got part of a line out before it stopped.
-  appendFileSync(file, '{"at":"2026-12-01T10:06:00Z","kind":"us');
   storage.offline = false;
+  vi.mocked(writeSync)
+    .mockImplementationOnce(((fd: number, data: Buffer) => actualFs.writeSync(fd, data.subarray(0, SHORT_WRITE_BYTES))) as typeof writeSync)
+    .mockImplementationOnce(() => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); });
+  resetCreditLog.observe(snap('2026-12-01T10:06:00Z', { ...codex, resetCredits: credits(2) }));
   resetCreditLog.observe(snap('2026-12-01T10:10:00Z', { ...codex, resetCredits: credits(2) }));
   expect(logged().map((l) => [l.kind, l.balance?.available ?? l.outcome])).toEqual([['balance', 3], ['use', 'reset'], ['balance', 2]]);
   // The process stopped mid-write; a fresh one reads the last balance back and starts a new line.
@@ -58,7 +74,7 @@ it('appends balances and spends, keeps them through a partly failed write, and r
   vi.resetModules();
   const reloaded = (await import('./resetCreditLog')).resetCreditLog;
   reloaded.observe(snap('2026-12-01T10:15:00Z', { ...codex, resetCredits: credits(2) }));
-  expect(logged()).toHaveLength(3);
   reloaded.observe(snap('2026-12-01T10:20:00Z', { ...codex, resetCredits: credits(1) }));
-  expect(logged().map((l) => l.balance?.available ?? l.outcome)).toEqual([3, 'reset', 2, 1]);
+  const lines = readFileSync(file, 'utf8').split('\n');
+  expect(lines.filter((l) => l.endsWith('}')).map((l) => JSON.parse(l).balance?.available ?? JSON.parse(l).outcome)).toEqual([3, 'reset', 2, 1]);
 });

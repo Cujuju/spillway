@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, writeSync } from 'node:fs';
 import type { Credential, ResetCreditOutcome, UsageSnapshot } from '@shared/types';
 import { activityStorage, appPaths } from './paths';
 
@@ -52,12 +52,37 @@ function parseLine(line: string): ResetCreditEntry | null {
   }
 }
 
+/** Written bytes are already in the file, so a failed close loses nothing; it must not stop a poll. */
+function closeQuietly(fd: number): void {
+  try {
+    closeSync(fd);
+  } catch (err) {
+    console.error('[reset-credits] could not close log:', err);
+  }
+}
+
+/** Log file text for `entries`, one JSON line each. */
+export const serializeEntries = (entries: readonly ResetCreditEntry[]): string => entries.map((e) => `${JSON.stringify(e)}\n`).join('');
+
+/** Every whole entry in the log file, in file order. */
+export function readResetCreditLog(): ResetCreditEntry[] {
+  if (!existsSync(appPaths.resetCreditLogFile)) return [];
+  return readFileSync(appPaths.resetCreditLogFile, 'utf8').split('\n').map(parseLine).filter((e) => e !== null);
+}
+
+/** Both logs' entries once each, oldest first, so replay ends on each account's newest balance. */
+export function mergeResetCreditLogs(local: readonly ResetCreditEntry[], incoming: readonly ResetCreditEntry[]): ResetCreditEntry[] {
+  const byLine = new Map<string, ResetCreditEntry>();
+  for (const entry of [...local, ...incoming]) byLine.set(JSON.stringify(entry), entry);
+  return [...byLine.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
 /** Append-only log of reset-credit balances and spends, beside the usage history. Never pruned: it grows only on changes. */
 class ResetCreditLog {
   private lastHeld: Map<string, string> | null = null;
-  /** Entries a failed write left behind (storage folder offline), written first on the next append. */
-  private pending: ResetCreditEntry[] = [];
-  /** The file may end mid-line (a write cut short, now or before a restart); the next write starts a new line. */
+  /** Bytes a failed or short write left behind (storage folder offline, disk full), written first on the next append. */
+  private unwritten = Buffer.alloc(0);
+  /** The file ended mid-line at startup (a write cut short by exit); the next write starts a new line. */
   private lineOpen = false;
 
   private held(): Map<string, string> {
@@ -78,17 +103,23 @@ class ResetCreditLog {
   }
 
   private append(entries: ResetCreditEntry[]): void {
-    this.pending.push(...entries);
-    if (!this.pending.length) return;
     this.held();
+    if (this.lineOpen) {
+      this.unwritten = Buffer.concat([this.unwritten, Buffer.from('\n')]);
+      this.lineOpen = false;
+    }
+    this.unwritten = Buffer.concat([this.unwritten, Buffer.from(serializeEntries(entries))]);
+    if (!this.unwritten.length) return;
+    let fd: number | null = null;
     try {
       activityStorage().verifyActive();
-      appendFileSync(appPaths.resetCreditLogFile, (this.lineOpen ? '\n' : '') + this.pending.map((e) => `${JSON.stringify(e)}\n`).join(''));
-      this.pending = [];
-      this.lineOpen = false;
+      fd = openSync(appPaths.resetCreditLogFile, 'a');
+      // A short write reports its count; keeping only the rest means a retry never repeats or splits an entry.
+      while (this.unwritten.length) this.unwritten = this.unwritten.subarray(writeSync(fd, this.unwritten));
     } catch (err) {
-      this.lineOpen = true;
-      console.error(`[reset-credits] could not write log, keeping ${this.pending.length} entries for the next try:`, err);
+      console.error(`[reset-credits] could not write log, keeping ${this.unwritten.length} bytes for the next try:`, err);
+    } finally {
+      if (fd !== null) closeQuietly(fd);
     }
   }
 

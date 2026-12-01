@@ -139,7 +139,9 @@ export function mobileActivityPush() {
         return content;
       } catch (error) {
         if (attempted) {
-          minSendAtByToken.set(token, Math.max(minSendAtByToken.get(token) ?? 0, Date.now() + RECOVERY_TIMESTAMP_GAP_MS));
+          const until = Math.max(minSendAtByToken.get(token) ?? 0, Date.now() + RECOVERY_TIMESTAMP_GAP_MS);
+          minSendAtByToken.set(token, until);
+          setTimeout(() => { if (minSendAtByToken.get(token) === until) minSendAtByToken.delete(token); }, until - Date.now()).unref();
           if (previous && activities.get(id) === previous && previous.registration.token === token) previous.last = undefined;
         }
         throw error;

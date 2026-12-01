@@ -56,6 +56,7 @@ final class QuotaActivityController {
     private var observer: Task<Void, Never>?
     private var observedID: String?
     private var needsSync = false
+    private var syncing = false
     private var change: (desktopID: UUID, task: Task<Void, Error>)?
     private var stagedID: String?
     private var ending = false
@@ -177,7 +178,7 @@ final class QuotaActivityController {
         guard let current = activity else { return }
         if binding?.desktopID != desktopID {
             _ = startChange(desktopID: desktopID, state: current.content.state, selection: status.hidden, register: register)
-        } else if observedID != current.id || needsSync {
+        } else if observedID != current.id || (needsSync && !syncing) {
             observe(current, sendCurrent: true, register: register)
         }
     }
@@ -191,21 +192,27 @@ final class QuotaActivityController {
         observer?.cancel()
         observer = nil
         observedID = nil
+        syncing = false
     }
 
     private func observe(_ current: Quota, sendCurrent: Bool = false, register: @escaping Register) {
         stopObserving()
         observedID = current.id
+        if sendCurrent {
+            needsSync = true
+            syncing = true
+        }
         observer = Task {
             defer {
                 if !Task.isCancelled {
                     observer = nil
                     observedID = nil
+                    syncing = false
                 }
             }
             do {
                 if sendCurrent {
-                    needsSync = true
+                    defer { if !Task.isCancelled { syncing = false } }
                     await endOtherActivities(current)
                     try Task.checkCancellation()
                     if let token = current.pushToken, (try? await send(token, current.id, status.hidden, register)) != nil {

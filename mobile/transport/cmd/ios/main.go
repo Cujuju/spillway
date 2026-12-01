@@ -2,35 +2,52 @@
 
 package main
 
+// #include <stdint.h>
 // #include <stdlib.h>
 import "C"
 
 import (
-	"context"
 	"encoding/json"
 	"unsafe"
 
 	"spillway/mobile/transport"
 )
 
+var calls transport.CancelRegistry
+
+//export SpillwayTailcatBegin
+func SpillwayTailcatBegin() C.uint64_t {
+	return C.uint64_t(calls.Begin())
+}
+
+//export SpillwayTailcatCancel
+func SpillwayTailcatCancel(handle C.uint64_t) {
+	calls.Cancel(uint64(handle))
+}
+
+//export SpillwayTailcatRelease
+func SpillwayTailcatRelease(handle C.uint64_t) {
+	calls.Release(uint64(handle))
+}
+
 //export SpillwayTailcatSnapshot
-func SpillwayTailcatSnapshot(address, token, rangeID *C.char) *C.char {
-	return encode(transport.Snapshot(context.Background(), C.GoString(address), C.GoString(token), C.GoString(rangeID)))
+func SpillwayTailcatSnapshot(handle C.uint64_t, address, token, rangeID *C.char) *C.char {
+	return encode(transport.Snapshot(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(rangeID)))
 }
 
 //export SpillwayTailcatActivity
-func SpillwayTailcatActivity(address, token, payload *C.char) *C.char {
-	return encode(transport.RegisterActivity(context.Background(), C.GoString(address), C.GoString(token), C.GoString(payload)))
+func SpillwayTailcatActivity(handle C.uint64_t, address, token, payload *C.char) *C.char {
+	return encode(transport.RegisterActivity(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(payload)))
 }
 
 //export SpillwayTailcatUI
-func SpillwayTailcatUI(address, token *C.char) *C.char {
-	return encode(transport.UI(context.Background(), C.GoString(address), C.GoString(token)))
+func SpillwayTailcatUI(handle C.uint64_t, address, token *C.char) *C.char {
+	return encode(transport.UI(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token)))
 }
 
 //export SpillwayTailcatConfirm
-func SpillwayTailcatConfirm(address, token, invitation *C.char) *C.char {
-	return encode(transport.Confirm(context.Background(), C.GoString(address), C.GoString(token), C.GoString(invitation)))
+func SpillwayTailcatConfirm(handle C.uint64_t, address, token, invitation *C.char) *C.char {
+	return encode(transport.Confirm(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(invitation)))
 }
 
 func encode(reply transport.Reply, err error) *C.char {

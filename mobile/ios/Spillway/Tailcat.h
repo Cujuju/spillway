@@ -1,5 +1,10 @@
-char *SpillwayTailcatActivity(const char *address, const char *token, const char *payload);
-char *SpillwayTailcatUI(const char *address, const char *token);
-char *SpillwayTailcatSnapshot(const char *address, const char *token, const char *rangeID);
-char *SpillwayTailcatConfirm(const char *address, const char *token, const char *invitation);
+#include <stdint.h>
+
+uint64_t SpillwayTailcatBegin(void);
+void SpillwayTailcatCancel(uint64_t handle);
+void SpillwayTailcatRelease(uint64_t handle);
+char *SpillwayTailcatActivity(uint64_t handle, const char *address, const char *token, const char *payload);
+char *SpillwayTailcatUI(uint64_t handle, const char *address, const char *token);
+char *SpillwayTailcatSnapshot(uint64_t handle, const char *address, const char *token, const char *rangeID);
+char *SpillwayTailcatConfirm(uint64_t handle, const char *address, const char *token, const char *invitation);
 void SpillwayTailcatFree(char *value);

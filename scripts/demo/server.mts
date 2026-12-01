@@ -38,6 +38,7 @@ const AUDIT_CONFIG_FIELDS = [
   { name: 'max-entries', type: 'integer', default: 500, description: 'Maximum audit records to keep.' },
   { name: 'sample-rate', type: 'number', default: 1, description: 'Fraction of requests to record.' },
   { name: 'label', type: 'string', default: '', description: 'Label to add to each audit record.' },
+  { name: 'skip-paths', type: 'array', default: [], description: 'Request paths to leave out, one YAML list item each.' },
 ];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { isMap, isScalar, parseDocument, type Document } from 'yaml';
-import type { InstalledPlugin, PluginList, PluginSetting, PluginSettingValue, StorePlugin } from '@shared/plugins';
+import { isCollection, isMap, isScalar, parse as parseYaml, parseDocument, stringify as stringifyYaml, type Document } from 'yaml';
+import type { InstalledPlugin, PluginList, PluginSetting, PluginSettingType, PluginSettingValue, StorePlugin } from '@shared/plugins';
 import { providerLabel } from '@shared/trayValues';
 import { parseForEdit } from './apiProviders';
 import { ManagementError, management } from './managementClient';
@@ -15,23 +15,42 @@ const PLUGINS = ['plugins'];
 const PLUGIN_CONFIGS = [...PLUGINS, 'configs'];
 const PLUGINS_ENABLED = [...PLUGINS, 'enabled'];
 const pluginPath = (id: string) => [...PLUGIN_CONFIGS, id];
+type PluginListing = Awaited<ReturnType<typeof management.plugins>>;
 
 /** Keys the proxy host or the store owns in a plugin's config node (fork `PluginInstanceConfig`); never plugin settings. */
 const HOST_PLUGIN_KEYS = new Set(['enabled', 'priority', 'store']);
 
 const optionalString = (value: unknown) => typeof value === 'string' && value ? value : null;
 
-function fitsSetting(setting: PluginSetting, value: PluginSettingValue): boolean {
+const SETTING_TYPES: ReadonlySet<string> = new Set<PluginSettingType>(['string', 'number', 'integer', 'boolean', 'enum', 'array', 'object']);
+const isSettingType = (type: string): type is PluginSettingType => SETTING_TYPES.has(type);
+const isStructured = (type: PluginSettingType) => type === 'array' || type === 'object';
+
+/** Array and object settings travel as YAML text; null when unset. */
+const structuredText = (value: unknown) => value === undefined || value === null ? null : stringifyYaml(value).trimEnd();
+
+/** The value to write for a setting, or undefined when it doesn't fit the declared type. */
+function settingWrite(setting: PluginSetting, value: PluginSettingValue): unknown {
   switch (setting.type) {
-    case 'boolean': return typeof value === 'boolean';
-    case 'number': return typeof value === 'number' && Number.isFinite(value);
-    case 'integer': return Number.isInteger(value);
-    case 'enum': return typeof value === 'string' && setting.options.includes(value);
-    case 'string': return typeof value === 'string';
+    case 'boolean': return typeof value === 'boolean' ? value : undefined;
+    case 'number': return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    case 'integer': return Number.isInteger(value) ? value : undefined;
+    case 'enum': return typeof value === 'string' && setting.options.includes(value) ? value : undefined;
+    case 'string': return typeof value === 'string' ? value : undefined;
+    case 'array':
+    case 'object': {
+      if (typeof value !== 'string') return undefined;
+      let parsed: unknown;
+      try { parsed = parseYaml(value); } catch { return undefined; }
+      const isArray = Array.isArray(parsed);
+      const fits = setting.type === 'array' ? isArray : parsed !== null && typeof parsed === 'object' && !isArray;
+      return fits ? parsed : undefined;
+    }
   }
 }
 
-function settingValue(value: unknown): PluginSettingValue | null {
+function settingValue(type: PluginSettingType, value: unknown): PluginSettingValue | null {
+  if (isStructured(type)) return structuredText(value);
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : null;
 }
 
@@ -60,8 +79,10 @@ function copyPluginConfig(doc: Document, path: string[], config: Record<string, 
 }
 
 export async function listPlugins(timeoutMs?: number): Promise<PluginList> {
-  const { entries, cgo } = await management.plugins(timeoutMs);
-  const doc = parseDocument(readUserConfig());
+  return pluginList(await management.plugins(timeoutMs), parseDocument(readUserConfig()));
+}
+
+function pluginList({ entries, cgo }: PluginListing, doc: Document): PluginList {
   return {
     supported: process.platform === 'win32' || cgo,
     plugins: entries.map((entry) => {
@@ -81,14 +102,15 @@ export async function listPlugins(timeoutMs?: number): Promise<PluginList> {
         settings: (entry.config_fields ?? []).flatMap((field): PluginSetting[] => {
           const { name, type } = field;
           if (HOST_PLUGIN_KEYS.has(name)) return [];
-          if (type !== 'string' && type !== 'number' && type !== 'integer' && type !== 'boolean' && type !== 'enum') return [];
+          if (!isSettingType(type)) return [];
+          const saved = configValue(name);
           return [{
             name,
             type,
             description: field.description ?? '',
-            defaultValue: settingValue(field.default),
+            defaultValue: settingValue(type, field.default),
             options: field.enum_values ?? [],
-            value: settingValue(configValue(name)),
+            value: settingValue(type, isCollection(saved) ? saved.toJSON() : saved),
           }];
         }),
       };
@@ -177,24 +199,29 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<Pl
 
 /** Saves values for the plugin's declared settings only; null clears one back to the plugin's default. */
 export async function setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginList> {
-  const plugin = (await listPlugins()).plugins.find((entry) => entry.id === id);
+  // One listing validates and answers, so a failed refresh can't hide a write that landed.
+  const listing = await management.plugins();
+  const plugin = pluginList(listing, parseDocument(readUserConfig())).plugins.find((entry) => entry.id === id);
   if (!plugin) throw new Error(`Plugin ${id} is not installed.`);
   const settings = new Map(plugin.settings.map((setting) => [setting.name, setting]));
-  for (const [name, value] of Object.entries(values)) {
+  const writes = Object.entries(values).map(([name, value]) => {
     const setting = settings.get(name);
     if (!setting) throw new Error(`${plugin.name} has no setting named ${name}.`);
-    if (value !== null && !fitsSetting(setting, value)) throw new Error(`${plugin.name} setting ${name} must be a valid ${setting.type}.`);
-  }
-  await editUserConfig((doc) => {
+    const write = value === null ? null : settingWrite(setting, value);
+    if (write === undefined) throw new Error(`${plugin.name} setting ${name} must be a valid ${setting.type}.`);
+    return [name, write] as const;
+  });
+  const doc = await editUserConfig((edit) => {
     const path = pluginPath(id);
-    preparePluginEdit(doc, path, false);
-    for (const [name, value] of Object.entries(values)) {
+    preparePluginEdit(edit, path, false);
+    for (const [name, write] of writes) {
       const key = [...path, name];
-      if (value === null) doc.deleteIn(key);
-      else doc.setIn(key, value);
+      if (write === null) edit.deleteIn(key);
+      // A plain scalar updates the existing node in place, keeping its comment.
+      else edit.setIn(key, typeof write === 'object' ? edit.createNode(write) : write);
     }
   });
-  return listPlugins();
+  return pluginList(listing, doc);
 }
 
 export async function deletePlugin(id: string): Promise<PluginList> {

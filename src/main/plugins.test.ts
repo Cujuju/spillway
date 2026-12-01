@@ -36,6 +36,7 @@ const listing = (plugins: object[], support = '0') => Response.json({ plugins },
 const withFields = { ...plugin(true, true), config_fields: [
   { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'] },
   { name: 'max-entries', type: 'integer', default: 100 }, { name: 'priority', type: 'integer', default: 0 },
+  { name: 'filters', type: 'array', default: [] }, { name: 'routes', type: 'object' },
 ] };
 const requests = () => fetch.mock.calls.map(([url, options]) => `${options?.method} ${String(url).slice(BASE.length)}`);
 const restartRequired = () => Response.json({
@@ -185,6 +186,7 @@ it('waits for the proxy to report a disabled entry before returning', async () =
   expect(requests()).toEqual(['GET /plugins', 'GET /plugins']);
 });
 
+const FILTERS_YAML = '- /health\n- /metrics';
 it('saves and clears plugin settings in one edit, preserving comments and host fields', async () => {
   fixture.yaml += `plugins:
   enabled: true # Global switch
@@ -196,20 +198,23 @@ it('saves and clears plugin settings in one edit, preserving comments and host f
       max-entries: 500
 `;
   fetch.mockImplementation(async () => listing([withFields]));
-  await setPluginSettings('gemini-cli', { 'log-level': 'debug', 'max-entries': null });
-  expect(parse(fixture.yaml).plugins).toEqual({
-    enabled: true, configs: { 'gemini-cli': { enabled: true, store: { version: '1.0.0' }, 'log-level': 'debug' } },
-  });
+  const saved = await setPluginSettings('gemini-cli', { 'log-level': 'debug', 'max-entries': null, filters: FILTERS_YAML, routes: '{ a: 1 }' });
+  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: { 'gemini-cli': {
+    enabled: true, store: { version: '1.0.0' }, 'log-level': 'debug', filters: ['/health', '/metrics'], routes: { a: 1 },
+  } } });
+  // The answer comes from the validating listing and the written file, with no second fetch.
+  expect(saved.plugins[0]?.settings.map((s) => s.value)).toEqual(['debug', null, FILTERS_YAML, 'a: 1']);
   for (const comment of ['Keep my comments', 'Global switch', 'Plugin switch', 'Store metadata', 'Audit log level']) expect(fixture.yaml).toContain(`# ${comment}`);
   expect(fixture.applyConfig).toHaveBeenCalledOnce();
-  expect(requests()).toEqual(['GET /plugins', 'GET /plugins']);
+  expect(requests()).toEqual(['GET /plugins']);
 });
 
 it('hides host-owned keys and refuses undeclared, host-owned or mistyped values without writing', async () => {
   fetch.mockImplementation(async () => listing([withFields]));
   const before = fixture.yaml;
-  expect((await listPlugins()).plugins[0]?.settings.map((s) => s.name)).toEqual(['log-level', 'max-entries']);
-  const refused: Record<string, PluginSettingValue>[] = [{ priority: 5 }, { enabled: false }, { unknown: 'x' }, { 'log-level': 'verbose' }, { 'max-entries': 1.5 }, { 'max-entries': '5' }];
+  expect((await listPlugins()).plugins[0]?.settings.map((s) => s.name)).toEqual(['log-level', 'max-entries', 'filters', 'routes']);
+  const refused: Record<string, PluginSettingValue>[] = [{ priority: 5 }, { enabled: false }, { unknown: 'x' }, { 'log-level': 'verbose' }, { 'max-entries': 1.5 }, { 'max-entries': '5' },
+    { filters: 'a: 1' }, { filters: '[unclosed' }, { routes: '[1]' }, { routes: 3 }];
   for (const values of refused) await expect(setPluginSettings('gemini-cli', values)).rejects.toThrow();
   await expect(setPluginSettings('missing', {})).rejects.toThrow('not installed');
   expect(fixture.yaml).toBe(before);
@@ -258,15 +263,8 @@ it('prefers loaded metadata and returns OAuth providers only for loaded plugins'
   ]);
 });
 
-it('maps declared plugin settings with current scalar values and omits unknown types', async () => {
-  fixture.yaml += `plugins:
-  configs:
-    gemini-cli:
-      log-level: debug
-      max-entries: 0
-      include-bodies: false
-      label: { nested: value }
-`;
+it('maps declared plugin settings with current values and omits unknown types', async () => {
+  fixture.yaml += 'plugins:\n  configs:\n    gemini-cli: { log-level: debug, max-entries: 0, include-bodies: false, label: { nested: value }, filters: [a] }\n';
   fetch.mockResolvedValueOnce(listing([{
     ...plugin(true, true),
     config_fields: [
@@ -275,7 +273,7 @@ it('maps declared plugin settings with current scalar values and omits unknown t
       { name: 'include-bodies', type: 'boolean', default: true },
       { name: 'sample-rate', type: 'number', default: [1] },
       { name: 'label', type: 'string', default: '' },
-      { name: 'filters', type: 'array', default: [] },
+      { name: 'filters', type: 'array', default: [] }, { name: 'color', type: 'rgb' },
     ],
   }]));
   expect((await listPlugins()).plugins[0]?.settings).toEqual([
@@ -284,6 +282,7 @@ it('maps declared plugin settings with current scalar values and omits unknown t
     { name: 'include-bodies', type: 'boolean', defaultValue: true, options: [], description: '', value: false },
     { name: 'sample-rate', type: 'number', defaultValue: null, options: [], description: '', value: null },
     { name: 'label', type: 'string', defaultValue: '', options: [], description: '', value: null },
+    { name: 'filters', type: 'array', defaultValue: '[]', options: [], description: '', value: '- a' },
   ]);
 });
 

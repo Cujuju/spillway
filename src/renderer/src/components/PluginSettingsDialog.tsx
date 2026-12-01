@@ -8,11 +8,18 @@ type Draft = Record<string, string | null>;
 const toText = (value: PluginSettingValue | null) => value === null ? null : String(value);
 const defaultText = (s: PluginSetting) => s.defaultValue === null || s.defaultValue === '' ? 'none' : String(s.defaultValue);
 
+/** The enum picker's Default entry; real choices are indexes, so an empty-string choice stays distinct from Default. */
+const DEFAULT_PICK = -1;
+/** Enough for a short YAML list or map without scrolling. */
+const STRUCTURED_ROWS = 3;
+
 function parse(s: PluginSetting, text: string | null): PluginSettingValue | null {
   if (text === null) return null;
   if (s.type === 'string' || s.type === 'enum') return text;
   if (s.type === 'boolean') return text === 'true';
   if (text.trim() === '') return null;
+  // Main parses the YAML and checks its shape.
+  if (s.type === 'array' || s.type === 'object') return text;
   const n = Number(text);
   if (!Number.isFinite(n) || (s.type === 'integer' && !Number.isInteger(n))) {
     throw new Error(`${s.name} must be ${s.type === 'integer' ? 'a whole number' : 'a number'}.`);
@@ -47,6 +54,14 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
     }
   };
 
+  // A saved value the plugin no longer offers matches no entry, so the picker shows it as its placeholder.
+  const enumPick = (s: PluginSetting) => {
+    const saved = text(s.name);
+    if (saved === null) return DEFAULT_PICK;
+    const index = s.options.indexOf(saved);
+    return index < 0 ? undefined : index;
+  };
+
   const useDefault = (s: PluginSetting) => (
     <Show when={text(s.name) !== null}>
       <button class="btn ghost" onClick={() => set(s.name, null)}>Use default</button>
@@ -75,10 +90,10 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
               <Switch
                 fallback={
                   <div class="form-list-row">
+                    {/* Text, not type=number: a number box reports half-typed input such as "0.5e" as empty, which would read as a reset. */}
                     <input
                       class="input spacer"
-                      type={s.type === 'string' ? 'text' : 'number'}
-                      step={s.type === 'integer' ? 1 : 'any'}
+                      inputMode={s.type === 'integer' ? 'numeric' : s.type === 'number' ? 'decimal' : 'text'}
                       aria-label={s.name}
                       value={text(s.name) ?? ''}
                       placeholder={`Default: ${defaultText(s)}`}
@@ -101,10 +116,25 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
                 <Match when={s.type === 'enum'}>
                   <Select
                     label={s.name}
-                    value={text(s.name) ?? ''}
-                    options={[{ value: '', label: `Default (${defaultText(s)})` }, ...s.options.map((o) => ({ value: o, label: o }))]}
-                    onChange={(v) => set(s.name, v === '' ? null : v)}
+                    value={enumPick(s)}
+                    placeholder={`Saved: ${text(s.name)}`}
+                    options={[{ value: DEFAULT_PICK, label: `Default (${defaultText(s)})` }, ...s.options.map((o, i) => ({ value: i, label: o === '' ? '(empty)' : o }))]}
+                    onChange={(i) => set(s.name, i === DEFAULT_PICK ? null : s.options[i] ?? null)}
                   />
+                </Match>
+                <Match when={s.type === 'array' || s.type === 'object'}>
+                  <div class="form-list-row">
+                    <textarea
+                      class="input spacer"
+                      rows={STRUCTURED_ROWS}
+                      spellcheck={false}
+                      aria-label={s.name}
+                      value={text(s.name) ?? ''}
+                      placeholder={`Default: ${defaultText(s)}`}
+                      onInput={(e) => set(s.name, e.currentTarget.value)}
+                    />
+                    {useDefault(s)}
+                  </div>
                 </Match>
               </Switch>
               <Show when={s.description}>

@@ -4,7 +4,8 @@ export interface PluginOAuthProvider {
 }
 
 export type PluginSettingValue = string | number | boolean;
-export type PluginSettingType = 'string' | 'number' | 'integer' | 'boolean' | 'enum';
+/** Array and object values travel as YAML text. */
+export type PluginSettingType = 'string' | 'number' | 'integer' | 'boolean' | 'enum' | 'array' | 'object';
 
 export interface PluginSetting {
   name: string;

@@ -19,7 +19,7 @@ import { compactDuration } from '../lib/format';
 import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
 import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
 import { providerVar } from '../lib/providers';
-import { history, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
+import { history, now, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
 import { PageHeader } from '../components/PageHeader';
 import { DashboardProxyNotice } from '../components/DashboardProxyNotice';
 
@@ -68,10 +68,11 @@ export function Dashboard() {
   };
   const earlyResetMap = createMemo(() => {
     const h = history();
+    const at = now();
     const map = new Map<string, { credential: Credential; label: string; early: EarlyReset }>();
     for (const c of creds()) {
       for (const w of c.windows) {
-        const er = earlyResetFor(h, c.id, w.key, w.resetsAt);
+        const er = earlyResetFor(h, c.id, w.key, w.resetsAt, at);
         if (er) map.set(`${c.id}\0${w.key}`, { credential: c, label: w.label, early: er });
       }
     }

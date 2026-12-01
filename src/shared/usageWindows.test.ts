@@ -109,7 +109,7 @@ describe('earlyResetFor', () => {
       sample('2026-11-23T22:00:27Z', '2026-11-29T08:30:14Z'),
       sample('2026-11-23T22:05:27Z', '2026-11-30T20:03:03Z'),
     ];
-    const er = earlyResetFor(history, 'a', 'w', '2026-11-30T20:03:03Z');
+    const er = earlyResetFor(history, 'a', 'w', '2026-11-30T20:03:03Z', last(history));
     expect(er).not.toBeNull();
     expect(er!.previousResetAt).toBe(Date.parse('2026-11-29T08:30:14Z'));
     expect(er!.newResetAt).toBe(Date.parse('2026-11-30T20:03:03Z'));
@@ -121,7 +121,7 @@ describe('earlyResetFor', () => {
       sample('2026-11-23T22:00:27Z', '2026-11-29T08:30:14Z'),
       sample('2026-11-23T22:05:27Z', '2026-11-30T20:03:03Z'),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-12-07T20:03:03Z')).toBeNull();
+    expect(earlyResetFor(history, 'a', 'w', '2026-12-07T20:03:03Z', Date.parse('2026-11-30T20:05:00Z'))).toBeNull();
   });
 
   it('ignores normal resets occurring after the prior reset passed', () => {
@@ -129,18 +129,73 @@ describe('earlyResetFor', () => {
       sample('2026-11-23T18:40:00Z', '2026-11-23T18:41:16Z'),
       sample('2026-11-23T19:02:24Z', '2026-11-23T23:41:16Z'),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-11-23T23:41:16Z')).toBeNull();
+    expect(earlyResetFor(history, 'a', 'w', '2026-11-23T23:41:16Z', last(history))).toBeNull();
   });
 
-  it('ignores an idle window whose provisional reset moves forward every reading', () => {
-    // Recorded Codex weekly: reset at 20:50, then idle at 0% with reset = reading time + 7 days.
-    const at = (iso: string, resetIso: string, used: number) => ({ ...sample(iso, resetIso), used: { a: { w: used } } });
+  const at = (iso: string, resetIso: string, used: number) => ({ ...sample(iso, resetIso), used: { a: { w: used } } });
+  /** The live reading taken with the newest stored sample. */
+  const last = (history: { at: string }[]) => Date.parse(history.at(-1)!.at);
+
+  it('does not count idle drift of the provisional reset as a reset', () => {
+    // Recorded Codex weekly: reset at 20:50, 18 min before its 21:08 schedule, then idle with reset = reading + 7 days.
     const history = [
       at('2026-11-24T20:50:00Z', '2026-11-24T21:08:05Z', 100),
       at('2026-11-24T20:55:00Z', '2026-12-01T20:50:10Z', 0),
       at('2026-11-24T21:10:00Z', '2026-12-01T21:05:13Z', 0),
       at('2026-11-24T21:25:00Z', '2026-12-01T21:20:49Z', 0),
     ];
-    expect(earlyResetFor(history, 'a', 'w', '2026-12-01T21:20:49Z')).toBeNull();
+    const er = earlyResetFor(history, 'a', 'w', '2026-12-01T21:20:49Z', last(history));
+    expect(er?.previousResetAt).toBe(Date.parse('2026-11-24T21:08:05Z'));
+    expect(er?.newResetAt).toBe(Date.parse('2026-12-01T20:50:10Z'));
+  });
+
+  it('keeps an early reset after the idle window anchors on first use', () => {
+    // Recorded Antigravity Gemini weekly: reset ~2 days early, idle overnight, then anchored at first use.
+    const history = [
+      at('2026-11-30T22:18:00Z', '2026-12-02T23:01:00Z', 100),
+      at('2026-11-30T22:23:00Z', '2026-12-07T22:18:00Z', 0),
+      at('2026-11-30T22:28:00Z', '2026-12-07T22:23:00Z', 0),
+      at('2026-12-01T09:42:00Z', '2026-12-08T09:37:00Z', 0),
+      at('2026-12-01T09:47:00Z', '2026-12-08T09:41:00Z', 0.04),
+      at('2026-12-01T09:52:00Z', '2026-12-08T09:41:00Z', 0.17),
+    ];
+    const er = earlyResetFor(history, 'a', 'w', '2026-12-08T09:41:00Z', last(history));
+    expect(er?.detectedAt).toBe(Date.parse('2026-11-30T22:23:00Z'));
+    expect(er?.previousResetAt).toBe(Date.parse('2026-12-02T23:01:00Z'));
+  });
+
+  it('returns null when an idle window rolled over on schedule after an earlier early reset', () => {
+    const history = [
+      at('2026-11-20T10:00:00Z', '2026-11-22T10:00:00Z', 100),
+      at('2026-11-20T10:05:00Z', '2026-11-27T10:00:00Z', 0),
+      at('2026-11-27T10:05:00Z', '2026-12-04T10:00:00Z', 0),
+      at('2026-11-27T10:10:00Z', '2026-12-04T10:05:00Z', 5),
+    ];
+    expect(earlyResetFor(history, 'a', 'w', '2026-12-04T10:05:00Z', last(history))).toBeNull();
+  });
+
+  const gemini = () => [
+    at('2026-11-30T22:18:00Z', '2026-12-02T23:01:00Z', 100),
+    at('2026-11-30T22:23:00Z', '2026-12-07T22:18:00Z', 0),
+    at('2026-11-30T22:28:00Z', '2026-12-07T22:23:00Z', 0),
+  ];
+
+  it('keeps an early reset when the live idle reading is newer than the stored history', () => {
+    const er = earlyResetFor(gemini(), 'a', 'w', '2026-12-07T22:25:00Z', Date.parse('2026-11-30T22:30:00Z'));
+    expect(er?.detectedAt).toBe(Date.parse('2026-11-30T22:23:00Z'));
+  });
+
+  it('returns null once the window has no reset pending', () => {
+    expect(earlyResetFor(gemini(), 'a', 'w', null, Date.parse('2026-12-09T00:00:00Z'))).toBeNull();
+  });
+
+  it('follows reading shifts within tolerance that add up past it', () => {
+    const history = [
+      at('2026-11-20T10:00:00Z', '2026-11-22T10:00:00Z', 100),
+      at('2026-11-20T10:05:00Z', '2026-11-27T10:00:00Z', 5),
+      at('2026-11-20T10:10:00Z', '2026-11-27T10:00:50Z', 5),
+      at('2026-11-20T10:15:00Z', '2026-11-27T10:01:40Z', 5),
+    ];
+    expect(earlyResetFor(history, 'a', 'w', '2026-11-27T10:01:40Z', last(history))?.previousResetAt).toBe(Date.parse('2026-11-22T10:00:00Z'));
   });
 });

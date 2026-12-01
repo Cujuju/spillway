@@ -65,7 +65,6 @@ export function LimitBar(props: { window: LimitWindow; cappedBy?: LimitWindow | 
       <div class="limit-foot" classList={{ exhausted: isExhausted(used(), rejected()) }}>
         <span>
           <Show when={props.window.resetsAt} fallback="No reset pending">{(r) => <ResetTime at={r()} now={now()} />}</Show>
-          <Show when={props.earlyReset}><span class="accent"> · Early</span></Show>
         </span>
         <Show when={!isExhausted(used(), rejected()) && props.forecast}>{(f) => <Forecast forecast={f()} resetsAt={props.window.resetsAt} />}</Show>
       </div>

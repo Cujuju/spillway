@@ -108,12 +108,13 @@ export interface EarlyReset {
   aheadByMs: number;
 }
 
-/** Early provider reset that opened the window ending at `currentResetsAt` (read at `now`, maybe after the last sample), or null. The first real reset decides. */
+/** Early provider reset that opened the window ending at `currentResetsAt`, or null. The live reading, fetched at `readAt`, is timed like the sample it becomes. */
 export function earlyResetFor(
   history: readonly HistorySample[],
   id: string,
   key: string,
   currentResetsAt: string | null,
+  readAt: number,
   now: number,
 ): EarlyReset | null {
   if (!currentResetsAt) return null;
@@ -128,7 +129,9 @@ export function earlyResetFor(
     // Follow small reading shifts too, so they can't add up past the tolerance.
     windowResetAt = prevReset;
     if (sameReset(prevReset, nextReset)) continue;
-    const detectedAt = next ? Date.parse(next.at) : now;
+    // Live window changed after its old reset passed: rolled locally or on time. A real early reset reached history first (5-min refresh, 10-min lead).
+    if (!next && prevReset <= now) return null;
+    const detectedAt = next ? Date.parse(next.at) : readAt;
     const aheadByMs = prevReset - detectedAt;
     // Reached its scheduled reset, used or idle: the current window opened on time.
     if (aheadByMs < MIN_EARLY_RESET_MS) return null;

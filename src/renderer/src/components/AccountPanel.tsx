@@ -7,7 +7,7 @@ import { persistedSignal } from '../lib/persisted';
 import { pastSeries } from '../lib/poolHistory';
 import { appendLivePoint } from '../lib/poolWindows';
 import { providerVar } from '../lib/providers';
-import { history, now } from '../store';
+import { history, now, snapshot } from '../store';
 import { chartFrom } from './poolModel';
 import { PastWindows } from './PastWindows';
 import { QuotaChart, type QuotaSeries } from './QuotaChart';
@@ -44,8 +44,10 @@ export function AccountPanel(props: { credential: Credential; onClose: () => voi
   });
   const markers = createMemo(() => {
     const c = props.credential;
+    const s = snapshot();
+    if (!s) return [];
     return windows().flatMap((w, i) => {
-      const er = earlyResetFor(history(), c.id, w.key, w.resetsAt, now());
+      const er = earlyResetFor(history(), c.id, w.key, w.resetsAt, Date.parse(s.fetchedAt), now());
       return er ? [{ t: er.detectedAt, label: `${RESET_GLYPH} Early reset`, color: color(i) }] : [];
     });
   });

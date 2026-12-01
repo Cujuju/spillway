@@ -70,9 +70,12 @@ export function Dashboard() {
     const h = history();
     const at = now();
     const map = new Map<string, { credential: Credential; label: string; early: EarlyReset }>();
+    const s = snapshot();
+    if (!s) return map;
+    const readAt = Date.parse(s.fetchedAt);
     for (const c of creds()) {
       for (const w of c.windows) {
-        const er = earlyResetFor(h, c.id, w.key, w.resetsAt, at);
+        const er = earlyResetFor(h, c.id, w.key, w.resetsAt, readAt, at);
         if (er) map.set(`${c.id}\0${w.key}`, { credential: c, label: w.label, early: er });
       }
     }

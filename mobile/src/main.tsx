@@ -131,7 +131,7 @@ function App() {
 
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
-      <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Connection'}>
+      <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
         <div class="page">
           <Show when={tab() === 'connection'} fallback={
             <Show when={transport()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>

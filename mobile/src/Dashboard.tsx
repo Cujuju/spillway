@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
 import type { MobileAccount, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
@@ -39,10 +39,8 @@ function ProviderValue(props: { label: string; pool: MobileQuotaPool | null | un
 }
 
 export function Dashboard(props: { snapshot: MobileSnapshot }) {
-  const [provider, setProvider] = createSignal<string | null>(null);
   const providers = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
-  const chosen = () => providers().includes(provider() ?? '') ? provider() : null;
-  const groups = createMemo(() => providers().filter((id) => !chosen() || chosen() === id).map((id) => ({
+  const groups = createMemo(() => providers().map((id) => ({
     id, accounts: props.snapshot.accounts.filter((account) => account.provider === id),
   })));
   return (
@@ -64,12 +62,6 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>
       <Show when={props.snapshot.quotaAt}>{(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}</Show>
-      <Show when={providers().length > 1}>
-        <div class="segments provider-segments" aria-label="Provider">
-          <button aria-pressed={chosen() === null} onClick={() => setProvider(null)}>All</button>
-          <For each={providers()}>{(id) => <button aria-pressed={chosen() === id} onClick={() => setProvider(id)}>{providerLabel(id)}</button>}</For>
-        </div>
-      </Show>
       <For each={groups()} fallback={<div class="card empty">{props.snapshot.quotaAt ? 'No active subscription accounts.' : 'Waiting for the first quota reading from Spillway.'}</div>}>
         {(group) => (
           <section class="quota-group" style={{ '--group-color': providerVar(group.id) }}>

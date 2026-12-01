@@ -19,6 +19,8 @@ struct CompanionView: UIViewControllerRepresentable {
 private enum CompanionTab: String, CaseIterable {
     case dashboard, activity, connection
 
+    var title: String { self == .connection ? "Settings" : rawValue.capitalized }
+
     var symbol: String {
         switch self {
         case .dashboard: "gauge.with.dots.needle.67percent"
@@ -57,7 +59,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         }
         tabs.delegate = self
         tabs.items = CompanionTab.allCases.enumerated().map { index, tab in
-            UITabBarItem(title: tab.rawValue.capitalized, image: UIImage(systemName: tab.symbol), tag: index)
+            UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: index)
         }
         tabs.selectedItem = tabs.items?.first
         tabs.isHidden = true
@@ -111,7 +113,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         if let name = state["tab"], let tab = CompanionTab(rawValue: name),
            let index = CompanionTab.allCases.firstIndex(of: tab) {
             tabs.selectedItem = tabs.items?[index]
-            let showTitle = tab != .dashboard
+            let showTitle = tab == .connection
             titleBar.isHidden = !showTitle
             if webBelowTitle.isActive != showTitle {
                 if showTitle {
@@ -122,11 +124,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
                     webBelowStatus.isActive = true
                 }
             }
-            titleItem.title = switch tab {
-            case .dashboard: nil
-            case .activity: "Activity"
-            case .connection: "Connection"
-            }
+            titleItem.title = showTitle ? tab.title : nil
         }
         tabs.isHidden = state["editing"] == "true"
         let mode = state["refresh"]

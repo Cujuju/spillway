@@ -23,9 +23,57 @@ function valid(content) {
 }
 
 const empty = status => new Response(null, { status });
+
+const association = JSON.stringify({
+  applinks: { details: [{ appIDs: ['LZK9QL2X7T.com.cujuju.spillway'], components: [{ '/': '/pair' }] }] },
+});
+
+const pairingPage = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair with Spillway</title>
+<style>
+  :root { color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root { color-scheme: dark; } }
+  body { background: Canvas; color: CanvasText; font: 1.125rem/1.5 system-ui, sans-serif; }
+  main { max-width: 36rem; margin: 10vh auto; padding: 0 1rem; }
+  h1 { line-height: 1.2; }
+</style>
+<main>
+  <h1>Pair with Spillway</h1>
+  <p>This link pairs Spillway on your iPhone with Spillway desktop.</p>
+  <p>Install or open Spillway on your iPhone, then scan the QR code again. You can also copy the pairing code from Spillway desktop and paste it into Spillway’s Settings on your iPhone.</p>
+</main>
+</html>`;
+
+function staticPage(request, body, headers) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  }
+  return new Response(request.method === 'HEAD' ? null : body, {
+    headers: { ...headers, 'X-Content-Type-Options': 'nosniff' },
+  });
+}
+
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== '/v1/activity') return empty(404);
+    const path = new URL(request.url).pathname;
+    if (path === '/.well-known/apple-app-site-association') {
+      return staticPage(request, association, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=3600',
+      });
+    }
+    if (path === '/pair') {
+      return staticPage(request, pairingPage, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+      });
+    }
+    if (path !== '/v1/activity') return empty(404);
     if (request.method !== 'POST') return empty(405);
     const { success } = await env.PUSH_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' });
     if (!success) return empty(429);

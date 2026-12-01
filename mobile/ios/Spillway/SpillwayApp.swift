@@ -3,16 +3,27 @@ import WebKit
 
 @main
 struct SpillwayApp: App {
+    private let bridge = CompanionBridge()
+
     var body: some Scene {
         WindowGroup {
-            CompanionView()
+            CompanionView(bridge: bridge)
                 .ignoresSafeArea(.container)
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    guard let url = activity.webpageURL else { return }
+                    bridge.handleUniversalLink(url)
+                }
+                .onOpenURL { url in
+                    bridge.handleUniversalLink(url)
+                }
         }
     }
 }
 
 struct CompanionView: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> CompanionController { CompanionController() }
+    let bridge: CompanionBridge
+
+    func makeUIViewController(context: Context) -> CompanionController { CompanionController(bridge: bridge) }
     func updateUIViewController(_ controller: CompanionController, context: Context) {}
 }
 
@@ -33,7 +44,7 @@ private enum CompanionTab: String, CaseIterable {
 final class CompanionController: UIViewController, UITabBarDelegate {
     private static let tabBarHeight: CGFloat = 49
     private static let desktopUIStartupTimeout = Duration.seconds(5)
-    private let bridge = CompanionBridge()
+    private let bridge: CompanionBridge
     private let desktopUIRoot = FileManager.default.temporaryDirectory.appendingPathComponent("spillway-desktop-ui", isDirectory: true)
     private var startupCheck: Task<Void, Never>?
 
@@ -48,6 +59,13 @@ final class CompanionController: UIViewController, UITabBarDelegate {
     private weak var web: WKWebView?
     private var webBelowTitle: NSLayoutConstraint!
     private var webBelowStatus: NSLayoutConstraint!
+
+    init(bridge: CompanionBridge) {
+        self.bridge = bridge
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
         let config = WKWebViewConfiguration()
@@ -205,6 +223,10 @@ final class CompanionController: UIViewController, UITabBarDelegate {
 
     @objc func refreshData() {
         web?.evaluateJavaScript("window.dispatchEvent(new Event('spillway-refresh'))")
+    }
+
+    func notifyPairingLink() {
+        web?.evaluateJavaScript("window.dispatchEvent(new Event('spillway-pairing'))")
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {

@@ -2,6 +2,7 @@ import type { ActivityBucket, LimitWindow, ProxyState } from './types';
 
 export const MOBILE_INVITE_HEADER = 'x-spillway-pairing-code';
 export const MOBILE_CONFIRM_PATH = '/v1/pairing/confirm';
+export const MOBILE_PAIRING_LINK_BASE = 'https://spillway.cujuju.foo/pair';
 export const MOBILE_TAILSCALE_PORT = 8443;
 export const MOBILE_UI_PATH = '/v1/ui';
 export interface MobileUIBundle { javascript: string; stylesheet: string }
@@ -76,6 +77,10 @@ export function encodeMobilePairing(pairing: MobilePairing): string {
   const bytes = new TextEncoder().encode(JSON.stringify(pairing));
   const base64 = btoa(String.fromCharCode(...bytes));
   return 'spillway1.' + base64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export function mobilePairingUrl(code: string): string {
+  return `${MOBILE_PAIRING_LINK_BASE}#${code}`;
 }
 
 /** An HTTPS Serve origin on the tailnet. Funnel is unnecessary. */

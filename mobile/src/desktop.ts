@@ -15,9 +15,11 @@ export type MobileDesktopState = 'connected' | 'standby' | 'unreachable' | 'revo
 export interface MobileDesktop { id: string; name: string; transport: MobileTransport; state: MobileDesktopState }
 /** Paired desktops in priority order. `legacy`: an iPhone app that keeps one pairing and can't add or reorder. */
 export interface MobileDesktops { desktops: MobileDesktop[]; canPair: boolean; startPairing: boolean; legacy: boolean }
+export interface MobilePendingPairing { id: string; name: string; transport: MobileTransport; destination: string | null }
 
 type Command =
-  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'activityStatus' | 'endActivity' }
+  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'pendingPairingLink' | 'activityStatus' | 'endActivity' }
+  | { action: 'confirmPairingLink' | 'dismissPairingLink'; id: string }
   | { action: 'setActivity'; hidden: string; content: string }
   | { action: 'forget'; id?: string }
   | { action: 'reorder'; ids: string }
@@ -54,6 +56,9 @@ export const desktop = {
     invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content) }),
   scanSupported: () => invoke<boolean>({ action: 'scanSupported' }),
   scan: () => invoke<string | null>({ action: 'scan' }),
+  pendingPairingLink: () => invoke<MobilePendingPairing | null>({ action: 'pendingPairingLink' }).catch(() => null),
+  confirmPairingLink: (id: string) => invoke<{ snapshot: MobileSnapshot | null }>({ action: 'confirmPairingLink', id }),
+  dismissPairingLink: (id: string) => invoke<null>({ action: 'dismissPairingLink', id }).catch(() => null),
   pair: (code: string) => invoke<{ snapshot: MobileSnapshot | null }>({ action: 'pair', code }),
   addDesktop: () => invoke<null>({ action: 'addDesktop' }),
   /** An empty id forgets the desktop in use. */

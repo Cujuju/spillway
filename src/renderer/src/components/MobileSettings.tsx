@@ -115,7 +115,7 @@ export function MobileSettings() {
           <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(pending().code))}>Copy code</button>
           <button type="button" class="btn" onClick={() => setQr(undefined)}>Done</button>
         </>}>
-          <p>In Spillway on iPhone, open Settings → Scan QR code.</p>
+          <p>Point your iPhone Camera at this QR code, or open Settings → Scan QR code in Spillway on iPhone. Older iPhone builds can use Copy code.</p>
           <MobilePairingQr code={pending().code} />
           <Show when={message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
         </Dialog>

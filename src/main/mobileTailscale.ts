@@ -18,7 +18,8 @@ function clients(): string[] {
 
 async function json<T>(client: string, args: string[]): Promise<T | null> {
   try {
-    const { stdout } = await exec(client, args, { timeout: CLI_TIMEOUT_MS, windowsHide: true });
+    const env = process.platform === 'darwin' ? { ...process.env, TAILSCALE_BE_CLI: '1' } : process.env;
+    const { stdout } = await exec(client, args, { env, timeout: CLI_TIMEOUT_MS, windowsHide: true });
     return JSON.parse(stdout) as T;
   } catch { return null; }
 }

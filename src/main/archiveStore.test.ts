@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { archiveCursor, CAPTURE_BODY_LIMIT, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
 import { openActivityDb, type Db } from './activityDb';
 import { ArchiveStore, MAX_METADATA } from './archiveStore';
@@ -196,9 +196,13 @@ it('caps only body-less metadata, keeping bodies inside retention and budget, an
     for (let i = 0; i < MAX_METADATA; i++) insert.run(`trace:metadata-${i}`, `metadata-${i}`, newer);
   })();
   expect(store.captureWindow().trimmedThrough).toBeNull();
-  store.prune(Date.now(), true);
+  // Once a prune is due, the lookup itself trims the entry and advances the cutoff.
+  vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ['Date'] });
+  try { expect(store.captureMetadata('metadata-old')).toBeNull(); } finally { vi.useRealTimers(); }
+  expect(store.captureWindow().trimmedThrough).toBe(newer);
   expect(store.detail('inbound-full-1')).toMatchObject({ state: 'complete', request: '{"input":"needle private prompt"}' });
   expect(store.detail('metadata-old')).toBeNull();
   expect(store.status().entries).toBe(MAX_METADATA);
-  expect(store.captureWindow().trimmedThrough).toBe(newer);
+  store.clear();
+  expect(store.captureWindow().trimmedThrough).toBeNull();
 });

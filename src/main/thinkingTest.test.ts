@@ -266,7 +266,16 @@ it('names expired, aged-out and undelivered bodies with the policy that applied'
   expect(captureGap(e, meta('expired', 'retention-or-byte-budget'), { policy, trimmedThrough: null })).toEqual({ cause: 'expired', reason: 'body expired or evicted (keeps 35 days, 100 MiB budget)' });
   expect(captureGap(e, meta('missing', 'capture-disabled'), { policy, trimmedThrough: null })?.cause).toBe('capture-off');
   expect(captureGap(e, meta('missing', 'capture-unavailable-or-interrupted'), { policy, trimmedThrough: null })?.cause).toBe('not-recorded');
-  expect(captureGap(e, null, { policy, trimmedThrough: at })).toEqual({ cause: 'aged-out', reason: "trimmed from the archive's list (keeps the newest 20,000 requests without bodies)" });
+  expect(captureGap(e, null, { policy, trimmedThrough: at })).toEqual({ cause: 'aged-out', reason: "trimmed by the archive's 20,000-entry limit" });
   expect(captureGap(e, null, { policy, trimmedThrough: '2026-11-30T11:59:59.999Z' })?.cause).toBe('not-recorded');
   expect(captureAdvice([{ reason: 'a', turns: 1, cause: 'expired' }, { reason: 'b', turns: 1, cause: 'expired' }, { reason: 'c', turns: 1, cause: 'not-recorded' }])).toHaveLength(1);
+});
+it('reads the trim cutoff after a missed lookup, since the lookup may trim the entry', () => {
+  const at = new Date().toISOString();
+  let trimmedThrough: string | null = null;
+  const archive = { captureMetadata: vi.fn(() => { trimmedThrough = at; return null; }), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough }), detail: vi.fn(() => null) };
+  const events = [{ at, sessionId: 'root-trimmed', sessionKind: 'root', turnKey: 'one', traceId: 'trace-trimmed', provider: setting.provider, model: setting.model, reasoningEffort: setting.effort, inputTokens: 100, outputTokens: 20, cachedTokens: 0, failed: false } as ActivityEvent];
+  const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
+  const plan = prepareTest({} as Db, archive, req, { get: () => group(events) });
+  expect(plan.plan.skipped).toEqual([{ reason: "trimmed by the archive's 20,000-entry limit", turns: 1, cause: 'aged-out' }]);
 });

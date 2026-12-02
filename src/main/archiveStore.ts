@@ -33,7 +33,7 @@ const ENTRY_COLUMNS = 'id,trace_id,at,state,reason,session_id,model,provider,cli
 const entry = (r: Row): ArchiveEntry => ({ schemaVersion: 1, captureEpoch: r.capture_epoch, captureSequence: r.capture_sequence, id: r.id, traceId: r.trace_id, at: r.at, state: r.state, reason: r.reason, sessionId: r.session_id, model: r.model, provider: r.provider, client: r.client, captureId: r.capture_id, method: r.method, path: r.path, status: r.status, bytes: r.bytes });
 const validDate = (s: unknown): s is string => typeof s === 'string' && Number.isFinite(Date.parse(s));
 const TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
-/** Newest body-less exchanges the archive lists; older ones are deleted. Bodies are bounded by retention and the byte budget instead. */
+/** Entry limit; past it the oldest body-less entries are deleted. Bodies are bounded by retention and the byte budget instead. */
 export const MAX_METADATA = 20_000;
 /** archive_meta key: the newest t deleted by the metadata cap; requests at or before it may have lost their entry. */
 const METADATA_TRIMMED_THROUGH = 'metadataTrimmedThrough';
@@ -269,7 +269,7 @@ export class ArchiveStore {
     return { ...entry(r), ...EMPTY_DETAIL, ...readBody(this.db, r.detail), attempts };
   }
   status(): ArchiveStatus { return readArchiveStatus(this.db); }
-  /** Capture policy and the oldest exchange still listed, for telling an aged-out request from one never recorded. */
+  /** Capture policy and the metadata-cap cutoff. A lookup can prune, so read this after the lookup it explains. */
   captureWindow(): { policy: ArchivePolicy; trimmedThrough: string | null } {
     return { policy: this.policy, trimmedThrough: this.read<string | null>(METADATA_TRIMMED_THROUGH, null) };
   }
@@ -298,6 +298,7 @@ export function readArchiveStatus(db: Db): ArchiveStatus {
 export const ARCHIVE_CLEAR_SQL =`UPDATE clickhouse_export SET discarded=discarded+queued_rows,backfill_cursor=NULL; DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0;
 DROP TABLE IF EXISTS archive_fts; DELETE FROM archive_search; DELETE FROM archive_search_keys; DELETE FROM archive_wire; DELETE FROM archive_entries; DELETE FROM archive_attempts; UPDATE archive_pieces SET thread_id=NULL; DELETE FROM archive_threads;
 DELETE FROM archive_pieces WHERE id NOT IN (SELECT piece_id FROM archive_pins);
+DELETE FROM archive_meta WHERE key='${METADATA_TRIMMED_THROUGH}';
 INSERT OR REPLACE INTO archive_meta VALUES ('dropBaseline', coalesce((SELECT value FROM archive_meta WHERE key='proxyDropped'),'0'));
 INSERT OR REPLACE INTO archive_meta VALUES ('proxyClearPending','true');
 DELETE FROM archive_meta WHERE key IN ('dropped','gaps','restarts','rejected','diffFallbacks');`;

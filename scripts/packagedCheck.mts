@@ -49,6 +49,13 @@ const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
 for (const name of ['ELECTRON_RUN_AS_NODE', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[name];
 // The throwaway home has no login keychain; Chromium's mock keychain stands in for it.
 const args = [`--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, '--use-mock-keychain'];
+// Rosetta translates x64 code on first run: 33s to over 180s on CI. Electron as Node loads the same framework, so the
+// timed launch measures the app, not translation.
+if (rosetta) {
+  const translateStarted = Date.now();
+  execFileSync('/usr/bin/arch', ['-x86_64', exe, '-e', ''], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit' });
+  console.log(`packaged: Rosetta translated the app in ${Math.round((Date.now() - translateStarted) / 1000)}s`);
+}
 const child = rosetta ? spawn('/usr/bin/arch', ['-x86_64', exe, ...args], { env, stdio: 'inherit' }) : spawn(exe, args, { env, stdio: 'inherit' });
 const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
 const gone = () => (child.exitCode === null && child.signalCode === null ? null : `the app exited (${child.exitCode ?? child.signalCode})`);

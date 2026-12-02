@@ -53,12 +53,8 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         let stylesheet: String
     }
     private let tabs = UITabBar()
-    private let titleBar = UINavigationBar()
-    private let titleItem = UINavigationItem()
     private let refresh = UIRefreshControl()
     private weak var web: WKWebView?
-    private var webBelowTitle: NSLayoutConstraint!
-    private var webBelowStatus: NSLayoutConstraint!
 
     init(bridge: CompanionBridge) {
         self.bridge = bridge
@@ -83,7 +79,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         let host = UIView()
         host.backgroundColor = .systemBackground
         view = host
-        [web, titleBar, tabs].forEach {
+        [web, tabs].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             host.addSubview($0)
         }
@@ -93,28 +89,17 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         }
         tabs.selectedItem = tabs.items?.first
         tabs.isHidden = true
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithTransparentBackground()
-        titleBar.standardAppearance = appearance
-        titleBar.scrollEdgeAppearance = appearance
-        titleBar.isHidden = true
-        titleBar.setItems([titleItem], animated: false)
         refresh.addTarget(self, action: #selector(refreshData), for: .valueChanged)
 
-        webBelowTitle = web.topAnchor.constraint(equalTo: titleBar.bottomAnchor)
-        webBelowStatus = web.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor)
         NSLayoutConstraint.activate([
             web.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            webBelowStatus,
+            web.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
             web.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             tabs.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             tabs.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             tabs.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             tabs.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -Self.tabBarHeight),
-            titleBar.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
-            titleBar.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            titleBar.trailingAnchor.constraint(equalTo: host.trailingAnchor),
         ])
 
         bridge.controller = self
@@ -191,18 +176,6 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         if let name = state["tab"], let tab = CompanionTab(rawValue: name),
            let index = CompanionTab.allCases.firstIndex(of: tab) {
             tabs.selectedItem = tabs.items?[index]
-            let showTitle = tab == .connection && state["subpage"] != "true"
-            titleBar.isHidden = !showTitle
-            if webBelowTitle.isActive != showTitle {
-                if showTitle {
-                    webBelowStatus.isActive = false
-                    webBelowTitle.isActive = true
-                } else {
-                    webBelowTitle.isActive = false
-                    webBelowStatus.isActive = true
-                }
-            }
-            titleItem.title = showTitle ? tab.title : nil
         }
         tabs.isHidden = state["editing"] == "true"
         let mode = state["refresh"]

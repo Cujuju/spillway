@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { quotaActivityContent, quotaRowID, quotaWindowID, type QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
-import { Check, ChevronLeft, ChevronRight } from '@/lib/icons';
+import { Activity, Check, ChevronLeft, ChevronRight } from '@/lib/icons';
 import { desktop } from './desktop';
 import { ActivityMark, LiveActivityPreview, Percent, providerTitle, SolidBar } from './LiveActivityPreview';
 
@@ -38,9 +38,19 @@ export function createLiveActivity() {
 }
 
 export function LiveActivityEntry(props: { status?: Status; onOpen: () => void }) {
-  return <Show when={props.status}>{(status) => <button class="card live-entry" onClick={props.onOpen}>
-    <strong>Live Activity</strong><span>{status().active ? 'Active on Lock Screen' : 'Off'}</span><ChevronRight size={16} />
-  </button>}</Show>;
+  return <Show when={props.status}>{(status) => (
+    <section class="settings-group" aria-labelledby="settings-display">
+      <h2 id="settings-display" class="section-label">Display</h2>
+      <div class="card settings-rows">
+        <button type="button" class="settings-row" onClick={props.onOpen}>
+          <span class="settings-icon" aria-hidden="true"><Activity size={18} /></span>
+          <span class="settings-row-label">Live Activity</span>
+          <span class="settings-row-value">{status().active ? 'Active' : 'Off'}</span>
+          <ChevronRight size={16} class="settings-chevron" />
+        </button>
+      </div>
+    </section>
+  )}</Show>;
 }
 
 export function LiveActivityScreen(props: {

@@ -60,7 +60,8 @@ function App() {
       accent: theme().palette.accentLight,
       background: theme().palette.background,
       tab: tab(),
-      subpage: liveScreen() ? 'true' : 'false',
+      // Settings renders its own large title; keep native UINavigationBar hidden on older iOS builds.
+      subpage: tab() === 'connection' ? 'true' : 'false',
       editing: editing() || sheet() ? 'true' : 'false',
       refresh: paired() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
     }).catch(() => undefined);
@@ -234,7 +235,7 @@ function App() {
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
       <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
-        <div class="page" classList={{ 'live-page': !!liveScreen() }}>
+        <div class="page" classList={{ 'live-page': !!liveScreen(), 'settings-page': tab() === 'connection' && !liveScreen() }}>
           <Show when={tab() === 'connection'} fallback={
             <Show when={paired()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
               <Show when={failure()}><div class="notice" role="status">{failure()}{snapshot() ? ' Showing the last successful update.' : ''}</div></Show>
@@ -253,12 +254,15 @@ function App() {
             </Show>
           }>
             <Show when={liveScreen()} fallback={<>
-              <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
-                onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
-                onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
-              <Show when={paired() && snapshot()}>
-                <LiveActivityEntry status={liveActivity.status()} onOpen={() => { setSubpage(true); window.scrollTo(0, 0); }} />
-              </Show>
+              <header class="settings-header"><h1>Settings</h1></header>
+              <div class="settings-index">
+                <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
+                  onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
+                  onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
+                <Show when={paired() && snapshot()}>
+                  <LiveActivityEntry status={liveActivity.status()} onOpen={() => { setSubpage(true); window.scrollTo(0, 0); }} />
+                </Show>
+              </div>
             </>}>{(status) => <LiveActivityScreen snapshot={snapshot()!} status={status()} activity={liveActivity} onBack={() => open('connection')} />}</Show>
           </Show>
         </div>

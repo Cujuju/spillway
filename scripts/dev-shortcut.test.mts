@@ -46,11 +46,34 @@ it('guards Windows dev-launch against non-Default desktops and registers a match
   expect(shortcutScript).toContain('-MultipleInstances Parallel');
 });
 
-it('keeps dev-launch.ps1 from waking helper --dev-splash Electron processes as a second app', () => {
+it('keeps dev-launch.ps1 and macLauncherScript from targeting --dev-splash helper processes', () => {
   const launchScript = readFileSync(DEV_LAUNCH_PS1, 'utf8');
   const devLaunch = readFileSync(path.join(SCRIPTS_DIR, 'devLaunch.mts'), 'utf8');
   expect(launchScript).toContain(DEV_SPLASH_FLAG);
   expect(devLaunch).toContain('DEV_SPLASH_FLAG');
+  expect(macLauncherScript('/tmp/spillway')).toContain(DEV_SPLASH_FLAG);
+});
+
+it.runIf(process.platform === 'win32')('filters --dev-splash helper command lines in PowerShell without rejecting near-misses', () => {
+  const launchScript = readFileSync(DEV_LAUNCH_PS1, 'utf8');
+  const match = launchScript.match(/\$_\.CommandLine -notmatch '([^']*--dev-splash[^']*)'/);
+  expect(match?.[1]).toBeTruthy();
+  const pattern = match![1]!;
+  const ps = `
+    $pattern = '${pattern.replaceAll("'", "''")}'
+    $cases = @(
+      @{ name = 'main'; cmd = '"C:\\repo\\node_modules\\electron\\dist\\electron.exe" "C:\\repo"'; expect = $true },
+      @{ name = 'splash-end'; cmd = '"C:\\repo\\node_modules\\electron\\dist\\electron.exe" scripts/devSplash.mts --dev-splash'; expect = $false },
+      @{ name = 'splash-mid'; cmd = '"C:\\repo\\node_modules\\electron\\dist\\electron.exe" scripts/devSplash.mts --dev-splash --user-data-dir=C:\\tmp'; expect = $false },
+      @{ name = 'near-miss'; cmd = '"C:\\repo\\node_modules\\electron\\dist\\electron.exe" --dev-splash-x'; expect = $true }
+    )
+    foreach ($c in $cases) {
+      $actual = $c.cmd -notmatch $pattern
+      if ($actual -ne $c.expect) { [Console]::Error.WriteLine("$($c.name): expected $($c.expect), got $actual"); exit 1 }
+    }
+  `;
+  const out = spawnSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8' });
+  expect({ status: out.status, stderr: out.stderr }).toEqual({ status: 0, stderr: '' });
 });
 
 it.runIf(process.platform === 'win32')('parses Windows launcher and shortcut scripts cleanly in Windows PowerShell', () => {

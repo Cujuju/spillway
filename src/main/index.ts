@@ -35,6 +35,7 @@ function startNormalApp(): void {
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
   let showMain: (() => void) | null = null;
+  let earlyQuit = false;
   const reveal = () => {
     if (isBootHandoffPending() || !showMain) requestShowAfterBoot();
     else showMain();
@@ -44,8 +45,12 @@ function startNormalApp(): void {
   app.on('activate', reveal);
   // Closing the last window keeps running only when close-to-tray is on; window.ts handles the quit.
   app.on('window-all-closed', () => undefined);
-  // Ensure quitting during boot closes any splash window before full shutdown hooks register.
-  app.on('before-quit', () => closeSplashWindow());
+  // Before full shutdown hooks register, a quit ends boot immediately and closes the splash.
+  const onEarlyQuit = () => {
+    earlyQuit = true;
+    closeSplashWindow();
+  };
+  app.on('before-quit', onEarlyQuit);
 
   /** A login launch with "Start minimized" on goes straight to the tray. */
   function launchedHidden(): boolean {
@@ -107,6 +112,7 @@ function startNormalApp(): void {
       import('./window'),
       import('./notifier'),
     ]);
+    if (earlyQuit) return;
     finishSplashStep('app');
 
     const send = (channel: string, payload: unknown) => mainWindow()?.webContents.send(channel, payload);
@@ -223,12 +229,14 @@ function startNormalApp(): void {
       });
     }
 
+    app.off('before-quit', onEarlyQuit);
     app.on('before-quit', (e) => {
       if (isQuitting()) return;
       // Stop the proxy gracefully before the process exits.
       e.preventDefault();
       if (confirmsSystemQuit()) return void requestQuit();
       markQuitting();
+      closeSplashWindow();
       stopAgentApiService();
       // Writes the renderer's saved view state (localStorage) to disk before exit.
       session.defaultSession.flushStorageData();
@@ -269,6 +277,7 @@ function startNormalApp(): void {
       app.exit(1);
       return;
     }
+    if (earlyQuit || isQuitting()) return;
     try {
       await loadSecrets((err) => {
         closeSplashWindow();
@@ -280,9 +289,12 @@ function startNormalApp(): void {
       app.exit(1);
       return;
     }
+    if (earlyQuit || isQuitting()) return;
     if (storageWarning) {
       const warning = storageWarning;
-      void whenBootHandoffSettled().then(() => dialog.showErrorBox('Spillway activity storage', warning));
+      void whenBootHandoffSettled().then(() => {
+        if (!isQuitting()) dialog.showErrorBox('Spillway activity storage', warning);
+      });
     }
     finishSplashStep('storage');
 

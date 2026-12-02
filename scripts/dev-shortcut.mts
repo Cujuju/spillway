@@ -72,9 +72,12 @@ export function macLauncherScript(repoRoot: string): string {
 repo=${shellQuote(repoRoot)}
 pidfile="\${TMPDIR:-/tmp}/spillway-dev.pid"
 # A running app: opening its bundle again makes macOS send it a reopen, which shows the window.
-for exe in \${(f)"$(ps -axo comm=)"}; do
-  if [[ $exe == "$repo"/node_modules/*/Electron.app/Contents/MacOS/Electron ]]; then
-    exec open "\${exe%/Contents/MacOS/Electron}"
+# Skip helper --dev-splash Electron processes so reopen targets the real app.
+for line in \${(f)"$(ps -axo args=)"}; do
+  [[ " $line " == *" --dev-splash "* ]] && continue
+  exe="\${line%%Electron.app/Contents/MacOS/Electron*}"
+  if [[ $line == "$repo"/node_modules/*/Electron.app/Contents/MacOS/Electron* ]]; then
+    exec open "\${exe}Electron.app"
   fi
 done
 # Still building: leave it alone.

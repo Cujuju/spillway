@@ -1,7 +1,5 @@
 // Dev launcher splash (scripts/devLaunch.mts): runs unbuilt under Electron before any build finishes.
 import { app } from 'electron';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { appIdentity } from '../src/shared/app.ts';
 import {
@@ -14,22 +12,16 @@ import {
 import { openSplashWindow, type SplashWindow } from '../src/main/splashWindow.ts';
 
 const launch = parseDevLaunch(process.env[DEV_LAUNCH_ENV]);
-if (!launch) {
-  console.error(`[dev-splash] ${DEV_LAUNCH_ENV} missing or malformed; exiting`);
+const userData = app.commandLine.getSwitchValue('user-data-dir');
+if (!launch || !userData) {
+  console.error(`[dev-splash] ${DEV_LAUNCH_ENV} or --user-data-dir missing; exiting`);
   app.exit(1);
 } else {
   const root = path.resolve(import.meta.dirname, '..');
   const { id, name } = appIdentity(true);
   // Read the real dev profile for theme and last timeline without opening it as this process's userData.
   const profileDir = path.join(app.getPath('appData'), name);
-  const passedUserData = app.commandLine.getSwitchValue('user-data-dir');
-  const ownedUserData = passedUserData ? null : mkdtempSync(path.join(tmpdir(), 'spillway-dev-splash-'));
-  app.setPath('userData', passedUserData || ownedUserData!);
-  if (ownedUserData) {
-    process.on('exit', () => {
-      try { rmSync(ownedUserData, { recursive: true, force: true }); } catch { /* Best-effort temp cleanup. */ }
-    });
-  }
+  app.setPath('userData', path.resolve(userData));
   // Share one Windows taskbar button with the Spillway Dev app that replaces this window.
   if (process.platform === 'win32') app.setAppUserModelId(id);
 

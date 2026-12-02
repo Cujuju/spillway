@@ -1,4 +1,4 @@
-import { antigravityWindowFamily, windowAppliesToModel, windowBucket, FIVE_HOUR_MS, WEEK_MS, type QuotaBucket } from '@shared/quotaValue';
+import { windowAppliesToModel, windowBucket, type QuotaBucket } from '@shared/quotaValue';
 import { accountsFor, remainingOf } from '../renderer/src/lib/forecastState';
 import { poolShares, preparePoolEvidence } from '../renderer/src/lib/poolCapacity';
 import type { ActivityBucket, Credential, HistorySample, UsageSnapshot } from '@shared/types';
@@ -20,28 +20,30 @@ export function mobileProviderQuotaPools(snapshot: UsageSnapshot | null, samples
     });
     return accounts.length ? { remaining: remainingOf(accounts), accounts: accounts.length } : null;
   };
-  const window = (group: Credential[], kind: QuotaBucket) => summarize(group, (c) =>
+  const window = (group: Credential[], kind: QuotaBucket, poolEvidence = evidence) => summarize(group, (c) =>
     c.windows.find((w) => {
       if (w.scoped || w.usedPercent === null) return false;
       // Codex primary and secondary are slot names. Either can hold the weekly window.
       if (c.provider === 'codex' && w.durationMs === null) return false;
       return windowBucket(c.provider, w) === kind;
-    })?.key);
+    })?.key, poolEvidence);
   return [...new Set(credentials.map((c) => c.provider))].flatMap<MobileProviderQuota>((provider) => {
     const group = credentials.filter((c) => c.provider === provider);
     if (provider !== 'antigravity') return { provider, columns: columns(window(group, 'fiveHour'), window(group, 'weekly')) };
     return ([['gemini', 'Gemini'], ['thirdParty', 'Claude & GPT']] as const).map(([family, label]) => {
       const familyKey = family === 'gemini' ? 'ag_gemini' : 'ag_claude';
+      const summary = family === 'gemini' ? 'ag_summary:gemini' : 'ag_summary:3p';
       const familyBuckets = buckets.filter((b) => b.provider === provider && windowAppliesToModel(provider, familyKey, b.model));
       const familyEvidence = preparePoolEvidence(samples, familyBuckets);
-      const accounts = group.map((c) => ({
-        ...c,
-        windows: c.windows.filter((w) => antigravityWindowFamily(w.key) === family).map((w) => ({ ...w, scoped: false })),
-      }));
-      const read = (duration: number, kind: QuotaBucket) => summarize(accounts, (c) =>
-        c.windows.find((w) => w.usedPercent !== null && w.durationMs === duration)?.key ??
-        c.windows.find((w) => w.usedPercent !== null && w.durationMs === null && windowBucket(provider, w) === kind)?.key, familyEvidence);
-      return { provider, id: `${provider}:${family}`, label, columns: columns(read(FIVE_HOUR_MS, 'fiveHour'), read(WEEK_MS, 'weekly')) };
+      const accounts = group.map((c) => {
+        const select = (key: string, kind: QuotaBucket) => {
+          const candidates = c.windows.filter((w) => w.usedPercent !== null && windowBucket(provider, w) === kind);
+          return candidates.find((w) => w.key === key) ?? candidates.find((w) => w.key === familyKey);
+        };
+        const selected = [select(`${summary}-5h`, 'fiveHour'), select(`${summary}-weekly`, 'weekly')];
+        return { ...c, windows: selected.flatMap((w) => w ? [{ ...w, scoped: false }] : []) };
+      });
+      return { provider, id: `${provider}:${family}`, label, columns: columns(window(accounts, 'fiveHour', familyEvidence), window(accounts, 'weekly', familyEvidence)) };
     });
   });
 }

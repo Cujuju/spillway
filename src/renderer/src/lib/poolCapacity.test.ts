@@ -57,6 +57,15 @@ describe('mobile Antigravity quota pools', () => {
     ]);
   });
 
+  it('ignores an exhausted model-specific weekly window in the Gemini pool', () => {
+    const gemini = pools([
+      limit('ag_summary:gemini-argon-weekly', WEEK_MS, 100, true),
+      limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 20, false),
+      limit('ag_summary:gemini-weekly', WEEK_MS, 10, false),
+    ]).find((pool) => pool.label === 'Gemini');
+    expect(gemini?.columns).toEqual([column('5h', 80), column('Week', 90)]);
+  });
+
   it('caps each family’s five-hour pool when its weekly window is exhausted', () => {
     expect(pools([
       limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 10, false), limit('ag_summary:gemini-weekly', WEEK_MS, 100, false),

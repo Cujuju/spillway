@@ -56,7 +56,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   },
   archiveObserve: (e) => log.archiveObserve(e), archiveIngestBatch: (ps) => log.archiveIngestBatch(ps),
   archiveDetail: (id) => log.archiveDetail(id),
-  archiveStatus: () => log.archiveStatus(), archivePolicy: (p) => log.archivePolicy(p), archiveClear: () => log.archiveClear(), archiveClearAcknowledged: () => log.archiveClearAcknowledged(),
+  archiveStatus: () => log.archiveStatus(), archiveStorage: () => log.archiveStorage(), archiveExportWarning: () => log.archiveExportWarning(), archivePolicy: (p) => log.archivePolicy(p), archiveClear: () => log.archiveClear(), archiveClearAcknowledged: () => log.archiveClearAcknowledged(),
   archiveExportPrepare: (o) => log.archiveExportPrepare(o), archiveExportStatus: (id) => log.archiveExportStatus(id),
   archiveExportStart: (id, file) => log.archiveExportStart(id, file), archiveExportCancel: (id) => log.archiveExportCancel(id),
   clickhouseStatus: () => log.clickhouseStatus(), clickhouseConfigure: (c) => { log.clickhouseConfigure(c); titles.refresh(); },

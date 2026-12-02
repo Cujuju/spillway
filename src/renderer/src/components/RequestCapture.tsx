@@ -45,9 +45,13 @@ function Losses(props: { status: ArchiveStatus }) {
 export function RequestCaptureSettings() {
   const [status, setStatus] = createSignal<ArchiveStatus & { syncError?: string | null; syncLagAt?: string | null }>();
   const [busy, setBusy] = createSignal(false), [confirming, setConfirming] = createSignal(false);
-  const [error, setError] = createSignal<string>();
+  const [error, setError] = createSignal<string>(), [exportWarning, setExportWarning] = createSignal<string | null>(null);
   let mounted = true;
-  const refresh = () => window.api.archiveStatus().then((s) => { if (mounted) setStatus(s); }).catch((e) => { if (mounted) setError(String(e)); });
+  // Storage reads run on the WAL reader; the export warning lives on the writer, so it never delays them.
+  const refresh = () => Promise.all([
+    window.api.archiveStatus().then((s) => { if (mounted) setStatus(s); }),
+    window.api.archiveExportWarning().then((w) => { if (mounted) setExportWarning(w); }),
+  ]).catch((e) => { if (mounted) setError(String(e)); });
   onMount(() => {
     void refresh();
     const timer = setInterval(() => void refresh(), STATUS_POLL_MS);
@@ -83,11 +87,12 @@ export function RequestCaptureSettings() {
             { label: 'Conversations', value: s().threads.toLocaleString(appLocale()) },
             { label: 'Text size', value: byteSize(s().bytes) },
             { label: 'Stored', value: byteSize(s().storedBytes) },
+            ...s().openBytes ? [{ label: 'In open captures', value: byteSize(s().openBytes) }] : [],
             ...s().diffFallbacks ? [{ label: 'Full copies', value: s().diffFallbacks.toLocaleString(appLocale()) }] : [],
             { label: 'Budget', value: byteSize(s().policy.maxBytes) },
             { label: 'Keep bodies', value: `${s().policy.retentionDays} days` },
           ]} note={`${STORED_NOTE} ${LIMITS_NOTE}`}>
-            <span class="tabular secondary">{s().bodies.toLocaleString(appLocale())} with text · {byteSize(s().bytes)} text · {byteSize(s().storedBytes)} of {byteSize(s().policy.maxBytes)} stored</span>
+            <span class="tabular secondary">{s().bodies.toLocaleString(appLocale())} with text · {byteSize(s().bytes)} text · {byteSize(s().storedBytes)} of {byteSize(s().policy.maxBytes)} stored<Show when={s().openBytes}> · {byteSize(s().openBytes)} in open captures</Show></span>
           </HoverTip>
         </SettingRow>
         <SettingRow label="Delete recorded bodies" help={DELETE_NOTE}>
@@ -96,7 +101,7 @@ export function RequestCaptureSettings() {
         <Show when={s().syncError}>{(e) => <Notice tone="error">Capture sync failed: {shownText(e())}</Notice>}</Show>
         <Show when={s().syncLagAt}>{(at) => <Notice tone="warn">Capture ingest has been catching up since {at()}. Missing bodies will appear once caught up.</Notice>}</Show>
         <Show when={s().clearPending}><Notice>Local bodies deleted. Proxy journal deletion is pending and will finish before capture resumes.</Notice></Show>
-        <Show when={s().exportWarning}>{(w) => <Notice>Export cleanup: {shownText(w())}</Notice>}</Show>
+        <Show when={exportWarning()}>{(w) => <Notice>Export cleanup: {shownText(w())}</Notice>}</Show>
       </>}</Show>
       <Show when={error()}>{(e) => <Notice tone="error">{shownText(e())}</Notice>}</Show>
       <Show when={confirming()}>

@@ -12,7 +12,7 @@ export const INVOKE = {
   archiveExportPrepare: 'archive:export-prepare', archiveExportStatus: 'archive:export-status', archiveExportSave: 'archive:export-save', archiveExportCancel: 'archive:export-cancel',
   clickhouseStatus: 'clickhouse:status', clickhouseSave: 'clickhouse:save', clickhouseDiagnose: 'clickhouse:diagnose', clickhouseRetry: 'clickhouse:retry', clickhouseClear: 'clickhouse:clear', clickhouseCancel: 'clickhouse:cancel',
   diagnosticPrepare: 'diagnostic:prepare', diagnosticSave: 'diagnostic:save', diagnosticDiscard: 'diagnostic:discard',
-  archiveDetail: 'archive:detail', archiveStatus: 'archive:status', archivePolicy: 'archive:policy', archiveClear: 'archive:clear',
+  archiveDetail: 'archive:detail', archiveStatus: 'archive:status', archiveExportWarning: 'archive:export-warning', archivePolicy: 'archive:policy', archiveClear: 'archive:clear',
   driftQuery: 'drift:query', canaryStatus: 'canary:status', canaryRunNow: 'canary:run-now', canaryResults: 'canary:results',
   traceQuery: 'trace:query', traceAttempts: 'trace:attempts',
   appBuild: 'app:build',

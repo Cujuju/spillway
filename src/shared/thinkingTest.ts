@@ -7,6 +7,20 @@ export const DEFAULT_TEST_TURNS = 20;
 /** Fewer graded turns than this in a kind reads "too few to tell". */
 export const MIN_KIND_GRADED = 5;
 
+/** Why a turn has no recorded body to replay. */
+export type CaptureGap = 'local-log' | 'capture-off' | 'aged-out' | 'expired' | 'pending' | 'not-recorded';
+/** What the user can do about each gap; gaps with nothing to do have no advice. */
+export const CAPTURE_GAP_ADVICE: Partial<Record<CaptureGap, string>> = {
+  'local-log': 'Only turns sent through the proxy have a recorded request.',
+  'capture-off': 'Keep Record bodies on in Settings → Data; turns from then on are recorded.',
+  'aged-out': 'Test a more recent range.',
+  expired: 'Raise Keep bodies or Body budget in Settings → Data to keep more bodies.',
+  pending: 'Capture ingest is still catching up; test again once it has.',
+};
+/** Advice for a plan's skipped turns, most common cause first, each once. */
+export const captureAdvice = (skipped: TestPlan['skipped']): string[] =>
+  [...new Set(skipped.flatMap((s) => (s.cause && CAPTURE_GAP_ADVICE[s.cause]) || []))];
+
 export interface TestPlanRequest {
   query: ThinkingQuery;
   setting: ThinkingSetting;
@@ -25,8 +39,8 @@ export interface TestPlan {
   /** This setting's turns in range, and how many have a complete recorded request by archive metadata. Sampled bodies are checked; failures move to `skipped`. */
   eligibleTurns: number;
   replayableTurns: number;
-  /** Why the other turns can't be replayed, most common first. */
-  skipped: { reason: string; turns: number }[];
+  /** Why the other turns can't be replayed, most common first. `cause` is set when the recorded body is missing. */
+  skipped: { reason: string; turns: number; cause?: CaptureGap }[];
   /** Replays plus grading, at list prices with a cold prompt cache. */
   estimatedCostUsd: number;
   expiresAt: string;

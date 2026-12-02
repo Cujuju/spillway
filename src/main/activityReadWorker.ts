@@ -24,6 +24,7 @@ const methods = {
   thinkingTests: () => log.thinkingTests(),
   traceQuery: (q: Parameters<ActivityLog['traceQuery']>[0]) => log.traceQuery(q),
   traceAttempts: (q: Parameters<ActivityLog['traceAttempts']>[0]) => log.traceAttempts(q),
+  archiveStorage: () => log.archiveStorage(),
   close: () => { log.close(); },
 };
 

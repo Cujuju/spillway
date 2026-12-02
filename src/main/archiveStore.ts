@@ -2,7 +2,7 @@ import type { ArchiveMigrationState } from '@shared/ipc';
 import { durableTransaction, type Db } from './activityDb';
 import { ARCHIVE_PAGE_SIZE, CAPTURE_BODY_LIMIT, normalizeArchivePolicy, type ArchiveDetail, type ArchiveEntry, type ArchivePage, type ArchivePolicy, type ArchiveQuery, type ArchiveStatus, type CapturePage, type CaptureCut } from '@shared/archive';
 import { sessionKind, type ActivityEvent } from '@shared/types';
-import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, storeBody, readBody, expireThread, storedBytes, refreshThread } from './archivePieces';
+import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, storeBody, readBody, expireThread, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
 import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
 import { CLICKHOUSE_CDC_WIRE_VERSION } from './clickhouseWire';
@@ -33,7 +33,8 @@ const ENTRY_COLUMNS = 'id,trace_id,at,state,reason,session_id,model,provider,cli
 const entry = (r: Row): ArchiveEntry => ({ schemaVersion: 1, captureEpoch: r.capture_epoch, captureSequence: r.capture_sequence, id: r.id, traceId: r.trace_id, at: r.at, state: r.state, reason: r.reason, sessionId: r.session_id, model: r.model, provider: r.provider, client: r.client, captureId: r.capture_id, method: r.method, path: r.path, status: r.status, bytes: r.bytes });
 const validDate = (s: unknown): s is string => typeof s === 'string' && Number.isFinite(Date.parse(s));
 const TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
-const MAX_METADATA = 20_000;
+/** Newest exchanges whose metadata the archive lists; older ones are deleted. */
+export const MAX_METADATA = 20_000;
 /** Minimum interval between automatic retention/eviction passes during normal polling and ingest. */
 const PRUNE_INTERVAL_MS = 60_000;
 /** Grace window before an unobserved pending trace is settled as missing once caught up. */
@@ -64,12 +65,12 @@ const EMPTY_DETAIL = { request: '', response: '', requestType: '', responseType:
 export class ArchiveStore {
   private policy: ArchivePolicy;
   private lastPruned = 0;
-  /** True while v2 capture pages are full (backlog draining); pauses wall-clock missing-capture timeouts. */
-  private draining = false;
+  /** Set once an ingested page shows the journal backlog is drained; missing-capture timeouts wait for it, since the durable journal may still hold the capture. */
+  private caughtUp = false;
   constructor(private db: Db, private sink?: ArchiveFactSink, progress?: (state: ArchiveMigrationState) => void) {
     migratePieces(this.db, progress);
     this.policy = normalizeArchivePolicy(this.read('policy', {}));
-    this.settle('archive-reopened-before-finalization');
+    if (!this.policy.captureBodies) this.settle('capture-disabled');
     this.prune(Date.now(), true);
   }
   private settle(reason: string, before?: string): void {
@@ -174,7 +175,7 @@ export class ArchiveStore {
             const existing = this.db.prepare('SELECT thread_id,session_id,model FROM archive_entries WHERE id=?').get(id) as { thread_id: string | null; session_id: string | null; model: string };
             const thread = existing.thread_id ?? JSON.stringify(existing.session_id ? [existing.session_id, existing.model] : [id]);
             refs = storeBody(this.db, id, captured);
-            while (refs && storedBytes(this.db) > this.policy.maxBytes) {
+            while (refs && budgetedBytes(this.db) > this.policy.maxBytes) {
               const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE id<>? AND ${EVICTABLE_THREAD} ORDER BY last_at,id LIMIT 1`).get(thread) as { id: string } | undefined;
               if (!oldest) break;
               readOutcomesBeforeDrop(this.db, 'thread_id=?', oldest.id);
@@ -196,7 +197,7 @@ export class ArchiveStore {
         this.write('proxyDropped', drops); this.write('dropped', Math.max(0, drops - this.read('dropBaseline', 0)));
       }
       const last = validPages.at(-1)!;
-      this.draining = last.version === 2 && (last.records.length === CAPTURE_PAGE_LIMIT || last.error === CAPTURE_READ_FAILED);
+      this.caughtUp = !(last.version === 2 && (last.records.length === CAPTURE_PAGE_LIMIT || last.error === CAPTURE_READ_FAILED));
       this.prune(Date.now());
     });
   }
@@ -209,13 +210,13 @@ export class ArchiveStore {
         readOutcomesBeforeDrop(this.db, 'thread_id=?', r.id);
         expireThread(this.db, r.id);
       }
-      while (storedBytes(this.db) > this.policy.maxBytes) {
+      while (budgetedBytes(this.db) > this.policy.maxBytes) {
         const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE ${EVICTABLE_THREAD} AND id<>(SELECT id FROM archive_threads ORDER BY last_at DESC,id DESC LIMIT 1) ORDER BY last_at,id LIMIT 1`).get() as { id: string } | undefined;
         if (!oldest) break;
         readOutcomesBeforeDrop(this.db, 'thread_id=?', oldest.id);
         expireThread(this.db, oldest.id);
       }
-      if (!this.draining) this.settle('capture-unavailable-or-interrupted', new Date(now - CAPTURE_PENDING_TIMEOUT_MS).toISOString());
+      if (this.caughtUp) this.settle('capture-unavailable-or-interrupted', new Date(now - CAPTURE_PENDING_TIMEOUT_MS).toISOString());
       const count = (this.db.prepare('SELECT count(*) AS n FROM archive_entries').get() as { n: number }).n;
       const obsolete = count > MAX_METADATA ? this.db.prepare("SELECT id,trace_id,thread_id,stored_bytes,bytes FROM archive_entries WHERE state<>'pending' AND NOT EXISTS(SELECT 1 FROM clickhouse_export WHERE backfill_cursor IS NOT NULL AND json_extract(config,'$.includeBodies')=1) AND NOT EXISTS(SELECT 1 FROM clickhouse_outbox q WHERE q.trace_id=archive_entries.trace_id AND q.content IS NOT NULL) ORDER BY at,id LIMIT ?").all(count - MAX_METADATA) as { id: string; trace_id: string; thread_id: string | null; stored_bytes: number; bytes: number }[] : [];
       for (const r of obsolete) {
@@ -250,10 +251,10 @@ export class ArchiveStore {
     return { entries: rows.slice(0, ARCHIVE_PAGE_SIZE).map(entry), more: rows.length > ARCHIVE_PAGE_SIZE };
   }
   /** Reads capture eligibility without reconstructing compressed body pieces. */
-  captureMetadata(traceId: string): Pick<ArchiveDetail, 'state' | 'method' | 'path' | 'format' | 'bytes'> | null {
+  captureMetadata(traceId: string): Pick<ArchiveDetail, 'state' | 'reason' | 'method' | 'path' | 'format' | 'bytes'> | null {
     this.prune();
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
-    return this.db.prepare("SELECT state,method,path,bytes,coalesce(json_extract(detail, '$.format'),'http') AS format FROM archive_entries WHERE trace_id=?").get(traceId) as ReturnType<ArchiveStore['captureMetadata']> ?? null;
+    return this.db.prepare("SELECT state,reason,method,path,bytes,coalesce(json_extract(detail, '$.format'),'http') AS format FROM archive_entries WHERE trace_id=?").get(traceId) as ReturnType<ArchiveStore['captureMetadata']> ?? null;
   }
   detail(traceId: string): ArchiveDetail | null {
     this.prune();
@@ -263,10 +264,10 @@ export class ArchiveStore {
     const attempts = (this.db.prepare("SELECT detail FROM archive_attempts WHERE trace_id=? ORDER BY json_extract(detail, '$.at'),identity LIMIT 200").all(traceId) as { detail: string }[]).map((a) => JSON.parse(a.detail) as ArchiveDetail['attempts'][number]);
     return { ...entry(r), ...EMPTY_DETAIL, ...readBody(this.db, r.detail), attempts };
   }
-  status(): ArchiveStatus {
-    const totals = this.db.prepare('SELECT count(*) AS entries, coalesce(sum(bytes),0) AS bytes, count(CASE WHEN bytes>0 THEN 1 END) AS bodies FROM archive_entries').get() as { entries: number; bytes: number; bodies: number };
-    const threads = this.db.prepare('SELECT count(CASE WHEN base IS NOT NULL THEN 1 END) AS threads,coalesce(sum(over_budget),0) AS overBudgetThreads FROM archive_threads').get() as { threads: number; overBudgetThreads: number };
-    return { clearPending: this.read('proxyClearPending', false), policy: this.policy, ...totals, ...threads, storedBytes: storedBytes(this.db), diffFallbacks: this.read('diffFallbacks', 0), epoch: this.read('epoch', null), sequence: this.read('sequence', 0), dropped: this.read('dropped', 0), gaps: this.read('gaps', 0), restarts: this.read('restarts', 0), rejected: this.read('rejected', 0) };
+  status(): ArchiveStatus { return readArchiveStatus(this.db); }
+  /** Capture policy and the oldest exchange still listed, for telling an aged-out request from one never recorded. */
+  captureWindow(): { policy: ArchivePolicy; oldestAt: string | null } {
+    return { policy: this.policy, oldestAt: (this.db.prepare('SELECT min(at) AS at FROM archive_entries').get() as { at: string | null }).at };
   }
   clearAcknowledged(): void { durableTransaction(this.db, () => this.write('proxyClearPending', false)); }
   clear(): void {
@@ -278,7 +279,19 @@ export class ArchiveStore {
     this.lastPruned = 0;
   }
 }
-export const ARCHIVE_CLEAR_SQL = `UPDATE clickhouse_export SET discarded=discarded+queued_rows,backfill_cursor=NULL; DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0;
+/** Read-only, so the WAL reader can answer it without queueing behind ingest. Body totals read the `bytes>0` partial index, not every entry row. */
+export function readArchiveStatus(db: Db): ArchiveStatus {
+  const meta = <T>(key: string, fallback: T) => readArchiveMeta(db, key, fallback);
+  return db.transaction(() => {
+    const { entries } = db.prepare('SELECT count(*) AS entries FROM archive_entries').get() as { entries: number };
+    const bodies = db.prepare('SELECT count(*) AS bodies, coalesce(sum(bytes),0) AS bytes, count(DISTINCT thread_id) AS threads FROM archive_entries WHERE bytes>0').get() as { bodies: number; bytes: number; threads: number };
+    const { overBudgetThreads } = db.prepare('SELECT coalesce(sum(over_budget),0) AS overBudgetThreads FROM archive_threads').get() as { overBudgetThreads: number };
+    const stored = storedBytes(db);
+    return { clearPending: meta('proxyClearPending', false), policy: normalizeArchivePolicy(meta('policy', {})), entries, ...bodies, overBudgetThreads, storedBytes: stored, openBytes: stored - budgetedBytes(db),
+      diffFallbacks: meta('diffFallbacks', 0), epoch: meta<string | null>('epoch', null), sequence: meta('sequence', 0), dropped: meta('dropped', 0), gaps: meta('gaps', 0), restarts: meta('restarts', 0), rejected: meta('rejected', 0) };
+  })();
+}
+export const ARCHIVE_CLEAR_SQL =`UPDATE clickhouse_export SET discarded=discarded+queued_rows,backfill_cursor=NULL; DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0;
 DROP TABLE IF EXISTS archive_fts; DELETE FROM archive_search; DELETE FROM archive_search_keys; DELETE FROM archive_wire; DELETE FROM archive_entries; DELETE FROM archive_attempts; UPDATE archive_pieces SET thread_id=NULL; DELETE FROM archive_threads;
 DELETE FROM archive_pieces WHERE id NOT IN (SELECT piece_id FROM archive_pins);
 INSERT OR REPLACE INTO archive_meta VALUES ('dropBaseline', coalesce((SELECT value FROM archive_meta WHERE key='proxyDropped'),'0'));

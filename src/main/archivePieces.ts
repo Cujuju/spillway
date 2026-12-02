@@ -282,8 +282,12 @@ export function migratePieces(db: Db, progress?: (state: ArchiveMigrationState) 
 }
 export const collectPieces = (db: Db): void => { db.exec('DELETE FROM archive_pieces WHERE (thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)) AND id NOT IN (SELECT piece_id FROM archive_pins)'); };
 export const storedBytes = (db: Db): number => (db.prepare('SELECT coalesce(sum(stored_bytes),0) AS n FROM archive_threads').get() as { n: number }).n;
+/** A thread still receiving a capture; it can't be evicted until finalization. */
+const OPEN_CAPTURE = "EXISTS(SELECT 1 FROM archive_entries e WHERE e.thread_id=archive_threads.id AND e.state='pending')";
+/** Bytes the body budget governs. Open captures are excluded: they can't be evicted, so counting them would evict every finished body. */
+export const budgetedBytes = (db: Db): number => (db.prepare(`SELECT coalesce(sum(stored_bytes),0) AS n FROM archive_threads WHERE NOT ${OPEN_CAPTURE}`).get() as { n: number }).n;
 /** Active captures and unacknowledged exports own their pieces until finalization or delivery. */
-export const EVICTABLE_THREAD = "NOT EXISTS(SELECT 1 FROM clickhouse_outbox q WHERE q.thread_id=archive_threads.id AND q.content IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM archive_entries e WHERE e.thread_id=archive_threads.id AND e.state='pending') AND NOT EXISTS(SELECT 1 FROM clickhouse_export WHERE backfill_cursor IS NOT NULL AND json_extract(config,'$.includeBodies')=1)";
+export const EVICTABLE_THREAD = `NOT EXISTS(SELECT 1 FROM clickhouse_outbox q WHERE q.thread_id=archive_threads.id AND q.content IS NOT NULL) AND NOT ${OPEN_CAPTURE} AND NOT EXISTS(SELECT 1 FROM clickhouse_export WHERE backfill_cursor IS NOT NULL AND json_extract(config,'$.includeBodies')=1)`;
 export function expireThread(db: Db, thread: string): void {
   if (!db.prepare(`SELECT 1 FROM archive_threads WHERE id=? AND ${EVICTABLE_THREAD}`).get(thread)) return;
   db.prepare('DELETE FROM archive_wire WHERE entry_id IN (SELECT id FROM archive_entries WHERE thread_id=?)').run(thread);

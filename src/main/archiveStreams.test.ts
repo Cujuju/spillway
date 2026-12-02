@@ -205,3 +205,19 @@ it('indexes prune queries, evicts thread pieces directly, and pauses missing-cap
   archive.ingestBatch([{ version: 2, epoch: 'wire-epoch', dropped: 0, records: recovery }]);
   expect(archive.detail('trace-newer-pending')).toMatchObject({ state: 'complete', request: 'recovered-req', response: 'recovered-res' });
 });
+
+it('keeps finished bodies while open captures alone exceed the byte budget', () => {
+  const { archive } = setup(), budget = 1024 * 1024;
+  archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true, maxBytes: budget });
+  const finished = stream(Buffer.from('{"input":"hi"}'), randomBytes(64 * 1024));
+  ingest(archive, finished);
+  const open = stream(Buffer.from('{"input":"long"}'), randomBytes(2 * budget)).map((r) => ({ ...r, id: 'capture-open', traceId: 'trace-open', sequence: r.sequence + finished.length }));
+  ingest(archive, open.slice(0, -1));
+  expect(archive.detail('trace-wire-complete')?.state).toBe('complete');
+  expect(archive.status().openBytes).toBeGreaterThan(budget);
+  // Once finished, the capture counts against the budget; the newest thread is always kept.
+  ingest(archive, open.slice(-1)); archive.prune(Date.now(), true);
+  expect(archive.status().openBytes).toBe(0);
+  expect(archive.detail('trace-wire-complete')?.state).toBe('expired');
+  expect(archive.detail('trace-open')?.state).toBe('complete');
+});

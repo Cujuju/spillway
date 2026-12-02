@@ -10,12 +10,12 @@ import type { ArchiveMigrationState } from '@shared/ipc';
 import { activityPriceSnapshot } from './activityReprice';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
 import { backfillLegacyUsage } from './legacyUsage';
-import { ARCHIVE_CLEAR_SQL, ArchiveStore } from './archiveStore';
+import { ARCHIVE_CLEAR_SQL, ArchiveStore, readArchiveStatus } from './archiveStore';
 import { ClickHouseStore } from './clickhouseStore';
 import type { MirrorRecord } from './clickhouseRecords';
 import type { ClickHouseConfig } from '@shared/clickhouse';
 import { diagnosticSnapshot } from './diagnosticSnapshot';
-import type { ArchivePolicy, CapturePage } from '@shared/archive';
+import type { ArchivePolicy, ArchiveStatus, CapturePage } from '@shared/archive';
 import type { ArchiveExportOptions } from '@shared/archiveExport';
 import { ArchiveExporter } from './archiveExport';
 import type { TraceQuery, TraceAttemptQuery } from '@shared/sessionTrace';
@@ -94,7 +94,10 @@ export class ActivityLog {
   archiveIngestBatch(pages: CapturePage[]): void { this.archive.ingestBatch(pages); }
   archiveDetail(traceId: string) { return this.archive.detail(traceId); }
   archivePrune(): void { this.archive.prune(); }
-  archiveStatus() { this.archive.prune(); return { ...this.archive.status(), exportWarning: this.exporter ? this.exporter.cleanupWarning : this.exportStartupWarning }; }
+  archiveStatus() { this.archive.prune(); return { ...this.archive.status(), exportWarning: this.archiveExportWarning() }; }
+  /** Read-only: the WAL reader answers it without constructing the archive store. */
+  archiveStorage(): ArchiveStatus { return readArchiveStatus(this.db); }
+  archiveExportWarning(): string | null { return this.exporter ? this.exporter.cleanupWarning : this.exportStartupWarning; }
   archivePolicy(policy: ArchivePolicy) { return this.archive.setPolicy(policy); }
   archiveClear(): void { this.exporter?.cancelCurrent(); this.archive.clear(); }
   archiveClearAcknowledged(): void { this.archive.clearAcknowledged(); }

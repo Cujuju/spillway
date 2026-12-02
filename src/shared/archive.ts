@@ -49,7 +49,10 @@ export interface ArchiveStatus {
   clearPending?: boolean;
   exportWarning?: string | null;
   policy: ArchivePolicy; bytes: number; entries: number; bodies: number; epoch: string | null; sequence: number; dropped: number; gaps: number; restarts: number;
-  storedBytes: number; threads: number; overBudgetThreads: number; diffFallbacks: number;
+  /** All stored bytes; `openBytes` of them belong to captures still open, which the budget doesn't count until they finish. */
+  storedBytes: number; openBytes: number;
+  /** Conversations (sessions, else single exchanges) with recorded text. */
+  threads: number; overBudgetThreads: number; diffFallbacks: number;
   rejected: number;
 }
 export const archiveCursor = (entry: Pick<ArchiveEntry, 'at' | 'id'>): string => JSON.stringify([entry.at, entry.id]);

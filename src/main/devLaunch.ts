@@ -4,6 +4,9 @@ import { DEV_LAUNCH_STEPS, type DevLaunchStepId, type SplashTimeline } from './s
 /** Env var carrying the launch so far: JSON `DevLaunch`. Set by devLaunch.mts, extended by Vite, read by the app. */
 export const DEV_LAUNCH_ENV = 'SPILLWAY_DEV_LAUNCH';
 
+/** CLI flag marking the launcher's helper Electron process so dev-launch.ps1 never treats it as the tray-hidden app. */
+export const DEV_SPLASH_FLAG = '--dev-splash';
+
 /** IPC message, electron-vite -> devLaunch.mts -> devSplash: a build step finished. */
 export interface DevStepMessage {
   type: 'spillway:dev-step';

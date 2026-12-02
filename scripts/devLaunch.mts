@@ -1,11 +1,14 @@
 // `pnpm dev`: opens the boot splash before building proxy, mobile companion and app bundles, then starts electron-vite.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   DEV_LAUNCH_ENV,
+  DEV_SPLASH_FLAG,
   isDevSplashWindowMessage,
   isDevStepMessage,
   type DevLaunch,
@@ -14,6 +17,8 @@ import {
 import type { DevLaunchStepId } from '../src/main/splashSteps.ts';
 
 const HANDOFF_TOKEN_BYTES = 32;
+const CLEANUP_RETRIES = 5;
+const CLEANUP_RETRY_DELAY_MS = 100;
 
 const root = path.resolve(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
@@ -71,13 +76,34 @@ async function startHandoffServer(
   };
 }
 
+/** Terminates a live child process (and its subtree on Windows) so interrupted dev launches leave no orphans. */
+function terminateChild(child: ChildProcess | null): void {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32' && child.pid) {
+    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
 let splash: ChildProcess | null = null;
+let activeChild: ChildProcess | null = null;
 let electronVite: ChildProcess | null = null;
 let handoffClose: (() => void) | null = null;
+let exiting = false;
+
+const splashUserData = mkdtempSync(path.join(tmpdir(), 'spillway-dev-splash-'));
+const cleanupSplashDir = (): void => {
+  try {
+    rmSync(splashUserData, { recursive: true, force: true, maxRetries: CLEANUP_RETRIES, retryDelay: CLEANUP_RETRY_DELAY_MS });
+  } catch {
+    // Chromium may release cache handles slightly after kill; leftover temp folders are harmless.
+  }
+};
 
 const closeSplash = (): void => {
   handoffClose?.();
-  if (splash && splash.exitCode === null && !splash.killed) splash.kill();
+  terminateChild(splash);
 };
 
 const launch: DevLaunch = { start: Math.round(performance.timeOrigin), done: {} };
@@ -85,11 +111,12 @@ const handoff = await startHandoffServer(() => launch.splashWindowId, closeSplas
 handoffClose = handoff.close;
 launch.handoff = { url: handoff.url, token: handoff.token };
 
-splash = spawn(electron, [path.join(root, 'scripts', 'devSplash.mts')], {
+splash = spawn(electron, [path.join(root, 'scripts', 'devSplash.mts'), DEV_SPLASH_FLAG, `--user-data-dir=${splashUserData}`], {
   cwd: root,
   stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   env: { ...env, [DEV_LAUNCH_ENV]: JSON.stringify(launch) },
 });
+splash.once('exit', cleanupSplashDir);
 splash.on('error', (err) => console.error('[dev-launch] splash failed to start (continuing without it):', err));
 splash.on('message', (message: unknown) => {
   if (!isDevSplashWindowMessage(message)) return;
@@ -106,15 +133,25 @@ const finish = (id: DevLaunchStepId, at = Date.now()): void => {
 const runNode = (args: string[]): Promise<number> =>
   new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: root, stdio: 'inherit', env });
+    activeChild = child;
     child.on('error', (err) => {
+      if (activeChild === child) activeChild = null;
       console.error(`[dev-launch] ${args[0]} failed to start:`, err);
       resolve(1);
     });
-    child.on('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+    child.on('exit', (code, signal) => {
+      if (activeChild === child) activeChild = null;
+      resolve(code ?? (signal ? 1 : 0));
+    });
   });
 
 const exitWith = (code: number): never => {
+  if (exiting) process.exit(code);
+  exiting = true;
   closeSplash();
+  terminateChild(activeChild);
+  terminateChild(electronVite);
+  cleanupSplashDir();
   process.exit(code);
 };
 process.on('SIGINT', () => exitWith(130));

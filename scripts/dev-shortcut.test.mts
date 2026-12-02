@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { DEV_SPLASH_FLAG } from '../src/main/devLaunch.ts';
 import { macLauncherScript, WINDOWS_TASK_NAME } from './dev-shortcut.mts';
 
 const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +44,13 @@ it('guards Windows dev-launch against non-Default desktops and registers a match
   expect(shortcutScript).toContain('-LogonType Interactive');
   expect(shortcutScript).toContain('-ExecutionTimeLimit ([TimeSpan]::Zero)');
   expect(shortcutScript).toContain('-MultipleInstances Parallel');
+});
+
+it('keeps dev-launch.ps1 from waking helper --dev-splash Electron processes as a second app', () => {
+  const launchScript = readFileSync(DEV_LAUNCH_PS1, 'utf8');
+  const devLaunch = readFileSync(path.join(SCRIPTS_DIR, 'devLaunch.mts'), 'utf8');
+  expect(launchScript).toContain(DEV_SPLASH_FLAG);
+  expect(devLaunch).toContain('DEV_SPLASH_FLAG');
 });
 
 it.runIf(process.platform === 'win32')('parses Windows launcher and shortcut scripts cleanly in Windows PowerShell', () => {

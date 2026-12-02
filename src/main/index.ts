@@ -16,7 +16,7 @@ import { watchQuitEvents } from './quitReason';
 import { activityStorage } from './paths';
 import {
   bindBootSplash, closeSplashWindow, createSplashWindow, finishSplashStep,
-  isBootHandoffPending, keepHiddenAtBoot, markMainWindowReady, markMainWindowShown, requestShowAfterBoot,
+  isBootHandoffPending, keepHiddenAtBoot, markMainWindowReady, markMainWindowShown, requestShowAfterBoot, whenBootHandoffSettled,
 } from './bootSplash';
 
 if (hasTransferSwitch()) void runTransferMode();
@@ -54,14 +54,7 @@ function startNormalApp(): void {
   }
 
   void app.whenReady().then(async () => {
-    let storageWarning: string | undefined;
-    const showPendingWarning = () => {
-      if (!storageWarning) return;
-      const warning = storageWarning;
-      storageWarning = undefined;
-      dialog.showErrorBox('Spillway activity storage', warning);
-    };
-    createSplashWindow({ hidden: launchedHidden(), onHandoffComplete: showPendingWarning });
+    createSplashWindow({ hidden: launchedHidden() });
 
     const [
       { activityLog, applyCatalogPrices, priceCatalog, stopActivityReprice },
@@ -268,6 +261,7 @@ function startNormalApp(): void {
     });
 
     setHourCycle(systemHourCycle());
+    let storageWarning: string | undefined;
     try { storageWarning = await activityStorage().initialize(); }
     catch (error) {
       closeSplashWindow();
@@ -285,6 +279,10 @@ function startNormalApp(): void {
       closeSplashWindow();
       app.exit(1);
       return;
+    }
+    if (storageWarning) {
+      const warning = storageWarning;
+      void whenBootHandoffSettled().then(() => dialog.showErrorBox('Spillway activity storage', warning));
     }
     finishSplashStep('storage');
 

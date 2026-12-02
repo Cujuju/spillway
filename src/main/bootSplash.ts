@@ -10,12 +10,19 @@ import { openSplashWindow, type SplashWindow } from './splashWindow.ts';
 
 // Upper bound so a stalled startup never leaves the user trapped behind the splash.
 const SPLASH_MAX_LIFETIME_MS = 30_000;
-// If the window painted but the renderer never signalled app:ready, reveal anyway.
+// If the window painted (or fuse already fired) and app:ready never arrives, reveal anyway.
 const APP_READY_GRACE_MS = 10_000;
 // Dev handoff is loopback HTTP; short timeout keeps shutdown/fallback snappy.
 const DEV_HANDOFF_TIMEOUT_MS = 2_000;
 const DEV_WINDOW_QUERY_TIMEOUT_MS = 300;
 const MEDIA_SOURCE_ID_RE = /^window:\d+:\d+$/;
+
+/**
+ * `pending`: normal boot in progress.
+ * `waiting-window`: fuse closed the splash before mainWindow existed; reveal as soon as it paints.
+ * `settled`: mainWindow revealed, or hidden boot completed.
+ */
+type HandoffPhase = 'pending' | 'waiting-window' | 'settled';
 
 const devLaunch = parseDevLaunch(process.env[DEV_LAUNCH_ENV]);
 const splashMode = devLaunch ? 'dev' : 'app';
@@ -30,14 +37,17 @@ let appReadyGrace: ReturnType<typeof setTimeout> | null = null;
 
 let launchedHidden = false;
 let showRequestedDuringBoot = false;
-let handoffPending = true;
+let handoffPhase: HandoffPhase = 'pending';
 let mainWindowPainted = false;
-let revealWhenPainted = false;
 
 let getMainWindow: (() => BrowserWindow | null) | null = null;
 let revealMain: (() => void) | null = null;
-let onHandoffDone: (() => void) | null = null;
 let ipcRegistered = false;
+
+let resolveSettled: (() => void) | null = null;
+const settledPromise = new Promise<void>((resolve) => {
+  resolveSettled = resolve;
+});
 
 function releaseDevSplash(): void {
   if (devSplashReleased) return;
@@ -76,8 +86,22 @@ function clearTimers(): void {
   }
 }
 
+function settleHandoff(): void {
+  if (handoffPhase === 'settled') return;
+  handoffPhase = 'settled';
+  clearTimers();
+  const resolve = resolveSettled;
+  resolveSettled = null;
+  resolve?.();
+}
+
 export function isBootHandoffPending(): boolean {
-  return handoffPending;
+  return handoffPhase !== 'settled';
+}
+
+/** Resolves once boot handoff genuinely finishes (window revealed or hidden boot settled). */
+export function whenBootHandoffSettled(): Promise<void> {
+  return settledPromise;
 }
 
 export function requestShowAfterBoot(): void {
@@ -109,41 +133,44 @@ export function closeSplashWindow(): void {
   splash = null;
 }
 
-function finishHandoffCallback(): void {
-  const cb = onHandoffDone;
-  onHandoffDone = null;
-  cb?.();
-}
-
 function revealMainWindow(): void {
-  revealWhenPainted = false;
+  settleHandoff();
   revealMain?.();
   closeSplashWindow();
-  finishHandoffCallback();
 }
 
-function completeBootHandoff(reason: string, rendererConfirmed = false): void {
-  if (!handoffPending) return;
-  handoffPending = false;
-  clearTimers();
+function armAppReadyGrace(reason: string): void {
+  if (handoffPhase === 'settled' || appReadyGrace !== null) return;
+  appReadyGrace = setTimeout(() => {
+    appReadyGrace = null;
+    completeBootHandoff(reason, true);
+  }, APP_READY_GRACE_MS);
+  appReadyGrace.unref?.();
+}
+
+function completeBootHandoff(reason: string, forceReveal = false): void {
+  if (handoffPhase === 'settled') return;
   console.log(`[splash] boot handoff (${reason})`);
 
   if (keepHiddenAtBoot()) {
     closeSplashWindow();
-    finishHandoffCallback();
+    settleHandoff();
     return;
   }
-  if (!rendererConfirmed && !mainWindowPainted) {
-    revealWhenPainted = true;
+  const hasMain = Boolean(getMainWindow?.() && !getMainWindow()!.isDestroyed());
+  if (!hasMain || (!forceReveal && !mainWindowPainted)) {
+    // Close any lingering splash now, but keep handoff unsettled until mainWindow exists and paints.
+    handoffPhase = 'waiting-window';
+    closeSplashWindow();
+    if (hasMain) armAppReadyGrace(`window did not paint within ${APP_READY_GRACE_MS}ms after fuse`);
     return;
   }
   revealMainWindow();
 }
 
 /** Opens the boot splash immediately on app ready unless starting hidden in the tray. */
-export function createSplashWindow(options: { hidden: boolean; onHandoffComplete?: () => void }): void {
+export function createSplashWindow(options: { hidden: boolean }): void {
   launchedHidden = options.hidden;
-  onHandoffDone = options.onHandoffComplete ?? null;
   if (keepHiddenAtBoot()) {
     releaseDevSplash();
     return;
@@ -166,11 +193,9 @@ export function createSplashWindow(options: { hidden: boolean; onHandoffComplete
     });
     splashFuse = setTimeout(() => {
       splashFuse = null;
-      if (handoffPending) {
-        console.warn(`[splash] fuse fired after ${SPLASH_MAX_LIFETIME_MS}ms; revealing main window`);
-        completeBootHandoff('absolute splash fuse');
-      }
-      if (splash && !splash.window.isDestroyed()) revealMainWindow();
+      if (handoffPhase === 'settled') return;
+      console.warn(`[splash] fuse fired after ${SPLASH_MAX_LIFETIME_MS}ms; closing splash`);
+      completeBootHandoff('absolute splash fuse', true);
     }, SPLASH_MAX_LIFETIME_MS);
     splashFuse.unref?.();
   } catch (err) {
@@ -184,6 +209,10 @@ export function createSplashWindow(options: { hidden: boolean; onHandoffComplete
 export function bindBootSplash(deps: { mainWindow: () => BrowserWindow | null; revealMainWindow: () => void }): void {
   getMainWindow = deps.mainWindow;
   revealMain = deps.revealMainWindow;
+  // Fuse already fired before mainWindow existed: guard against a renderer hang before ready-to-show.
+  if (handoffPhase === 'waiting-window') {
+    armAppReadyGrace(`window did not paint within ${APP_READY_GRACE_MS}ms after fuse`);
+  }
   if (ipcRegistered) return;
   ipcRegistered = true;
   ipcMain.on(SEND.appReady, (event: IpcMainEvent) => {
@@ -202,24 +231,16 @@ export function bindBootSplash(deps: { mainWindow: () => BrowserWindow | null; r
 export function markMainWindowReady(): void {
   mainWindowPainted = true;
   finishSplashStep('window');
-  if (revealWhenPainted) {
-    revealMainWindow();
+  if (handoffPhase === 'settled') return;
+  if (handoffPhase === 'waiting-window') {
+    completeBootHandoff('window painted after splash fuse', true);
     return;
   }
-  if (!handoffPending || appReadyGrace !== null) return;
-  appReadyGrace = setTimeout(() => {
-    appReadyGrace = null;
-    completeBootHandoff(`renderer did not report ready within ${APP_READY_GRACE_MS}ms`);
-  }, APP_READY_GRACE_MS);
-  appReadyGrace.unref?.();
+  armAppReadyGrace(`renderer did not report ready within ${APP_READY_GRACE_MS}ms`);
 }
 
 /** Ensures a direct reveal (e.g. tray click during boot) never leaves the splash open. */
 export function markMainWindowShown(): void {
-  if (handoffPending) {
-    handoffPending = false;
-    revealWhenPainted = false;
-  }
+  settleHandoff();
   closeSplashWindow();
-  finishHandoffCallback();
 }

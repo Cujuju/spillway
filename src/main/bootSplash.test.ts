@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEND } from '@shared/ipc';
+import { SEND } from '@shared/ipcChannels';
 import { DEV_LAUNCH_ENV } from './devLaunch';
 import type { SplashWindowOptions } from './splashWindow';
 
@@ -108,12 +108,13 @@ describe('boot splash handoff', () => {
     expect(boot.isBootHandoffPending()).toBe(false);
   });
 
-  it('ignores app:ready from non-main renderers and subframes, then reveals on main top frame', async () => {
+  it('ignores app:ready from non-main renderers and subframes, then reveals and settles on main top frame', async () => {
     const win = fakeMainWindow();
     const reveal = vi.fn();
-    const onDone = vi.fn();
     const boot = await import('./bootSplash');
-    boot.createSplashWindow({ hidden: false, onHandoffComplete: onDone });
+    const settled = vi.fn();
+    void boot.whenBootHandoffSettled().then(settled);
+    boot.createSplashWindow({ hidden: false });
     boot.bindBootSplash({ mainWindow: () => win as never, revealMainWindow: reveal });
     boot.finishSplashStep('app');
     boot.finishSplashStep('storage');
@@ -126,9 +127,10 @@ describe('boot splash handoff', () => {
     expect(boot.isBootHandoffPending()).toBe(true);
 
     handler({ sender: win.webContents, senderFrame: { parent: null } });
+    await Promise.resolve();
     expect(reveal).toHaveBeenCalledOnce();
     expect(closed).toHaveBeenCalledOnce();
-    expect(onDone).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
     expect(boot.isBootHandoffPending()).toBe(false);
     expect(writtenTimelines).toHaveLength(1);
     expect(writtenTimelines[0]!.mode).toBe('app');
@@ -147,11 +149,73 @@ describe('boot splash handoff', () => {
     expect(closed).toHaveBeenCalledOnce();
   });
 
-  it('closes splash immediately if the user reveals the window directly during boot', async () => {
+  it('closes splash if fuse fires before mainWindow exists, then reveals and settles once it paints', async () => {
+    const win = fakeMainWindow();
+    const reveal = vi.fn();
+    const settled = vi.fn();
     const boot = await import('./bootSplash');
+    void boot.whenBootHandoffSettled().then(settled);
+    boot.createSplashWindow({ hidden: false });
+
+    // Fuse fires while storage/secrets are still running (mainWindow not created yet).
+    vi.advanceTimersByTime(30_000);
+    await Promise.resolve();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(reveal).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+    expect(boot.isBootHandoffPending()).toBe(true);
+
+    boot.bindBootSplash({ mainWindow: () => win as never, revealMainWindow: reveal });
+    boot.markMainWindowReady();
+    await Promise.resolve();
+    expect(reveal).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
+    expect(boot.isBootHandoffPending()).toBe(false);
+  });
+
+  it('reveals via post-fuse grace if fuse fired before mainWindow existed and ready-to-show never fires', async () => {
+    const win = fakeMainWindow();
+    const reveal = vi.fn();
+    const settled = vi.fn();
+    const boot = await import('./bootSplash');
+    void boot.whenBootHandoffSettled().then(settled);
+    boot.createSplashWindow({ hidden: false });
+
+    vi.advanceTimersByTime(30_000);
+    boot.bindBootSplash({ mainWindow: () => win as never, revealMainWindow: reveal });
+    expect(reveal).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(10_000);
+    await Promise.resolve();
+    expect(reveal).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
+  });
+
+  it('reveals immediately if fuse fires after mainWindow exists but never painted', async () => {
+    const win = fakeMainWindow();
+    const reveal = vi.fn();
+    const settled = vi.fn();
+    const boot = await import('./bootSplash');
+    void boot.whenBootHandoffSettled().then(settled);
+    boot.createSplashWindow({ hidden: false });
+    boot.bindBootSplash({ mainWindow: () => win as never, revealMainWindow: reveal });
+
+    vi.advanceTimersByTime(30_000);
+    await Promise.resolve();
+    expect(reveal).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
+    expect(boot.isBootHandoffPending()).toBe(false);
+  });
+
+  it('closes splash immediately if the user reveals the window directly during boot', async () => {
+    const settled = vi.fn();
+    const boot = await import('./bootSplash');
+    void boot.whenBootHandoffSettled().then(settled);
     boot.createSplashWindow({ hidden: false });
     boot.markMainWindowShown();
+    await Promise.resolve();
     expect(closed).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
     expect(boot.isBootHandoffPending()).toBe(false);
   });
 });

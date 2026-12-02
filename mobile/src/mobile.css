@@ -352,6 +352,7 @@ h3 { font-size: .94rem; }
 .live-stack.minimal[data-rows="1"] { --bar-height: 4px; }
 .live-stack.minimal[data-rows="2"] { --bar-height: 3.5px; }
 .live-stack .live-bar { height: var(--bar-height); max-height: 100%; background: rgb(255 255 255 / .18); }
+.live-stack-empty { font-size: 11px; line-height: 1; text-align: center; color: rgb(255 255 255 / .45); }
 .live-card.island { --glass-muted: rgb(214 222 238 / .58); --glass-ink: #f4f6fb; --track: rgb(255 255 255 / .14); --glass-rule: rgb(255 255 255 / .09);
   border-radius: 26px; padding: 12px 13px 13px; gap: 9px; margin: 2px 0; box-shadow: 0 10px 26px rgb(0 0 0 / .42); }
 .island .live-head { display: grid; grid-template-columns: 1fr 68px 1fr; justify-items: center; border: 0; padding: 0; }

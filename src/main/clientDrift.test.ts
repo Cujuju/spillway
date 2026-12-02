@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -118,6 +118,23 @@ it('bounds scheduled delay despite repeated target events and ignores unrelated 
   } finally { f.monitor.stop(); vi.useRealTimers(); }
 });
 
+it('keeps watchers across scheduled checks', () => {
+  const { monitor } = fixture();
+  const watched = vi.mocked(watch).mockClear();
+  vi.useFakeTimers();
+  monitor.start();
+  try {
+    const callback = watched.mock.calls[0]![1] as (event: string, filename: string) => void;
+    const close = vi.spyOn(watched.mock.results[0]!.value, 'close');
+    const check = vi.spyOn(monitor, 'check');
+    callback('change', 'settings.json');
+    vi.advanceTimersToNextTimer();
+    expect(check).toHaveBeenCalledOnce();
+    expect(watched).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+  } finally { monitor.stop(); vi.useRealTimers(); }
+});
+
 it('watches the missing ancestor component', () => {
   const f = fixture();
   const monitor = new ClientDrift({ ...f.options, targets: [{ ...f.options.targets[0]!, file: path.join(path.dirname(f.intentFile), 'missing', 'nested', 'settings.json') }] });
@@ -135,6 +152,40 @@ it('watches the missing ancestor component', () => {
   } finally { monitor.stop(); vi.useRealTimers(); }
 });
 
+async function waitForWatcher(...dirs: string[]) {
+  const event = vi.fn();
+  vi.mocked(watch).mock.results.at(-1)!.value.on('change', event);
+  await vi.waitFor(() => {
+    for (const dir of dirs) writeFileSync(path.join(dir, 'watch-probe'), '');
+    expect(event).toHaveBeenCalledWith(expect.any(String), 'watch-probe');
+  });
+}
+
+it('watches the new directory after a config symlink is retargeted', async () => {
+  const f = fixture();
+  const dir = path.dirname(f.intentFile);
+  const link = path.join(dir, 'config');
+  const original = mkdtempSync(path.join(dir, 'original-'));
+  const replacement = mkdtempSync(path.join(dir, 'replacement-'));
+  symlinkSync(original, link, 'junction');
+  const target = f.options.targets[0]!;
+  target.file = path.join(link, 'settings.json');
+  f.monitor.setIntent('claude', true);
+  f.monitor.start();
+  try {
+    await waitForWatcher(original);
+    rmSync(link);
+    symlinkSync(replacement, link, 'junction');
+    const check = vi.spyOn(f.monitor, 'check');
+    f.monitor.schedule();
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    await waitForWatcher(original, replacement);
+    f.state('out-of-date');
+    writeFileSync(target.file, 'drift');
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledWith('claude'));
+  } finally { f.monitor.stop(); }
+});
+
 it('watches parent directories through file replacement and deletion', async () => {
   const f = fixture();
   const file = f.options.targets[0]!.file;
@@ -144,6 +195,7 @@ it('watches parent directories through file replacement and deletion', async () 
   monitor.setIntent('claude', true);
   monitor.start();
   try {
+    await waitForWatcher(path.dirname(file));
     writeFileSync(`${file}.new`, 'drift');
     renameSync(`${file}.new`, file);
     await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(1));

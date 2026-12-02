@@ -40,10 +40,11 @@ it('reads Codex version, effort, reasoning output', () => {
 it('merges nullable metadata in either arrival order and queries dense scoped days', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'spillway-drift-'));
   const log = new ActivityLog({ activityDb: path.join(dir, 'a.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 365 });
-  const today = localDay(Date.now()), before = new Date(); before.setDate(before.getDate() - 1); const yesterday = localDay(before.getTime());
+  const now = new Date(), before = new Date(now); before.setDate(before.getDate() - 1);
+  const today = localDay(now.getTime()), yesterday = localDay(before.getTime());
   try {
     for (const proxyFirst of [true, false]) {
-      const id = String(proxyFirst), p = parseActivityEvent(JSON.stringify({ at: new Date().toISOString(), request_id: id, upstream_id: id, provider: 'claude', model: 'opus', output_tokens: 10, user_agent: 'claude-cli/2.1.317' }))!;
+      const id = String(proxyFirst), p = parseActivityEvent(JSON.stringify({ at: now.toISOString(), request_id: id, upstream_id: id, provider: 'claude', model: 'opus', output_tokens: 10, user_agent: 'claude-cli/2.1.317' }))!;
       const c = { ...p, requestId: `log-${id}`, source: 'client-log' as const, clientVersion: 'old', thinkingTokens: 5, reasoningEffort: 'high' };
       for (const e of proxyFirst ? [p, c] : [c, p]) log.append(e);
     }
@@ -154,9 +155,10 @@ it('replays imported transcripts after migration without duplicating rows or tot
     expect(log.checkpoint(file)).toBeUndefined();
     await importClientFile(file, 'claude', log);
     expect(log.totalsList()).toEqual(totals);
-    expect(log.day(localDay(Date.now()))).toHaveLength(1);
-    expect(log.day(localDay(Date.now()))[0]).toMatchObject(metadata);
-    expect(log.day(localDay(Date.now()))[0]).not.toHaveProperty('requestSettings');
+    const rows = log.day(localDay(Date.parse(e.at)));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject(metadata);
+    expect(rows[0]).not.toHaveProperty('requestSettings');
     const checkpoint = log.checkpoint(file);
     log.close(); log = new ActivityLog(config);
     expect(log.checkpoint(file)).toBe(checkpoint);
@@ -185,7 +187,7 @@ it.each([false, true])('relinks transcript-first metadata replays (historical re
     }
     const metadata = { thinkingTokens: 7, clientVersion: '2', settingsHash: 'settings', reasoningEffort: 'high' };
     log.append({ ...transcript, ...metadata });
-    const rows = log.day(localDay(Date.now()));
+    const rows = log.day(localDay(Date.parse(proxy.at)));
     expect(rows).toHaveLength(3);
     expect(rows.find((r) => r.requestId === 'proxy')).toMatchObject({ id: surviving.id, ...metadata });
     expect(log.totalsList()).toEqual(totals);
@@ -207,9 +209,9 @@ it.each([false, true])('keeps reused request IDs untouched on transcript replay 
     db.close();
     const current = log.append({ ...proxy, requestId: 'current', upstreamId: 'current-response' })!;
     expect(current.id).toBe(original.id);
-    const before = log.day(localDay(Date.now()));
+    const before = log.day(localDay(Date.parse(proxy.at)));
     log.append({ ...transcript, thinkingTokens: 7, clientVersion: 'expired-version', settingsHash: 'expired-settings', reasoningEffort: 'high' });
-    expect(log.day(localDay(Date.now()))).toEqual(before);
+    expect(log.day(localDay(Date.parse(proxy.at)))).toEqual(before);
   } finally { log.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -230,7 +232,7 @@ it.each([[false, false], [false, true], [true, true]])('repairs transcript links
     log.close();
     db = openActivityDb(config.activityDb, config.databaseKey);
     let target = unrelated.id;
-    if (proxyRetained) target = Number(db.prepare('INSERT INTO requests (day, failed, event) VALUES (?, 0, ?)').run(localDay(Date.now()), JSON.stringify(proxy)).lastInsertRowid);
+    if (proxyRetained) target = Number(db.prepare('INSERT INTO requests (day, failed, event) VALUES (?, 0, ?)').run(localDay(Date.parse(proxy.at)), JSON.stringify(proxy)).lastInsertRowid);
     db.prepare("UPDATE usage_identities SET row_id = ? WHERE source = 'proxy' AND upstream_id = 'response'").run(target);
     db.prepare("UPDATE usage_identities SET row_id = ? WHERE key = 'client-log:transcript'").run(transcriptReused ? unrelated.id : 0);
     db.prepare("DELETE FROM meta WHERE key = 'client-log-drift-metadata-backfilled'").run();
@@ -238,10 +240,10 @@ it.each([[false, false], [false, true], [true, true]])('repairs transcript links
     db = openActivityDb(config.activityDb, config.databaseKey);
     expect(db.prepare("SELECT row_id FROM usage_identities WHERE key = 'client-log:transcript'").get()).toEqual({ row_id: proxyRetained ? target : transcriptReused ? unrelated.id : 0 });
     db.close();
-    const before = log.day(localDay(Date.now())).find((row) => row.requestId === 'current');
+    const before = log.day(localDay(Date.parse(proxy.at))).find((row) => row.requestId === 'current');
     const metadata = { thinkingTokens: 7, clientVersion: 'replayed', settingsHash: 'settings', reasoningEffort: 'high' };
     log.append({ ...transcript, ...metadata });
-    const rows = log.day(localDay(Date.now()));
+    const rows = log.day(localDay(Date.parse(proxy.at)));
     expect(rows.find((row) => row.requestId === 'current')).toEqual(before);
     if (proxyRetained) expect(rows.find((row) => row.requestId === 'proxy')).toMatchObject(metadata);
   } finally { log.close(); rmSync(dir, { recursive: true, force: true }); }

@@ -60,6 +60,7 @@ export interface DemoOptions {
   debuggingPort?: number;
   clickhouse?: boolean;
   mobile?: boolean;
+  activityDays?: number;
 }
 
 /** The maintainer's UI settings; behaviour that would reach past the throwaway profile (login item, tray, notifications, updates) stays off. */
@@ -121,8 +122,8 @@ function olderFacts(data: DemoData): DemoClickHouseRow[] {
 const SCRATCH_RM_RETRIES = 10;
 const SCRATCH_RM_RETRY_DELAY_MS = 100;
 
-export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, clickhouse: withClickHouse }: DemoOptions = {}): Promise<DemoApp> {
-  const data = generate(Date.now());
+export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, activityDays, clickhouse: withClickHouse }: DemoOptions = {}): Promise<DemoApp> {
+  const data = generate(Date.now(), activityDays);
   const scratch = mkdtempSync(path.join(tmpdir(), 'spillway-demo-'));
   const profile = path.join(scratch, 'profile');
   const home = path.join(scratch, 'home');

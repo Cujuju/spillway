@@ -144,15 +144,15 @@ const REQUESTS_PER_SESSION = 60;
 const FAILURE_RATE = 0.02;
 /** A recent client update creates a visible drift marker. */
 const SETTINGS_CHANGE_DAYS_AGO = 10;
-/** Simulates ACTIVITY_DAYS of use ending at `now`. */
-export function generate(now: number): DemoData {
+/** Simulates calendar days of use ending at `now`. */
+export function generate(now: number, activityDays = ACTIVITY_DAYS): DemoData {
   const rand = rng(SEED);
   const firstDay = new Date(now);
   firstDay.setHours(0, 0, 0, 0);
-  firstDay.setDate(firstDay.getDate() - ACTIVITY_DAYS + 1);
+  firstDay.setDate(firstDay.getDate() - activityDays + 1);
   const start = firstDay.getTime();
   const changeDay = new Date(firstDay);
-  changeDay.setDate(changeDay.getDate() + ACTIVITY_DAYS - 1 - SETTINGS_CHANGE_DAYS_AGO);
+  changeDay.setDate(changeDay.getDate() + activityDays - 1 - SETTINGS_CHANGE_DAYS_AGO);
   const schedule = requestSchedule(start, now, rand);
   const historyFrom = now - HISTORY_DAYS * DAY_MS;
   const windows = new Map(ACCOUNTS.map((a, i) => [a.authIndex, new Map(a.windows.map((w) => [w.key, {

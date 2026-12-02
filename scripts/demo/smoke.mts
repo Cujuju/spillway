@@ -11,24 +11,33 @@ import { launchDemo, type DemoApp } from './launch.mts';
 
 /** Long enough for a page's first fetch to settle and throw if it is going to. */
 const PAGE_SETTLE_MS = 1_000;
+/** Yesterday and today put key usage in the first replay batch, even at midnight. */
+const SMOKE_ACTIVITY_DAYS = 2;
 const NAV_LABELS_JS = `[...document.querySelectorAll('button.nav-btn[aria-label]')].map((b) => b.getAttribute('aria-label'))`;
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
 
-async function checkKeyConsumption(cdp: Cdp, exited: () => string | null): Promise<void> {
+async function checkKeyConsumption(cdp: Cdp): Promise<void> {
   const keyButton = 'button[aria-label="Show API key consumption"]';
-  const chart = 'svg[aria-label="Daily API key tokens"]';
-  const hasBars = () => cdp.eval<boolean>(`document.querySelector(${JSON.stringify(`${chart} path`)}) !== null`);
-  await until('the API key row', () => cdp.eval<boolean>(`document.querySelector(${JSON.stringify(keyButton)}) !== null`).then((ok) => ok || null), exited);
+  const bars = 'svg[aria-label="Daily API key tokens"] path';
+  const waitForSelector = (selector: string) => cdp.eval(`new Promise((resolve) => {
+    const observer = new MutationObserver(check);
+    function check() {
+      if (document.querySelector(${JSON.stringify(selector)})) {
+        observer.disconnect();
+        resolve();
+      }
+    }
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+    check();
+  })`).catch((cause: unknown) => { throw new Error(`Waiting for ${selector}`, { cause }); });
+  await waitForSelector(keyButton);
   await cdp.eval(`document.querySelector(${JSON.stringify(keyButton)}).click()`);
-  await until('daily token bars for the selected key', () => hasBars().then((ok) => ok || null), exited);
-  const returned = await cdp.eval<boolean>(`(() => {
-    document.querySelector('button[aria-label="Back to the pool chart"]').click();
-    return document.querySelector('.pool-charts') !== null;
-  })()`);
-  if (!returned) throw new Error('closing key consumption did not restore the pool chart');
+  await waitForSelector(bars);
+  await cdp.eval(`document.querySelector('button[aria-label="Back to the pool chart"]').click()`);
+  await waitForSelector('.pool-charts');
   await cdp.eval(`[...document.querySelectorAll('.pool-card-head')].find((b) => b.querySelector('.pool-card-name')?.textContent === 'Gemini').click()`);
-  await until('daily token bars for the API-key-only provider', () => hasBars().then((ok) => ok || null), exited);
+  await waitForSelector(bars);
   await cdp.eval(`document.querySelector('button.pool-card.all').click()`);
 }
 
@@ -108,7 +117,7 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
 
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
-  const app = await launchDemo({ debuggingPort: port, mobile: true });
+  const app = await launchDemo({ debuggingPort: port, mobile: true, activityDays: SMOKE_ACTIVITY_DAYS });
   const exited = () => (app.child.exitCode === null && app.child.signalCode === null ? null : `the app exited (${app.child.exitCode ?? app.child.signalCode})`);
   try {
     const cdp = await Cdp.mainWindow(port, exited);
@@ -122,7 +131,7 @@ export async function smoke(): Promise<string[]> {
     await until('account usage from the proxy', () => cdp.eval<boolean>('window.api.usageLatest().then((u) => u.snapshot !== null)').then((ok) => ok || null), exited);
     for (const page of pages) {
       await cdp.eval(`document.querySelector('button.nav-btn[aria-label=${JSON.stringify(page)}]').click()`);
-      if (page === 'Dashboard') await checkKeyConsumption(cdp, exited);
+      if (page === 'Dashboard') await checkKeyConsumption(cdp);
       await sleep(PAGE_SETTLE_MS);
     }
     await checkAgentApi(app, cdp, exited);

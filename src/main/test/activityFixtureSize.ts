@@ -1,2 +1,3 @@
-// Windows hosted runners exercise the same query plans with fewer encrypted pages.
-export const ACTIVITY_FIXTURE_REQUESTS = process.platform === 'win32' && process.env.CI ? 30_000 : 150_000;
+// Assertions count statements and read query plans independently of row count.
+// 3,000 requests (30 migration days × 100 rows) give whole days and whole percent buckets.
+export const ACTIVITY_FIXTURE_REQUESTS = 3_000;

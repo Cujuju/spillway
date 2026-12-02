@@ -178,8 +178,6 @@ it('restores connection cache settings when a later day fails', () => {
   expect(settings.map((setting) => db.pragma(setting, { simple: true }))).toEqual(before);
 });
 
-/** Encrypted fixture creation and repricing can exceed the default timeout on CI. */
-const LARGE_REPRICE_TIMEOUT_MS = 60_000;
 it.each([5, 100])('reprices the bulk fixture (%i% changed) with bounded indexed reads', (percentChanged) => {
   const requestCount = ACTIVITY_FIXTURE_REQUESTS;
   const percentScale = 100;
@@ -218,7 +216,7 @@ it.each([5, 100])('reprices the bulk fixture (%i% changed) with bounded indexed 
   expect(prepare.mock.calls.some(([sql]) => /SELECT .*FROM usage_identities WHERE row_id/i.test(sql))).toBe(false);
   prepare.mockRestore();
   expect(totals()[0]!.costUsd).toBeCloseTo(costs(e).costUsd * requestCount, 5);
-}, LARGE_REPRICE_TIMEOUT_MS);
+});
 
 it('invalidates transferred costs in the import transaction and reprices after reopening', () => {
   const file = path.join(dir, `transfer-${sequence++}.db`);

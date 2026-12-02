@@ -28,6 +28,20 @@ it('tracks each metadata field and client separately, with versions first at equ
   } finally { db.close(); }
 });
 
+it('counts TTFT only for explicitly streaming proxy replies', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const day = '2026-11-02';
+    for (const timing of [{ stream: true, ttftMs: 10 }, { stream: false, ttftMs: 20 }, { ttftMs: 30 }, { stream: 1, ttftMs: 40 }]) {
+      insert.run(day, JSON.stringify({ provider: 'claude', model: 'opus', source: 'proxy', ...timing }));
+    }
+    const { days } = queryDrift(db, { from: day, to: day, scope: EVERY_REQUEST }).series[0]!;
+    expect(days[0]).toMatchObject({ ttftSumMs: 10, ttftCount: 1 });
+  } finally { db.close(); }
+});
+
 it('preserves SQLite sums and series order for fractional measurements and tied reply counts', () => {
   const db = new Database(':memory:');
   try {
@@ -35,7 +49,7 @@ it('preserves SQLite sums and series order for fractional measurements and tied 
     const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
     const day = '2026-11-02';
     for (const ttftMs of [0.1, 0.2, 0.3]) {
-      for (const model of ['sonnet', 'opus']) insert.run(day, JSON.stringify({ provider: 'claude', model, ttftMs }));
+      for (const model of ['sonnet', 'opus']) insert.run(day, JSON.stringify({ provider: 'claude', model, stream: true, ttftMs }));
     }
     const expected = db.prepare("SELECT sum(json_extract(event, '$.ttftMs')) AS total FROM requests WHERE json_extract(event, '$.model') = 'opus'").get() as { total: number };
     const { series } = queryDrift(db, { from: day, to: day, scope: EVERY_REQUEST });

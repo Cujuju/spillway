@@ -115,8 +115,8 @@ function App() {
   function updateDisplayOrder(next: MobileDisplayOrder): void {
     setDisplayOrder(next);
     const data = snapshot();
-    const hidden = liveActivity.status()?.hidden ?? [];
-    const content = data ? quotaActivityContent(data, hidden, next.providers) : undefined;
+    const status = liveActivity.status();
+    const content = data ? quotaActivityContent(data, status?.hidden ?? [], next.providers, status?.style) : undefined;
     void desktop.setDisplayOrder(next, content);
   }
 

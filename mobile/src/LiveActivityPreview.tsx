@@ -29,16 +29,37 @@ export function SolidBar(props: { left: number | null; minimum?: number }) {
   const width = () => props.left === null ? 0 : Math.min(FULL, Math.max(props.left, props.left > 0 ? props.minimum ?? 4 : 0));
   return <span class="live-bar" aria-hidden="true"><i style={{ width: width() + '%', background: quotaColor(FULL - (props.left ?? 0), false) }} /></span>;
 }
-function Rows(props: { rows: Row[]; hero: boolean }) {
-  const both = () => props.rows.some((row) => row.readings.some(weekly)) && props.rows.some((row) => row.readings.some((r) => !weekly(r)));
-  return <div class="live-rows" classList={{ hero: props.hero }}><For each={props.rows}>{(row) => {
+function GlassBand(props: { reading: Row['readings'][number] }) {
+  const left = () => props.reading.remaining;
+  const width = () => left() === null ? 0 : Math.min(FULL, Math.max(left()!, left()! > 0 ? 4 : 0));
+  const color = () => quotaColor(FULL - (left() ?? 0), false);
+  return (
+    <div class="live-glass-band">
+      <Show when={width() > 0}><div class="live-glass-wash" aria-hidden="true" style={{ width: `${width()}%`, background: color() }} /></Show>
+      <span class="live-glass-label">{props.reading.label}</span>
+      <Percent left={left()} />
+      <div class="live-glass-edge" aria-hidden="true">
+        <Show when={width() > 0}><div class="live-glass-fill" style={{ width: `${width()}%`, background: color() }} /></Show>
+      </div>
+    </div>
+  );
+}
+
+function Rows(props: { rows: Row[]; hero: boolean; bands: boolean }) {
+  return <div class="live-rows" classList={{ hero: props.hero, bands: props.bands }}><For each={props.rows}>{(row) => {
     const provider = () => row.provider ?? row.name.toLowerCase();
     return <div class="live-row">
       <strong class="live-provider"><ActivityMark provider={provider()} />{props.hero && row.provider ? providerTitle(row.provider, row.name) : row.name}</strong>
-      <div class="live-readings" classList={{ single: !both() && row.readings.length === 1 }}>
-        <For each={row.readings}>{(reading) => <div class="live-reading" classList={{ weekly: both() && weekly(reading) }}>
-          <div class="live-line"><span>{reading.label}</span><Percent left={reading.remaining} /></div><SolidBar left={reading.remaining} />
-        </div>}</For>
+      <div class="live-readings" classList={{ single: row.readings.length === 1, bands: props.bands }}>
+        <For each={row.readings}>{(reading) => (
+          <Show when={props.bands} fallback={
+            <div class="live-reading">
+              <div class="live-line"><span>{reading.label}</span><Percent left={reading.remaining} /></div><SolidBar left={reading.remaining} />
+            </div>
+          }>
+            <GlassBand reading={reading} />
+          </Show>
+        )}</For>
       </div></div>;
   }}</For></div>;
 }
@@ -56,6 +77,7 @@ export function LiveActivityPreview(props: { content: QuotaActivityContent }) {
   const timer = window.setInterval(() => setNow(Date.now()), MINUTE_MS);
   onCleanup(() => window.clearInterval(timer));
   const rows = () => props.content.providers;
+  const bands = () => props.content.style === 'bands';
   const empty = () => island() ? 'No bars selected' : 'Select at least one quota bar to preview on your Lock Screen.';
   return <section class="live-stage" aria-label="Live Activity preview">
     <div class="live-stage-top live-line"><strong>{timestamp.formatToParts(now()).filter((p) => p.type !== 'dayPeriod').map((p) => p.value).join('').trim()}</strong>
@@ -66,6 +88,6 @@ export function LiveActivityPreview(props: { content: QuotaActivityContent }) {
     <div class="live-card" classList={{ island: island(), dense: rows().length > REGULAR_ROW_LIMIT }}>
       <Show when={rows().length || island()}><div class="live-head"><span class="live-brand"><AppIcon />Spillway</span>
         <Show when={island()}><i class="live-camera" /></Show><time>{props.content.quotaTime === null ? '—' : timestamp.format(props.content.quotaTime * 1000)}</time></div></Show>
-      <Show when={rows().length} fallback={<div class="live-empty">{empty()}</div>}><Rows rows={rows()} hero={!island() && rows().length === 1} /></Show>
+      <Show when={rows().length} fallback={<div class="live-empty">{empty()}</div>}><Rows rows={rows()} hero={!island() && rows().length === 1} bands={bands()} /></Show>
     </div></section>;
 }

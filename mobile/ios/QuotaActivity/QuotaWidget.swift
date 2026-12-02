@@ -25,12 +25,9 @@ private struct QuotaRows: View {
     let rows: [Provider]
     let palette: QuotaPalette
     let allowHero: Bool
+    let bands: Bool
     var dense: Bool { rows.count > 4 }
     private var hero: Bool { allowHero && rows.count == 1 }
-    private var both: Bool {
-        rows.contains { $0.readings.contains { $0.label == "Week" } } &&
-        rows.contains { $0.readings.contains { $0.label != "Week" } }
-    }
 
     private func cell(_ reading: Reading) -> some View {
         VStack(spacing: dense ? 0 : (hero ? 6 : 3.5)) {
@@ -47,26 +44,49 @@ private struct QuotaRows: View {
 
     private func readings(_ row: Provider) -> some View {
         GeometryReader { space in
-            let gap: CGFloat = hero ? 28 : 10
-            let split = both || row.readings.count > 1
-            let shortWidth = max(0, space.size.width - gap) / 3
-            HStack(spacing: gap) {
-                if split && row.readings.count == 1 && row.readings.first?.label == "Week" {
-                    Color.clear.frame(width: shortWidth)
-                }
-                ForEach(Array(row.readings.enumerated()), id: \.offset) { index, reading in
-                    let wide = index == 1 || (both && reading.label == "Week")
-                    cell(reading).frame(width: split ? shortWidth * (wide ? 2 : 1) : space.size.width)
-                        .overlay(alignment: .leading) {
-                            if hero && index == 1 { Rectangle().fill(palette.rule).frame(width: 1).offset(x: -gap / 2) }
+            if bands {
+                let gap: CGFloat = hero ? 10 : 5
+                if row.readings.count <= 1 {
+                    if let first = row.readings.first {
+                        QuotaBand(reading: first, palette: palette, hero: hero, dense: dense)
+                            .frame(width: space.size.width)
+                    }
+                } else {
+                    let usable = max(0, space.size.width - gap * CGFloat(row.readings.count - 1))
+                    let shortWidth = usable / 2.35
+                    HStack(spacing: gap) {
+                        ForEach(Array(row.readings.enumerated()), id: \.offset) { index, reading in
+                            let wide = index == 1 || reading.label == "Week"
+                            QuotaBand(reading: reading, palette: palette, hero: hero, dense: dense)
+                                .frame(width: wide ? usable - shortWidth : shortWidth)
                         }
+                    }
+                }
+            } else {
+                let gap: CGFloat = hero ? 28 : 8
+                if row.readings.count <= 1 {
+                    if let first = row.readings.first {
+                        cell(first).frame(width: space.size.width)
+                    }
+                } else {
+                    let usable = max(0, space.size.width - gap * CGFloat(row.readings.count - 1))
+                    let shortWidth = usable / 2.35
+                    HStack(spacing: gap) {
+                        ForEach(Array(row.readings.enumerated()), id: \.offset) { index, reading in
+                            let wide = index == 1 || reading.label == "Week"
+                            cell(reading).frame(width: wide ? usable - shortWidth : shortWidth)
+                                .overlay(alignment: .leading) {
+                                    if hero && index == 1 { Rectangle().fill(palette.rule).frame(width: 1).offset(x: -gap / 2) }
+                                }
+                        }
+                    }
                 }
             }
-        }.frame(height: dense ? 18 : (hero ? 36 : 23))
+        }.frame(height: dense ? (bands ? 19 : 18) : (hero ? 36 : (bands ? 24 : 23)))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dense ? 4 : 7) {
+        VStack(alignment: .leading, spacing: dense ? 4 : (bands ? 6 : 7)) {
             ForEach(rows, id: \.self) { row in
                 let layout = hero ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7)) :
                                     AnyLayout(HStackLayout(spacing: 8))
@@ -75,7 +95,7 @@ private struct QuotaRows: View {
                         ProviderMark(brand: row.brand)
                         Text(hero ? row.title : row.name).font(.system(size: hero ? 13.5 : 11, weight: .semibold))
                             .tracking(-0.15).lineLimit(1).minimumScaleFactor(0.9)
-                    }.foregroundStyle(palette.ink).frame(width: hero ? nil : 92, alignment: .leading)
+                    }.foregroundStyle(palette.ink).frame(width: hero ? nil : 95, alignment: .leading)
                     readings(row)
                 }.accessibilityElement(children: .combine)
             }
@@ -88,7 +108,7 @@ private struct LockScreen: View {
     let state: QuotaAttributes.ContentState
     var body: some View {
         let palette = QuotaPalette(dark: scheme == .dark)
-        let rows = QuotaRows(rows: state.providers, palette: palette, allowHero: true)
+        let rows = QuotaRows(rows: state.providers, palette: palette, allowHero: true, bands: state.style == "bands")
         VStack(spacing: rows.dense ? 0 : 7) {
             HStack { Brand(palette: palette); Spacer(); Timestamp(state: state, palette: palette) }
                 .frame(height: rows.dense ? 12 : nil)
@@ -138,7 +158,7 @@ struct QuotaWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Brand(palette: palette) }
                 DynamicIslandExpandedRegion(.trailing) { Timestamp(state: context.state, palette: palette) }
-                DynamicIslandExpandedRegion(.bottom) { QuotaRows(rows: context.state.providers, palette: palette, allowHero: false) }
+                DynamicIslandExpandedRegion(.bottom) { QuotaRows(rows: context.state.providers, palette: palette, allowHero: false, bands: context.state.style == "bands") }
             } compactLeading: { SpillwayMark() }
               compactTrailing: { WeeklyStack(rows: context.state.providers, minimal: false) }
               minimal: { WeeklyStack(rows: context.state.providers, minimal: true) }

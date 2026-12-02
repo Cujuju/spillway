@@ -1,6 +1,7 @@
-# Builds every app icon from resources/icon-source.png (square artwork, art to the edges, no corners):
+﻿# Builds every app icon from resources/icon-source.png (square artwork, art to the edges, no corners):
 #   resources/icon.png (256), resources/icon-1024.png (macOS; electron-builder makes the .icns),
-#   resources/icon.ico, src/renderer/public/icon.png + icon@2x.png (title bar)
+#   resources/icon.ico, mobile/ios/Spillway/Assets.xcassets/AppIcon.appiconset/AppIcon.png (1024 opaque full-bleed),
+#   src/renderer/public/icon.png + icon@2x.png (title bar)
 #   and src/renderer/public/logo.png + logo@2x.png + logo@3x.png (Settings → About).
 # Every size is the artwork, resampled from the source.
 # Run: pwsh -File scripts/make-icon.ps1
@@ -53,6 +54,16 @@ function New-ArtBitmap([System.Drawing.Image]$art, [int]$size) {
   return $bmp
 }
 
+function New-FullBleedBitmap([System.Drawing.Image]$art, [int]$size) {
+  $bmp = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.InterpolationMode = 'HighQualityBicubic'
+  $g.PixelOffsetMode = 'HighQuality'
+  $g.DrawImage($art, 0, 0, $size, $size)
+  $g.Dispose()
+  return $bmp
+}
+
 function Get-PngBytes([System.Drawing.Bitmap]$bmp) {
   $ms = New-Object System.IO.MemoryStream
   $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -66,6 +77,8 @@ try {
   foreach ($s in $icoSizes) { $pngs[$s] = Get-PngBytes (New-ArtBitmap $art $s) }
   [IO.File]::WriteAllBytes((Join-Path $root 'resources/icon.png'), $pngs[256])
   [IO.File]::WriteAllBytes((Join-Path $root 'resources/icon-1024.png'), (Get-PngBytes (New-ArtBitmap $art $MAC_ICON_PX)))
+  # iOS masks the icon itself and requires opaque edge-to-edge 1024 px artwork.
+  [IO.File]::WriteAllBytes((Join-Path $root 'mobile/ios/Spillway/Assets.xcassets/AppIcon.appiconset/AppIcon.png'), (Get-PngBytes (New-FullBleedBitmap $art $MAC_ICON_PX)))
   # Title bar artwork; @2x serves 200% scaling.
   [IO.File]::WriteAllBytes((Join-Path $root 'src/renderer/public/icon.png'), (Get-PngBytes (New-ArtBitmap $art $TITLEBAR_ICON_PX)))
   [IO.File]::WriteAllBytes((Join-Path $root 'src/renderer/public/icon@2x.png'), (Get-PngBytes (New-ArtBitmap $art (2 * $TITLEBAR_ICON_PX))))

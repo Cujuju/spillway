@@ -424,3 +424,18 @@ it('rejects a registration whose providerOrder is malformed', async () => {
     .rejects.toThrow('Invalid');
   expect(relay).not.toHaveBeenCalled();
 });
+
+it('applies and persists style across Live Activity updates and restarts', async () => {
+  await sender.register({ ...registration, style: 'bands' }, phone, authorized);
+  expect(contentAt(0).style).toBe('bands');
+  expect(stored.secrets.mobileActivities?.[0]?.style).toBe('bands');
+
+  sender.close();
+  sender = mobileActivityPush();
+  takeSnapshot.mockResolvedValue(snapshot(1, 65));
+  await refresh();
+  expect(contentAt(1).style).toBe('bands');
+
+  await expect(sender.register({ ...registration, style: 'fancy' as 'bars' }, phone, authorized))
+    .rejects.toThrow('Invalid');
+});

@@ -57,6 +57,10 @@ final class QuotaActivityController {
 
     private let preference = "quotaActivityHiddenWindows"
     private let bindingPreference = "quotaActivityBinding"
+    /// Desktop the user ended the activity on; its later push-starts are ended and the opt-out resent.
+    private let stoppedPreference = "quotaActivityStoppedDesktop"
+    static let optOut = "{\"end\":true}"
+    private var resolve: Resolve?
     private var observer: Task<Void, Never>?
     private var observedID: String?
     private var needsSync = false
@@ -94,8 +98,14 @@ final class QuotaActivityController {
 
     /// Adopts activities the desktop starts by push (often while the app is in the background) and resends a changed start token.
     func watchRemoteStarts(resolve: @escaping Resolve) {
+        self.resolve = resolve
         Task {
             for await started in Quota.activityUpdates {
+                if let stopped = UserDefaults.standard.string(forKey: stoppedPreference), started.id != stagedID, change == nil {
+                    await started.end(nil, dismissalPolicy: .immediate)
+                    if let target = resolve(UUID(uuidString: stopped)) { _ = try? await target.register(Self.optOut) }
+                    continue
+                }
                 guard !ending, change == nil, started.id != stagedID, started.id != binding?.activityID,
                       let target = resolve(binding?.desktopID) else { continue }
                 binding = Binding(activityID: started.id, desktopID: target.desktopID)
@@ -132,7 +142,8 @@ final class QuotaActivityController {
                                   register: @escaping Register) async throws {
         try Task.checkCancellation()
         let content = ActivityContent(state: state, staleDate: nil)
-        let existing = binding?.desktopID == desktopID ? activity : nil
+        let previousDesktopID = binding?.desktopID
+        let existing = previousDesktopID == desktopID ? activity : nil
         let current = try existing ?? Quota.request(attributes: QuotaAttributes(), content: content, pushType: .token)
         if existing == nil { stagedID = current.id }
         do {
@@ -148,11 +159,13 @@ final class QuotaActivityController {
             try Task.checkCancellation()
             stopObserving()
             binding = Binding(activityID: current.id, desktopID: desktopID)
+            UserDefaults.standard.removeObject(forKey: stoppedPreference)
             needsSync = false
             stagedID = nil
             UserDefaults.standard.set(selection, forKey: preference)
             await current.update(ActivityContent(state: freshState, staleDate: nil))
             await endOtherActivities(current)
+            retire(previousDesktopID, keeping: desktopID)
             if !Task.isCancelled { observe(current, register: register) }
         } catch {
             if existing == nil {
@@ -259,9 +272,16 @@ final class QuotaActivityController {
         }
     }
 
+    /// Stops a desktop the phone moved away from restarting its ended activity.
+    private func retire(_ old: UUID?, keeping desktopID: UUID) {
+        guard let old, old != desktopID, let target = resolve?(old), target.desktopID == old else { return }
+        Task { _ = try? await target.register(Self.optOut) }
+    }
+
     func end() async {
         guard !ending else { return }
         ending = true
+        if let desktopID = binding?.desktopID { UserDefaults.standard.set(desktopID.uuidString, forKey: stoppedPreference) }
         defer { ending = false }
         change?.task.cancel()
         stopObserving()

@@ -16,6 +16,8 @@ interface Entry {
   controller: AbortController;
   expires: number;
   restart?: Restart;
+  /** A failed start push waits until then. */
+  nextStartAt?: number;
   last?: { bars: string; quotaTime: number | null; sentAt: number };
   sending?: Promise<unknown>;
 }
@@ -52,7 +54,6 @@ export function mobileActivityPush() {
   let pending = Promise.resolve();
 
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
-  const nextStartAt = new Map<string, number>();
   const stored = getSecrets().mobileActivities ?? [];
   for (const { id, token, hidden, sandbox, startToken, phoneId, expires, restart } of stored) {
     if (!paired(phoneId) || (expires <= Date.now() && !startToken)) {
@@ -137,8 +138,8 @@ export function mobileActivityPush() {
 
   async function start(id: string, entry: Entry, snapshot: Snapshot) {
     const { startToken, hidden, sandbox } = entry.registration;
-    if ((nextStartAt.get(id) ?? 0) > Date.now()) return;
-    nextStartAt.set(id, Date.now() + START_RETRY_MS);
+    if ((entry.nextStartAt ?? 0) > Date.now()) return;
+    entry.nextStartAt = Date.now() + START_RETRY_MS;
     const response = await fetch(resolveRelayEndpoint(), {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
       headers: { 'Content-Type': 'application/json' },
@@ -150,7 +151,7 @@ export function mobileActivityPush() {
     if (activities.get(id) !== entry) return;
     if (response.status === 410) return remove(activities, id, entry, 'start-rejected');
     if (!response.ok) return logLiveActivity('start-failed', id, String(response.status));
-    nextStartAt.delete(id);
+    entry.nextStartAt = undefined;
     entry.restart = 'sent';
     entry.expires = Date.now() + ACTIVITY_LIFETIME_MS;
     logLiveActivity('started', id, String(response.status));
@@ -182,7 +183,9 @@ export function mobileActivityPush() {
       // The phone's "End Live Activity": stop updates and restarts for that phone.
       if ('end' in registration) {
         if (registration.end !== true || !isAuthorized()) throw new Error('Invalid Live Activity registration.');
-        for (const [key, entry] of activities) if (entry.phoneId === phoneId) remove(activities, key, entry, 'ended-by-phone');
+        for (const entries of [activities, candidates]) {
+          for (const [key, entry] of entries) if (entry.phoneId === phoneId) remove(entries, key, entry, 'ended-by-phone');
+        }
         return null;
       }
       const { id, token, hidden, startToken } = registration;
@@ -192,7 +195,10 @@ export function mobileActivityPush() {
         throw new Error('Invalid Live Activity registration.');
       }
       if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');
-      const entry: Entry = { registration, phoneId, isAuthorized, controller: new AbortController(), expires: Date.now() + ACTIVITY_LIFETIME_MS };
+      const previous = activities.get(id);
+      // iOS counts the lifetime from the activity's start, so re-registering it keeps the original expiry.
+      const expires = previous && !previous.restart ? previous.expires : Date.now() + ACTIVITY_LIFETIME_MS;
+      const entry: Entry = { registration, phoneId, isAuthorized, controller: new AbortController(), expires };
       checkAuthorization(entry);
       signal?.throwIfAborted();
       const deadline = new AbortController();
@@ -206,7 +212,6 @@ export function mobileActivityPush() {
       const wait = <T>(result: T | Promise<T>) => Promise.race([result, aborted]);
       candidates.set(id, entry);
       let attempted = false;
-      const previous = activities.get(id);
       try {
         // An older refresh must finish before the new selection is sent.
         await wait(previous?.sending?.catch(() => undefined));

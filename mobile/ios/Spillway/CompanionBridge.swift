@@ -150,7 +150,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case "endActivity":
                 // Tells the desktop to stop restarting it; an older desktop rejects this and the activity still ends.
                 if let id = quotaActivity.boundDesktopID, let desktop = try? PairingStore.desktop(id) {
-                    _ = try? await registrar(desktop)("{\"end\":true}")
+                    _ = try? await registrar(desktop)(QuotaActivityController.optOut)
                 }
                 await quotaActivity.end()
                 return ("null", nil)

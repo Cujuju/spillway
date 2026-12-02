@@ -352,3 +352,24 @@ it('starts a new activity when the current one reaches its lifetime', async () =
   expect(relay).toHaveBeenCalledTimes(2);
   expect(bodyAt(1)).toMatchObject({ token: startToken, start: true });
 });
+
+it('keeps the original lifetime when the phone re-registers the same activity', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - lookupInterval);
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs);
+  await refresh();
+  await refresh();
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+});
+
+it('aborts a pending registration when the phone ends its Live Activity', async () => {
+  const delivery = deferred<Response>();
+  relay.mockReturnValueOnce(delivery.promise);
+  const pending = sender.register({ ...registration, startToken }, phone, authorized);
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+  await sender.register({ end: true }, phone, authorized);
+  delivery.resolve(new Response(null, { status: 204 }));
+  await expect(pending).rejects.toThrow();
+  expect(stored.secrets.mobileActivities ?? []).toEqual([]);
+});

@@ -8,6 +8,8 @@ import { appPaths } from './paths';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
 
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
+/** A Live Activity the desktop pushes to (mobileActivityPush.ts); kept across restarts until it expires or its phone is revoked. */
+export interface StoredLiveActivity { id: string; token: string; hidden: string[]; sandbox: boolean; phoneId: string | null; expires: number }
 
 /** Stored using the platform's existing secrets mechanism; destination credentials stay in the main process. */
 interface Secrets {
@@ -20,6 +22,7 @@ interface Secrets {
   mobileAccess?: string;
   mobileLegacyRevoked?: boolean;
   mobilePhones?: StoredMobilePhone[];
+  mobileActivities?: StoredLiveActivity[];
   mobileTailcat?: Record<string, unknown>;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
@@ -76,6 +79,12 @@ function validMobilePhone(phone: StoredMobilePhone | null): phone is StoredMobil
     && typeof phone.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(phone.tokenHash);
 }
 
+function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
+  return !!activity && present(activity.id) && typeof activity.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(activity.token)
+    && Array.isArray(activity.hidden) && activity.hidden.every((v) => typeof v === 'string') && typeof activity.sandbox === 'boolean'
+    && (activity.phoneId === null || present(activity.phoneId)) && Number.isSafeInteger(activity.expires);
+}
+
 async function encode(value: Secrets): Promise<Buffer> {
   const json = JSON.stringify(value);
   // safeStorage uses DPAPI on Windows; without it the file still stays in the user profile.
@@ -103,6 +112,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(parsed.mobileTailcat && typeof parsed.mobileTailcat === 'object' ? { mobileTailcat: parsed.mobileTailcat } : {}),
       ...(parsed.mobileLegacyRevoked === true ? { mobileLegacyRevoked: true } : {}),
       ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
+      ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(clickhouse ? { clickhouse } : {}),
     },
@@ -183,7 +193,7 @@ export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endp
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
   return mutateSecrets((value) => {
-    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobilePhones: undefined, mobileLegacyRevoked: undefined };
+    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobilePhones: undefined, mobileActivities: undefined, mobileLegacyRevoked: undefined };
     return { ...value, mobileAccess, mobileLegacyRevoked: value.mobileAccess ? value.mobileLegacyRevoked : true };
   });
 }
@@ -197,8 +207,13 @@ export function saveMobilePhone(epoch: string, phone: StoredMobilePhone): Promis
 
 export function revokeMobilePhone(id: string | null): Promise<void> {
   return mutateSecrets((value) => id === null
-    ? { ...value, mobileLegacyRevoked: true }
-    : { ...value, mobilePhones: value.mobilePhones?.filter((phone) => phone.id !== id) });
+    ? { ...value, mobileLegacyRevoked: true, mobileActivities: value.mobileActivities?.filter((a) => a.phoneId !== null) }
+    : { ...value, mobilePhones: value.mobilePhones?.filter((phone) => phone.id !== id),
+      mobileActivities: value.mobileActivities?.filter((a) => a.phoneId !== id) });
+}
+
+export function setMobileActivities(mobileActivities: StoredLiveActivity[]): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, mobileActivities: value.mobileAccess ? mobileActivities : undefined }));
 }
 
 export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promise<void> {

@@ -8,4 +8,4 @@ Desktops default to `https://spillway.cujuju.foo/v1/activity`, configurable in S
 
 The Worker serves Apple's app association at `/.well-known/apple-app-site-association` and browser instructions at `/pair`. The HTTP request omits the Universal Link fragment containing the pairing code.
 
-Verify delivery on a paired, signed iPhone by starting a Live Activity, locking the device and changing a selected provider's quota. Apple schedules low-priority delivery. Desktop mobile access must stay enabled. Restarting the desktop clears in-memory subscriptions; reopen Settings and update the activity to register again.
+Verify delivery on a paired, signed iPhone by starting a Live Activity, locking the device and changing a selected provider's quota. Apple schedules low-priority delivery. Desktop mobile access must stay enabled. The desktop keeps registrations across restarts until they expire (8 hours) or the phone is unpaired, and logs each registration and delivery to `live-activity.log` in its data folder.

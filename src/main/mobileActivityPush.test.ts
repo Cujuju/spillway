@@ -3,11 +3,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import { mobileActivityPush } from './mobileActivityPush';
 import { mobileQuotaSnapshot } from './mobileData';
+import type { StoredLiveActivity } from './settingsStore';
 import { startMobileServer } from './mobileServer';
 import { usage } from './usagePoller';
 
 vi.mock('./mobileData', () => ({ mobileQuotaSnapshot: vi.fn() }));
-vi.mock('./settingsStore', () => ({ getSettings: () => ({ mobile: {} }) }));
+const stored = vi.hoisted(() => ({ secrets: {} as { mobileAccess?: string; mobilePhones?: { id: string }[]; mobileActivities?: StoredLiveActivity[] } }));
+vi.mock('./settingsStore', () => ({
+  getSettings: () => ({ mobile: {} }),
+  getSecrets: () => stored.secrets,
+  setMobileActivities: async (mobileActivities: StoredLiveActivity[]) => { stored.secrets = { ...stored.secrets, mobileActivities }; },
+}));
+vi.mock('./liveActivityLog', () => ({ logLiveActivity: () => undefined }));
 vi.mock('./usagePoller', async () => {
   const { EventEmitter } = await import('node:events');
   return { usage: new EventEmitter() };
@@ -22,6 +29,7 @@ const authorized = () => true;
 const start = new Date('2026-12-01T12:00:00Z');
 const lookupInterval = 15 * 60 * 1000;
 const registrationTimeoutMs = 10_000;
+const activityLifetimeMs = 8 * 60 * 60 * 1000;
 const snapshot = (time: number, remaining = 80) => ({
   quotaAt: new Date(Number(start) + time).toISOString(),
   providerQuotaPools: [{ provider: 'claude', columns: [{ label: '5-hour', pool: { remaining, accounts: 1 } }] }],
@@ -53,6 +61,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', relay);
   relay.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
   takeSnapshot.mockReset().mockResolvedValue(snapshot(0));
+  stored.secrets = { mobileAccess: 'epoch', mobilePhones: [{ id: phone }] };
   sender = mobileActivityPush();
 });
 
@@ -273,4 +282,31 @@ it('returns the delivered content over HTTP and responds 401 if authorization ch
   } finally {
     await server.close();
   }
+});
+
+it('resumes pushing to a saved registration after a restart, without the phone registering again', async () => {
+  await sender.register(registration, phone, authorized);
+  sender.close();
+  sender = mobileActivityPush();
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(relay.mock.lastCall?.[1]?.body))).toMatchObject({ token: registration.token });
+  expect(contentAt(1).providers[0]?.readings[0]?.remaining).toBe(60);
+});
+
+it('does not restore a saved registration once it expires or its phone is unpaired', async () => {
+  await sender.register(registration, phone, authorized);
+  sender.close();
+  stored.secrets = { ...stored.secrets, mobilePhones: [] };
+  sender = mobileActivityPush();
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
+
+  sender.close();
+  stored.secrets = { ...stored.secrets, mobilePhones: [{ id: phone }] };
+  vi.setSystemTime(Number(start) + activityLifetimeMs);
+  sender = mobileActivityPush();
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
 });

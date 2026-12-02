@@ -98,8 +98,12 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
     if (data.buckets.some((bucket) => bucket.authIndex !== null && !accountIndexes.has(bucket.authIndex))) {
       throw new Error('mobile API activity bucket has no matching account');
     }
-    if (!['claude', 'codex', 'antigravity'].every((provider) =>
+    if (!['claude', 'codex'].every((provider) =>
       data.providerQuotaPools?.some((row) => row.provider === provider && row.columns.length === 2 && row.columns.every((column) => column.pool?.accounts)))) return null;
+    for (const [id, label] of [['antigravity:gemini', '5h'], ['antigravity:thirdParty', 'Week']]) {
+      if (!data.providerQuotaPools?.some((row) => row.provider === 'antigravity' && row.id === id &&
+        row.columns.some((column) => column.label === label && column.pool?.accounts))) return null;
+    }
     return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&
       data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
   }, exited);

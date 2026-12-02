@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCounts } from '@shared/activityCounts';
+import { FIVE_HOUR_MS, WEEK_MS } from '@shared/quotaValue';
 import type { ActivityBucket, Credential, CredentialPlan, HistorySample } from '@shared/types';
 import { consumedBetween } from '@shared/usageWindows';
 import { measuredSessionUsd, poolShares, preparePoolEvidence } from './poolCapacity';
@@ -34,6 +35,58 @@ it('reports a weekly-only Codex primary window ahead of a durationless secondary
   expect(mobileProviderQuotaPools(snapshot, [], [])).toEqual([
     { provider: 'codex', columns: [{ label: 'Week', pool: { remaining: 13, accounts: 1 } }] },
   ]);
+});
+
+describe('mobile Antigravity quota pools', () => {
+  const base = account('ag', null);
+  const limit = (key: string, durationMs: number | null, usedPercent: number, scoped = true) =>
+    ({ ...base.windows[0]!, key, durationMs, usedPercent, scoped });
+  const legacy = [limit('ag_gemini', null, 70), limit('ag_claude', null, 80)];
+  const pools = (windows: Credential['windows']) => mobileProviderQuotaPools({
+    fetchedAt: '', strategy: '', credentials: [{ ...base, provider: 'antigravity', windows }],
+  }, [], []);
+  const column = (label: string, remaining: number) => ({ label, pool: { remaining, accounts: 1 } });
+
+  it('reads each family and duration separately, preferring windows with a known duration', () => {
+    expect(pools([...legacy,
+      limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 10, false), limit('ag_summary:gemini-weekly', WEEK_MS, 20, false),
+      limit('ag_summary:3p-5h', FIVE_HOUR_MS, 30), limit('ag_summary:3p-weekly', WEEK_MS, 40),
+    ])).toEqual([
+      { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns: [column('5h', 90), column('Week', 80)] },
+      { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns: [column('5h', 70), column('Week', 60)] },
+    ]);
+  });
+
+  it('caps each family’s five-hour pool when its weekly window is exhausted', () => {
+    expect(pools([
+      limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 10, false), limit('ag_summary:gemini-weekly', WEEK_MS, 100, false),
+      limit('ag_summary:3p-5h', FIVE_HOUR_MS, 10, true), limit('ag_summary:3p-weekly', WEEK_MS, 100, true),
+    ])).toEqual([
+      { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns: [column('5h', 0), column('Week', 0)] },
+      { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns: [column('5h', 0), column('Week', 0)] },
+    ]);
+  });
+
+  it('keeps Gemini spend out of Claude & GPT five-hour account weights', () => {
+    const provider = 'antigravity';
+    const key = 'ag_summary:3p-5h';
+    const credential = (id: string, used: number) => ({ ...account(id, null), provider, windows: [limit(key, FIVE_HOUR_MS, used)] });
+    const snapshot = { fetchedAt: '', strategy: '', credentials: [credential('a', 25), credential('b', 75)] };
+    const samples = [at(NOW - H, { a: { [key]: 0 }, b: { [key]: 50 } }), at(NOW, { a: { [key]: 25 }, b: { [key]: 75 } })];
+    const spend = (authIndex: string, model: string, costUsd: number): ActivityBucket => ({
+      ...emptyCounts(), start: NOW - H, wholeDay: false, provider, authIndex, model, client: null, requests: 1, costUsd,
+    });
+    const buckets = [spend('a', 'claude', 1), spend('b', 'claude', 1), spend('b', 'gemini', 9)];
+    const pool = mobileProviderQuotaPools(snapshot, samples, buckets).find((p) => p.label === 'Claude & GPT');
+    expect(pool?.columns.find((c) => c.label === '5h')?.pool).toEqual({ remaining: 50, accounts: 2 });
+  });
+
+  it('maps legacy durationless keys to their respective buckets', () => {
+    expect(pools(legacy)).toEqual([
+      { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns: [column('5h', 30), { label: 'Week', pool: null }] },
+      { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns: [column('Week', 20)] },
+    ]);
+  });
 });
 
 describe('poolShares', () => {

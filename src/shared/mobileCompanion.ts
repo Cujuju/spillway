@@ -61,6 +61,8 @@ export interface MobileQuotaPool {
 
 export interface MobileProviderQuota {
   provider: string;
+  id?: string;
+  label?: string;
   columns: { label: string; pool: MobileQuotaPool | null }[];
 }
 

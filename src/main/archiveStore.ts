@@ -105,7 +105,8 @@ export class ArchiveStore {
       const measured = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
       const provenance = { source: 'proxy', model: text(e.model), effectiveModel: text(e.effectiveModel), reasoningEffort: text(e.reasoningEffort),
         provider: text(e.provider), client: text(e.client), sessionId: text(e.sessionId), parentSessionId: text(e.parentSessionId), sessionKind: sessionKind(e.sessionKind),
-        failed: typeof e.failed === 'boolean' ? e.failed : null, statusCode: measured(e.statusCode), latencyMs: measured(e.latencyMs), ttftMs: measured(e.ttftMs), ...normalizeTransport(e) };
+        failed: typeof e.failed === 'boolean' ? e.failed : null, stream: typeof e.stream === 'boolean' ? e.stream : null,
+        statusCode: measured(e.statusCode), latencyMs: measured(e.latencyMs), ttftMs: measured(e.ttftMs), ...normalizeTransport(e) };
       const attempt = { requestId: e.requestId, selectionId: e.selectionId, at: e.at, provenance };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO archive_attempts SELECT ?,?,? WHERE (SELECT count(*) FROM archive_attempts WHERE trace_id=?) < 200').run(identity, e.traceId, JSON.stringify(attempt), e.traceId);
       if (inserted.changes) this.sink?.append({ kind: 'attempt', traceId: e.traceId!, at: e.at, captureState: '', record: { ...attempt, sessionId: e.sessionId, model: e.model, provider: e.provider, client: e.client }, content: null });

@@ -28,8 +28,7 @@ function metadata(column: string, origin: 'activity' | 'archive' | 'provenance')
     ...numbers(archive ? [] : ['statusCode', 'latencyMs', 'ttftMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'cacheWrite1hTokens', 'cacheWriteLongTokens'])];
   const boolean = (k: string) => `json(CASE json_type(${column},'$.${k}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`;
   if (archive) values.push("'provenance'", metadata(`${column} -> '$.provenance'`, 'provenance'));
-  else values.push("'failed'", boolean('failed'));
-  if (origin === 'activity') values.push("'stream'", boolean('stream'));
+  else values.push("'failed'", boolean('failed'), "'stream'", boolean('stream'));
   return `json_object(${values.join(',')})`;
 }
 const text = (v: unknown): string | null => typeof v === 'string' && v.length > 0 && Array.from(v).length <= 512 ? v : null;

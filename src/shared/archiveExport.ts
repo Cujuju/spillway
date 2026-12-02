@@ -20,7 +20,7 @@ export interface ArchiveExportOptions {
 export interface ArchiveAttemptProvenance extends Required<TransportMetadata> {
   source: 'proxy'; model: string | null; effectiveModel: string | null; reasoningEffort: string | null;
   provider: string | null; client: string | null; sessionId: string | null; parentSessionId: string | null; sessionKind: SessionKind | null;
-  failed: boolean | null; statusCode: number | null; latencyMs: number | null; ttftMs: number | null;
+  failed: boolean | null; stream?: boolean | null; statusCode: number | null; latencyMs: number | null; ttftMs: number | null;
 }
 export type PortableAttempt = Omit<ArchiveDetail['attempts'][number], 'provenance'> & { provenance: ArchiveAttemptProvenance | null };
 export type PortablePayloadData = Pick<ArchiveDetail, 'requestCut' | 'responseCut' | 'request' | 'response' | 'requestType' | 'responseType' | 'requestEncoding' | 'responseEncoding' | 'requestDecoded' | 'responseDecoded' | 'format' | 'frames'>;

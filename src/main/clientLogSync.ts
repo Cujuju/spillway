@@ -53,8 +53,13 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
     const pending: { file: string; root: (typeof roots)[number] }[] = [];
     // A walked directory and its own watcher events can name the same file. Exact paths: case-folding would merge distinct files.
     const queued = new Set<string>();
+    // An unreadable directory retries alone on the next poll; a full-root reconcile would re-walk every log each 30 s.
+    const unreadable = (root: (typeof roots)[number]) => (dir: string, e: unknown) => {
+      root.dirty.set(clientLogKey(dir), dir);
+      state.error = `Local usage scan failed: ${String(e)}`;
+    };
     const walk = async (dir: string, root: (typeof roots)[number]) => {
-      for await (const file of clientLogFiles(dir, root.provider)) {
+      for await (const file of clientLogFiles(dir, root.provider, unreadable(root))) {
         if (stopped) return;
         await queue(file, root);
       }
@@ -112,7 +117,11 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
           } else for (const file of dirtyFiles) {
             if (shouldSkipClientLogPath(file, root.provider)) continue;
             if (isClientLogFile(file, root.provider)) await queue(file, root);
-            else if (await isDirectory(file)) await walk(file, root);
+            else {
+              // A path that cannot be stat'd stays a local retry, like an unreadable directory.
+              const directory = await isDirectory(file).catch((e: unknown) => { unreadable(root)(file, e); return false; });
+              if (directory) await walk(file, root);
+            }
           }
         } catch (e) {
           root.reconcile = true;

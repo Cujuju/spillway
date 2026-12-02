@@ -53,30 +53,55 @@ export async function isDirectory(file: string): Promise<boolean> {
   try { return (await stat(file)).isDirectory(); } catch (e) { if (missing(e)) return false; throw e; }
 }
 
-export async function* clientLogFiles(dir: string, provider: ClientLogProvider): AsyncGenerator<string> {
+/** With `failed`, an unreadable directory is reported and skipped so its siblings are still walked; without it, the error throws. */
+export async function* clientLogFiles(dir: string, provider: ClientLogProvider, failed?: (dir: string, error: unknown) => void): AsyncGenerator<string> {
   if (shouldSkipClientLogPath(dir, provider)) return;
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) yield* clientLogFiles(file, provider);
-      else if (entry.isFile() && isClientLogFile(entry.name, provider)) yield file;
-    }
-  } catch (e) { if (!missing(e)) throw e; }
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (e) {
+    if (missing(e)) return;
+    if (!failed) throw e;
+    failed(dir, e);
+    return;
+  }
+  for (const entry of entries) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* clientLogFiles(file, provider, failed);
+    else if (entry.isFile() && isClientLogFile(entry.name, provider)) yield file;
+  }
 }
 
-/** Archives resume at decompressed offsets; replaying compressed bytes never replays committed records. */
-async function* archiveChunks(file: string, offset: number): AsyncGenerator<Buffer> {
+const ARCHIVE_SUFFIX = '.zst';
+/** The archive's skipped bytes differ from its plain predecessor's; nothing has been yielded yet. */
+class PredecessorMismatch extends Error {}
+
+/** Codex compresses a finished rollout in place; its archive resumes from the plain log's checkpoint. Like plain-log resumes, only the 256-byte anchor is verified. */
+function plainPredecessor(file: string, sink: ImportSink): Checkpoint | undefined {
+  const saved = sink.checkpoint(clientLogKey(file.slice(0, -ARCHIVE_SUFFIX.length)));
+  const cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
+  return cp?.version === CHECKPOINT_VERSION && cp.anchor ? cp : undefined;
+}
+
+/** Archives resume at decompressed offsets. With `anchor`, the bytes before `offset` must hash to it before anything is yielded. */
+async function* archiveChunks(file: string, offset: number, anchor?: string): AsyncGenerator<Buffer> {
   const input = createReadStream(file);
   const decoded = input.pipe(createZstdDecompress());
   input.on('error', (error) => decoded.destroy(error));
+  let tail = Buffer.alloc(0);
   try {
     for await (const chunk of decoded) {
       const buffer = chunk as Buffer;
       const skip = Math.min(offset, buffer.length);
       offset -= skip;
+      if (anchor !== undefined) {
+        tail = Buffer.concat([tail, buffer.subarray(0, skip)]).subarray(-CHECKPOINT_ANCHOR_BYTES);
+        if (offset > 0) continue;
+        if (hash('sha256', tail) !== anchor) throw new PredecessorMismatch();
+        anchor = undefined;
+      }
       if (skip < buffer.length) yield buffer.subarray(skip);
     }
+    if (anchor !== undefined) throw new PredecessorMismatch();
   } finally { input.destroy(); decoded.destroy(); }
 }
 
@@ -94,7 +119,7 @@ async function readFileCheckpoint(file: string, sink: ImportSink): Promise<FileC
   const info = { size: Number(raw.size), mtimeMs: statMs(raw.mtimeNs), birthtimeMs: statMs(raw.birthtimeNs) };
   const identity = { dev: raw.dev.toString(), ino: raw.ino.toString() };
   const saved = sink.checkpoint(key);
-  const archived = file.endsWith('.zst');
+  const archived = file.endsWith(ARCHIVE_SUFFIX);
   let cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
   if (cp && cp.version !== CHECKPOINT_VERSION) {
     if (cp.size === info.size && cp.mtime === info.mtimeMs) {
@@ -124,12 +149,23 @@ export async function clientFileWork(file: string, sink: ImportSink): Promise<'i
 /** Checkpoints only complete lines. Partial UTF-8 characters and partial JSON remain unread until the next scan. */
 export async function importClientFile(file: string, provider: ClientLogProvider, sink: ImportSink, stopped = () => false): Promise<boolean | 'directory'> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
+  let restartFromZero: (() => Promise<boolean | 'directory'>) | undefined;
   try {
     const state = await readFileCheckpoint(file, sink);
     if (state === 'directory') return 'directory';
     if (state === 'other' || upToDate(state)) return false;
     const { key, archived, info, identity } = state;
     let { cp } = state;
+    const predecessor = archived && !cp && provider === 'codex' ? plainPredecessor(file, sink) : undefined;
+    if (predecessor) {
+      cp = predecessor;
+      // An offset-0 checkpoint of the archive's own stops the retry from adopting the predecessor again.
+      restartFromZero = () => {
+        sink.importBatch(key, JSON.stringify({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset: 0, context: {},
+          birthtime: info.birthtimeMs, ...identity, anchor: '' } satisfies Checkpoint), []);
+        return importClientFile(file, provider, sink, stopped);
+      };
+    }
     let anchorTail: Buffer = Buffer.alloc(0);
     if (!archived) {
       handle = await open(file, 'r');
@@ -171,7 +207,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     let pending = Buffer.alloc(0);
     let changed = false;
     async function* chunks(): AsyncGenerator<Buffer> {
-      if (archived) { yield* archiveChunks(file, offset); return; }
+      if (archived) { yield* archiveChunks(file, offset, predecessor?.anchor); return; }
       while (position < info.size && !stopped()) {
         const buffer = Buffer.alloc(Math.min(READ_CHUNK_BYTES, info.size - position));
         const { bytesRead } = await handle!.read(buffer, 0, buffer.length, position);
@@ -228,6 +264,10 @@ export async function importClientFile(file: string, provider: ClientLogProvider
         birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail), complete: true } satisfies Checkpoint), []);
     }
     return changed;
-  } catch (e) { if (!missing(e)) throw e; return false; }
+  } catch (e) {
+    if (e instanceof PredecessorMismatch && restartFromZero) return restartFromZero();
+    if (!missing(e)) throw e;
+    return false;
+  }
   finally { await handle?.close(); }
 }

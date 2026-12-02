@@ -55,6 +55,35 @@ it.each([false, true])('does not open or decompress a completed unchanged file (
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+it.each([true, false])('resumes a compressed rollout from its plain predecessor (prefix matches: %s)', async (matches) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-predecessor-'));
+  const plain = path.join(dir, 'rollout.jsonl');
+  const states = new Map<string, string>();
+  const records = new Map<string, ActivityEvent>();
+  const sink: ImportSink = { checkpoint: (f) => states.get(f), importBatch: (f, s, events) => {
+    states.set(f, s); for (const e of events) records.set(e.requestId, e);
+  } };
+  const json = (r: object) => JSON.stringify(r) + '\n';
+  const head = json({ type: 'session_meta', payload: { id: 's', cli_version: '0.166.0' } }) + json({ type: 'turn_context', payload: { model: 'gpt-6.2-sol', effort: 'high' } });
+  const usage = (id: string) => json({ type: 'token_usage_record', timestamp: '2026-11-08', payload: { response_id: id, usage: { input_tokens: 1, output_tokens: 1 } } });
+  try {
+    await writeFile(plain, head + usage('r1') + usage('r2'));
+    await importClientFile(plain, 'codex', sink);
+    const prefix = head + (matches ? usage('r1') + usage('r2') : usage('rx') + usage('ry'));
+    const archive = `${plain}.zst`;
+    await writeFile(archive, zstdCompressSync(prefix + usage('r3')));
+    await rm(plain);
+    vi.mocked(parseClientLine).mockClear();
+    expect(await importClientFile(archive, 'codex', sink)).toBe(true);
+    // A matching prefix is skipped unparsed and its context (model) carries over; a mismatch re-imports the whole archive.
+    expect(parseClientLine).toHaveBeenCalledTimes(matches ? 1 : 5);
+    expect(records.size).toBe(matches ? 3 : 5);
+    expect([...records.values()].every((e) => e.model === 'gpt-6.2-sol')).toBe(true);
+    const archiveState = [...states].find(([key]) => key.endsWith('.zst'))![1];
+    expect(JSON.parse(archiveState)).toMatchObject({ offset: Buffer.byteLength(prefix + usage('r3')), complete: true });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 it('commits the final plain-log records with the completed checkpoint and the consumed-byte anchor', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'spillway-final-batch-'));
   const file = path.join(dir, 'session.jsonl');

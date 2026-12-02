@@ -140,8 +140,6 @@ it('keeps removal attached to the filed baseline day after a time-zone mismatch'
   expect(rows()).toEqual([old]);
 });
 
-/** Encryption and bulk fixture inserts can exceed Vitest's default timeout. */
-const LARGE_MIGRATION_TIMEOUT_MS = 30_000;
 it('rebuilds the bulk fixture with one ordered request scan', () => {
   const requestCount = ACTIVITY_FIXTURE_REQUESTS;
   const dayCount = 30;
@@ -164,7 +162,7 @@ it('rebuilds the bulk fixture with one ordered request scan', () => {
   prepare.mockRestore();
   expect(sum(rows()).requests).toBe(requestCount);
   expect(rows().every((t) => t.start !== undefined)).toBe(true);
-}, LARGE_MIGRATION_TIMEOUT_MS);
+});
 
 it('removes the physical legacy key after normalizing a missing client and source', () => {
   const e = event('2026-10-20T12:00:00Z', { client: null });

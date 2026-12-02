@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onMount, Show } from 'solid-js';
 import { quotaActivityContent, quotaWindowID } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
@@ -24,6 +24,11 @@ export function LiveActivitySettings(props: { snapshot: MobileSnapshot }) {
       setHidden(status.hidden);
     }).catch(() => undefined);
   });
+  // The app can start the activity on its own; keep the button current. The selection stays as the user left it.
+  createEffect(on(() => props.snapshot, () => {
+    if (busy()) return;
+    void desktop.activityStatus().then((status) => { if (!busy()) setEnabled(status.active); }).catch(() => undefined);
+  }, { defer: true }));
 
   async function apply(stop: boolean) {
     setBusy(true);

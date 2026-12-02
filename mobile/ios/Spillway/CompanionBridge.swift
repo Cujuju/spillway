@@ -52,6 +52,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             else { return nil }
             return (desktop.id, self.registrar(desktop))
         }
+        quotaActivity.onAutoStart = { [weak self] in self?.controller?.refreshData() }
     }
 
     func handleUniversalLink(_ url: URL) {
@@ -152,7 +153,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 if let id = quotaActivity.boundDesktopID, let desktop = try? PairingStore.desktop(id) {
                     _ = try? await registrar(desktop)(QuotaActivityController.optOut)
                 }
-                await quotaActivity.end()
+                await quotaActivity.end(declined: true)
                 return ("null", nil)
             case "setActivity":
                 guard let content = body["content"], let hidden = body["hidden"] else { throw CompanionError.notPaired }
@@ -200,6 +201,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             controller?.loadDesktopUI(active)
         } else if desktops.count == 1, desktops[0].id == desktop.id {
             setActive(desktop)
+        }
+        if activeID == desktop.id {
+            quotaActivity.sync(desktopID: desktop.id, hasQuota: Self.hasQuota(payload), register: registrar(desktop))
         }
     }
 
@@ -372,7 +376,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     let ordered = try PairingStore.load()
                     if range == lastRange { lastSnapshot = (payload, range, ready.id) }
                     setActive(ready)
-                    quotaActivity.sync(desktopID: ready.id, register: registrar(ready))
+                    quotaActivity.sync(desktopID: ready.id, hasQuota: Self.hasQuota(payload), register: registrar(ready))
                     for desktop in ordered.drop(while: { $0.id != ready.id }).dropFirst() where results[desktop.id] != .rejected {
                         results[desktop.id] = nil
                     }
@@ -427,13 +431,22 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 if current.map(\.id) != ordered.map(\.id) {
                     ordered = current
                     remaining = current[...]
-                } else if let (ready, _) = result {
+                } else if let (ready, payload) = result {
                     setActive(ready)
-                    quotaActivity.sync(desktopID: ready.id, register: registrar(ready))
+                    quotaActivity.sync(desktopID: ready.id, hasQuota: Self.hasQuota(payload), register: registrar(ready))
                     controller?.refreshData()
                     return
                 }
             }
+        }
+    }
+
+    /// The snapshot has a quota reading for a Live Activity to show (a non-null `pool` in MobileSnapshot's `providerQuotaPools`).
+    private static func hasQuota(_ payload: String) -> Bool {
+        let snapshot = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        let providers = snapshot?["providerQuotaPools"] as? [[String: Any]] ?? []
+        return providers.contains { provider in
+            (provider["columns"] as? [[String: Any]] ?? []).contains { $0["pool"] is [String: Any] }
         }
     }
 

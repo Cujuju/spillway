@@ -61,6 +61,12 @@ final class QuotaActivityController {
     private let bindingPreference = "quotaActivityBinding"
     /// Desktop the user ended the activity on; its later push-starts are ended and the opt-out resent.
     private let stoppedPreference = "quotaActivityStoppedDesktop"
+    /// Live Activities are opt-out: set when the user taps "End Live Activity", cleared when they start one.
+    private let declinedPreference = "quotaActivityDeclined"
+    /// Desktops with an automatic start in flight or failed this launch; a failure isn't retried until the next launch.
+    private var triedAutoStarts: Set<UUID> = []
+    /// Called after an automatic start registers, so the page can show it.
+    var onAutoStart: (() -> Void)?
     static let optOut = "{\"end\":true}"
     private var resolve: Resolve?
     private var observer: Task<Void, Never>?
@@ -168,6 +174,7 @@ final class QuotaActivityController {
             stopObserving()
             binding = Binding(activityID: current.id, desktopID: desktopID)
             UserDefaults.standard.removeObject(forKey: stoppedPreference)
+            UserDefaults.standard.removeObject(forKey: declinedPreference)
             needsSync = false
             stagedID = nil
             UserDefaults.standard.set(selection, forKey: preference)
@@ -216,16 +223,42 @@ final class QuotaActivityController {
         catch { throw Failure.registration }
     }
 
-    func sync(desktopID: UUID, register: @escaping Register) {
+    /// `hasQuota`: the desktop's latest snapshot has quota bars to show.
+    func sync(desktopID: UUID, hasQuota: Bool, register: @escaping Register) {
         if let change {
             if change.desktopID != desktopID { change.task.cancel() }
             return
         }
-        guard let current = activity else { return }
+        guard let current = activity else {
+            if hasQuota { startAutomatically(desktopID: desktopID, register: register) }
+            return
+        }
         if binding?.desktopID != desktopID {
             _ = startChange(desktopID: desktopID, state: current.content.state, selection: status.hidden, register: register)
         } else if observedID != current.id || (needsSync && !syncing) {
             observe(current, desktopID: desktopID, sendCurrent: true, register: register)
+        }
+    }
+
+    /// Starts an activity unless the user ended one, ended it on this desktop before opt-out existed, or iOS disallows it.
+    private func startAutomatically(desktopID: UUID, register: @escaping Register) {
+        let defaults = UserDefaults.standard
+        guard !ending, !defaults.bool(forKey: declinedPreference),
+              defaults.string(forKey: stoppedPreference) != desktopID.uuidString,
+              !triedAutoStarts.contains(desktopID), ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // Marked before starting: `change` clears before the result arrives, so a sync in between would start again.
+        triedAutoStarts.insert(desktopID)
+        // Empty until the desktop's registration reply fills it in.
+        let task = startChange(desktopID: desktopID, state: QuotaAttributes.ContentState(providers: [], quotaTime: nil),
+                               selection: status.hidden, register: register)
+        Task {
+            switch await task.result {
+            case .success:
+                triedAutoStarts.remove(desktopID)
+                onAutoStart?()
+            // A desktop switch cancels the start; only a real failure waits for the next launch.
+            case .failure: if task.isCancelled { triedAutoStarts.remove(desktopID) }
+            }
         }
     }
 
@@ -287,7 +320,9 @@ final class QuotaActivityController {
         Task { _ = try? await target.register(Self.optOut) }
     }
 
-    func end() async {
+    /// `declined`: the user ended it, so the app stops starting one on its own.
+    func end(declined: Bool = false) async {
+        if declined { UserDefaults.standard.set(true, forKey: declinedPreference) }
         guard !ending else { return }
         ending = true
         if let desktopID = binding?.desktopID { UserDefaults.standard.set(desktopID.uuidString, forKey: stoppedPreference) }

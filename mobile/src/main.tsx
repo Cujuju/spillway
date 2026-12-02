@@ -6,7 +6,7 @@ import { paintTheme } from '@/lib/theme';
 import { ActivityToolbar, filterBuckets, FilterSheet, NO_FILTER, type ActivityFilter } from './ActivityFilters';
 import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
-import { LiveActivitySettings } from './LiveActivitySettings';
+import { createLiveActivity, LiveActivityEntry, LiveActivityScreen } from './LiveActivitySettings';
 import { Overview } from './Overview';
 import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileResume, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
@@ -15,6 +15,8 @@ import './mobile.css';
 const REFRESH_MS = 30_000;
 function App() {
   const [tab, select] = createSignal<MobileTab>('dashboard');
+  const liveActivity = createLiveActivity();
+  const [subpage, setSubpage] = createSignal(false);
   const [list, setList] = createSignal<MobileDesktops>();
   const paired = () => (list()?.desktops.length ?? 0) > 0;
   const [snapshot, setSnapshot] = createSignal<MobileSnapshot>();
@@ -42,6 +44,11 @@ function App() {
   });
   const theme = createMemo(() => resolveTheme(snapshot()?.theme ?? 'tonal', dark()));
   let generation = 0;
+  const liveScreen = () => subpage() && paired() && snapshot() && liveActivity.status();
+
+  createEffect(() => {
+    if (tab() === 'connection' && paired() && snapshot()) void liveActivity.refresh();
+  });
 
   createEffect(() => {
     paintTheme(document.documentElement, theme());
@@ -53,6 +60,7 @@ function App() {
       accent: theme().palette.accentLight,
       background: theme().palette.background,
       tab: tab(),
+      subpage: liveScreen() ? 'true' : 'false',
       editing: editing() || sheet() ? 'true' : 'false',
       refresh: paired() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
     }).catch(() => undefined);
@@ -90,6 +98,7 @@ function App() {
   }
 
   function open(tab: MobileTab): void {
+    setSubpage(false);
     select(tab);
     setSheet(false);
     window.scrollTo(0, 0);
@@ -225,7 +234,7 @@ function App() {
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
       <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
-        <div class="page">
+        <div class="page" classList={{ 'live-page': !!liveScreen() }}>
           <Show when={tab() === 'connection'} fallback={
             <Show when={paired()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
               <Show when={failure()}><div class="notice" role="status">{failure()}{snapshot() ? ' Showing the last successful update.' : ''}</div></Show>
@@ -243,10 +252,14 @@ function App() {
                 <FilterSheet snapshot={data()} filter={filter()} onFilter={setFilter} onClose={() => setSheet(false)} />}</Show>
             </Show>
           }>
-            <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
-              onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
-              onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
-            <Show when={paired() && snapshot()}>{(data) => <LiveActivitySettings snapshot={data()} />}</Show>
+            <Show when={liveScreen()} fallback={<>
+              <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
+                onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
+                onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
+              <Show when={paired() && snapshot()}>
+                <LiveActivityEntry status={liveActivity.status()} onOpen={() => { setSubpage(true); window.scrollTo(0, 0); }} />
+              </Show>
+            </>}>{(status) => <LiveActivityScreen snapshot={snapshot()!} status={status()} activity={liveActivity} onBack={() => open('connection')} />}</Show>
           </Show>
         </div>
       </main>

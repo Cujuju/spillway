@@ -57,15 +57,14 @@ export function Dashboard(props: { snapshot: MobileSnapshot }) {
     <>
       <Show when={props.snapshot.providerQuotaPools && providers().length}>
         <section class="card provider-pools" aria-label="Quota remaining by provider">
-          <For each={providers()}>{(id) => {
-            const pool = () => props.snapshot.providerQuotaPools?.find((row) => row.provider === id);
-            return (
+          <For each={providers()}>{(id) => (
+            <For each={props.snapshot.providerQuotaPools?.filter((row) => row.provider === id)}>{(row) => (
               <div class="provider-pool-row">
-                <span class="provider-pool-name"><span aria-hidden="true"><ProviderGlyph provider={id} /></span>{providerLabel(id)}</span>
-                <For each={pool()?.columns}>{(column) => <ProviderValue label={column.label} pool={column.pool} />}</For>
+                <span class="provider-pool-name"><span aria-hidden="true"><ProviderGlyph provider={id} /></span>{row.label ?? providerLabel(id)}</span>
+                <For each={row.columns}>{(column) => <ProviderValue label={column.label} pool={column.pool} />}</For>
               </div>
-            );
-          }}</For>
+            )}</For>
+          )}</For>
         </section>
       </Show>
       <Show when={props.snapshot.proxyState !== 'running'}>

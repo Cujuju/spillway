@@ -6,6 +6,7 @@ export interface MobileResume { tab: MobileTab; range: MobileRange; loadedRange:
 type Chrome = {
   scheme: 'dark' | 'light' | 'system';
   tab: MobileTab;
+  subpage?: 'true' | 'false';
   accent: string;
   background: string;
   editing: 'true' | 'false';

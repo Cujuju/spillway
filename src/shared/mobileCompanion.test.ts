@@ -51,9 +51,24 @@ describe('mobileQuotaActivity', () => {
       ],
     }, hidden);
     expect(content).toEqual({
-      providers: [{ name: 'Claude', readings: [{ label: '5-hour', remaining: 82 }] }],
+      providers: [{ name: 'Claude', provider: 'claude', readings: [{ label: '5-hour', remaining: 82 }] }],
       quotaTime: Date.parse('2026-12-01T12:00:00.000Z') / 1000,
     });
+  });
+
+  it('filters each Antigravity family independently while preserving its provider identity', () => {
+    const columns = [{ label: '5h', pool: { remaining: 82, accounts: 1 } }, { label: 'Week', pool: null }];
+    const content = quotaActivityContent({
+      quotaAt: null,
+      providerQuotaPools: [
+        { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns },
+        { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns },
+      ],
+    }, [quotaWindowID('antigravity:gemini', '5h'), quotaWindowID('antigravity:thirdParty', 'Week')]);
+    expect(content.providers).toEqual([
+      { name: 'Gemini', provider: 'antigravity', readings: [{ label: 'Week', remaining: null }] },
+      { name: 'Claude & GPT', provider: 'antigravity', readings: [{ label: '5h', remaining: 82 }] },
+    ]);
   });
 
   it.each<[number, number | null]>([[100.00000000000001, 100], [-Number.EPSILON, 0], [-0, 0], [NaN, null], [Infinity, null]])(

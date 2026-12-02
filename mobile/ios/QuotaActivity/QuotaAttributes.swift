@@ -11,7 +11,14 @@ struct QuotaAttributes: ActivityAttributes {
 
     struct Provider: Codable, Hashable {
         let name: String
+        let provider: String?
         let readings: [Reading]
+
+        init(name: String, provider: String? = nil, readings: [Reading]) {
+            self.name = name
+            self.provider = provider
+            self.readings = readings
+        }
     }
 
     struct ContentState: Codable, Hashable {

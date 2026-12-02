@@ -93,6 +93,7 @@ it('refreshes an updated timestamp with unchanged bars at most once per quota lo
 it('keeps sending to the old registration until a replacement succeeds', async () => {
   const content = await sender.register(registration, phone, authorized);
   expect(content).toEqual(contentAt(0));
+  expect(contentAt(0).providers[0]?.provider).toBe('claude');
   const previous = relay.mock.calls[0]?.[1]?.signal;
   const replacement = { ...registration, token: 'cd' };
   relay.mockResolvedValueOnce(new Response(null, { status: 503 }));

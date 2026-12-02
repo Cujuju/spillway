@@ -71,7 +71,7 @@ export function LiveActivityScreen(props: {
         return <button class="live-tile" aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
           aria-pressed={shown()} disabled={busy()} onClick={() => setDraft(shown() ? [...hidden(), id] : hidden().filter((key) => key !== id))}>
           <span class="live-line">{column.label}<span class="live-check"><Check size={10} strokeWidth={3} /></span></span>
-          <span class="live-line"><Percent left={left()} /><small>left</small></span><SolidBar left={left()} />
+          <span class="live-line"><Percent left={left()} muted={!shown()} /><Show when={left() !== null}><small>left</small></Show></span><SolidBar left={left()} />
         </button>;
       }}</For></div>
     </div>}</For></section>

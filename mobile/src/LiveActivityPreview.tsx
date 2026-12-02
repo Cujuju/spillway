@@ -22,8 +22,8 @@ export function ActivityMark(props: { provider: string }) {
     <Match when={props.provider === 'codex'}><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#10a37f" /><path d="m8.8 9.7 2 2.3-2 2.3m4.5 0h3.4" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></Match>
   </Switch></span>;
 }
-export function Percent(props: { left: number | null }) {
-  return <b classList={{ critical: props.left !== null && props.left <= CRITICAL }}>{props.left === null ? '—' : Math.round(props.left) + '%'}</b>;
+export function Percent(props: { left: number | null; muted?: boolean }) {
+  return <b classList={{ critical: !props.muted && props.left !== null && props.left <= CRITICAL }}>{props.left === null ? '—' : Math.round(props.left) + '%'}</b>;
 }
 export function SolidBar(props: { left: number | null; minimum?: number }) {
   const width = () => props.left === null ? 0 : Math.min(FULL, Math.max(props.left, props.left > 0 ? props.minimum ?? 4 : 0));
@@ -44,7 +44,7 @@ function Rows(props: { rows: Row[]; hero: boolean }) {
 }
 function WeeklyStack(props: { rows: Row[]; minimal?: boolean }) {
   return <div class="live-stack" classList={{ minimal: props.minimal }} data-rows={props.rows.length}
-    aria-label={props.minimal ? 'Minimal Dynamic Island' : 'Compact Dynamic Island'}><For each={props.rows} fallback="—">{(row) => {
+    aria-label={props.minimal ? 'Minimal Dynamic Island' : 'Compact Dynamic Island'}><For each={props.rows} fallback={<span class="live-stack-empty">—</span>}>{(row) => {
       const reading = () => row.readings.find(weekly) ?? row.readings[0];
       return <SolidBar left={reading()?.remaining ?? null} minimum={8} />;
     }}</For></div>;

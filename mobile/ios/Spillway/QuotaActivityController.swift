@@ -86,7 +86,7 @@ final class QuotaActivityController {
         }
     }
     private var activity: Quota? {
-        guard !ending else { return nil }
+        guard !ending, UserDefaults.standard.string(forKey: stoppedPreference) == nil else { return nil }
         let boundID = binding?.activityID
         return Quota.activities.first { activity in
             (boundID.map { $0 == activity.id } ?? (activity.id != stagedID)) &&
@@ -101,9 +101,11 @@ final class QuotaActivityController {
         self.resolve = resolve
         Task {
             for await started in Quota.activityUpdates {
-                if let stopped = UserDefaults.standard.string(forKey: stoppedPreference), started.id != stagedID, change == nil {
+                if let stopped = UserDefaults.standard.string(forKey: stoppedPreference), started.id != stagedID {
                     await started.end(nil, dismissalPolicy: .immediate)
-                    if let target = resolve(UUID(uuidString: stopped)) { _ = try? await target.register(Self.optOut) }
+                    if let id = UUID(uuidString: stopped), let target = resolve(id), target.desktopID == id {
+                        _ = try? await target.register(Self.optOut)
+                    }
                     continue
                 }
                 guard !ending, change == nil, started.id != stagedID, started.id != binding?.activityID,

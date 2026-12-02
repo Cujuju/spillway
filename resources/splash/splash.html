@@ -121,7 +121,16 @@
 
     .splash-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-    .splash-name { font-size: 20px; font-weight: 600; letter-spacing: 0.2px; line-height: 1.2; margin-bottom: 12px; }
+    /* Trim font half-leading to cap height so the hero row centers the icon against the letters, not empty line-box space. */
+    .splash-name {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      line-height: 1;
+      text-box-trim: trim-both;
+      text-box-edge: cap alphabetic;
+      margin-bottom: 14px;
+    }
 
     .splash-foot {
       display: flex;
@@ -182,7 +191,7 @@
     .splash-window[data-overdue] .splash-meta { color: var(--warn); }
     .splash-window[data-overdue] .splash-progress-fill { --accent: var(--warn); }
 
-    @keyframes splash-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 calc(-1 * var(--float-lift)); } }
+    @keyframes splash-float { 0%, 100% { translate: 0 0; } 25% { translate: 0 calc(-0.5 * var(--float-lift)); } 75% { translate: 0 calc(0.5 * var(--float-lift)); } }
     @keyframes splash-halo { 0%, 100% { scale: 0.92; opacity: 0.55; } 50% { scale: 1.06; opacity: 1; } }
     @keyframes splash-sweep { from { background-position-x: 0%; } to { background-position-x: 100%; } }
 

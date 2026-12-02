@@ -12,17 +12,21 @@ const FULL_QUOTA = 100;
 function Limit(props: { limit: MobileAccount['windows'][number] }) {
   const limit = () => props.limit;
   const exhausted = () => isExhausted(limit().usedPercent, limit().status === 'rejected');
-  const reading = () => {
+  const left = () => {
     const used = limit().usedPercent;
-    if (used === null) return exhausted() ? 'Limit reached' : 'Awaiting data';
-    return `${quotaPercent(used)} used${exhausted() ? ' · Limit reached' : ''}`;
+    return used === null ? null : Math.min(FULL_QUOTA, Math.max(0, FULL_QUOTA - used));
+  };
+  const reading = () => {
+    const remaining = left();
+    if (remaining === null) return exhausted() ? 'Limit reached' : 'Awaiting data';
+    return `${quotaPercent(remaining)} left${exhausted() ? ' · Limit reached' : ''}`;
   };
   return (
     <div class="limit">
       <div class="line"><span>{limit().label}</span><strong>{reading()}</strong></div>
-      <Show when={limit().usedPercent !== null}>
+      <Show when={left() !== null}>
         <div class="quota-track" aria-hidden="true">
-          <div style={{ width: `${Math.min(FULL_QUOTA, Math.max(0, limit().usedPercent!))}%`, background: quotaColor(limit().usedPercent, exhausted()) }} />
+          <div style={{ width: `${left()}%`, background: quotaColor(limit().usedPercent, exhausted()) }} />
         </div>
       </Show>
       <div class="secondary limit-meta">

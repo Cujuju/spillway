@@ -16,6 +16,24 @@ it('imports old-file appends without walking and does no filesystem work on an i
   expect(log.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(2);
 });
 
+it('retries only an unreadable directory and still imports its siblings', async () => {
+  const blocked = path.join(dir, 'projects', 'old');
+  await mkdir(path.join(dir, 'projects', 'new'));
+  await writeFile(path.join(dir, 'projects', 'new', 'a.jsonl'), line('a'));
+  const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(readdir).mockImplementation((async (target: string, options: never) => {
+    if (target === blocked) throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    return real.readdir(target, options);
+  }) as never);
+  await start();
+  expect(log.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(1);
+  expect(progress.mock.calls.at(-1)?.[0].error).toContain('denied');
+  vi.mocked(readdir).mockClear();
+  await poll();
+  expect(vi.mocked(readdir).mock.calls.map(([target]) => target)).toEqual([blocked]);
+  expect(progress.mock.calls.at(-1)?.[0].error).toContain('denied');
+});
+
 it.each(['null', 'error', 'replacement'])('reconciles only the affected root immediately on %s', async (event) => {
   await start(); vi.mocked(readdir).mockClear();
   const projects = root().dir;

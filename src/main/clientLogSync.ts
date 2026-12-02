@@ -53,8 +53,13 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
     const pending: { file: string; root: (typeof roots)[number] }[] = [];
     // A walked directory and its own watcher events can name the same file. Exact paths: case-folding would merge distinct files.
     const queued = new Set<string>();
+    // An unreadable directory retries alone on the next poll; a full-root reconcile would re-walk every log each 30 s.
+    const unreadable = (root: (typeof roots)[number]) => (dir: string, e: unknown) => {
+      root.dirty.set(clientLogKey(dir), dir);
+      state.error = `Local usage scan failed: ${String(e)}`;
+    };
     const walk = async (dir: string, root: (typeof roots)[number]) => {
-      for await (const file of clientLogFiles(dir, root.provider)) {
+      for await (const file of clientLogFiles(dir, root.provider, unreadable(root))) {
         if (stopped) return;
         await queue(file, root);
       }

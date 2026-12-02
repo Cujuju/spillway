@@ -53,16 +53,22 @@ export async function isDirectory(file: string): Promise<boolean> {
   try { return (await stat(file)).isDirectory(); } catch (e) { if (missing(e)) return false; throw e; }
 }
 
-export async function* clientLogFiles(dir: string, provider: ClientLogProvider): AsyncGenerator<string> {
+/** With `failed`, an unreadable directory is reported and skipped so its siblings are still walked; without it, the error throws. */
+export async function* clientLogFiles(dir: string, provider: ClientLogProvider, failed?: (dir: string, error: unknown) => void): AsyncGenerator<string> {
   if (shouldSkipClientLogPath(dir, provider)) return;
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) yield* clientLogFiles(file, provider);
-      else if (entry.isFile() && isClientLogFile(entry.name, provider)) yield file;
-    }
-  } catch (e) { if (!missing(e)) throw e; }
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (e) {
+    if (missing(e)) return;
+    if (!failed) throw e;
+    failed(dir, e);
+    return;
+  }
+  for (const entry of entries) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* clientLogFiles(file, provider, failed);
+    else if (entry.isFile() && isClientLogFile(entry.name, provider)) yield file;
+  }
 }
 
 /** Archives resume at decompressed offsets; replaying compressed bytes never replays committed records. */

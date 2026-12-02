@@ -2,6 +2,7 @@ import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 
 export type MobileTab = 'dashboard' | 'activity' | 'connection';
+export interface MobileResume { tab: MobileTab; range: MobileRange; loadedRange: MobileRange; snapshot: MobileSnapshot }
 type Chrome = {
   scheme: 'dark' | 'light' | 'system';
   tab: MobileTab;
@@ -25,6 +26,7 @@ type Command =
   | { action: 'reorder'; ids: string }
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
+  | { action: 'resume' }
   | ({ action: 'chrome' } & Chrome);
 
 const LEGACY_NAME = 'Spillway desktop';
@@ -65,5 +67,6 @@ export const desktop = {
   forget: (id: string) => invoke<null>(id ? { action: 'forget', id } : { action: 'forget' }),
   reorder: async (ids: string[]) => ({ ...await invoke<Omit<MobileDesktops, 'legacy'>>({ action: 'reorder', ids: ids.join(',') }), legacy: false }),
   snapshot: (range: MobileRange) => invoke<MobileSnapshot>({ action: 'snapshot', range }),
+  resume: () => invoke<MobileResume | null>({ action: 'resume' }).catch(() => null),
   chrome: (state: Chrome) => invoke<null>({ action: 'chrome', ...state }),
 };

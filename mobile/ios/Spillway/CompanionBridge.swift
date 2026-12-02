@@ -32,6 +32,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var pendingConfirmations: Task<Void, Never>?
     private static let defaultRange = "7d"
     private var lastRange = defaultRange
+    private var lastTab = "dashboard"
+    private var lastSnapshot: (payload: String, range: String, desktopID: UUID)?
     private let quotaActivity = QuotaActivityController()
     private let pairingScanner = PairingScanner()
     private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
@@ -67,6 +69,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         do {
             switch action {
             case "chrome":
+                if let tab = body["tab"], tab == "dashboard" || tab == "activity" || tab == "connection" {
+                    lastTab = tab
+                }
                 self.controller?.applyChrome(body)
                 self.controller?.desktopUIReady()
                 if body["tab"] == "connection" { visitedConnection = true }
@@ -102,7 +107,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 inFlightPairingCode = pending.code
                 defer { inFlightPairingCode = nil }
                 let (desktop, payload) = try await pair(pending.pairing)
-                try finishPairing(desktop)
+                try finishPairing(desktop, payload: payload)
                 return ("{\"snapshot\":\(payload)}", nil)
             case "dismissPairingLink":
                 guard page == bundledPage, let id = body["id"], pendingLink?.id.uuidString == id else { return ("null", nil) }
@@ -120,7 +125,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 inFlightPairingCode = code
                 defer { inFlightPairingCode = nil }
                 let (desktop, payload) = try await pair(Pairing.parse(code ?? ""))
-                try finishPairing(desktop)
+                try finishPairing(desktop, payload: payload)
                 return ("{\"snapshot\":\(payload)}", nil)
             case "addDesktop":
                 if page != bundledPage {
@@ -153,6 +158,12 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 guard let range = body["range"], ranges.contains(range) else { return (nil, "Invalid time range.") }
                 lastRange = range
                 return (try await snapshot(range), nil)
+            case "resume":
+                guard let lastSnapshot, lastSnapshot.desktopID == activeID else { return ("null", nil) }
+                let tab = try json(lastTab)
+                let range = try json(lastRange)
+                let loadedRange = try json(lastSnapshot.range)
+                return ("{\"tab\":\(tab),\"range\":\(range),\"loadedRange\":\(loadedRange),\"snapshot\":\(lastSnapshot.payload)}", nil)
             default:
                 return (nil, "Unknown app request.")
             }
@@ -162,11 +173,15 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         }
     }
 
-    private func finishPairing(_ desktop: PairedDesktop) throws {
+    private func finishPairing(_ desktop: PairedDesktop, payload: String) throws {
         holdBundled = pendingLink != nil
         startPairing = false
         visitedConnection = false
         let desktops = try PairingStore.load()
+        // Seed only when the new desktop's page loads next; another active desktop keeps its cache.
+        if payload != "null", activeID == nil || activeID == desktop.id {
+            lastSnapshot = (payload, Self.defaultRange, desktop.id)
+        }
         if let activeID, let active = desktops.first(where: { $0.id == activeID }) {
             controller?.loadDesktopUI(active)
         } else if desktops.count == 1, desktops[0].id == desktop.id {
@@ -206,6 +221,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         try PairingStore.save(desktops)
         results[desktop.id] = nil
         if activeID == desktop.id { activeID = nil }
+        if desktops.isEmpty || lastSnapshot?.desktopID == desktop.id { lastSnapshot = nil }
         if desktops.isEmpty { await quotaActivity.end() }
         else { await quotaActivity.clearDesktop(desktop.id) }
         if rawID == nil || desktops.isEmpty { controller?.loadBundledUI() }
@@ -338,6 +354,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     let (ready, payload) = try await overview(desktop, range: range)
                     guard activeID == initialActive || activeID == ready.id else { break }
                     let ordered = try PairingStore.load()
+                    if range == lastRange { lastSnapshot = (payload, range, ready.id) }
                     setActive(ready)
                     quotaActivity.sync(desktopID: ready.id, register: registrar(ready))
                     for desktop in ordered.drop(while: { $0.id != ready.id }).dropFirst() where results[desktop.id] != .rejected {

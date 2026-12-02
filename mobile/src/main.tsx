@@ -1,18 +1,18 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { render } from 'solid-js/web';
-import { MOBILE_DEFAULT_RANGE, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+import { MOBILE_DEFAULT_RANGE, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 import { resolveTheme } from '@shared/themes';
 import { paintTheme } from '@/lib/theme';
+import { ActivityToolbar, filterBuckets, FilterSheet, NO_FILTER, type ActivityFilter } from './ActivityFilters';
 import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
 import { LiveActivitySettings } from './LiveActivitySettings';
 import { Overview } from './Overview';
-import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileTab } from './desktop';
+import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileResume, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
 import './mobile.css';
 
 const REFRESH_MS = 30_000;
-const RANGE_LABEL: Record<MobileRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };
 function App() {
   const [tab, select] = createSignal<MobileTab>('dashboard');
   const [list, setList] = createSignal<MobileDesktops>();
@@ -29,7 +29,17 @@ function App() {
   const [pendingLink, setPendingLink] = createSignal<MobilePendingPairing | null>(null);
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
   const [dark, setDark] = createSignal(colorScheme.matches);
-  const visibleSnapshot = () => tab() === 'dashboard' || loadedRange() === range() ? snapshot() : undefined;
+  const [filter, setFilter] = createSignal<ActivityFilter>(NO_FILTER);
+  const [sheet, setSheet] = createSignal(false);
+  // The bridge remembers the last published tab; publishing before resume would overwrite it with the default.
+  const [resumed, setResumed] = createSignal(false);
+  // A range change keeps the previous range on screen, dimmed, until the new one arrives.
+  const stale = () => tab() === 'activity' && loadedRange() !== range();
+  const filtered = () => filter().providers !== null || filter().accounts !== null;
+  const activity = createMemo(() => {
+    const data = snapshot();
+    return data && { ...data, buckets: filterBuckets(data, filter()) };
+  });
   const theme = createMemo(() => resolveTheme(snapshot()?.theme ?? 'tonal', dark()));
   let generation = 0;
 
@@ -37,12 +47,13 @@ function App() {
     paintTheme(document.documentElement, theme());
   });
   createEffect(() => {
+    if (!resumed()) return;
     void desktop.chrome({
       scheme: snapshot()?.theme === 'system' ? 'system' : theme().scheme,
       accent: theme().palette.accentLight,
       background: theme().palette.background,
       tab: tab(),
-      editing: editing() ? 'true' : 'false',
+      editing: editing() || sheet() ? 'true' : 'false',
       refresh: paired() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
     }).catch(() => undefined);
   });
@@ -80,6 +91,7 @@ function App() {
 
   function open(tab: MobileTab): void {
     select(tab);
+    setSheet(false);
     window.scrollTo(0, 0);
   }
 
@@ -169,9 +181,18 @@ function App() {
   const reorder = (ids: string[]) => act(async () => { setList(await desktop.reorder(ids)); });
   const addDesktop = () => act(async () => { await desktop.addDesktop(); });
 
+  /** A page swap (bundled → desktop-served) starts with the previous page's view, not a blank one. */
+  function resume(state: MobileResume | null): void {
+    if (!state || snapshot()) return;
+    setSnapshot(state.snapshot);
+    setRange(state.range);
+    setLoadedRange(state.loadedRange);
+    open(state.tab);
+  }
+
   onMount(() => {
     void desktop.scanSupported().then(setCanScan).catch(() => undefined);
-    void Promise.all([loadDesktops(), loadPendingLink()]).then(([value]) => {
+    void desktop.resume().then(resume).finally(() => setResumed(true)).then(() => Promise.all([loadDesktops(), loadPendingLink()])).then(([value]) => {
       if (value?.desktops.length) return refresh();
       open('connection');
       setLoading(false);
@@ -207,16 +228,19 @@ function App() {
         <div class="page">
           <Show when={tab() === 'connection'} fallback={
             <Show when={paired()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
-              <Show when={failure()}><div class="notice" role="status">{failure()}{visibleSnapshot() ? ' Showing the last successful update.' : ''}</div></Show>
+              <Show when={failure()}><div class="notice" role="status">{failure()}{snapshot() ? ' Showing the last successful update.' : ''}</div></Show>
               <Show when={tab() === 'activity'}>
-                <div class="segments ranges" aria-label="Activity range">
-                  <For each={MOBILE_RANGES}>{(option) => <button aria-pressed={range() === option} onClick={() => { setRange(option); void refresh(); }}>{RANGE_LABEL[option]}</button>}</For>
-                </div>
+                <ActivityToolbar range={range()} pending={stale()} onRange={(option) => { setRange(option); void refresh(); }}
+                  filtered={filtered()} onFilters={() => setSheet(true)} />
               </Show>
-              <Show when={visibleSnapshot()}
+              <Show when={snapshot()}
                 fallback={<Show when={loading()}><div class="card empty" role="status">Reading Spillway desktop…</div></Show>}>
-                {(data) => <Show when={tab() === 'dashboard'} fallback={<Overview snapshot={data()} theme={theme()} />}><Dashboard snapshot={data()} /></Show>}
+                {(data) => <Show when={tab() === 'dashboard'} fallback={
+                  <div class="activity-body" classList={{ stale: stale() }} aria-busy={stale()}><Overview snapshot={activity()!} theme={theme()} /></div>
+                }><Dashboard snapshot={data()} /></Show>}
               </Show>
+              <Show when={tab() === 'activity' && sheet() && snapshot()}>{(data) =>
+                <FilterSheet snapshot={data()} filter={filter()} onFilter={setFilter} onClose={() => setSheet(false)} />}</Show>
             </Show>
           }>
             <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}

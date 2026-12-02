@@ -2,7 +2,11 @@ import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { quotaActivityContent, quotaWindowID } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
+import { ProviderGlyph } from '@/components/ui';
+import { Check } from '@/lib/icons';
 import { desktop } from './desktop';
+
+const CHECK_SIZE = 18;
 
 export function LiveActivitySettings(props: { snapshot: MobileSnapshot }) {
   const [enabled, setEnabled] = createSignal(false);
@@ -36,14 +40,19 @@ export function LiveActivitySettings(props: { snapshot: MobileSnapshot }) {
     <section class="card connection">
       <h2>Live Activity</h2>
       <p class="secondary">Choose the quota bars to show on your Lock Screen.</p>
-      <For each={providers()}>{({ provider, columns }) => <fieldset disabled={busy()}>
-        <legend>{providerLabel(provider)}</legend>
-        <For each={columns}>{({ label }) => {
-          const id = quotaWindowID(provider, label);
-          return <label><input type="checkbox" checked={!hidden().includes(id)} onChange={(event) =>
-            setHidden((previous) => event.currentTarget.checked ? previous.filter((x) => x !== id) : [...previous, id])} /> {label}</label>;
-        }}</For>
-      </fieldset>}</For>
+      <For each={providers()}>{({ provider, columns }) => <div class="choice-group">
+        <h3 class="group-label"><ProviderGlyph provider={provider} size="sm" />{providerLabel(provider)}</h3>
+        <div class="card choice-list">
+          <For each={columns}>{({ label }) => {
+            const id = quotaWindowID(provider, label);
+            const shown = () => !hidden().includes(id);
+            return <button class="choice" role="checkbox" aria-checked={shown()} disabled={busy()} onClick={() =>
+              setHidden((previous) => shown() ? [...previous, id] : previous.filter((x) => x !== id))}>
+              <span class="choice-label">{label}</span><Show when={shown()}><Check size={CHECK_SIZE} aria-hidden="true" /></Show>
+            </button>;
+          }}</For>
+        </div>
+      </div>}</For>
       <button class="button primary" disabled={busy() || !content().providers.length} onClick={() => void apply(false)}>
         {enabled() ? 'Update Live Activity' : 'Start Live Activity'}
       </button>

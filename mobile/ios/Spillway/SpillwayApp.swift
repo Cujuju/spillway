@@ -74,10 +74,14 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         web.navigationDelegate = bridge
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.alwaysBounceVertical = true
-        web.underPageBackgroundColor = .systemBackground
+        // Transparent until painted, so a page load or overscroll shows the theme background behind it.
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.underPageBackgroundColor = .clear
         self.web = web
 
         let host = UIView()
+        host.backgroundColor = .systemBackground
         view = host
         [web, titleBar, tabs].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false

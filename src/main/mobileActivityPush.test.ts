@@ -303,11 +303,13 @@ it('does not restore a saved registration once it expires or its phone is unpair
   await refresh();
   expect(relay).toHaveBeenCalledTimes(1);
 
-  sender.close();
   stored.secrets = { ...stored.secrets, mobilePhones: [{ id: phone }] };
+  await sender.register(registration, phone, authorized);
+  sender.close();
   vi.setSystemTime(Number(start) + activityLifetimeMs);
   sender = mobileActivityPush();
   await refresh();
-  expect(relay).toHaveBeenCalledTimes(1);
+  expect(relay).toHaveBeenCalledTimes(2);
+  expect(stored.secrets.mobileActivities).toEqual([]);
   expect(stored.secrets.mobileActivities).toEqual([]);
 });

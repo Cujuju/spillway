@@ -79,6 +79,7 @@ function attempts(raw: string): PortableAttempt[] {
       Object.assign(fields, normalizeTransport(p));
       for (const k of ['statusCode', 'latencyMs', 'ttftMs']) fields[k] = typeof p[k] === 'number' && Number.isFinite(p[k]) && p[k] >= 0 ? p[k] : null;
       fields.failed = typeof p.failed === 'boolean' ? p.failed : null;
+      fields.stream = typeof p.stream === 'boolean' ? p.stream : null;
       provenance = fields as unknown as NonNullable<PortableAttempt['provenance']>;
     }
     return { requestId: v.requestId, selectionId: v.selectionId, at: v.at, provenance } as PortableAttempt;

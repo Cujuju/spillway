@@ -47,7 +47,7 @@ function fixture(sequence = 1, extra: Partial<CaptureRecord> = {}): CaptureRecor
 }
 function ingest(store: ArchiveStore, records: CaptureRecord[]) { store.ingest({ version: 1, epoch: 'epoch-a', dropped: 2, records }); }
 function observe(store: ArchiveStore, sequence = 1) {
-  store.observe(parseActivityEvent(JSON.stringify({ trace_id: `full-trace-${sequence}`, request_id: `attempt-${sequence}`, selection_id: `selection-${sequence}`, provider: 'claude', alias: 'requested-alias', model: 'effective-model', reasoning_effort: 'high', client: 'ignored-by-parser', user_agent: 'claude-cli/1', session_id: 'claude:conversation', parent_session_id: 'claude:parent', downstream_transport: 'http', upstream_transport: 'websocket+http', transport_fallback_reason: 'websocket_dial_failed', latency_ms: 23, ttft_ms: 5 }))!);
+  store.observe(parseActivityEvent(JSON.stringify({ trace_id: `full-trace-${sequence}`, request_id: `attempt-${sequence}`, selection_id: `selection-${sequence}`, provider: 'claude', alias: 'requested-alias', model: 'effective-model', reasoning_effort: 'high', client: 'ignored-by-parser', user_agent: 'claude-cli/1', session_id: 'claude:conversation', parent_session_id: 'claude:parent', downstream_transport: 'http', upstream_transport: 'websocket+http', transport_fallback_reason: 'websocket_dial_failed', stream: true, latency_ms: 23, ttft_ms: 5 }))!);
 }
 async function finish(exporter: ArchiveExporter, job: ArchiveExportJob, file: string) {
   exporter.start(job.id, file);
@@ -74,7 +74,7 @@ it('exports metadata by default with explicit omission, full stable IDs and no r
   const { captures } = read(file), r = captures[0]!;
   expect(r.entry).toMatchObject({ id: 'trace:full-trace-1', captureId: 'capture-1', captureEpoch: 'epoch-a', captureSequence: 1, state: 'complete' });
   expect(r.payload).toMatchObject({ state: 'omitted', data: null, sha256: null });
-  expect(r.attempts[0]?.provenance).toMatchObject({ model: 'requested-alias', effectiveModel: 'effective-model', reasoningEffort: 'high', parentSessionId: 'claude:parent', upstreamTransport: 'websocket+http' });
+  expect(r.attempts[0]?.provenance).toMatchObject({ model: 'requested-alias', effectiveModel: 'effective-model', reasoningEffort: 'high', parentSessionId: 'claude:parent', upstreamTransport: 'websocket+http', stream: true });
   expect(readFileSync(file, 'utf8')).not.toMatch(/AUTH-SECRET|ACCOUNT-SECRET|résumé|tool_result/);
   expect(snapshotCount(db)).toBe(0);
 });

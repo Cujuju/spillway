@@ -3,18 +3,29 @@ import { type TraceAttemptQuery } from '@shared/sessionTrace';
 import { ActivityLog } from './activityStore';
 import { at, event, logs, query, sequence, setup } from './traceStore.fixture';
 
-it('reads both trace endpoints through a read-only WAL connection', () => {
-  const { config, observe } = setup();
+it('preserves streaming flags and decode metrics across Activity expiry through a read-only WAL connection', () => {
+  const { config, observe, edit } = setup();
   const e = observe(event({ stream: true, outputTokens: 12, latencyMs: 580, ttftMs: 500 }));
   const nonStreamed = observe(event({ stream: false, outputTokens: 120, latencyMs: 750, ttftMs: 250 }));
   const reader = new ActivityLog({ ...config, readonly: true });
   logs.unshift(reader);
   const nodeId = `session:${e.sessionId}`;
-  expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, metrics: { decodeCount: 1, decodeMs: 80, decodeTokens: 12 } });
+  const metrics = { decodeCount: 1, decodeMs: 80, decodeTokens: 12 };
+  expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, metrics });
   expect(reader.traceAttempts({ ...query, nodeId }).attempts).toEqual(expect.arrayContaining([
     expect.objectContaining({ traceId: e.traceId, stream: true }),
     expect.objectContaining({ traceId: nonStreamed.traceId, stream: false }),
   ]));
+  const legacy = observe(event({ stream: true }));
+  edit((db) => {
+    db.prepare("UPDATE archive_attempts SET detail=json_remove(detail,'$.provenance.stream') WHERE trace_id=?").run(legacy.traceId);
+    db.exec('DELETE FROM requests');
+  });
+  const archived = reader.traceAttempts({ ...query, nodeId }).attempts;
+  expect(archived.find((a) => a.traceId === e.traceId)?.stream).toBe(true);
+  expect(archived.find((a) => a.traceId === nonStreamed.traceId)?.stream).toBe(false);
+  expect(archived.find((a) => a.traceId === legacy.traceId)?.stream).toBeNull();
+  expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, archiveOnly: 3, metrics });
 });
 
 it('expires retained archive bodies on maintenance without trace reads pruning them', () => {

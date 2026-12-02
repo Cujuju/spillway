@@ -32,8 +32,8 @@ const NOT_RECORDED = 'no body recorded (the proxy did not deliver it)';
 export function captureGap(e: ActivityEvent, m: ReturnType<ArchiveStore['captureMetadata']>, w: CaptureWindow): { cause: CaptureGap; reason: string } | null {
   if (!e.traceId) return { cause: 'local-log', reason: 'local-log turn (never went through the proxy)' };
   if (!m) {
-    return w.oldestAt && Date.parse(e.at) < Date.parse(w.oldestAt)
-      ? { cause: 'aged-out', reason: `older than the archive's newest ${MAX_METADATA.toLocaleString('en-US')} requests` }
+    return w.trimmedThrough && Date.parse(e.at) <= Date.parse(w.trimmedThrough)
+      ? { cause: 'aged-out', reason: `trimmed by the archive's ${MAX_METADATA.toLocaleString('en-US')}-entry limit` }
       : { cause: 'not-recorded', reason: NOT_RECORDED };
   }
   if (m.bytes) return null;
@@ -85,7 +85,8 @@ export function prepareTest(db: Db, archive: Pick<ArchiveStore, 'captureMetadata
       if (e.sessionKind === 'subagent' || e.sessionId !== t.first.sessionId || !inScope(scope, e) || settingKey(setting(e)) !== settingKey(req.setting)) continue;
       if (e.failed || e.sessionKind === 'compaction') { why = { reason: e.failed ? 'failed request' : 'compaction request' }; continue; }
       const metadata = e.traceId ? archive.captureMetadata(e.traceId) : null;
-      const gap = captureGap(e, metadata, window);
+      // The lookup may have pruned this entry, so a miss re-reads the cutoff.
+      const gap = captureGap(e, metadata, metadata ? window : archive.captureWindow());
       if (gap || !metadata) { why = gap ?? { reason: NOT_RECORDED, cause: 'not-recorded' }; continue; }
       if (metadata.format === 'websocket') { why = { reason: 'WebSocket turn depends on earlier server state' }; continue; }
       if (metadata.state !== 'complete') { why = { reason: 'body incomplete' }; continue; }

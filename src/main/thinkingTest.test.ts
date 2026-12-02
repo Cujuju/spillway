@@ -231,7 +231,7 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
   } as ActivityEvent))).flat();
   const db = {} as Db, retained = { get: () => group(events) };
   const detail = vi.fn(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
-  const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, oldestAt: null }), detail };
+  const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough: null }), detail };
   const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
   const plan = prepareTest(db, archive, req, retained);
   expect(plan.samples).toHaveLength(req.turns);
@@ -262,11 +262,20 @@ it('names expired, aged-out and undelivered bodies with the policy that applied'
   const e = { at, traceId: 'trace' } as ActivityEvent;
   const policy = { captureBodies: true, retentionDays: 35, maxBytes: 100 * 1024 * 1024 };
   const meta = (state: 'complete' | 'expired' | 'missing', reason = '', bytes = 0) => ({ state, reason, method: 'POST', path: '/v1/messages', format: 'http' as const, bytes });
-  expect(captureGap(e, meta('complete', '', 10), { policy, oldestAt: null })).toBeNull();
-  expect(captureGap(e, meta('expired', 'retention-or-byte-budget'), { policy, oldestAt: null })).toEqual({ cause: 'expired', reason: 'body expired or evicted (keeps 35 days, 100 MiB budget)' });
-  expect(captureGap(e, meta('missing', 'capture-disabled'), { policy, oldestAt: null })?.cause).toBe('capture-off');
-  expect(captureGap(e, meta('missing', 'capture-unavailable-or-interrupted'), { policy, oldestAt: null })?.cause).toBe('not-recorded');
-  expect(captureGap(e, null, { policy, oldestAt: '2026-11-30T13:00:00.000Z' })).toEqual({ cause: 'aged-out', reason: "older than the archive's newest 20,000 requests" });
-  expect(captureGap(e, null, { policy, oldestAt: at })?.cause).toBe('not-recorded');
+  expect(captureGap(e, meta('complete', '', 10), { policy, trimmedThrough: null })).toBeNull();
+  expect(captureGap(e, meta('expired', 'retention-or-byte-budget'), { policy, trimmedThrough: null })).toEqual({ cause: 'expired', reason: 'body expired or evicted (keeps 35 days, 100 MiB budget)' });
+  expect(captureGap(e, meta('missing', 'capture-disabled'), { policy, trimmedThrough: null })?.cause).toBe('capture-off');
+  expect(captureGap(e, meta('missing', 'capture-unavailable-or-interrupted'), { policy, trimmedThrough: null })?.cause).toBe('not-recorded');
+  expect(captureGap(e, null, { policy, trimmedThrough: at })).toEqual({ cause: 'aged-out', reason: "trimmed by the archive's 20,000-entry limit" });
+  expect(captureGap(e, null, { policy, trimmedThrough: '2026-11-30T11:59:59.999Z' })?.cause).toBe('not-recorded');
   expect(captureAdvice([{ reason: 'a', turns: 1, cause: 'expired' }, { reason: 'b', turns: 1, cause: 'expired' }, { reason: 'c', turns: 1, cause: 'not-recorded' }])).toHaveLength(1);
+});
+it('reads the trim cutoff after a missed lookup, since the lookup may trim the entry', () => {
+  const at = new Date().toISOString();
+  let trimmedThrough: string | null = null;
+  const archive = { captureMetadata: vi.fn(() => { trimmedThrough = at; return null; }), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough }), detail: vi.fn(() => null) };
+  const events = [{ at, sessionId: 'root-trimmed', sessionKind: 'root', turnKey: 'one', traceId: 'trace-trimmed', provider: setting.provider, model: setting.model, reasoningEffort: setting.effort, inputTokens: 100, outputTokens: 20, cachedTokens: 0, failed: false } as ActivityEvent];
+  const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
+  const plan = prepareTest({} as Db, archive, req, { get: () => group(events) });
+  expect(plan.plan.skipped).toEqual([{ reason: "trimmed by the archive's 20,000-entry limit", turns: 1, cause: 'aged-out' }]);
 });

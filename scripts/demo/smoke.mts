@@ -84,7 +84,11 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
     const res = await fetch(url, { headers });
     if (res.status !== 200) throw new Error(`mobile API returned ${res.status}`);
     const data = await res.json() as MobileSnapshot;
-    if (data.buckets.some((bucket) => bucket.authIndex || bucket.client || bucket.model)) throw new Error('mobile API exposed request dimensions');
+    if (data.buckets.some((bucket) => bucket.client || bucket.model)) throw new Error('mobile API exposed request dimensions');
+    const accountIndexes = new Set(data.activityAccounts?.map((account) => account.authIndex));
+    if (data.buckets.some((bucket) => bucket.authIndex !== null && !accountIndexes.has(bucket.authIndex))) {
+      throw new Error('mobile API activity bucket has no matching account');
+    }
     if (!['claude', 'codex', 'antigravity'].every((provider) =>
       data.providerQuotaPools?.some((row) => row.provider === provider && row.columns.length === 2 && row.columns.every((column) => column.pool?.accounts)))) return null;
     return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, Show } from 'solid-js';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
 import type { Theme } from '@shared/themes';
 import { appLocale, appTimeZone } from '@shared/timeFormat';
@@ -18,6 +18,8 @@ function Stat(props: { label: string; value: string; detail?: string }) {
 export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
   const [rhythm, setRhythm] = createSignal<string>();
   const [heat, setHeat] = createSignal<string>();
+  // A selected chart cell describes the old data once the snapshot or filter changes.
+  createEffect(on(() => props.snapshot, () => { setRhythm(undefined); setHeat(undefined); }, { defer: true }));
   const total = createMemo(() => summarize(props.snapshot.buckets));
   const chartDetail = (title: string, summary: Summary) => `${title} · ${tokens(summary)} tokens`;
   return (

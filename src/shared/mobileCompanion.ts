@@ -49,6 +49,11 @@ export interface MobileAccount {
   plan: string | null;
   windows: Pick<LimitWindow, 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'>[];
 }
+export interface MobileActivityAccount {
+  authIndex: string;
+  provider: string;
+  label: string;
+}
 export interface MobileQuotaPool {
   remaining: number;
   accounts: number;
@@ -70,6 +75,7 @@ export interface MobileSnapshot {
   timeZone: string;
   span: { from: number; to: number };
   buckets: ActivityBucket[];
+  activityAccounts?: MobileActivityAccount[];
   olderActivity: 'off' | 'included' | 'partial' | 'unavailable';
 }
 

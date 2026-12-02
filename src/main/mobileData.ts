@@ -26,15 +26,15 @@ export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boole
   }));
 }
 
-/** Keep providers distinct because prompt token accounting depends on the provider. */
+/** Keep providers distinct for prompt token accounting and accounts distinct for filtering. */
 export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span']): ActivityBucket[] {
   const totals = new Map<string, ActivityBucket>();
   for (const row of rows) {
     if (row.start < span.from || row.start > span.to) continue;
-    const key = JSON.stringify([row.start, row.wholeDay, row.provider]);
+    const key = JSON.stringify([row.start, row.wholeDay, row.provider, row.authIndex]);
     let total = totals.get(key);
     if (!total) {
-      total = { ...emptyCounts(), start: row.start, wholeDay: row.wholeDay, provider: row.provider, model: '', authIndex: null, client: null };
+      total = { ...emptyCounts(), start: row.start, wholeDay: row.wholeDay, provider: row.provider, model: '', authIndex: row.authIndex, client: null };
       totals.set(key, total);
     }
     addCounts(total, row);
@@ -62,16 +62,22 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   const snapshot = usage.latest();
   const current = snapshot && rollPastResets(snapshot, fetchedAt);
   const settings = getSettings();
+  const { showEmails } = settings.dashboard;
   return {
     fetchedAt, span,
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
-    accounts: mobileAccounts(current, settings.dashboard.showEmails),
+    accounts: mobileAccounts(current, showEmails),
     providerQuotaPools: mobileProviderQuotaPools(current, history.all(), forecast),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,
     timeZone: appTimeZone(),
     buckets: mobileBuckets([...local, ...archive], span),
+    activityAccounts: (snapshot?.credentials ?? []).map((c) => ({
+      authIndex: c.authIndex,
+      provider: c.provider,
+      label: showEmails ? c.label : maskEmails(c.label),
+    })),
     olderActivity: older.state === 'ok' ? older.truncated ? 'partial' : archive.length ? 'included' : 'off' : older.state,
   };
 }

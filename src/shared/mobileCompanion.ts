@@ -44,6 +44,7 @@ export interface MobileServerStatus {
   legacyAccess: boolean;
 }
 export interface MobileAccount {
+  id?: string;
   provider: string;
   label: string;
   plan: string | null;

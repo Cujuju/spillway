@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMobilePairing, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
-import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl, quotaActivityContent, quotaWindowID } from './mobileQuotaActivity';
+import {
+  DEFAULT_ACTIVITY_RELAY_URL,
+  normalizeActivityRelayUrl,
+  normalizeDisplayOrder,
+  orderAccounts,
+  orderProviderQuotaPools,
+  orderProviders,
+  quotaActivityContent,
+  quotaWindowID,
+} from './mobileQuotaActivity';
 import { normalizeSettings } from './settings';
 
 const PREFIX = 'spillway1.';
@@ -81,4 +90,28 @@ describe('mobileQuotaActivity', () => {
       expect(content.providers[0]?.readings[0]?.remaining).toBe(expected);
     },
   );
+
+  it('orders providers, accounts, and quota pools by saved order with fallback to defaults', () => {
+    expect(normalizeDisplayOrder({ providers: ['codex', 'codex', '', 42, 'claude'], accounts: { claude: ['a2', 'a2', 'a1'], empty: [] } }))
+      .toEqual({ providers: ['codex', 'claude'], accounts: { claude: ['a2', 'a1'] } });
+    expect(orderProviders(['claude', 'codex', 'antigravity'], ['antigravity', 'missing', 'claude']))
+      .toEqual(['antigravity', 'claude', 'codex']);
+    expect(orderAccounts([
+      { id: 'a1', label: 'first@example.com' },
+      { id: 'a2', label: 'second@example.com' },
+      { id: 'a3', label: 'third@example.com' },
+    ], ['second@example.com', 'a3']).map((a) => a.id)).toEqual(['a2', 'a3', 'a1']);
+
+    const cols = [{ label: 'Week', pool: { remaining: 50, accounts: 1 } }];
+    const orderedPools = orderProviderQuotaPools([
+      { provider: 'claude', columns: cols },
+      { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns: cols },
+      { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns: cols },
+      { provider: 'codex', columns: cols },
+    ], ['codex', 'antigravity']);
+    expect(orderedPools.map((r) => r.id ?? r.provider)).toEqual(['codex', 'antigravity:gemini', 'antigravity:thirdParty', 'claude']);
+
+    const content = quotaActivityContent({ quotaAt: null, providerQuotaPools: orderedPools }, [], ['antigravity', 'claude']);
+    expect(content.providers.map((p) => p.name)).toEqual(['Gemini', 'Claude & GPT', 'Claude', 'Codex']);
+  });
 });

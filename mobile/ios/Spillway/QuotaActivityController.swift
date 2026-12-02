@@ -24,10 +24,15 @@ final class QuotaActivityController {
         let sandbox: Bool
         let token: String
         let hidden: [String]
+        let providerOrder: [String]?
         /// Lets the desktop start a new activity after iOS ends this one.
         let startToken: String?
         /// The desktop returns it in the attributes of activities it starts.
         let origin: String
+    }
+
+    private struct DisplayOrder: Decodable {
+        let providers: [String]?
     }
 
     private struct RegistrationReply: Decodable {
@@ -58,6 +63,7 @@ final class QuotaActivityController {
     }()
 
     private let preference = "quotaActivityHiddenWindows"
+    private let displayOrderPreference = "mobileDisplayOrder"
     private let bindingPreference = "quotaActivityBinding"
     /// Desktop the user ended the activity on; its later push-starts are ended and the opt-out resent.
     private let stoppedPreference = "quotaActivityStoppedDesktop"
@@ -103,6 +109,24 @@ final class QuotaActivityController {
     }
     var status: Status { Status(active: activity != nil, hidden: UserDefaults.standard.stringArray(forKey: preference) ?? []) }
     var boundDesktopID: UUID? { binding?.desktopID }
+    var displayOrderJSON: String {
+        UserDefaults.standard.string(forKey: displayOrderPreference) ?? "{\"providers\":[],\"accounts\":{}}"
+    }
+    private var providerOrder: [String] {
+        guard let raw = UserDefaults.standard.string(forKey: displayOrderPreference),
+              let parsed = try? JSONDecoder().decode(DisplayOrder.self, from: Data(raw.utf8)) else { return [] }
+        return parsed.providers ?? []
+    }
+
+    func saveDisplayOrder(_ raw: String, content: String?, desktopID: UUID?, register: Register?) async {
+        UserDefaults.standard.set(raw, forKey: displayOrderPreference)
+        guard let current = activity else { return }
+        if let content, let state = try? JSONDecoder().decode(QuotaAttributes.ContentState.self, from: Data(content.utf8)) {
+            await current.update(ActivityContent(state: state, staleDate: nil))
+        }
+        guard let desktopID, let register, change == nil, !ending else { return }
+        observe(current, desktopID: desktopID, sendCurrent: true, register: register)
+    }
 
     /// Adopts activities the bound desktop starts by push (often while the app is in the background) and resends a changed start token.
     func watchRemoteStarts(resolve: @escaping Resolve) {
@@ -213,7 +237,9 @@ final class QuotaActivityController {
     private func send(_ token: Data, _ id: String, _ selection: [String], _ desktopID: UUID,
                       _ register: Register) async throws -> QuotaAttributes.ContentState? {
         let hex = { (data: Data) in data.map { String(format: "%02x", $0) }.joined() }
+        let order = providerOrder
         let registration = Registration(id: id, sandbox: Self.sandbox, token: hex(token), hidden: selection,
+                                        providerOrder: order.isEmpty ? nil : order,
                                         startToken: Quota.pushToStartToken.map(hex), origin: desktopID.uuidString)
         let payload = try JSONEncoder().encode(registration)
         do {

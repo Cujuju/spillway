@@ -135,6 +135,10 @@ jobs:
       - name: Smoke
         if: matrix.platform == 'darwin'
         run: pnpm smoke
+      # Ubuntu 24.04 blocks unprivileged user namespaces, so Electron falls back to its setuid sandbox helper, which isn't root-owned here, and aborts.
+      - name: Allow Chromium's namespace sandbox
+        if: matrix.platform == 'linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Smoke test on Linux
         if: matrix.platform == 'linux'
         run: xvfb-run --auto-servernum pnpm smoke

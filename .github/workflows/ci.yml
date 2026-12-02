@@ -55,6 +55,47 @@ jobs:
       - run: node scripts/build-linked.mjs
       - run: pnpm test
 
+  # Linux: the smoke boot check under Xvfb, as build.yml runs it before publishing.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: desktop
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Cujuju/solidjs-toolkit
+          path: solidjs-toolkit
+          persist-credentials: false
+      # pnpm build compiles the mobile transport.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/mobile/transport/go.mod
+          cache-dependency-path: desktop/mobile/transport/go.sum
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: desktop/package.json
+          cache: true
+          cache_dependency_path: desktop/pnpm-lock.yaml
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: desktop/package.json
+          package-manager-cache: false
+      - name: Install toolkit dependencies
+        working-directory: solidjs-toolkit
+        run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/build-linked.mjs
+      # Ubuntu 24.04 blocks unprivileged user namespaces, so Electron falls back to its setuid sandbox helper, which isn't root-owned here, and aborts.
+      - name: Allow Chromium's namespace sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: xvfb-run --auto-servernum pnpm smoke
+
   # macOS: tests, the smoke boot check, and a launch of both packaged architectures (x64 under Rosetta on the arm64 runner).
   macos:
     runs-on: macos-latest

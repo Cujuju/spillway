@@ -213,6 +213,8 @@ export interface DesktopApi {
   windowToggleMaximize(): void;
   windowClose(): void;
   quit(): void;
+  /** Signals main that initial startup data loaded and the UI is ready to reveal. */
+  appReady(): void;
 
   onSnapshot(cb: (s: UsageSnapshot) => void): () => void;
   onUsageError(cb: (message: string) => void): () => void;

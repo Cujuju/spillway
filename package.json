@@ -6,7 +6,7 @@
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {
-    "dev": "node -e \"require('electron')\" && node scripts/build-proxy.mjs --dev && node scripts/build-native.mjs && pnpm mobile:transport && pnpm mobile:web && electron-vite dev",
+    "dev": "node scripts/devLaunch.mts",
     "build": "node scripts/build-native.mjs && pnpm mobile:transport && electron-vite build && pnpm mobile:web",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",

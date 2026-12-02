@@ -4,6 +4,12 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import license from 'rollup-plugin-license';
 import solid from 'vite-plugin-solid';
 import { appVersion, gitBuild } from './appVersion.ts';
+import {
+  devLaunchMainPlugin,
+  devLaunchPreloadPlugin,
+  devLaunchRendererPlugin,
+  listenForDevSplashWindow,
+} from './src/main/devLaunchVite.ts';
 
 /** Created by `node scripts/release.mts keygen`; without it the build cannot verify, so it never updates. */
 const UPDATE_PUBLIC_KEY_FILE = resolve('resources/update-public-key.pem');
@@ -27,12 +33,14 @@ const bundledLicenses = (bundle: 'main' | 'preload' | 'renderer') =>
 
 // The dev build (src/shared/app.ts): `pnpm dev`, and the build `pnpm data:merge` runs for it.
 export default defineConfig(({ command }) => {
-  const devBuild = command === 'serve' || process.env.SPILLWAY_DEV_BUILD === '1';
+  const isServe = command === 'serve';
+  if (isServe) listenForDevSplashWindow();
+  const devBuild = isServe || process.env.SPILLWAY_DEV_BUILD === '1';
   const devDefine = { __DEV_BUILD__: JSON.stringify(devBuild) };
   return {
     main: {
       // Bundled: a linked package isn't in the packaged app's node_modules.
-      plugins: [externalizeDepsPlugin({ exclude: ['@cujuju/electron-updates', '@cujuju/electron-notices'] }), bundledLicenses('main')],
+      plugins: [externalizeDepsPlugin({ exclude: ['@cujuju/electron-updates', '@cujuju/electron-notices'] }), bundledLicenses('main'), ...(isServe ? [devLaunchMainPlugin()] : [])],
       resolve: { alias: { '@shared': resolve('src/shared') } },
       define: {
         ...devDefine,
@@ -43,13 +51,13 @@ export default defineConfig(({ command }) => {
       },
     },
     preload: {
-      plugins: [externalizeDepsPlugin({ exclude: ['@cujuju/electron-notices'] }), bundledLicenses('preload')],
+      plugins: [externalizeDepsPlugin({ exclude: ['@cujuju/electron-notices'] }), bundledLicenses('preload'), ...(isServe ? [devLaunchPreloadPlugin()] : [])],
       resolve: { alias: { '@shared': resolve('src/shared') } },
       define: devDefine,
       build: { rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
     },
     renderer: {
-      plugins: [solid(), bundledLicenses('renderer')],
+      plugins: [solid(), bundledLicenses('renderer'), ...(isServe ? [devLaunchRendererPlugin()] : [])],
       define: devDefine,
       resolve: {
         alias: { '@shared': resolve('src/shared'), '@': resolve('src/renderer/src') },

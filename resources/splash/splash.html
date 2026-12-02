@@ -1,0 +1,214 @@
+<!doctype html>
+<!--
+  Boot splash. Opened first in app.whenReady() (and unbuilt by scripts/devSplash.mts), so it depends on nothing:
+  no Vite, no renderer bundle, no database. Driven by real startup events (splash.js); no timer advances it.
+-->
+<html lang="en" data-scheme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'"
+  />
+  <title>Spillway — Starting</title>
+  <style>
+    /* Default Midnight palette (src/shared/themes.ts). splash.js swaps in the user's resolved theme before first paint. */
+    :root {
+      --bg: #0a0f1c;
+      --surface: #16213e;
+      --sunken: #0f172a;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --warn: #f59e0b;
+      --edge: rgba(255, 255, 255, 0.1);
+
+      --splash-radius: 8px;
+      --rim-mix: 7%;
+      --icon-size: 72px;
+      --icon-radius: 17px;
+      --icon-shadow-alpha: 0.4;
+      --halo-size: 220px;
+      --halo-mix: 26%;
+      --track-w: 50%;
+      --track-h: 4px;
+      --track-bg: color-mix(in srgb, var(--sunken) 82%, var(--text) 10%);
+      --sweep-mix: 35%;
+      --sweep-w: 40%;
+      --fill-edge-mix: 30%;
+      --fill-glow-blur: 8px;
+      --fill-glow-mix: 55%;
+      --beat: 3200ms;
+      --float-lift: 4px;
+      --sweep-duration: 1600ms;
+      --splash-clock: 0ms;
+    }
+
+    :root[data-scheme="light"] {
+      --rim-mix: 60%;
+      --icon-shadow-alpha: 0.18;
+      --halo-mix: 18%;
+      --track-bg: color-mix(in srgb, var(--sunken) 80%, var(--text) 14%);
+      --fill-glow-mix: 35%;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* Transparent so the rounded corners reveal the desktop; the card look sits on .splash-window. */
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+    }
+
+    body {
+      -webkit-user-select: none;
+      user-select: none;
+      cursor: default;
+      font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      color: var(--text);
+    }
+
+    .splash-window {
+      height: 100%;
+      display: grid;
+      grid-template-rows: 1fr auto;
+      justify-items: center;
+      padding-bottom: 22px;
+      overflow: hidden;
+      border: 1px solid var(--edge);
+      border-radius: var(--splash-radius);
+      background: linear-gradient(
+        180deg in oklab,
+        color-mix(in oklab, var(--bg) 78%, var(--surface)) 0%,
+        var(--bg) 55%,
+        var(--sunken) 100%
+      );
+      box-shadow: inset 0 1px 0 color-mix(in srgb, white var(--rim-mix), transparent);
+    }
+
+    .splash-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+    }
+
+    .splash-mark { position: relative; isolation: isolate; display: flex; }
+
+    .splash-mark::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      z-index: -1;
+      width: var(--halo-size);
+      height: var(--halo-size);
+      translate: -50% -50%;
+      background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) var(--halo-mix), transparent), transparent);
+      animation: splash-halo var(--beat) ease-in-out var(--splash-clock) infinite;
+    }
+
+    .splash-tile {
+      width: var(--icon-size);
+      height: var(--icon-size);
+      border-radius: var(--icon-radius);
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 8px 18px rgba(0, 0, 0, var(--icon-shadow-alpha));
+      animation: splash-float var(--beat) ease-in-out var(--splash-clock) infinite;
+    }
+
+    .splash-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .splash-name { font-size: 20px; font-weight: 600; letter-spacing: 0.2px; }
+
+    .splash-foot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .splash-progress {
+      position: relative;
+      width: var(--track-w);
+      height: var(--track-h);
+      border-radius: 999px;
+      background: var(--track-bg);
+      box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.2);
+    }
+
+    .splash-progress::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background-repeat: no-repeat;
+      background-size: var(--sweep-w) 100%;
+      background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) var(--sweep-mix), transparent), transparent);
+      animation: splash-sweep var(--sweep-duration) ease-in-out var(--splash-clock) infinite alternate;
+    }
+
+    .splash-progress-fill {
+      position: relative;
+      width: 0%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--accent), black var(--fill-edge-mix)),
+        var(--accent),
+        color-mix(in srgb, var(--accent), white var(--fill-edge-mix))
+      );
+      box-shadow: 0 0 var(--fill-glow-blur) color-mix(in srgb, var(--accent) var(--fill-glow-mix), transparent);
+    }
+
+    .splash-status { font-size: 12px; color: var(--muted); }
+
+    .splash-meta, .splash-total {
+      margin-top: -4px;
+      min-height: 15px;
+      font-size: 11px;
+      color: color-mix(in srgb, var(--muted) 72%, transparent);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .splash-window[data-done] .splash-progress::before { animation: none; opacity: 0; }
+    .splash-window[data-overdue] .splash-meta { color: var(--warn); }
+    .splash-window[data-overdue] .splash-progress-fill { --accent: var(--warn); }
+
+    @keyframes splash-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 calc(-1 * var(--float-lift)); } }
+    @keyframes splash-halo { 0%, 100% { scale: 0.92; opacity: 0.55; } 50% { scale: 1.06; opacity: 1; } }
+    @keyframes splash-sweep { from { background-position-x: 0%; } to { background-position-x: 100%; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .splash-tile, .splash-mark::before { animation: none; }
+      .splash-progress::before { animation: none; background-position-x: 50%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="splash-window">
+    <main class="splash-hero">
+      <div class="splash-mark">
+        <div class="splash-tile"><img src="../icon.png" alt="" /></div>
+      </div>
+      <h1 class="splash-name" id="splash-name">Spillway</h1>
+    </main>
+    <footer class="splash-foot">
+      <div class="splash-progress" id="splash-progress" role="progressbar" aria-label="Startup progress" aria-valuemin="0" aria-valuemax="100">
+        <div class="splash-progress-fill"></div>
+      </div>
+      <p class="splash-status" id="splash-status">Starting&hellip;</p>
+      <p class="splash-meta" id="splash-meta"></p>
+      <p class="splash-total" id="splash-total"></p>
+    </footer>
+  </div>
+  <script src="splash-progress.js"></script>
+  <script src="splash.js"></script>
+</body>
+</html>

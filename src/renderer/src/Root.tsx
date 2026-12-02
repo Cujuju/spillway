@@ -25,6 +25,13 @@ function Failure(props: { title: string; message: string; action: string; onActi
 
 /** Mounts at once. Shows nothing while startup reads run, so the first frame keeps the window's theme colour. */
 export function Root() {
+  let reportedReady = false;
+  createEffect(() => {
+    if (reportedReady || storeStartup().status === 'loading') return;
+    reportedReady = true;
+    // Wait two frames so the rendered shell or failure view has painted before main reveals the window.
+    requestAnimationFrame(() => requestAnimationFrame(() => window.api.appReady()));
+  });
   const startupError = () => {
     const startup = storeStartup();
     return startup.status === 'error' ? startup : undefined;

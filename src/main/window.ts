@@ -47,6 +47,7 @@ export interface RendererCrashInfo {
 }
 
 let win: BrowserWindow | null = null;
+let pendingMaximize = false;
 let quitting = false;
 let saveTimer: NodeJS.Timeout | null = null;
 const rendererCrashWindow = new CrashWindow({
@@ -105,6 +106,12 @@ export function syncWindowBackground(): void {
   mainWindow()?.setBackgroundColor(themeBackground());
 }
 
+function applyPendingMaximize(w: BrowserWindow): void {
+  if (!pendingMaximize) return;
+  pendingMaximize = false;
+  w.maximize();
+}
+
 export function showMainWindow(): void {
   const existing = mainWindow();
   const w = existing ?? createMainWindow(true);
@@ -116,6 +123,7 @@ export function showMainWindow(): void {
     loadRendererPage(w, 'index.html');
   }
   if (w.isMinimized()) w.restore();
+  applyPendingMaximize(w);
   w.show();
   w.focus();
 }
@@ -176,8 +184,15 @@ export function showWindowAndSend(channel: string, payload?: unknown): void {
   else send();
 }
 
-export function createMainWindow(show: boolean): BrowserWindow {
+export interface CreateMainWindowOptions {
+  onReadyToShow?: () => void;
+  onFirstShow?: () => void;
+}
+
+export function createMainWindow(show: boolean, options?: CreateMainWindowOptions): BrowserWindow {
   const saved = loadState();
+  // Defer maximize until reveal so Windows/Linux never flash an unready window over the splash.
+  pendingMaximize = Boolean(saved?.maximized);
   win = new BrowserWindow({
     width: saved?.width ?? DEFAULT_WIDTH,
     height: saved?.height ?? DEFAULT_HEIGHT,
@@ -191,7 +206,6 @@ export function createMainWindow(show: boolean): BrowserWindow {
     title: APP_NAME,
     webPreferences: rendererPreferences(),
   });
-  if (saved?.maximized) win.maximize();
   win.setMenuBarVisibility(false);
   win.on('resize', scheduleSave);
   win.on('move', scheduleSave);
@@ -231,6 +245,7 @@ export function createMainWindow(show: boolean): BrowserWindow {
   }
   win.on('closed', () => {
     clearReloadTimer();
+    pendingMaximize = false;
     win = null;
     if (!quitting && !getSettings().general.closeToTray) app.quit();
   });
@@ -239,8 +254,13 @@ export function createMainWindow(show: boolean): BrowserWindow {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  win.once('show', () => options?.onFirstShow?.());
   win.once('ready-to-show', () => {
-    if (show) win?.show();
+    if (show && win) {
+      applyPendingMaximize(win);
+      win.show();
+    }
+    options?.onReadyToShow?.();
   });
   loadRendererPage(win, 'index.html');
   return win;

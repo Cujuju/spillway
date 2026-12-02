@@ -66,3 +66,28 @@ test('sends the selected quota bars as a signed ActivityKit update', async conte
   });
   assert.equal(response.status, 204);
 });
+
+test('starts a Live Activity from a push-to-start token', async context => {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const content = { quotaTime: 1, providers: [{ name: 'Codex', readings: [{ label: '5h', remaining: 40 }] }] };
+  const token = crypto.randomUUID().replaceAll('-', '');
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.sandbox.push.apple.com/3/device/' + token);
+    assert.equal(options.headers['apns-priority'], '10');
+    const { aps } = JSON.parse(options.body);
+    assert.equal(aps.event, 'start');
+    assert.equal(aps['attributes-type'], 'QuotaAttributes');
+    assert.deepEqual(aps.attributes, {});
+    assert.equal(aps['input-push-token'], 1);
+    assert.equal(typeof aps.alert.title, 'string');
+    assert.deepEqual(aps['content-state'], content);
+    return new Response(null, { status: 200 });
+  });
+  const request = new Request('https://localhost/v1/activity', { method: 'POST', body: JSON.stringify({ token, sandbox: true, start: true, content }) });
+  const response = await worker.fetch(request, {
+    PUSH_LIMIT: { limit: () => ({ success: true }) },
+    APNS_KEY_ID: crypto.randomUUID(), APNS_TEAM_ID: crypto.randomUUID(),
+    APNS_KEY_P8: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  });
+  assert.equal(response.status, 204);
+});

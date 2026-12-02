@@ -92,7 +92,13 @@ export default {
     try { input = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size))); } catch { return empty(400); }
     if (!input || typeof input.token !== 'string' || !/^(?:[a-f0-9]{2}){1,512}$/.test(input.token) || !valid(input.content)) return empty(400);
     const now = Math.floor(Date.now() / 1000);
-    const payload = JSON.stringify({ aps: { timestamp: now, event: 'update', 'content-state': input.content } });
+    // A start goes to the app's push-to-start token and asks iOS for the new activity's update token.
+    const start = input.start === true;
+    const aps = start
+      ? { timestamp: now, event: 'start', 'content-state': input.content, 'attributes-type': 'QuotaAttributes', attributes: {},
+        alert: { title: 'Spillway', body: 'Quota bars are back on your Lock Screen.' }, 'input-push-token': 1 }
+      : { timestamp: now, event: 'update', 'content-state': input.content };
+    const payload = JSON.stringify({ aps });
     if (new TextEncoder().encode(payload).length > 4096) return empty(413);
     try {
       if (!cached || now >= cached.expires || cached.kid !== env.APNS_KEY_ID) {
@@ -102,7 +108,7 @@ export default {
       const result = await fetch('https://' + host + '/3/device/' + input.token, {
         method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000), body: payload,
         headers: { authorization: 'bearer ' + await cached.token, 'apns-topic': 'com.cujuju.spillway.push-type.liveactivity',
-          'apns-push-type': 'liveactivity', 'apns-priority': '5', 'content-type': 'application/json' },
+          'apns-push-type': 'liveactivity', 'apns-priority': start ? '10' : '5', 'content-type': 'application/json' },
       });
       if (result.ok) return empty(204);
       if (result.status === 410 || (await result.json()).reason === 'BadDeviceToken') return empty(410);

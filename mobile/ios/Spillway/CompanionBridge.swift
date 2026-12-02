@@ -44,6 +44,16 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
+    override init() {
+        super.init()
+        quotaActivity.watchRemoteStarts { [weak self] preferred in
+            guard let self, let desktops = try? PairingStore.load(),
+                  let desktop = desktops.first(where: { $0.id == preferred }) ?? desktops.first(where: { $0.id == self.activeID }) ?? desktops.first
+            else { return nil }
+            return (desktop.id, self.registrar(desktop))
+        }
+    }
+
     func handleUniversalLink(_ url: URL) {
         guard let pairing = try? Pairing.parse(url.absoluteString) else { return }
         let code = url.absoluteString
@@ -138,6 +148,10 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case "activityStatus":
                 return (try json(quotaActivity.status), nil)
             case "endActivity":
+                // Tells the desktop to stop restarting it; an older desktop rejects this and the activity still ends.
+                if let id = quotaActivity.boundDesktopID, let desktop = try? PairingStore.desktop(id) {
+                    _ = try? await registrar(desktop)(QuotaActivityController.optOut)
+                }
                 await quotaActivity.end()
                 return ("null", nil)
             case "setActivity":

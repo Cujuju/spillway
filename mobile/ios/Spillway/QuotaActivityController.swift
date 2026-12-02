@@ -17,11 +17,15 @@ final class QuotaActivityController {
         case registration = "The desktop couldn’t register this Live Activity for push updates."
     }
 
+    typealias Resolve = (_ preferred: UUID?) -> (desktopID: UUID, register: Register)?
+
     private struct Registration: Encodable {
         let id: String
         let sandbox: Bool
         let token: String
         let hidden: [String]
+        /// Lets the desktop start a new activity after iOS ends this one.
+        let startToken: String?
     }
 
     private struct RegistrationReply: Decodable {
@@ -53,6 +57,10 @@ final class QuotaActivityController {
 
     private let preference = "quotaActivityHiddenWindows"
     private let bindingPreference = "quotaActivityBinding"
+    /// Desktop the user ended the activity on; its later push-starts are ended and the opt-out resent.
+    private let stoppedPreference = "quotaActivityStoppedDesktop"
+    static let optOut = "{\"end\":true}"
+    private var resolve: Resolve?
     private var observer: Task<Void, Never>?
     private var observedID: String?
     private var needsSync = false
@@ -78,7 +86,7 @@ final class QuotaActivityController {
         }
     }
     private var activity: Quota? {
-        guard !ending else { return nil }
+        guard !ending, UserDefaults.standard.string(forKey: stoppedPreference) == nil else { return nil }
         let boundID = binding?.activityID
         return Quota.activities.first { activity in
             (boundID.map { $0 == activity.id } ?? (activity.id != stagedID)) &&
@@ -86,6 +94,33 @@ final class QuotaActivityController {
         }
     }
     var status: Status { Status(active: activity != nil, hidden: UserDefaults.standard.stringArray(forKey: preference) ?? []) }
+    var boundDesktopID: UUID? { binding?.desktopID }
+
+    /// Adopts activities the desktop starts by push (often while the app is in the background) and resends a changed start token.
+    func watchRemoteStarts(resolve: @escaping Resolve) {
+        self.resolve = resolve
+        Task {
+            for await started in Quota.activityUpdates {
+                if let stopped = UserDefaults.standard.string(forKey: stoppedPreference), started.id != stagedID {
+                    await started.end(nil, dismissalPolicy: .immediate)
+                    if let id = UUID(uuidString: stopped), let target = resolve(id), target.desktopID == id {
+                        _ = try? await target.register(Self.optOut)
+                    }
+                    continue
+                }
+                guard !ending, change == nil, started.id != stagedID, started.id != binding?.activityID,
+                      let target = resolve(binding?.desktopID) else { continue }
+                binding = Binding(activityID: started.id, desktopID: target.desktopID)
+                observe(started, sendCurrent: true, register: target.register)
+            }
+        }
+        Task {
+            for await _ in Quota.pushToStartTokenUpdates {
+                guard let current = activity, let target = resolve(binding?.desktopID) else { continue }
+                observe(current, sendCurrent: true, register: target.register)
+            }
+        }
+    }
 
     func configure(desktopID: UUID, content: String, hidden: String, register: @escaping Register) async throws {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw Failure.disabled }
@@ -109,7 +144,8 @@ final class QuotaActivityController {
                                   register: @escaping Register) async throws {
         try Task.checkCancellation()
         let content = ActivityContent(state: state, staleDate: nil)
-        let existing = binding?.desktopID == desktopID ? activity : nil
+        let previousDesktopID = binding?.desktopID
+        let existing = previousDesktopID == desktopID ? activity : nil
         let current = try existing ?? Quota.request(attributes: QuotaAttributes(), content: content, pushType: .token)
         if existing == nil { stagedID = current.id }
         do {
@@ -125,11 +161,13 @@ final class QuotaActivityController {
             try Task.checkCancellation()
             stopObserving()
             binding = Binding(activityID: current.id, desktopID: desktopID)
+            UserDefaults.standard.removeObject(forKey: stoppedPreference)
             needsSync = false
             stagedID = nil
             UserDefaults.standard.set(selection, forKey: preference)
             await current.update(ActivityContent(state: freshState, staleDate: nil))
             await endOtherActivities(current)
+            retire(previousDesktopID, keeping: desktopID)
             if !Task.isCancelled { observe(current, register: register) }
         } catch {
             if existing == nil {
@@ -160,8 +198,9 @@ final class QuotaActivityController {
     }
 
     private func send(_ token: Data, _ id: String, _ selection: [String], _ register: Register) async throws -> QuotaAttributes.ContentState? {
-        let registration = Registration(id: id, sandbox: Self.sandbox, token: token.map { String(format: "%02x", $0) }.joined(),
-                                        hidden: selection)
+        let hex = { (data: Data) in data.map { String(format: "%02x", $0) }.joined() }
+        let registration = Registration(id: id, sandbox: Self.sandbox, token: hex(token), hidden: selection,
+                                        startToken: Quota.pushToStartToken.map(hex))
         let payload = try JSONEncoder().encode(registration)
         do {
             let reply = try await register(String(decoding: payload, as: UTF8.self))
@@ -235,9 +274,16 @@ final class QuotaActivityController {
         }
     }
 
+    /// Stops a desktop the phone moved away from restarting its ended activity.
+    private func retire(_ old: UUID?, keeping desktopID: UUID) {
+        guard let old, old != desktopID, let target = resolve?(old), target.desktopID == old else { return }
+        Task { _ = try? await target.register(Self.optOut) }
+    }
+
     func end() async {
         guard !ending else { return }
         ending = true
+        if let desktopID = binding?.desktopID { UserDefaults.standard.set(desktopID.uuidString, forKey: stoppedPreference) }
         defer { ending = false }
         change?.task.cancel()
         stopObserving()

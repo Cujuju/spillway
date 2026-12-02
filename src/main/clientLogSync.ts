@@ -117,7 +117,11 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
           } else for (const file of dirtyFiles) {
             if (shouldSkipClientLogPath(file, root.provider)) continue;
             if (isClientLogFile(file, root.provider)) await queue(file, root);
-            else if (await isDirectory(file)) await walk(file, root);
+            else {
+              // A path that cannot be stat'd stays a local retry, like an unreadable directory.
+              const directory = await isDirectory(file).catch((e: unknown) => { unreadable(root)(file, e); return false; });
+              if (directory) await walk(file, root);
+            }
           }
         } catch (e) {
           root.reconcile = true;

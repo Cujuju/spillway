@@ -75,7 +75,7 @@ const ARCHIVE_SUFFIX = '.zst';
 /** The archive's skipped bytes differ from its plain predecessor's; nothing has been yielded yet. */
 class PredecessorMismatch extends Error {}
 
-/** Codex compresses a finished rollout in place; its archive resumes from the plain log's checkpoint. */
+/** Codex compresses a finished rollout in place; its archive resumes from the plain log's checkpoint. Like plain-log resumes, only the 256-byte anchor is verified. */
 function plainPredecessor(file: string, sink: ImportSink): Checkpoint | undefined {
   const saved = sink.checkpoint(clientLogKey(file.slice(0, -ARCHIVE_SUFFIX.length)));
   const cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
@@ -156,7 +156,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     if (state === 'other' || upToDate(state)) return false;
     const { key, archived, info, identity } = state;
     let { cp } = state;
-    const predecessor = archived && !cp ? plainPredecessor(file, sink) : undefined;
+    const predecessor = archived && !cp && provider === 'codex' ? plainPredecessor(file, sink) : undefined;
     if (predecessor) {
       cp = predecessor;
       // An offset-0 checkpoint of the archive's own stops the retry from adopting the predecessor again.

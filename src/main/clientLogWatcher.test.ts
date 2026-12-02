@@ -16,22 +16,32 @@ it('imports old-file appends without walking and does no filesystem work on an i
   expect(log.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(2);
 });
 
-it('retries only an unreadable directory and still imports its siblings', async () => {
-  const blocked = path.join(dir, 'projects', 'old');
-  await mkdir(path.join(dir, 'projects', 'new'));
-  await writeFile(path.join(dir, 'projects', 'new', 'a.jsonl'), line('a'));
+it.each([false, true])('retries only an unreadable directory and still imports its siblings (stat fails too: %s)', async (statFails) => {
+  const projects = path.join(dir, 'projects');
+  const blocked = path.join(projects, 'old');
+  await mkdir(path.join(projects, 'sibling'));
+  await writeFile(path.join(projects, 'sibling', 'a.jsonl'), line('a'));
+  const denied = () => Object.assign(new Error('denied'), { code: 'EPERM' });
   const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   vi.mocked(readdir).mockImplementation((async (target: string, options: never) => {
-    if (target === blocked) throw Object.assign(new Error('denied'), { code: 'EPERM' });
-    return real.readdir(target, options);
+    if (target === blocked) throw denied();
+    const entries = await real.readdir(target, options) as unknown as { name: string }[];
+    // List the blocked folder first, so an aborted walk would never reach the sibling.
+    return target === projects ? entries.sort((a, b) => Number(b.name === 'old') - Number(a.name === 'old')) : entries;
+  }) as never);
+  vi.mocked(stat).mockImplementation((async (target: string, options: never) => {
+    if (statFails && target === blocked) throw denied();
+    return real.stat(target, options);
   }) as never);
   await start();
   expect(log.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(1);
   expect(progress.mock.calls.at(-1)?.[0].error).toContain('denied');
-  vi.mocked(readdir).mockClear();
-  await poll();
-  expect(vi.mocked(readdir).mock.calls.map(([target]) => target)).toEqual([blocked]);
-  expect(progress.mock.calls.at(-1)?.[0].error).toContain('denied');
+  for (let n = 0; n < 2; n++) {
+    vi.mocked(readdir).mockClear();
+    await poll();
+    expect(vi.mocked(readdir).mock.calls.map(([target]) => target)).toEqual(statFails ? [] : [blocked]);
+    expect(progress.mock.calls.at(-1)?.[0].error).toContain('denied');
+  }
 });
 
 it.each(['null', 'error', 'replacement'])('reconciles only the affected root immediately on %s', async (event) => {

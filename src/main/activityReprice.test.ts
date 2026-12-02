@@ -6,7 +6,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { addEvent, emptyCounts, localDay } from '@shared/activityCounts';
 import { priceTableSnapshot } from '@shared/modelPrices';
 import type { ActivityEvent } from '@shared/types';
-import { importLegacyFiles, openActivityDb, type Db } from './activityDb';
+import { IDENTITY_BY_ROW_INDEX, importLegacyFiles, openActivityDb, type Db } from './activityDb';
 import { repriceActivity } from './activityReprice';
 import { addToTotals, readTotalRows, storedTotalKey, type ActivityTotal } from './activityTotals';
 import { identityKey, rememberUsage } from './usageLedger';
@@ -214,7 +214,8 @@ it.each([5, 100])('reprices the bulk fixture (%i% changed) with bounded indexed 
   const requests = indexedPlanFor(/SELECT id, day, event FROM requests/i);
   expect(requests).toContainEqual(expect.stringContaining('SEARCH requests USING INDEX requests_by_day'));
   const identities = indexedPlanFor(/FROM usage_identities/i);
-  expect(identities).toContainEqual(expect.stringMatching(/SEARCH .* USING INDEX usage_identity_row/));
+  expect(identities).toContainEqual(expect.stringMatching(new RegExp(`^SEARCH .* USING INDEX ${IDENTITY_BY_ROW_INDEX} \\(row_id=\\?\\)`)));
+  expect(identities).not.toContainEqual(expect.stringContaining('USE TEMP B-TREE'));
 
   const writesPerStaleRequest = 3; // Request, owner and matched partner.
   const bookkeepingWrites = 2; // Hourly total and snapshot.

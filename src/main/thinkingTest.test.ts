@@ -231,7 +231,7 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
   } as ActivityEvent))).flat();
   const db = {} as Db, retained = { get: () => group(events) };
   const detail = vi.fn(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
-  const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, oldestAt: null }), detail };
+  const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough: null }), detail };
   const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
   const plan = prepareTest(db, archive, req, retained);
   expect(plan.samples).toHaveLength(req.turns);
@@ -262,11 +262,11 @@ it('names expired, aged-out and undelivered bodies with the policy that applied'
   const e = { at, traceId: 'trace' } as ActivityEvent;
   const policy = { captureBodies: true, retentionDays: 35, maxBytes: 100 * 1024 * 1024 };
   const meta = (state: 'complete' | 'expired' | 'missing', reason = '', bytes = 0) => ({ state, reason, method: 'POST', path: '/v1/messages', format: 'http' as const, bytes });
-  expect(captureGap(e, meta('complete', '', 10), { policy, oldestAt: null })).toBeNull();
-  expect(captureGap(e, meta('expired', 'retention-or-byte-budget'), { policy, oldestAt: null })).toEqual({ cause: 'expired', reason: 'body expired or evicted (keeps 35 days, 100 MiB budget)' });
-  expect(captureGap(e, meta('missing', 'capture-disabled'), { policy, oldestAt: null })?.cause).toBe('capture-off');
-  expect(captureGap(e, meta('missing', 'capture-unavailable-or-interrupted'), { policy, oldestAt: null })?.cause).toBe('not-recorded');
-  expect(captureGap(e, null, { policy, oldestAt: '2026-11-30T13:00:00.000Z' })).toEqual({ cause: 'aged-out', reason: "older than the archive's newest 20,000 requests" });
-  expect(captureGap(e, null, { policy, oldestAt: at })?.cause).toBe('not-recorded');
+  expect(captureGap(e, meta('complete', '', 10), { policy, trimmedThrough: null })).toBeNull();
+  expect(captureGap(e, meta('expired', 'retention-or-byte-budget'), { policy, trimmedThrough: null })).toEqual({ cause: 'expired', reason: 'body expired or evicted (keeps 35 days, 100 MiB budget)' });
+  expect(captureGap(e, meta('missing', 'capture-disabled'), { policy, trimmedThrough: null })?.cause).toBe('capture-off');
+  expect(captureGap(e, meta('missing', 'capture-unavailable-or-interrupted'), { policy, trimmedThrough: null })?.cause).toBe('not-recorded');
+  expect(captureGap(e, null, { policy, trimmedThrough: at })).toEqual({ cause: 'aged-out', reason: "trimmed from the archive's list (keeps the newest 20,000 requests without bodies)" });
+  expect(captureGap(e, null, { policy, trimmedThrough: '2026-11-30T11:59:59.999Z' })?.cause).toBe('not-recorded');
   expect(captureAdvice([{ reason: 'a', turns: 1, cause: 'expired' }, { reason: 'b', turns: 1, cause: 'expired' }, { reason: 'c', turns: 1, cause: 'not-recorded' }])).toHaveLength(1);
 });

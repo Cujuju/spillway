@@ -32,8 +32,8 @@ const NOT_RECORDED = 'no body recorded (the proxy did not deliver it)';
 export function captureGap(e: ActivityEvent, m: ReturnType<ArchiveStore['captureMetadata']>, w: CaptureWindow): { cause: CaptureGap; reason: string } | null {
   if (!e.traceId) return { cause: 'local-log', reason: 'local-log turn (never went through the proxy)' };
   if (!m) {
-    return w.oldestAt && Date.parse(e.at) < Date.parse(w.oldestAt)
-      ? { cause: 'aged-out', reason: `older than the archive's newest ${MAX_METADATA.toLocaleString('en-US')} requests` }
+    return w.trimmedThrough && Date.parse(e.at) <= Date.parse(w.trimmedThrough)
+      ? { cause: 'aged-out', reason: `trimmed from the archive's list (keeps the newest ${MAX_METADATA.toLocaleString('en-US')} requests without bodies)` }
       : { cause: 'not-recorded', reason: NOT_RECORDED };
   }
   if (m.bytes) return null;

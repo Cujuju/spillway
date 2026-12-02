@@ -142,7 +142,10 @@ it('keeps thread totals exact after bodyless revisions and metadata pruning', ()
     for (let i = 0; i < 20_000; i++) insert.run(`metadata-${i}`, `metadata-${i}`, at);
   })();
   store.prune(Date.now(), true);
-  expect(store.status()).toMatchObject({ entries: 20_000, bytes: 0, storedBytes: allPieces });
+  // The body entry is exempt from the metadata cap; one body-less row goes instead.
+  expect(store.status()).toMatchObject({ entries: 20_000, bodies: 1 });
+  const { entryBytes } = db.prepare('SELECT sum(stored_bytes) AS entryBytes FROM archive_entries').get() as { entryBytes: number };
+  expect(store.status().storedBytes).toBe(allPieces + entryBytes);
 });
 
 it('does not report migration progress for an empty archive', () => {

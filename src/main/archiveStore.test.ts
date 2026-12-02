@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { archiveCursor, CAPTURE_BODY_LIMIT, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
 import { openActivityDb, type Db } from './activityDb';
-import { ArchiveStore } from './archiveStore';
+import { ArchiveStore, MAX_METADATA } from './archiveStore';
 import { parseActivityEvent } from './sse';
 import { dbs, setup, record, observe } from './archiveStore.fixture';
 
@@ -185,4 +185,20 @@ it('clears index and bodies and makes timed-out pending states explicit', () => 
   expect(store.detail('inbound-full-1')?.state).toBe('missing');
   store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] }); store.clear();
   expect(store.query({ text: 'needle' }).entries).toEqual([]); expect(store.status().entries).toBe(0);
+});
+it('caps only body-less metadata, keeping bodies inside retention and budget, and records the trimmed horizon', () => {
+  const { store, db } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  observe(store); store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] });
+  const oldest = '2000-01-01T00:00:00.000Z', newer = new Date(Date.now() + 1000).toISOString();
+  db.transaction(() => {
+    const insert = db.prepare("INSERT INTO archive_entries(id,trace_id,at,state,reason) VALUES(?,?,?,'missing','metadata-only')");
+    insert.run('trace:metadata-old', 'metadata-old', oldest);
+    for (let i = 0; i < MAX_METADATA; i++) insert.run(`trace:metadata-${i}`, `metadata-${i}`, newer);
+  })();
+  expect(store.captureWindow().trimmedThrough).toBeNull();
+  store.prune(Date.now(), true);
+  expect(store.detail('inbound-full-1')).toMatchObject({ state: 'complete', request: '{"input":"needle private prompt"}' });
+  expect(store.detail('metadata-old')).toBeNull();
+  expect(store.status().entries).toBe(MAX_METADATA);
+  expect(store.captureWindow().trimmedThrough).toBe(newer);
 });

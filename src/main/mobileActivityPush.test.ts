@@ -313,3 +313,42 @@ it('does not restore a saved registration once it expires or its phone is unpair
   expect(stored.secrets.mobileActivities).toEqual([]);
   expect(stored.secrets.mobileActivities).toEqual([]);
 });
+
+const startToken = 'ef';
+const bodyAt = (call: number) => JSON.parse(String(relay.mock.calls[call]?.[1]?.body));
+
+it('starts a new activity with the start token once iOS ends the current one', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  relay.mockResolvedValueOnce(new Response(null, { status: 410 }));
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  await refresh();
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+  expect(bodyAt(2).content.providers[0].readings[0].remaining).toBe(60);
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ id: registration.id, restart: 'sent' });
+
+  takeSnapshot.mockResolvedValue(snapshot(2, 40));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(3);
+
+  await sender.register({ ...registration, id: 'started-id', token: 'cd', startToken }, phone, authorized);
+  expect(stored.secrets.mobileActivities?.map((a) => a.id)).toEqual(['started-id']);
+});
+
+it('stops updates and restarts when the phone ends its Live Activity', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  await expect(sender.register({ end: true }, phone, authorized)).resolves.toBeNull();
+  expect(stored.secrets.mobileActivities).toEqual([]);
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
+});
+
+it('starts a new activity when the current one reaches its lifetime', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs);
+  await refresh();
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  expect(bodyAt(1)).toMatchObject({ token: startToken, start: true });
+});

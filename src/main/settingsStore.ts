@@ -9,7 +9,9 @@ import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shar
 
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
 /** A Live Activity the desktop pushes to (mobileActivityPush.ts); kept across restarts until it expires or its phone is revoked. */
-export interface StoredLiveActivity { id: string; token: string; hidden: string[]; sandbox: boolean; phoneId: string | null; expires: number }
+export interface StoredLiveActivity {
+  id: string; token: string; hidden: string[]; sandbox: boolean; startToken?: string; phoneId: string | null; expires: number; restart?: 'due' | 'sent';
+}
 
 /** Stored using the platform's existing secrets mechanism; destination credentials stay in the main process. */
 interface Secrets {
@@ -82,7 +84,9 @@ function validMobilePhone(phone: StoredMobilePhone | null): phone is StoredMobil
 function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
   return !!activity && present(activity.id) && typeof activity.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(activity.token)
     && Array.isArray(activity.hidden) && activity.hidden.every((v) => typeof v === 'string') && typeof activity.sandbox === 'boolean'
-    && (activity.phoneId === null || present(activity.phoneId)) && Number.isSafeInteger(activity.expires);
+    && (activity.phoneId === null || present(activity.phoneId)) && Number.isSafeInteger(activity.expires)
+    && (activity.startToken === undefined || /^(?:[0-9a-f]{2})+$/.test(activity.startToken))
+    && (activity.restart === undefined || activity.restart === 'due' || activity.restart === 'sent');
 }
 
 async function encode(value: Secrets): Promise<Buffer> {

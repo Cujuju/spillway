@@ -17,11 +17,15 @@ final class QuotaActivityController {
         case registration = "The desktop couldn’t register this Live Activity for push updates."
     }
 
+    typealias Resolve = (_ preferred: UUID?) -> (desktopID: UUID, register: Register)?
+
     private struct Registration: Encodable {
         let id: String
         let sandbox: Bool
         let token: String
         let hidden: [String]
+        /// Lets the desktop start a new activity after iOS ends this one.
+        let startToken: String?
     }
 
     private struct RegistrationReply: Decodable {
@@ -86,6 +90,25 @@ final class QuotaActivityController {
         }
     }
     var status: Status { Status(active: activity != nil, hidden: UserDefaults.standard.stringArray(forKey: preference) ?? []) }
+    var boundDesktopID: UUID? { binding?.desktopID }
+
+    /// Adopts activities the desktop starts by push (often while the app is in the background) and resends a changed start token.
+    func watchRemoteStarts(resolve: @escaping Resolve) {
+        Task {
+            for await started in Quota.activityUpdates {
+                guard !ending, change == nil, started.id != stagedID, started.id != binding?.activityID,
+                      let target = resolve(binding?.desktopID) else { continue }
+                binding = Binding(activityID: started.id, desktopID: target.desktopID)
+                observe(started, sendCurrent: true, register: target.register)
+            }
+        }
+        Task {
+            for await _ in Quota.pushToStartTokenUpdates {
+                guard let current = activity, let target = resolve(binding?.desktopID) else { continue }
+                observe(current, sendCurrent: true, register: target.register)
+            }
+        }
+    }
 
     func configure(desktopID: UUID, content: String, hidden: String, register: @escaping Register) async throws {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw Failure.disabled }
@@ -160,8 +183,9 @@ final class QuotaActivityController {
     }
 
     private func send(_ token: Data, _ id: String, _ selection: [String], _ register: Register) async throws -> QuotaAttributes.ContentState? {
-        let registration = Registration(id: id, sandbox: Self.sandbox, token: token.map { String(format: "%02x", $0) }.joined(),
-                                        hidden: selection)
+        let hex = { (data: Data) in data.map { String(format: "%02x", $0) }.joined() }
+        let registration = Registration(id: id, sandbox: Self.sandbox, token: hex(token), hidden: selection,
+                                        startToken: Quota.pushToStartToken.map(hex))
         let payload = try JSONEncoder().encode(registration)
         do {
             let reply = try await register(String(decoding: payload, as: UTF8.self))

@@ -4,7 +4,10 @@ import { logLiveActivity } from './liveActivityLog';
 import { getSecrets, getSettings, setMobileActivities } from './settingsStore';
 import { usage } from './usagePoller';
 
-interface Registration { id: string; token: string; hidden: string[]; sandbox?: boolean }
+/** `startToken` is the app's push-to-start token: when this activity ends, the desktop starts a new one with it. */
+interface Registration { id: string; token: string; hidden: string[]; sandbox?: boolean; startToken?: string }
+/** `due`: the activity ended and a start push is owed; `sent`: started, waiting for the phone to register the new activity. */
+type Restart = 'due' | 'sent';
 type Snapshot = Awaited<ReturnType<typeof mobileQuotaSnapshot>>;
 interface Entry {
   registration: Registration;
@@ -12,6 +15,7 @@ interface Entry {
   isAuthorized: () => boolean;
   controller: AbortController;
   expires: number;
+  restart?: Restart;
   last?: { bars: string; quotaTime: number | null; sentAt: number };
   sending?: Promise<unknown>;
 }
@@ -21,6 +25,9 @@ const REGISTER_TIMEOUT_MS = 10_000; // Leave time to respond before the phone's 
 const TIMESTAMP_REFRESH_MS = 15 * 60 * 1000;
 /** Exceeds 1 second so the relay's integer-second aps.timestamp advances past an uncertain push. */
 const RECOVERY_TIMESTAMP_GAP_MS = 1_500;
+/** A failed start push waits this long, so a relay outage costs one attempt per interval rather than one per usage poll. */
+const START_RETRY_MS = 5 * 60 * 1000;
+const HEX_TOKEN = /^(?:[0-9a-f]{2}){1,512}$/;
 
 function resolveRelayEndpoint(): string {
   const override = process.env.SPILLWAY_ACTIVITY_RELAY_URL?.trim();
@@ -45,19 +52,20 @@ export function mobileActivityPush() {
   let pending = Promise.resolve();
 
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
+  const nextStartAt = new Map<string, number>();
   const stored = getSecrets().mobileActivities ?? [];
-  for (const { id, token, hidden, sandbox, phoneId, expires } of stored) {
-    if (expires <= Date.now() || !paired(phoneId)) {
-      logLiveActivity('removed', id, expires <= Date.now() ? 'expired' : 'unpaired');
+  for (const { id, token, hidden, sandbox, startToken, phoneId, expires, restart } of stored) {
+    if (!paired(phoneId) || (expires <= Date.now() && !startToken)) {
+      logLiveActivity('removed', id, paired(phoneId) ? 'expired' : 'unpaired');
       continue;
     }
-    activities.set(id, { registration: { id, token, hidden, sandbox }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires });
+    activities.set(id, { registration: { id, token, hidden, sandbox, startToken }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires, restart });
     logLiveActivity('restored', id);
   }
 
   function persist() {
-    const saved = [...activities.values()].map(({ registration: { id, token, hidden, sandbox }, phoneId, expires }) =>
-      ({ id, token, hidden, sandbox: sandbox === true, phoneId, expires }));
+    const saved = [...activities.values()].map(({ registration: { id, token, hidden, sandbox, startToken }, phoneId, expires, restart }) =>
+      ({ id, token, hidden, sandbox: sandbox === true, startToken, phoneId, expires, restart }));
     setMobileActivities(saved).catch((error: unknown) => console.error('[live-activity] could not save registrations:', error));
   }
   if (activities.size < stored.length) persist();
@@ -102,7 +110,7 @@ export function mobileActivityPush() {
       throw error;
     });
     logLiveActivity(response.ok ? 'delivered' : 'failed', id, String(response.status));
-    if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry, 'ended');
+    if (response.status === 410 && activities.get(id) === entry) ended(id, entry, 'ended');
     if (!response.ok) throw new Error('Live Activity delivery failed.');
     if (minSendAtByToken.get(token) === minSendAt) minSendAtByToken.delete(token);
     entry.last = { bars, quotaTime: content.quotaTime, sentAt: Date.now() };
@@ -118,10 +126,43 @@ export function mobileActivityPush() {
     persist();
   }
 
+  /** iOS ended the activity (8 hours, or dismissed): owe a start push when the phone gave a start token, else forget it. */
+  function ended(id: string, entry: Entry, reason: string) {
+    if (!entry.registration.startToken) return remove(activities, id, entry, reason);
+    entry.restart = 'due';
+    entry.last = undefined;
+    logLiveActivity('restart-due', id, reason);
+    persist();
+  }
+
+  async function start(id: string, entry: Entry, snapshot: Snapshot) {
+    const { startToken, hidden, sandbox } = entry.registration;
+    if ((nextStartAt.get(id) ?? 0) > Date.now()) return;
+    nextStartAt.set(id, Date.now() + START_RETRY_MS);
+    const response = await fetch(resolveRelayEndpoint(), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: startToken, sandbox: sandbox === true, start: true, content: quotaActivityContent(snapshot, hidden) }),
+    }).catch((error: unknown) => {
+      logLiveActivity('start-failed', id, error instanceof Error ? error.name : 'error');
+      throw error;
+    });
+    if (activities.get(id) !== entry) return;
+    if (response.status === 410) return remove(activities, id, entry, 'start-rejected');
+    if (!response.ok) return logLiveActivity('start-failed', id, String(response.status));
+    nextStartAt.delete(id);
+    entry.restart = 'sent';
+    entry.expires = Date.now() + ACTIVITY_LIFETIME_MS;
+    logLiveActivity('started', id, String(response.status));
+    persist();
+  }
+
   async function refreshEntry(id: string, entry: Entry, snapshot: Snapshot) {
     if (activities.get(id) !== entry || candidates.has(id)) return;
-    if (entry.expires <= Date.now()) return remove(activities, id, entry, 'expired');
     if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
+    if (entry.restart === 'due') return start(id, entry, snapshot);
+    if (entry.expires <= Date.now()) return ended(id, entry, 'expired');
+    if (entry.restart === 'sent') return;
     entry.sending = deliver(entry, snapshot).finally(() => { entry.sending = undefined; });
     return entry.sending;
   }
@@ -137,10 +178,17 @@ export function mobileActivityPush() {
   }
   usage.on('snapshot', refresh);
   return {
-    async register(registration: Registration, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
-      const { id, token, hidden } = registration;
+    async register(registration: Registration | { end: true }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
+      // The phone's "End Live Activity": stop updates and restarts for that phone.
+      if ('end' in registration) {
+        if (registration.end !== true || !isAuthorized()) throw new Error('Invalid Live Activity registration.');
+        for (const [key, entry] of activities) if (entry.phoneId === phoneId) remove(activities, key, entry, 'ended-by-phone');
+        return null;
+      }
+      const { id, token, hidden, startToken } = registration;
       if (typeof id !== 'string' || !id.length || id.length > 128 || typeof token !== 'string' ||
-        !/^(?:[0-9a-f]{2}){1,512}$/.test(token) || !Array.isArray(hidden) || !hidden.every((v) => typeof v === 'string')) {
+        !HEX_TOKEN.test(token) || !Array.isArray(hidden) || !hidden.every((v) => typeof v === 'string') ||
+        (startToken !== undefined && (typeof startToken !== 'string' || !HEX_TOKEN.test(startToken)))) {
         throw new Error('Invalid Live Activity registration.');
       }
       if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');
@@ -171,6 +219,8 @@ export function mobileActivityPush() {
         activities.set(id, entry);
         previous?.controller.abort();
         logLiveActivity('registered', id);
+        // The phone keeps one activity; a new one (often one this desktop started) replaces the rest.
+        for (const [key, other] of activities) if (key !== id && other.phoneId === phoneId) remove(activities, key, other, 'replaced');
         persist();
         return content;
       } catch (error) {

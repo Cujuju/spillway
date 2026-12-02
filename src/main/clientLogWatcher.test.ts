@@ -1,5 +1,6 @@
+import { chmod } from 'node:fs/promises';
 import path from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import { parseClientLine } from './clientLogParser';
 import { handles, dir, log, stop, line, progress, waitIdle, changed, file, start, poll, root, onPlatform, watch, mkdir, writeFile, appendFile, rm, stat, readdir, utimes, rename, CLIENT_LOG_POLL_MS, CLIENT_LOG_RECONCILE_MS, CLIENT_LOG_RECONCILE_DEBOUNCE_MS, clientLogRoots, importClientFile, ClientLogWatcher, CLIENT_LOG_WATCH_RETRY_MS } from './clientLogWatcher.fixture';
 
@@ -70,6 +71,53 @@ it('falls back to polling if watch creation fails and logs once', async () => {
   await start(); await writeFile(file(), line('new')); await poll();
   expect(log.totalsList()).toHaveLength(1);
   await poll(); expect(warning).toHaveBeenCalledTimes(clientLogRoots().length); // Once per root.
+});
+
+it('re-arms the recursive watch around a denied folder', async () => {
+  const projects = path.join(dir, 'projects');
+  const denied = path.join(projects, 'denied');
+  const dirty = vi.fn();
+  const watcher = new ClientLogWatcher(projects, dirty, vi.fn());
+  const mock = vi.mocked(watch);
+  mock.mockImplementationOnce(mock.getMockImplementation()!).mockImplementationOnce(() => {
+    throw Object.assign(new Error('denied'), { code: 'EACCES', path: denied });
+  });
+  try {
+    await watcher.refresh();
+    expect(watcher.fallback).toBe(false);
+    expect(dirty).toHaveBeenCalledWith(denied);
+    const [target, options] = mock.mock.lastCall!;
+    expect(target).toBe(projects);
+    expect(options).toMatchObject({ recursive: true });
+    assert('ignore' in options && typeof options.ignore === 'function');
+    expect(options.ignore('denied')).toBe(true);
+    expect(options.ignore(path.join('denied', 'child'))).toBe(true);
+    expect(options.ignore('readable')).toBe(false);
+  } finally { await watcher.close(); }
+});
+
+it.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('watches readable siblings and restores a folder after chmod', async () => {
+  vi.useRealTimers();
+  const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+  vi.mocked(watch).mockImplementation(fs.watch);
+  const projects = path.join(dir, 'projects');
+  const denied = path.join(projects, 'denied');
+  const existing = path.join(projects, 'readable', 'nested', 'existing.jsonl');
+  const restored = path.join(denied, 'new.jsonl');
+  const dirty = vi.fn();
+  const watcher = new ClientLogWatcher(projects, dirty, vi.fn());
+  await mkdir(path.dirname(existing), { recursive: true }); await writeFile(existing, '');
+  await mkdir(denied);
+  try {
+    await chmod(denied, 0o000); await watcher.refresh();
+    expect(watcher.fallback).toBe(false);
+    expect(dirty).toHaveBeenCalledWith(denied);
+    await appendFile(existing, 'append\n');
+    await vi.waitFor(() => expect(dirty).toHaveBeenCalledWith(existing));
+    await chmod(denied, 0o755); await watcher.refresh();
+    await writeFile(restored, '');
+    await vi.waitFor(() => expect(dirty).toHaveBeenCalledWith(restored));
+  } finally { await watcher.close(); await chmod(denied, 0o755); }
 });
 
 it('discovers a missing root from its nearest existing ancestor', async () => {

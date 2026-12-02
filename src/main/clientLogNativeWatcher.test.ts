@@ -1,7 +1,8 @@
+import { registerHooks } from 'node:module';
 import { zstdCompressSync } from 'node:zlib';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { nativeHandles, native, handles, dir, log, stop, line, progress, waitIdle, file, start, poll, nativeRoot, mkdir, writeFile, appendFile, rm, stat, readdir, rename, CLIENT_LOG_POLL_MS, CLIENT_LOG_RECONCILE_MS, clientLogRoots, ClientLogWatcher, CLIENT_LOG_WATCH_RETRY_MS, loadNativeClientLogEvents } from './clientLogWatcher.fixture';
+import { nativeHandles, native, handles, dir, log, stop, line, progress, waitIdle, file, start, poll, nativeRoot, mkdir, writeFile, appendFile, rm, stat, readdir, rename, CLIENT_LOG_POLL_MS, CLIENT_LOG_RECONCILE_MS, clientLogRoots, ClientLogWatcher, CLIENT_LOG_WATCH_RETRY_MS, loadNativeClientLogEvents, onPlatform } from './clientLogWatcher.fixture';
 
 it('uses native events for appends and stays idle beyond the old reconciliation interval', async () => {
   vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
@@ -62,9 +63,20 @@ it('ignores unrelated native paths and follows missing ancestors and root replac
   await done; expect(log.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(2);
 });
 
+it('uses the Node watcher when the optional fsevents module is missing', async () => {
+  const loader = await vi.importActual<typeof import('./nativeClientLogWatcher')>('./nativeClientLogWatcher');
+  const hooks = registerHooks({ resolve(id, context, next) {
+    if (id === 'fsevents') throw Object.assign(new Error("Cannot find module 'fsevents'"), { code: 'MODULE_NOT_FOUND' });
+    return next(id, context);
+  } });
+  const restore = onPlatform('darwin');
+  try { expect(loader.loadNativeClientLogEvents()).toBeNull(); }
+  finally { restore(); hooks.deregister(); }
+});
+
 it.each(['load', 'watch'])('polls when native %s fails, then retries and returns to event-only mode', async (failure) => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  if (failure === 'load') vi.mocked(loadNativeClientLogEvents).mockImplementation(() => { throw new Error('missing addon'); });
+  if (failure === 'load') vi.mocked(loadNativeClientLogEvents).mockImplementation(() => { throw new Error('addon initialization failed'); });
   else vi.mocked(loadNativeClientLogEvents).mockReturnValue({ ...native, watch: () => { throw new Error('stream unavailable'); } });
   await start(); await writeFile(file(), line('fallback')); await poll();
   expect(log.totalsList()).toHaveLength(1);

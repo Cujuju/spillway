@@ -11,7 +11,12 @@ export interface NativeClientLogEvents {
 
 export function loadNativeClientLogEvents(): NativeClientLogEvents | null {
   if (process.platform !== 'darwin') return null;
-  return createRequire(import.meta.url)('fsevents') as NativeClientLogEvents;
+  try { return createRequire(import.meta.url)('fsevents') as NativeClientLogEvents; }
+  catch (e) {
+    const error = e as NodeJS.ErrnoException;
+    if (error.code === 'MODULE_NOT_FOUND' && error.message.startsWith("Cannot find module 'fsevents'")) return null;
+    throw e;
+  }
 }
 
 /** Watch the nearest existing parent so missing/replaced roots remain discoverable. */

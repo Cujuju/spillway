@@ -14,7 +14,7 @@ import { exportActivityEvents } from './activityTransfer';
 import { ActivityLog } from './activityStore';
 import { matchLegacyUsage } from './legacyUsage';
 import { TraceStore } from './traceStore';
-import { ACTIVITY_FIXTURE_REQUESTS } from './test/activityFixtureSize';
+import { queryPlan, traceActivitySql } from './activitySql.fixture';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-reprice-'));
 const key = 'ab'.repeat(32);
@@ -179,21 +179,20 @@ it('restores connection cache settings when a later day fails', () => {
 });
 
 it.each([5, 100])('reprices the bulk fixture (%i% changed) with bounded indexed reads', (percentChanged) => {
-  const requestCount = ACTIVITY_FIXTURE_REQUESTS;
-  const percentScale = 100;
-  const bytesPerMiB = 1024 * 1024;
-  const e = event('2026-10-08T12:00:00Z', { costUsd: 99, uncachedCostUsd: 199 } as Partial<ActivityEvent>);
+  const requestCount = 100; // One request per percentage point.
+  const staleRequests = percentChanged;
+  const e = event('2026-10-08T12:00:00Z');
+  const { costUsd, uncachedCostUsd } = costs(e);
+  const staleCosts = { costUsd: 99, uncachedCostUsd: 199 };
   const total = stored(e, false);
   for (const k of Object.keys(emptyCounts()) as (keyof ReturnType<typeof emptyCounts>)[]) total[k] *= requestCount;
-  db.prepare('UPDATE activity_totals SET total = ?').run(JSON.stringify(total));
-  const currentCosts = costs(e);
-  total.costUsd = requestCount * (99 * percentChanged + currentCosts.costUsd * (percentScale - percentChanged)) / percentScale;
-  total.uncachedCostUsd = requestCount * (199 * percentChanged + currentCosts.uncachedCostUsd * (percentScale - percentChanged)) / percentScale;
+  total.costUsd = staleRequests * staleCosts.costUsd + (requestCount - staleRequests) * costUsd;
+  total.uncachedCostUsd = staleRequests * staleCosts.uncachedCostUsd + (requestCount - staleRequests) * uncachedCostUsd;
   db.prepare('UPDATE activity_totals SET total = ?').run(JSON.stringify(total));
   const insert = db.prepare('INSERT INTO requests (day, failed, event) VALUES (?, 0, ?)');
   db.transaction(() => {
     for (let n = 0; n < requestCount; n++) {
-      const proxy = { ...e, requestId: `bulk-${n}`, ...(n % percentScale < percentChanged ? {} : { costUsd: currentCosts.costUsd, uncachedCostUsd: currentCosts.uncachedCostUsd }) };
+      const proxy = { ...e, requestId: `bulk-${n}`, ...(n < staleRequests ? staleCosts : { costUsd, uncachedCostUsd }) };
       const id = Number(insert.run(total.day, JSON.stringify(proxy)).lastInsertRowid);
       rememberUsage(db, proxy, id);
       rememberUsage(db, { ...proxy, source: 'client-log', requestId: `client-${n}` }, id);
@@ -201,21 +200,31 @@ it.each([5, 100])('reprices the bulk fixture (%i% changed) with bounded indexed 
     db.exec('UPDATE usage_identities SET matched = 1');
     db.prepare("DELETE FROM meta WHERE key = 'activity-price-table'").run();
   })();
-  const prepare = vi.spyOn(db, 'prepare');
-  const started = performance.now();
-  repriceActivity(db);
-  console.info(`${requestCount} requests, ${percentChanged}% reprice: ${Math.round(performance.now() - started)} ms; peak RSS ${Math.round(process.resourceUsage().maxRSS * 1024 / bytesPerMiB)} MiB`);
-  const scans = prepare.mock.calls.filter(([sql]) => /SELECT id, day, event FROM requests/i.test(sql));
-  expect(scans).toHaveLength(1);
-  const lookups = prepare.mock.calls.filter(([sql]) => /SELECT .*FROM usage_identities WHERE matched/i.test(sql));
-  expect(lookups).toHaveLength(1);
-  for (const [sql] of lookups) {
-    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(total.day) as { detail: string }[];
-    expect(plan.some((row) => row.detail.includes('usage_identity_row'))).toBe(true);
+  const { reads, changes } = traceActivitySql(db, key, repriceActivity);
+  // Four snapshot reads, two change counts, day list, totals, match boundary, requests and linked identities.
+  const maxSingleDayReads = 11;
+  expect(reads.length).toBeLessThanOrEqual(maxSingleDayReads);
+  const indexedPlanFor = (table: RegExp) => {
+    const queries = reads.filter((sql) => table.test(sql));
+    expect(queries).toHaveLength(1);
+    const plan = queryPlan(db, queries[0]!);
+    expect(plan).not.toContainEqual(expect.stringMatching(/^SCAN\b/));
+    return plan;
+  };
+  const requests = indexedPlanFor(/SELECT id, day, event FROM requests/i);
+  expect(requests).toContainEqual(expect.stringContaining('SEARCH requests USING INDEX requests_by_day'));
+  const identities = indexedPlanFor(/FROM usage_identities/i);
+  expect(identities).toContainEqual(expect.stringMatching(/SEARCH .* USING INDEX usage_identity_row/));
+
+  const writesPerStaleRequest = 3; // Request, owner and matched partner.
+  const bookkeepingWrites = 2; // Hourly total and snapshot.
+  expect(changes).toBe(staleRequests * writesPerStaleRequest + bookkeepingWrites);
+  expect(totals()).toMatchObject([{ requests: requestCount, costUsd: expect.closeTo(costUsd * requestCount, 5),
+    uncachedCostUsd: expect.closeTo(uncachedCostUsd * requestCount, 5) }]);
+  for (const [table, count] of [['requests', requestCount], ['usage_identities', 2 * requestCount]] as const) {
+    const priced = db.prepare(`SELECT count(*) FROM ${table} WHERE json_extract(event, '$.costUsd') = ? AND json_extract(event, '$.uncachedCostUsd') = ?`).pluck();
+    expect(priced.get(costUsd, uncachedCostUsd)).toBe(count);
   }
-  expect(prepare.mock.calls.some(([sql]) => /SELECT .*FROM usage_identities WHERE row_id/i.test(sql))).toBe(false);
-  prepare.mockRestore();
-  expect(totals()[0]!.costUsd).toBeCloseTo(costs(e).costUsd * requestCount, 5);
 });
 
 it('invalidates transferred costs in the import transaction and reprices after reopening', () => {

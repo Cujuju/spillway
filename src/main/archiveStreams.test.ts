@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { CAPTURE_BODY_LIMIT, CAPTURE_CHUNK_BYTES, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
-import { durableTransaction, openActivityDb, type Db } from './activityDb';
+import { openActivityDb, type Db } from './activityDb';
+import { queryPlan, traceActivitySql } from './activitySql.fixture';
 import { ArchiveStore } from './archiveStore';
 import { pieceBytes } from './archivePieces';
 import { parseActivityEvent } from './sse';
-import { dbs, setup, stream, ingest } from './archiveStreams.fixture';
+import { connect, dbs, setup, stream, ingest } from './archiveStreams.fixture';
 
 function appendRequest(db: Db, archive: ArchiveStore, capture: CaptureRecord, upstreamId?: string): void {
   const event = parseActivityEvent(JSON.stringify({
@@ -127,16 +128,28 @@ it('finalizes orphaned pending wire captures when a different journal epoch appe
   archive.ingest({ version: 2, epoch: 'replacement-epoch', dropped: 0, records: [] });
   expect(archive.detail('trace-wire-complete')).toMatchObject({ state: 'partial', reason: 'capture-journal-reset' });
 });
-it('indexes message continuation lookups and accounts for a long capture incrementally', () => {
-  const { db, archive } = setup();
-  const plan = db.prepare('EXPLAIN QUERY PLAN SELECT direction,frame_type,frame_at,frame_end FROM archive_wire WHERE entry_id=? AND frame_index=? ORDER BY sequence DESC LIMIT 1').all('entry', 1) as { detail: string }[];
-  expect(plan.some((p) => p.detail.includes('archive_wire_frame'))).toBe(true);
-  const messages = 20_000, request = Buffer.from('x'), response = randomBytes(messages);
-  durableTransaction(db, () => ingest(archive, stream(request, response, { messages })));
+it('indexes message continuation lookups and accounts for a multi-page capture incrementally', () => {
+  const { db, archive, key } = setup();
+  const messages = 20, request = Buffer.from('x'), response = randomBytes(messages);
+  const records = stream(request, response, { messages });
+  // Finalization counts all frames once. Trace the open capture across page boundaries.
+  const { reads, writes } = traceActivitySql(db, key, (traced) => ingest(connect(traced).archive, records.slice(0, -1)));
+  const chunkReads = [...reads, ...writes].filter((sql) => /\b(?:FROM|JOIN)\s+archive_(?:pieces|wire)\b/i.test(sql));
+  expect(chunkReads).toHaveLength(records.filter((record) => record.event === 'data').length);
+  for (const sql of chunkReads) {
+    expect(sql).not.toMatch(/\b(?:sum|total|count)\s*\(/i);
+    expect(sql).toMatch(/\bLIMIT\s+1(?:\.0+)?\s*$/i);
+    expect(queryPlan(db, sql)).toEqual([expect.stringContaining('archive_wire_frame (entry_id=? AND frame_index=?)')]);
+  }
+  const expectTotals = () => {
+    const totals = db.prepare('SELECT coalesce((SELECT sum(length(bytes)) FROM archive_pieces),0)+(SELECT sum(stored_bytes) FROM archive_entries) AS bytes').get() as { bytes: number };
+    expect(archive.status()).toMatchObject({ storedBytes: totals.bytes, bytes: request.length + response.length });
+  };
+  expectTotals();
+  ingest(archive, records.slice(-1));
   expect(wireBytes(db, 'response').equals(response)).toBe(true);
-  const totals = db.prepare('SELECT coalesce((SELECT sum(length(bytes)) FROM archive_pieces),0)+(SELECT sum(stored_bytes) FROM archive_entries) AS bytes').get() as { bytes: number };
-  expect(archive.status()).toMatchObject({ storedBytes: totals.bytes, bytes: request.length + response.length });
-}, 30_000);
+  expectTotals();
+});
 it('rolls back invalid offsets, gaps and terminal digests before acknowledging the cursor', () => {
   const { db, archive } = setup(), records = stream(Buffer.from('abc'), Buffer.from('def'));
   ingest(archive, records.slice(0, 1));

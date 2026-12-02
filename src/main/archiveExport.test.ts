@@ -51,7 +51,7 @@ function observe(store: ArchiveStore, sequence = 1) {
 }
 async function finish(exporter: ArchiveExporter, job: ArchiveExportJob, file: string) {
   exporter.start(job.id, file);
-  await vi.waitFor(() => expect(['preview', 'writing', 'finalizing']).not.toContain(exporter.status(job.id).state));
+  await exporter['running'];
   return exporter.status(job.id);
 }
 function read(file: string) {
@@ -223,15 +223,18 @@ it('keeps new attempt provenance after Activity retention/body expiry and cancel
 it('treats atomic rename as the non-cancelable commit point and replaces an approved existing file only after a verified stream', async () => {
   const { store, exporter, dir } = setup(); ingest(store, [fixture()]);
   const original = vi.mocked(io.rename).getMockImplementation()!;
-  let release!: () => void; const ready = new Promise<void>((resolve) => { release = resolve; });
-  vi.mocked(io.rename).mockImplementationOnce(async (...args) => { await ready; await original(...args); });
+  let enter!: () => void, release!: () => void;
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked(io.rename).mockImplementationOnce(async (...args) => { enter(); await released; await original(...args); });
   const file = path.join(dir, 'replace.jsonl'); writeFileSync(file, 'existing'); const job = exporter.prepare({});
-  exporter.start(job.id, file);
+  const finished = finish(exporter, job, file);
   try {
-    await vi.waitFor(() => expect(exporter.status(job.id).state).toBe('finalizing'));
+    await Promise.race([entered, finished]);
+    expect(exporter.status(job.id).state).toBe('finalizing');
     expect(exporter.cancel(job.id).state).toBe('finalizing'); expect(readFileSync(file, 'utf8')).toBe('existing');
   } finally { release(); }
-  await vi.waitFor(() => expect(exporter.status(job.id).state).toBe('complete')); read(file);
+  expect((await finished).state).toBe('complete'); read(file);
 });
 
 it('isolates locked crash-leftover cleanup, keeps its recovery marker and retries without breaking Activity', async () => {

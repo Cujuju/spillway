@@ -1,7 +1,14 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { TRACE_ATTEMPT_PAGE_SIZE, TRACE_PAGE_SIZE, TRACE_SCAN_LIMIT } from '@shared/sessionTrace';
 import type { CaptureRecord } from '@shared/archive';
+import { traceActivitySql } from './activitySql.fixture';
+import { TraceStore } from './traceStore';
 import { at, event, setup, query } from './traceStore.fixture';
+
+vi.mock('@shared/sessionTrace', async (original) => ({
+  ...await original<typeof import('@shared/sessionTrace')>(),
+  TRACE_ATTEMPT_PAGE_SIZE: 4, TRACE_PAGE_SIZE: 3, TRACE_SCAN_LIMIT: 16,
+}));
 
 it('pages stable attempt tuples and ranked nodes after cursor-row deletion, binding cursors to their query', () => {
   const { log, observe, edit } = setup();
@@ -50,14 +57,26 @@ it('direct-child filtering retains all own attempts, including observations with
 });
 
 it('bounds large reads and returns explicit partial coverage while exact node queries reach outside the sample', () => {
-  const { log, edit } = setup();
+  const { log, edit, config } = setup();
   log.traceQuery(query);
-  edit((db) => db.transaction(() => {
-    const stmt = db.prepare('INSERT INTO requests(day,failed,event) VALUES(?,?,?)');
-    for (let i = 0; i < TRACE_SCAN_LIMIT + 2; i++) stmt.run(at.slice(0, 10), 0, JSON.stringify(event({ sessionId: `codex:${i}`, at: new Date(Date.parse(at) + i).toISOString() })));
-  })());
-  expect(log.traceQuery(query)).toMatchObject({ nodes: expect.any(Array), coverage: { limited: true, scanned: TRACE_SCAN_LIMIT } });
-  expect(log.traceQuery({ ...query, nodeId: 'session:codex:0' }).nodes[0]?.sessionId).toBe('codex:0');
+  edit((db) => {
+    db.transaction(() => {
+      const stmt = db.prepare('INSERT INTO requests(day,failed,event) VALUES(?,?,?)');
+      for (let i = 0; i < TRACE_SCAN_LIMIT + 2; i++) {
+        const sessionId = i === 0 ? 'codex:oldest' : 'codex:recent';
+        stmt.run(at.slice(0, 10), 0, JSON.stringify(event({ sessionId, at: new Date(Date.parse(at) + i).toISOString() })));
+      }
+    })();
+    const { reads } = traceActivitySql(db, config.databaseKey, (traced) => {
+      expect(new TraceStore(traced).query(query)).toMatchObject({ nodes: [{ sessionId: 'codex:recent' }], more: false, coverage: { limited: true, scanned: TRACE_SCAN_LIMIT } });
+    });
+    expect(reads).toHaveLength(2);
+    for (const origin of ['activity', 'archive']) {
+      const sql = reads.find((statement) => statement.includes(`'${origin}' AS origin`));
+      expect.soft(Number(sql?.match(/\bLIMIT\s+(\S+)\s*$/i)?.[1]), origin).toBe(TRACE_SCAN_LIMIT + 1);
+    }
+  });
+  expect(log.traceQuery({ ...query, nodeId: 'session:codex:oldest' }).nodes[0]?.sessionId).toBe('codex:oldest');
   expect(() => log.traceQuery({ from: 'bad' })).toThrow('date range');
   expect(() => log.traceQuery({ from: '2020-01-01', to: '2026-01-01' })).toThrow('90 days');
   expect(() => log.traceQuery({ before: '[]' })).toThrow('cursor');

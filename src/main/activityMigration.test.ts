@@ -2,12 +2,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { addEvent, emptyCounts, localDay, localHourStart } from '@shared/activityCounts';
-import type { ActivityCounts } from '@shared/types';
 import { importLegacyFiles, openActivityDb, totalKey, type Db } from './activityDb';
 import { rebuildRetainedTotals } from './activityMigration';
 import { dailyTotals, storedTotalKey, type ActivityTotal } from './activityTotals';
 import { reconcileUsage } from './usageLedger';
-import { ACTIVITY_FIXTURE_REQUESTS } from './test/activityFixtureSize';
+import { queryPlan, traceActivitySql } from './activitySql.fixture';
 import { key, db, event, store, baseline, rows, sum, legacyPath, setDb } from './activityMigration.fixture';
 
 it('turns a fully retained day into hourly totals that sum to its baseline', () => {
@@ -141,27 +140,20 @@ it('keeps removal attached to the filed baseline day after a time-zone mismatch'
 });
 
 it('rebuilds the bulk fixture with one ordered request scan', () => {
-  const requestCount = ACTIVITY_FIXTURE_REQUESTS;
-  const dayCount = 30;
-  const insert = db.prepare('INSERT INTO requests (day, failed, event) VALUES (?, 0, ?)');
-  db.transaction(() => {
-    for (let day = 1; day <= dayCount; day++) {
-      const e = event(new Date(2026, 8, day, 12).toISOString());
-      const total = baseline([e]);
-      for (const k of Object.keys(emptyCounts()) as (keyof ActivityCounts)[]) total[k] *= requestCount / dayCount;
-      db.prepare('UPDATE activity_totals SET total = ? WHERE key = ?').run(JSON.stringify(total), totalKey(total));
-      for (let n = 0; n < requestCount / dayCount; n++) insert.run(total.day, JSON.stringify({ ...e, requestId: `bulk-${day}-${n}` }));
-    }
-  })();
-  const prepare = vi.spyOn(db, 'prepare');
-  const started = performance.now();
-  db.transaction(() => rebuildRetainedTotals(db))();
-  console.info(`${requestCount} requests rebuild: ${Math.round(performance.now() - started)} ms`);
-  const scans = prepare.mock.calls.filter(([sql]) => /SELECT .*FROM requests/i.test(sql));
-  expect(scans).toHaveLength(1);
-  prepare.mockRestore();
-  expect(sum(rows()).requests).toBe(requestCount);
-  expect(rows().every((t) => t.start !== undefined)).toBe(true);
+  const hours = ['2026-10-20T12:05:00Z', '2026-10-21T12:05:00Z'].map((at) => {
+    const events = [event(at), event(at, { failed: true })];
+    events.forEach(store);
+    return { ...baseline(events), start: localHourStart(Date.parse(at)) };
+  });
+
+  const { reads } = traceActivitySql(db, key, (traced) => traced.transaction(() => rebuildRetainedTotals(traced))());
+  const requestReads = reads.filter((sql) => /\brequests\b/i.test(sql));
+  expect(requestReads).toEqual([expect.stringMatching(/\bORDER BY day\b/i)]);
+  const plan = queryPlan(db, requestReads[0]!);
+  expect(plan.filter((detail) => /^(?:SCAN|SEARCH)\b/.test(detail))).toEqual([expect.stringMatching(/^(?:SCAN|SEARCH) requests\b/)]);
+  // Day order must come from the index, not a sort of every request.
+  expect(plan).not.toContainEqual(expect.stringMatching(/TEMP B-TREE/));
+  expect(rows().sort((a, b) => a.start! - b.start!)).toEqual(hours);
 });
 
 it('removes the physical legacy key after normalizing a missing client and source', () => {

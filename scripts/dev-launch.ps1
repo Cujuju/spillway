@@ -90,8 +90,13 @@ function Show-RunningApp {
     if ($window) { [void](New-Object -ComObject WScript.Shell).AppActivate($window.Id); return }
     if (-not $SingleInstance) { return }
     # Hidden in the tray: trigger Electron's second-instance handler so the running app shows its window.
+    # Skip helper Electron processes (--dev-splash) so clicking during startup never launches a second stale app.
     $main = Get-CimInstance Win32_Process -Filter "Name = 'electron.exe'" |
-        Where-Object { $_.ExecutablePath -like "$Project\node_modules\*" -and $_.CommandLine -notmatch '--type=' } |
+        Where-Object {
+            $_.ExecutablePath -like "$Project\node_modules\*" -and
+            $_.CommandLine -notmatch '--type=' -and
+            $_.CommandLine -notmatch '(?:^|\s)--dev-splash(?:\s|$)'
+        } |
         Select-Object -First 1
     if ($main) {
         Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue

@@ -94,8 +94,10 @@ export default {
     const now = Math.floor(Date.now() / 1000);
     // A start goes to the app's push-to-start token and asks iOS for the new activity's update token.
     const start = input.start === true;
+    // `origin` lets the app refuse starts from a desktop it isn't bound to.
+    const origin = typeof input.origin === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.origin) ? input.origin : undefined;
     const aps = start
-      ? { timestamp: now, event: 'start', 'content-state': input.content, 'attributes-type': 'QuotaAttributes', attributes: {},
+      ? { timestamp: now, event: 'start', 'content-state': input.content, 'attributes-type': 'QuotaAttributes', attributes: origin ? { origin } : {},
         alert: { title: 'Spillway', body: 'Quota bars are back on your Lock Screen.' }, 'input-push-token': 1 }
       : { timestamp: now, event: 'update', 'content-state': input.content };
     const payload = JSON.stringify({ aps });

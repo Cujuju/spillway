@@ -233,6 +233,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         guard let index = desktops.firstIndex(where: { $0.id == id }) else { throw CompanionError.listChanged }
         let desktop = desktops.remove(at: index)
         try PairingStore.save(desktops)
+        // Best effort: stops the removed desktop restarting Live Activities on this phone.
+        Task { [weak self] in _ = try? await self?.request(desktop.pairing, operation: .registerActivity(QuotaActivityController.optOut)) }
         results[desktop.id] = nil
         if activeID == desktop.id { activeID = nil }
         if desktops.isEmpty || lastSnapshot?.desktopID == desktop.id { lastSnapshot = nil }

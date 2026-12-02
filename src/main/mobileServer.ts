@@ -14,7 +14,7 @@ function reply(res: ServerResponse, status: number, value: unknown): void {
 }
 
 export type ActivityRegister = (
-  payload: { id: string; token: string; hidden: string[]; sandbox?: boolean; startToken?: string } | { end: true },
+  payload: { id: string; token: string; hidden: string[]; sandbox?: boolean; startToken?: string; origin?: string } | { end: true },
   phoneId: string | null,
   isAuthorized: () => boolean,
   signal: AbortSignal,

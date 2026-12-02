@@ -1,6 +1,7 @@
 import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl, quotaActivityContent } from '@shared/mobileQuotaActivity';
 import { mobileQuotaSnapshot } from './mobileData';
-import { getSettings } from './settingsStore';
+import { logLiveActivity } from './liveActivityLog';
+import { getSecrets, getSettings, setMobileActivities } from './settingsStore';
 import { usage } from './usagePoller';
 
 interface Registration { id: string; token: string; hidden: string[]; sandbox?: boolean }
@@ -29,12 +30,37 @@ function resolveRelayEndpoint(): string {
   return endpoint;
 }
 
+/** Restored registrations stay authorized while their phone (or legacy access, for null) stays paired. */
+function paired(phoneId: string | null): boolean {
+  const secrets = getSecrets();
+  if (!secrets.mobileAccess) return false;
+  return phoneId === null ? !secrets.mobileLegacyRevoked : (secrets.mobilePhones ?? []).some((phone) => phone.id === phoneId);
+}
+
 export function mobileActivityPush() {
   const activities = new Map<string, Entry>();
   const candidates = new Map<string, Entry>();
   const minSendAtByToken = new Map<string, number>();
   const shutdown = new AbortController();
   let pending = Promise.resolve();
+
+  // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
+  const stored = getSecrets().mobileActivities ?? [];
+  for (const { id, token, hidden, sandbox, phoneId, expires } of stored) {
+    if (expires <= Date.now() || !paired(phoneId)) {
+      logLiveActivity('removed', id, expires <= Date.now() ? 'expired' : 'unpaired');
+      continue;
+    }
+    activities.set(id, { registration: { id, token, hidden, sandbox }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires });
+    logLiveActivity('restored', id);
+  }
+
+  function persist() {
+    const saved = [...activities.values()].map(({ registration: { id, token, hidden, sandbox }, phoneId, expires }) =>
+      ({ id, token, hidden, sandbox: sandbox === true, phoneId, expires }));
+    setMobileActivities(saved).catch((error: unknown) => console.error('[live-activity] could not save registrations:', error));
+  }
+  if (activities.size < stored.length) persist();
 
   function checkAuthorization(entry: Entry) {
     shutdown.signal.throwIfAborted();
@@ -71,23 +97,31 @@ export function mobileActivityPush() {
       method: 'POST', redirect: 'error',
       signal: signal ?? AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, sandbox: sandbox === true, content }),
+    }).catch((error: unknown) => {
+      logLiveActivity('failed', id, error instanceof Error ? error.name : 'error');
+      throw error;
     });
-    if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry);
+    logLiveActivity(response.ok ? 'delivered' : 'failed', id, String(response.status));
+    if (response.status === 410 && activities.get(id) === entry) remove(activities, id, entry, 'ended');
     if (!response.ok) throw new Error('Live Activity delivery failed.');
     if (minSendAtByToken.get(token) === minSendAt) minSendAtByToken.delete(token);
     entry.last = { bars, quotaTime: content.quotaTime, sentAt: Date.now() };
     return content;
   }
 
-  function remove(entries: Map<string, Entry>, key: string, entry: Entry) {
+  function remove(entries: Map<string, Entry>, key: string, entry: Entry, reason: string) {
     entries.delete(key);
     minSendAtByToken.delete(entry.registration.token);
     entry.controller.abort();
+    if (entries !== activities) return;
+    logLiveActivity('removed', key, reason);
+    persist();
   }
 
   async function refreshEntry(id: string, entry: Entry, snapshot: Snapshot) {
     if (activities.get(id) !== entry || candidates.has(id)) return;
-    if (entry.expires <= Date.now() || !entry.isAuthorized()) return remove(activities, id, entry);
+    if (entry.expires <= Date.now()) return remove(activities, id, entry, 'expired');
+    if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
     entry.sending = deliver(entry, snapshot).finally(() => { entry.sending = undefined; });
     return entry.sending;
   }
@@ -136,6 +170,8 @@ export function mobileActivityPush() {
         registerSignal.throwIfAborted();
         activities.set(id, entry);
         previous?.controller.abort();
+        logLiveActivity('registered', id);
+        persist();
         return content;
       } catch (error) {
         if (attempted) {
@@ -154,7 +190,7 @@ export function mobileActivityPush() {
     revoke(phoneId: string | null) {
       for (const entries of [activities, candidates]) {
         for (const [key, entry] of entries) {
-          if (entry.phoneId === phoneId) remove(entries, key, entry);
+          if (entry.phoneId === phoneId) remove(entries, key, entry, 'revoked');
         }
       }
     },

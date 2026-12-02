@@ -24,6 +24,13 @@ export const appPaths = {
   get secretsFile() {
     return path.join(this.root, 'secrets.bin');
   },
+  /** Live Activity registrations and relay deliveries (liveActivityLog.ts); the previous file is kept beside it. */
+  get liveActivityLogFile() {
+    return path.join(this.root, 'live-activity.log');
+  },
+  get liveActivityPrevLogFile() {
+    return path.join(this.root, 'live-activity.prev.log');
+  },
   get historyFile() {
     return path.join(activityStorage().directory, ACTIVITY_FILES.history);
   },

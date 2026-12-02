@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ClientLogWatcher } from './clientLogWatcher';
 import { clientLogKey, isClientLogFile, shouldSkipClientLogPath, t3UserdataDir, type ClientLogProvider } from './clientLogPaths';
 import { readAllAntigravityParents } from './antigravityParents';
-import { clientLogFiles, importClientFile, isDirectory, type ImportSink } from './clientLogImport';
+import { clientFileWork, clientLogFiles, importClientFile, isDirectory, type ImportSink } from './clientLogImport';
 export { clientLogFiles, importClientFile, readAntigravityOAuthEmail, type Checkpoint, type ImportSink } from './clientLogImport';
 
 /** Batch streaming appends at the existing cadence. */
@@ -51,16 +51,28 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
     let dirty = false;
     const state: import('@shared/ipc').ActivityImportState = { state: 'importing', filesDone: 0, filesTotal: 0, recordsImported: 0, error: null };
     const pending: { file: string; root: (typeof roots)[number] }[] = [];
+    // A walked directory and its own watcher events can name the same file. Exact paths: case-folding would merge distinct files.
+    const queued = new Set<string>();
     const walk = async (dir: string, root: (typeof roots)[number]) => {
       for await (const file of clientLogFiles(dir, root.provider)) {
         if (stopped) return;
+        await queue(file, root);
+      }
+    };
+    /** Counts only files with unread bytes, so progress reflects import work, not every log on disk. */
+    const queue = async (file: string, root: (typeof roots)[number]) => {
+      // A failed check falls through to the import, which records the error for this file.
+      const work = await clientFileWork(file, sink).catch(() => 'import' as const);
+      if (work === 'directory') await walk(file, root);
+      else if (work === 'import' && !queued.has(path.resolve(file))) {
+        queued.add(path.resolve(file));
         pending.push({ file, root });
         state.filesTotal++;
       }
     };
     let lastProgress = 0;
-    const reportProgress = () => {
-      if (Date.now() - lastProgress < IMPORT_PROGRESS_INTERVAL_MS) return;
+    const reportProgress = (force = false) => {
+      if (state.filesTotal === 0 || (!force && Date.now() - lastProgress < IMPORT_PROGRESS_INTERVAL_MS)) return;
       progress({ ...state });
       lastProgress = Date.now();
     };
@@ -75,7 +87,6 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
         return committed;
       },
     };
-    reportProgress();
     try {
       const now = Date.now();
       const work = roots.map((root) => {
@@ -100,17 +111,16 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
             root.lastReconcile = now;
           } else for (const file of dirtyFiles) {
             if (shouldSkipClientLogPath(file, root.provider)) continue;
-            if (isClientLogFile(file, root.provider)) {
-              pending.push({ file, root });
-              state.filesTotal++;
-            } else if (await isDirectory(file)) await walk(file, root);
+            if (isClientLogFile(file, root.provider)) await queue(file, root);
+            else if (await isDirectory(file)) await walk(file, root);
           }
         } catch (e) {
           root.reconcile = true;
           state.error = `Local usage scan failed: ${String(e)}`;
         }
       }
-      reportProgress();
+      // First update after discovery, so the banner never shows a partial total.
+      reportProgress(true);
       for (const { file, root } of pending) {
         if (stopped) return;
         try {

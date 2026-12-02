@@ -102,9 +102,8 @@ it.each(['truncate', 'replace', 'backwards'])('restarts after %s even with a val
       const replacement = await stat(file, { bigint: true });
       const cp = JSON.parse(state!);
       expect([replacement.dev.toString(), replacement.ino.toString()]).not.toEqual([cp.dev, cp.ino]);
-      // Simulate Windows birthtime tunnelling and a coincident ctime; only file identity can invalidate this checkpoint.
+      // Simulate Windows birthtime tunnelling; only file identity can invalidate this checkpoint.
       cp.birthtime = Number(replacement.birthtimeNs) / 1e6;
-      cp.ctime = Number(replacement.ctimeNs) / 1e6;
       state = JSON.stringify(cp);
     } else {
       await appendFile(file, '{}\n');
@@ -123,8 +122,8 @@ it.each(['truncate', 'replace', 'backwards'])('restarts after %s even with a val
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-it('restarts on changed ctime even when file identity, birthtime, mtime and anchor are unchanged', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-reused-inode-'));
+it('keeps the checkpoint when only ctime changes (metadata-only touch)', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-ctime-'));
   const file = path.join(dir, 'log.jsonl');
   const NS_PER_SECOND = 1_000_000_000n;
   let state: string | undefined;
@@ -137,9 +136,9 @@ it('restarts on changed ctime even when file identity, birthtime, mtime and anch
       ctimeNs: raw.ctimeNs + NS_PER_SECOND } as never);
     vi.mocked(open).mockClear();
     vi.mocked(parseClientLine).mockClear();
-    await importClientFile(file, 'claude', sink);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(parseClientLine).toHaveBeenCalledTimes(2);
+    expect(await importClientFile(file, 'claude', sink)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(parseClientLine).not.toHaveBeenCalled();
     expect(JSON.parse(state!)).toMatchObject({ offset: 6, complete: true });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -186,9 +185,41 @@ it('polls without resets when unchanged or when accounting skips duplicate recor
       const progress = vi.fn((p) => { if (p.state === 'idle') done(); });
       const stop = startClientLogSync(sink, changed, progress);
       await idle; await stop();
-      expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ state: 'idle', filesDone: 1, filesTotal: 1 });
+      // Only files with unread bytes count; an unchanged log never shows the importing state.
+      const files = poll === 0 ? 1 : 0;
+      expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ state: 'idle', filesDone: files, filesTotal: files });
+      if (poll > 0) expect(progress.mock.calls.map(([p]) => p.state)).toEqual(['idle']);
     }
     expect(changed).not.toHaveBeenCalled();
+  } finally { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
+});
+
+it('reports the full work total in its first importing update, past legacy checkpoint upgrades', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-total-'));
+  vi.stubEnv('CLAUDE_CONFIG_DIR', dir);
+  vi.stubEnv('CODEX_HOME', path.join(dir, 'codex'));
+  vi.stubEnv('T3_USERDATA_DIR', path.join(dir, 't3'));
+  vi.stubEnv('GEMINI_HOME', path.join(dir, 'gemini'));
+  const states = new Map<string, string>();
+  const sink: ImportSink = { checkpoint: (f) => states.get(f), importBatch: (f, s) => { states.set(f, s); } };
+  const projects = path.join(dir, 'projects');
+  try {
+    await mkdir(projects);
+    await writeFile(path.join(projects, 'a.jsonl'), '{}\n');
+    await importClientFile(path.join(projects, 'a.jsonl'), 'claude', sink);
+    for (const [key, value] of states) { const cp = JSON.parse(value); delete cp.version; states.set(key, JSON.stringify(cp)); }
+    await writeFile(path.join(projects, 'b.jsonl'), '{}\n');
+    await writeFile(path.join(projects, 'c.jsonl'), '{}\n');
+    let done!: () => void;
+    const idle = new Promise<void>((resolve) => { done = resolve; });
+    const progress = vi.fn((p) => { if (p.state === 'idle') done(); });
+    const stop = startClientLogSync(sink, vi.fn(), progress);
+    await idle; await stop();
+    const updates = progress.mock.calls.map(([p]) => p);
+    const totals = updates.filter((p) => p.state === 'importing').map((p) => p.filesTotal);
+    expect(totals.length).toBeGreaterThan(0);
+    expect(totals.every((total) => total === 2)).toBe(true);
+    expect(updates.at(-1)).toMatchObject({ state: 'idle', filesDone: 2, filesTotal: 2 });
   } finally { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
 });
 

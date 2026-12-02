@@ -11,7 +11,8 @@ it('imports old-file appends without walking and does no filesystem work on an i
   await appendFile(file(), line('b'));
   root().emit('change', path.relative(path.join(dir, 'projects'), file()));
   await poll();
-  expect(readdir).not.toHaveBeenCalled(); expect(stat).toHaveBeenCalledTimes(1);
+  // The work check stats once; the import re-stats so its snapshot is taken just before it opens the file.
+  expect(readdir).not.toHaveBeenCalled(); expect(stat).toHaveBeenCalledTimes(2);
   expect(log.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(2);
 });
 

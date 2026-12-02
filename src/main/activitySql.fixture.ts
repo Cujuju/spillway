@@ -7,14 +7,16 @@ export function queryPlan(db: Db, sql: string): string[] {
 }
 
 export function traceActivitySql(db: Db, key: string, work: (traced: Db) => void) {
-  const reads: string[] = [];
+  const reads: string[] = [], writes: string[] = [];
   const traced = new Database(db.name, { fileMustExist: true, verbose(sql) {
-    if (typeof sql === 'string' && /^\s*(SELECT|WITH)\b/i.test(sql)) reads.push(sql);
+    if (typeof sql !== 'string') return;
+    if (/^\s*(SELECT|WITH)\b/i.test(sql)) reads.push(sql);
+    else if (/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) writes.push(sql);
   } });
   try {
     traced.pragma("cipher='chacha20'");
     traced.pragma(`hexkey='${key}'`);
     work(traced);
-    return { reads: [...reads], changes: traced.prepare('SELECT total_changes()').pluck().get() };
+    return { reads: [...reads], writes, changes: traced.prepare('SELECT total_changes()').pluck().get() };
   } finally { traced.close(); }
 }

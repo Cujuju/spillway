@@ -135,6 +135,11 @@ jobs:
       - name: Smoke
         if: matrix.platform == 'darwin'
         run: pnpm smoke
+      # Ubuntu 24.04's AppArmor blocks unprivileged user namespaces, so Chromium falls back to the setuid helper, which an
+      # unprivileged install can't provide, and aborts. Allow namespaces: the AppImage uses that sandbox (docs/linux.md).
+      - name: Allow Chromium's namespace sandbox on Linux
+        if: matrix.platform == 'linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Smoke test on Linux
         if: matrix.platform == 'linux'
         run: xvfb-run --auto-servernum pnpm smoke

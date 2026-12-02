@@ -72,9 +72,9 @@
     .splash-window {
       height: 100%;
       display: grid;
-      grid-template-rows: 1fr auto;
+      grid-template-rows: 1fr auto auto;
       justify-items: center;
-      padding-bottom: 22px;
+      padding-bottom: 18px;
       overflow: hidden;
       border: 1px solid var(--edge);
       border-radius: var(--splash-radius);
@@ -88,11 +88,9 @@
     }
 
     .splash-hero {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
+      display: grid;
+      place-items: center;
+      width: 100%;
     }
 
     .splash-mark { position: relative; isolation: isolate; display: flex; }
@@ -123,13 +121,12 @@
 
     .splash-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-    .splash-name { font-size: 20px; font-weight: 600; letter-spacing: 0.2px; }
+    .splash-name { font-size: 20px; font-weight: 600; letter-spacing: 0.2px; line-height: 1.2; margin-bottom: 12px; }
 
     .splash-foot {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 8px;
       width: 100%;
     }
 
@@ -137,6 +134,7 @@
       position: relative;
       width: var(--track-w);
       height: var(--track-h);
+      margin-bottom: 8px;
       border-radius: 999px;
       background: var(--track-bg);
       box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.2);
@@ -167,15 +165,18 @@
       box-shadow: 0 0 var(--fill-glow-blur) color-mix(in srgb, var(--accent) var(--fill-glow-mix), transparent);
     }
 
-    .splash-status { font-size: 12px; color: var(--muted); }
+    .splash-status { font-size: 12px; line-height: 1.3; color: var(--muted); }
 
-    .splash-meta, .splash-total {
-      margin-top: -4px;
-      min-height: 15px;
+    .splash-total, .splash-meta {
+      margin-top: 2px;
+      min-height: 14px;
       font-size: 11px;
+      line-height: 1.25;
       color: color-mix(in srgb, var(--muted) 72%, transparent);
       font-variant-numeric: tabular-nums;
     }
+
+    .splash-meta { margin-top: 1px; }
 
     .splash-window[data-done] .splash-progress::before { animation: none; opacity: 0; }
     .splash-window[data-overdue] .splash-meta { color: var(--warn); }
@@ -197,15 +198,15 @@
       <div class="splash-mark">
         <div class="splash-tile"><img src="../icon.png" alt="" /></div>
       </div>
-      <h1 class="splash-name" id="splash-name">Spillway</h1>
     </main>
+    <h1 class="splash-name" id="splash-name">Spillway</h1>
     <footer class="splash-foot">
       <div class="splash-progress" id="splash-progress" role="progressbar" aria-label="Startup progress" aria-valuemin="0" aria-valuemax="100">
         <div class="splash-progress-fill"></div>
       </div>
       <p class="splash-status" id="splash-status">Starting&hellip;</p>
-      <p class="splash-meta" id="splash-meta"></p>
       <p class="splash-total" id="splash-total"></p>
+      <p class="splash-meta" id="splash-meta"></p>
     </footer>
   </div>
   <script src="splash-progress.js"></script>

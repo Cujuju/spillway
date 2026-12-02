@@ -15,7 +15,7 @@ const READ_CHUNK_BYTES = 256 * 1024;
 const MAX_BATCH_LINES = 128;
 /** Identity-aware checkpoints; unchanged legacy files adopt identity without replay. */
 const CHECKPOINT_VERSION = 2;
-export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; ctime: number; anchor: string; complete?: boolean; version?: number }
+export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number }
 export interface ImportSink {
   checkpoint(file: string): string | undefined;
   /** False means only the checkpoint changed; void preserves sinks without accounting feedback. */
@@ -80,31 +80,56 @@ async function* archiveChunks(file: string, offset: number): AsyncGenerator<Buff
   } finally { input.destroy(); decoded.destroy(); }
 }
 
+interface FileCheckpoint {
+  key: string; archived: boolean; cp: Checkpoint | undefined;
+  info: { size: number; mtimeMs: number; birthtimeMs: number }; identity: { dev: string; ino: string };
+}
+
+/** Stats a log; returns its still-valid checkpoint. Ignores ctime, which metadata-only touches change. Misses a same-size rewrite keeping identity, birthtime and mtime. */
+async function readFileCheckpoint(file: string, sink: ImportSink): Promise<FileCheckpoint | 'directory' | 'other'> {
+  const raw = await stat(file, { bigint: true });
+  if (raw.isDirectory()) return 'directory';
+  if (!raw.isFile()) return 'other';
+  const key = clientLogKey(file);
+  const info = { size: Number(raw.size), mtimeMs: statMs(raw.mtimeNs), birthtimeMs: statMs(raw.birthtimeNs) };
+  const identity = { dev: raw.dev.toString(), ino: raw.ino.toString() };
+  const saved = sink.checkpoint(key);
+  const archived = file.endsWith('.zst');
+  let cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
+  if (cp && cp.version !== CHECKPOINT_VERSION) {
+    if (cp.size === info.size && cp.mtime === info.mtimeMs) {
+      cp = { ...cp, version: CHECKPOINT_VERSION, birthtime: info.birthtimeMs, ...identity };
+      sink.importBatch(key, JSON.stringify(cp), []);
+    } else cp = undefined;
+  }
+  // Some network filesystems expose no stable identity. Metadata and anchors remain authoritative there.
+  const hasIdentity = (dev: string, ino: string) => !!dev && !!ino && dev !== '0' && ino !== '0';
+  const replaced = cp && hasIdentity(cp.dev, cp.ino) && hasIdentity(identity.dev, identity.ino)
+    && (cp.dev !== identity.dev || cp.ino !== identity.ino);
+  if (cp && (replaced || info.size < cp.size || info.mtimeMs < cp.mtime || info.birthtimeMs !== cp.birthtime || (info.mtimeMs !== cp.mtime && (archived || info.size === cp.size)))) cp = undefined;
+  return { key, archived, cp, info, identity };
+}
+
+const upToDate = ({ cp, info }: FileCheckpoint) => !!cp?.complete && cp.size === info.size && cp.mtime === info.mtimeMs;
+
+/** What a scan must do with a path: import it, walk it as a directory, or skip it. Missing paths are skipped. */
+export async function clientFileWork(file: string, sink: ImportSink): Promise<'import' | 'directory' | 'skip'> {
+  try {
+    const state = await readFileCheckpoint(file, sink);
+    if (state === 'directory') return 'directory';
+    return state === 'other' || upToDate(state) ? 'skip' : 'import';
+  } catch (e) { if (missing(e)) return 'skip'; throw e; }
+}
+
 /** Checkpoints only complete lines. Partial UTF-8 characters and partial JSON remain unread until the next scan. */
 export async function importClientFile(file: string, provider: ClientLogProvider, sink: ImportSink, stopped = () => false): Promise<boolean | 'directory'> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    const raw = await stat(file, { bigint: true });
-    if (raw.isDirectory()) return 'directory';
-    if (!raw.isFile()) return false;
-    const key = clientLogKey(file);
-    const info = { size: Number(raw.size), mtimeMs: statMs(raw.mtimeNs), birthtimeMs: statMs(raw.birthtimeNs), ctimeMs: statMs(raw.ctimeNs) };
-    const identity = { dev: raw.dev.toString(), ino: raw.ino.toString(), ctime: info.ctimeMs };
-    const saved = sink.checkpoint(key);
-    const archived = file.endsWith('.zst');
-    let cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
-    if (cp && cp.version !== CHECKPOINT_VERSION) {
-      if (cp.size === info.size && cp.mtime === info.mtimeMs) {
-        cp = { ...cp, version: CHECKPOINT_VERSION, birthtime: info.birthtimeMs, ...identity };
-        sink.importBatch(key, JSON.stringify(cp), []);
-      } else cp = undefined;
-    }
-    // Some network filesystems expose no stable identity. Metadata and anchors remain authoritative there.
-    const hasIdentity = (dev: string, ino: string) => !!dev && !!ino && dev !== '0' && ino !== '0';
-    const replaced = cp && hasIdentity(cp.dev, cp.ino) && hasIdentity(identity.dev, identity.ino)
-      && (cp.dev !== identity.dev || cp.ino !== identity.ino);
-    if (cp && (replaced || (cp.ctime !== info.ctimeMs && cp.size === info.size) || info.size < cp.size || info.mtimeMs < cp.mtime || info.birthtimeMs !== cp.birthtime || (info.mtimeMs !== cp.mtime && (archived || info.size === cp.size)))) cp = undefined;
-    if (cp?.complete && cp.size === info.size && cp.mtime === info.mtimeMs) return false;
+    const state = await readFileCheckpoint(file, sink);
+    if (state === 'directory') return 'directory';
+    if (state === 'other' || upToDate(state)) return false;
+    const { key, archived, info, identity } = state;
+    let { cp } = state;
     let anchorTail: Buffer = Buffer.alloc(0);
     if (!archived) {
       handle = await open(file, 'r');

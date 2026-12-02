@@ -5,6 +5,7 @@ import { spillwayNotice } from '@shared/notice';
 import { app, dialog, nativeTheme, session } from 'electron';
 import { hasTransferSwitch, runTransferMode } from './dataTransfer';
 import { APP_ID, APP_NAME } from '@shared/app';
+import { EVENTS } from '@shared/ipcChannels';
 import { minuteToClock } from '@shared/windowStartSettings';
 import { history } from './historyStore';
 import { getSettings, loadSecrets, onSettingsChange } from './settingsStore';
@@ -13,53 +14,38 @@ import { promptSecretsRecovery } from './secretsRecovery';
 import { confirmsSystemQuit, requestQuit } from './quit';
 import { watchQuitEvents } from './quitReason';
 import { activityStorage } from './paths';
+import {
+  bindBootSplash, closeSplashWindow, createSplashWindow, finishSplashStep,
+  isBootHandoffPending, keepHiddenAtBoot, markMainWindowReady, markMainWindowShown, requestShowAfterBoot,
+} from './bootSplash';
 
 if (hasTransferSwitch()) void runTransferMode();
-else void startNormalApp();
+else startNormalApp();
 
-async function startNormalApp(): Promise<void> {
-  const { EVENTS } = await import('@shared/ipc');
-  const { activityLog, applyCatalogPrices, priceCatalog, stopActivityReprice } = await import('./activityService');
-  const { installAppMenu } = await import('./appMenu');
-  const { activity } = await import('./activityStream');
-  const { archiveSync } = await import('./archiveSync');
-  const { clickhouseUploader, cancelClickHouse } = await import('./clickhouseService');
-  const { exportUsage } = await import('./usageExport');
-  const { drainActivity } = await import('./activityShutdown');
-  const { registerIpc, requestedStorageDestination } = await import('./ipc');
-  const { restoreMobileAccess, stopMobileAccess } = await import('./mobileService');
-  const { startAgentApiService, stopAgentApiService } = await import('./agentApiService');
-  const { stopDiagnosticExport } = await import('./diagnosticService');
-  const { invalidateEval } = await import('./evalService');
-  const { thinkingTestRunner } = await import('./thinkingTestService');
-  const { startClientDrift } = await import('./clientDriftService');
-  const { syncPreferredAccounts } = await import('./preferredAccounts');
-  const { proxy } = await import('./proxySupervisor');
-  const { destroyTrays, startTrays, taskbarDark } = await import('./tray');
-  const { updates } = await import('./updater');
-  const { startUpdateInstaller } = await import('./updateInstaller');
-  const { usage } = await import('./usagePoller');
-  const { canaryService } = await import('./canaryService');
-  const { windowStarter } = await import('./windowStarter');
-  const { createMainWindow, isQuitting, mainWindow, markQuitting, onRendererCrashCap, showMainWindow, showWindowAndSend, syncWindowBackground } = await import('./window');
-  const { notify, noticeOverlay, startNotices } = await import('./notifier');
-
+function startNormalApp(): void {
   const isMac = process.platform === 'darwin';
-
   // Dev loads package.json, which has no version; packaged builds carry it (electron-builder.ts).
   if (!app.isPackaged) app.setVersion(__APP_VERSION__);
 
-  const send = (channel: string, payload: unknown) => mainWindow()?.webContents.send(channel, payload);
-
-  const openSettingsSection = (section: string) => showWindowAndSend(EVENTS.onOpenSettings, section);
-
-  function applyLoginItem(): void {
-    if (!app.isPackaged || app.commandLine.hasSwitch('user-data-dir')) return;
-    const g = getSettings().general;
-    if (process.platform === 'linux') return setLinuxLoginItem(g.launchAtLogin, g.startMinimized);
-    // Login-item args are Windows-only; macOS detects a login launch with wasOpenedAtLogin instead.
-    app.setLoginItemSettings(isMac ? { openAtLogin: g.launchAtLogin } : { openAtLogin: g.launchAtLogin, args: g.startMinimized ? [HIDDEN_ARG] : [] });
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
   }
+  // Windows groups notifications and taskbar entries by this id.
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+
+  let showMain: (() => void) | null = null;
+  const reveal = () => {
+    if (isBootHandoffPending() || !showMain) requestShowAfterBoot();
+    else showMain();
+  };
+  app.on('second-instance', reveal);
+  // macOS: clicking the Dock icon reopens the window.
+  app.on('activate', reveal);
+  // Closing the last window keeps running only when close-to-tray is on; window.ts handles the quit.
+  app.on('window-all-closed', () => undefined);
+  // Ensure quitting during boot closes any splash window before full shutdown hooks register.
+  app.on('before-quit', () => closeSplashWindow());
 
   /** A login launch with "Start minimized" on goes straight to the tray. */
   function launchedHidden(): boolean {
@@ -67,163 +53,182 @@ async function startNormalApp(): Promise<void> {
     return process.argv.includes(HIDDEN_ARG);
   }
 
-  function wireEvents(): void {
-    onRendererCrashCap(() => notify(spillwayNotice('windowCrashed', {
-      target: 'window',
-      title: `${APP_NAME} window crashed`,
-      body: 'It kept crashing, so automatic reloads stopped. Click to reload it.',
-      short: 'Window crashed',
-    })));
-    let lastAccountMap = '';
-    let latestAccounts: Record<string, string> | null = null;
-    let resyncAccounts = false;
-    const syncAccountMap = (map: Record<string, string>) => {
-      void activityLog.call('setAccountMap', map).catch((error) => console.error('[activity] account map sync failed:', error));
+  void app.whenReady().then(async () => {
+    let storageWarning: string | undefined;
+    const showPendingWarning = () => {
+      if (!storageWarning) return;
+      const warning = storageWarning;
+      storageWarning = undefined;
+      dialog.showErrorBox('Spillway activity storage', warning);
     };
-    usage.on('snapshot', (s) => {
-      send(EVENTS.onSnapshot, s);
-      const map: Record<string, string> = {};
-      for (const c of s.credentials) {
-        if (c.email && c.authIndex) map[`${c.provider}:${c.email.trim().toLowerCase()}`] = c.authIndex;
-      }
-      const next = JSON.stringify(map);
-      if (next !== lastAccountMap) {
-        lastAccountMap = next;
-        latestAccounts = map;
-        resyncAccounts = false;
-        syncAccountMap(map);
-      }
-    });
-    activityLog.on('failure', () => { resyncAccounts = true; });
-    // Snapshots follow history.add, so the newest sample is already stored.
-    usage.on('snapshot', () => exportUsage(false));
-    usage.on('error', (m) => send(EVENTS.onUsageError, m));
-    windowStarter.attach();
-    canaryService.on('change', (s) => send(EVENTS.onCanaryChange, s));
-    void canaryService.attach().catch((error) => console.error('[canary] startup failed:', error));
-    proxy.on('status', (s) => {
-      send(EVENTS.onProxyStatus, s);
-      if (s.state !== 'running') archiveSync.stop();
-      if (s.state !== 'running' && !isQuitting()) void activity.stop();
-    });
-    activityLog.on('reset', () => {
-      if (resyncAccounts && latestAccounts) {
-        resyncAccounts = false;
-        syncAccountMap(latestAccounts);
-      }
-      send(EVENTS.onActivityReset, undefined);
-    });
-    priceCatalog.on('change', (prices) => {
-      send(EVENTS.onPriceCatalog, { prices, info: priceCatalog.info() });
-      void applyCatalogPrices(prices).catch((error) => console.error('[prices] catalog not applied to activity:', error));
-    });
-    activityLog.on('progress', (state) => send(EVENTS.onActivityImport, state));
-    activityLog.on('migration', (state) => send(EVENTS.onArchiveMigration, state));
-    activityLog.on('buckets', (delta) => send(EVENTS.onActivityBuckets, delta));
-    activity.on('reset', () => send(EVENTS.onActivityReset, undefined));
-    activity.on('event', (e) => send(EVENTS.onActivity, e));
-    proxy.on('log', (l) => send(EVENTS.onProxyLog, l));
-    proxy.on('ready', () => {
-      void archiveSync.start();
-      activity.start();
-      void syncPreferredAccounts().finally(() => usage.start());
-    });
-    archiveSync.on('alert', (alert: { kind: 'error' | 'lag'; message: string }) => {
-      const title = alert.kind === 'error' ? 'Request capture sync failed' : 'Request capture is catching up';
-      const body = alert.kind === 'error'
-        ? alert.message
-        : `Capture ingest has been catching up since ${alert.message}. Bodies will appear once caught up.`;
-      notify(spillwayNotice('captureIssue', { target: 'capture', title, body, short: title }));
-    });
-    proxy.on('crashed', (code) => {
-      usage.stop();
-      archiveSync.stop();
-      if (getSettings().notifications.proxyCrashed) {
-        notify(spillwayNotice('proxyStopped', { target: 'proxy', title: 'Proxy stopped unexpectedly', body: `Exit code ${code ?? 'unknown'}`, short: 'Proxy stopped' }));
-      }
-    });
-    updates.on('status', (s) => send(EVENTS.onUpdateStatus, s));
-    updates.on('found', (version) => {
-      const { autoInstall, installMinute } = getSettings().updates;
-      const time = minuteToClock(installMinute);
-      const bodies = {
-        off: `${APP_NAME} ${version} is ready to download in Settings → Updates.`,
-        now: `${APP_NAME} ${version} is downloading and installs when it is ready.`,
-        scheduled: `${APP_NAME} ${version} is downloading and installs at ${time}.`,
-        restart: `${APP_NAME} ${version} is downloading and installs the next time ${APP_NAME} quits.`,
+    createSplashWindow({ hidden: launchedHidden(), onHandoffComplete: showPendingWarning });
+
+    const [
+      { activityLog, applyCatalogPrices, priceCatalog, stopActivityReprice },
+      { installAppMenu },
+      { activity },
+      { archiveSync },
+      { clickhouseUploader, cancelClickHouse },
+      { exportUsage },
+      { drainActivity },
+      { registerIpc, requestedStorageDestination },
+      { restoreMobileAccess, stopMobileAccess },
+      { startAgentApiService, stopAgentApiService },
+      { stopDiagnosticExport },
+      { invalidateEval },
+      { thinkingTestRunner },
+      { startClientDrift },
+      { syncPreferredAccounts },
+      { proxy },
+      { destroyTrays, startTrays, taskbarDark },
+      { updates },
+      { startUpdateInstaller },
+      { usage },
+      { canaryService },
+      { windowStarter },
+      { createMainWindow, isQuitting, mainWindow, markQuitting, onRendererCrashCap, showMainWindow, showWindowAndSend, syncWindowBackground },
+      { notify, noticeOverlay, startNotices },
+    ] = await Promise.all([
+      import('./activityService'),
+      import('./appMenu'),
+      import('./activityStream'),
+      import('./archiveSync'),
+      import('./clickhouseService'),
+      import('./usageExport'),
+      import('./activityShutdown'),
+      import('./ipc'),
+      import('./mobileService'),
+      import('./agentApiService'),
+      import('./diagnosticService'),
+      import('./evalService'),
+      import('./thinkingTestService'),
+      import('./clientDriftService'),
+      import('./preferredAccounts'),
+      import('./proxySupervisor'),
+      import('./tray'),
+      import('./updater'),
+      import('./updateInstaller'),
+      import('./usagePoller'),
+      import('./canaryService'),
+      import('./windowStarter'),
+      import('./window'),
+      import('./notifier'),
+    ]);
+    finishSplashStep('app');
+
+    const send = (channel: string, payload: unknown) => mainWindow()?.webContents.send(channel, payload);
+    const openSettingsSection = (section: string) => showWindowAndSend(EVENTS.onOpenSettings, section);
+
+    function applyLoginItem(): void {
+      if (!app.isPackaged || app.commandLine.hasSwitch('user-data-dir')) return;
+      const g = getSettings().general;
+      if (process.platform === 'linux') return setLinuxLoginItem(g.launchAtLogin, g.startMinimized);
+      // Login-item args are Windows-only; macOS detects a login launch with wasOpenedAtLogin instead.
+      app.setLoginItemSettings(isMac ? { openAtLogin: g.launchAtLogin } : { openAtLogin: g.launchAtLogin, args: g.startMinimized ? [HIDDEN_ARG] : [] });
+    }
+
+    function wireEvents(): void {
+      onRendererCrashCap(() => notify(spillwayNotice('windowCrashed', {
+        target: 'window',
+        title: `${APP_NAME} window crashed`,
+        body: 'It kept crashing, so automatic reloads stopped. Click to reload it.',
+        short: 'Window crashed',
+      })));
+      let lastAccountMap = '';
+      let latestAccounts: Record<string, string> | null = null;
+      let resyncAccounts = false;
+      const syncAccountMap = (map: Record<string, string>) => {
+        void activityLog.call('setAccountMap', map).catch((error) => console.error('[activity] account map sync failed:', error));
       };
-      notify(spillwayNotice('updateFound', { target: 'updates', title: 'Update available', body: bodies[autoInstall], short: `${APP_NAME} ${version}` }));
-    });
-    onSettingsChange((next, prev) => {
-      // The renderer saves whole settings objects, so it must see changes made here (tray account choice).
-      send(EVENTS.onSettings, next);
-      if (next.general.launchAtLogin !== prev.general.launchAtLogin || next.general.startMinimized !== prev.general.startMinimized) applyLoginItem();
-      if (next.general.theme !== prev.general.theme) syncWindowBackground();
-      if (next.updates.autoCheck !== prev.updates.autoCheck) updates.setAutoCheck(next.updates.autoCheck);
-      if (next.updates.channel !== prev.updates.channel) void updates.check();
-      if (next.activity.retentionDays !== prev.activity.retentionDays) void activityLog.call('setRetention', next.activity.retentionDays).catch(console.error);
-    });
-    // 'system' theme follows the OS light/dark switch.
-    nativeTheme.on('updated', () => {
-      syncWindowBackground();
-      send(EVENTS.onTaskbarDark, taskbarDark());
-    });
-  }
-
-  if (!app.requestSingleInstanceLock()) {
-    app.quit();
-  } else {
-    // Windows groups notifications and taskbar entries by this id.
-    if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
-    // A window made before startup creates one has no IPC yet (startup can wait on a Keychain prompt), so early requests wait for it.
-    let windowCreated = false;
-    let showRequested = false;
-    const reveal = () => {
-      if (windowCreated) showMainWindow();
-      else showRequested = true;
-    };
-    app.on('second-instance', reveal);
-    // macOS: clicking the Dock icon reopens the window.
-    app.on('activate', reveal);
-
-    void app.whenReady().then(async () => {
-      setHourCycle(systemHourCycle());
-      let storageWarning: string | undefined;
-      try { storageWarning = await activityStorage().initialize(); }
-      catch (error) {
-        dialog.showErrorBox('Spillway could not open activity storage', String(error));
-        app.exit(1);
-        return;
-      }
-      try { await loadSecrets(promptSecretsRecovery); } catch (err) {
-        console.error('[startup] secrets unavailable, quitting:', err);
-        app.exit(1);
-        return;
-      }
-      watchQuitEvents();
-      registerIpc();
-      wireEvents();
-      installAppMenu(() => openSettingsSection('about'));
-      // Before the workers spawn: they take the cached catalog from their config.
-      priceCatalog.start();
-      activityLog.start();
-      void startAgentApiService();
-      restoreMobileAccess();
-      clickhouseUploader.start();
-      exportUsage(true);
-      applyLoginItem();
-      startTrays();
-      const hidden = launchedHidden() && !showRequested;
-      if (hidden) app.dock?.hide();
-      createMainWindow(!hidden);
-      windowCreated = true;
-      if (storageWarning) dialog.showErrorBox('Spillway activity storage', storageWarning);
-      startClientDrift();
-      startNotices();
-      startUpdateInstaller();
-      updates.setAutoCheck(getSettings().updates.autoCheck);
-      if (getSettings().proxy.autoStart) await proxy.start();
-    });
+      usage.on('snapshot', (s) => {
+        send(EVENTS.onSnapshot, s);
+        const map: Record<string, string> = {};
+        for (const c of s.credentials) {
+          if (c.email && c.authIndex) map[`${c.provider}:${c.email.trim().toLowerCase()}`] = c.authIndex;
+        }
+        const next = JSON.stringify(map);
+        if (next !== lastAccountMap) {
+          lastAccountMap = next;
+          latestAccounts = map;
+          resyncAccounts = false;
+          syncAccountMap(map);
+        }
+      });
+      activityLog.on('failure', () => { resyncAccounts = true; });
+      // Snapshots follow history.add, so the newest sample is already stored.
+      usage.on('snapshot', () => exportUsage(false));
+      usage.on('error', (m) => send(EVENTS.onUsageError, m));
+      windowStarter.attach();
+      canaryService.on('change', (s) => send(EVENTS.onCanaryChange, s));
+      void canaryService.attach().catch((error) => console.error('[canary] startup failed:', error));
+      proxy.on('status', (s) => {
+        send(EVENTS.onProxyStatus, s);
+        if (s.state !== 'running') archiveSync.stop();
+        if (s.state !== 'running' && !isQuitting()) void activity.stop();
+      });
+      activityLog.on('reset', () => {
+        if (resyncAccounts && latestAccounts) {
+          resyncAccounts = false;
+          syncAccountMap(latestAccounts);
+        }
+        send(EVENTS.onActivityReset, undefined);
+      });
+      priceCatalog.on('change', (prices) => {
+        send(EVENTS.onPriceCatalog, { prices, info: priceCatalog.info() });
+        void applyCatalogPrices(prices).catch((error) => console.error('[prices] catalog not applied to activity:', error));
+      });
+      activityLog.on('progress', (state) => send(EVENTS.onActivityImport, state));
+      activityLog.on('migration', (state) => send(EVENTS.onArchiveMigration, state));
+      activityLog.on('buckets', (delta) => send(EVENTS.onActivityBuckets, delta));
+      activity.on('reset', () => send(EVENTS.onActivityReset, undefined));
+      activity.on('event', (e) => send(EVENTS.onActivity, e));
+      proxy.on('log', (l) => send(EVENTS.onProxyLog, l));
+      proxy.on('ready', () => {
+        void archiveSync.start();
+        activity.start();
+        void syncPreferredAccounts().finally(() => usage.start());
+      });
+      archiveSync.on('alert', (alert: { kind: 'error' | 'lag'; message: string }) => {
+        const title = alert.kind === 'error' ? 'Request capture sync failed' : 'Request capture is catching up';
+        const body = alert.kind === 'error'
+          ? alert.message
+          : `Capture ingest has been catching up since ${alert.message}. Bodies will appear once caught up.`;
+        notify(spillwayNotice('captureIssue', { target: 'capture', title, body, short: title }));
+      });
+      proxy.on('crashed', (code) => {
+        usage.stop();
+        archiveSync.stop();
+        if (getSettings().notifications.proxyCrashed) {
+          notify(spillwayNotice('proxyStopped', { target: 'proxy', title: 'Proxy stopped unexpectedly', body: `Exit code ${code ?? 'unknown'}`, short: 'Proxy stopped' }));
+        }
+      });
+      updates.on('status', (s) => send(EVENTS.onUpdateStatus, s));
+      updates.on('found', (version) => {
+        const { autoInstall, installMinute } = getSettings().updates;
+        const time = minuteToClock(installMinute);
+        const bodies = {
+          off: `${APP_NAME} ${version} is ready to download in Settings → Updates.`,
+          now: `${APP_NAME} ${version} is downloading and installs when it is ready.`,
+          scheduled: `${APP_NAME} ${version} is downloading and installs at ${time}.`,
+          restart: `${APP_NAME} ${version} is downloading and installs the next time ${APP_NAME} quits.`,
+        };
+        notify(spillwayNotice('updateFound', { target: 'updates', title: 'Update available', body: bodies[autoInstall], short: `${APP_NAME} ${version}` }));
+      });
+      onSettingsChange((next, prev) => {
+        // The renderer saves whole settings objects, so it must see changes made here (tray account choice).
+        send(EVENTS.onSettings, next);
+        if (next.general.launchAtLogin !== prev.general.launchAtLogin || next.general.startMinimized !== prev.general.startMinimized) applyLoginItem();
+        if (next.general.theme !== prev.general.theme) syncWindowBackground();
+        if (next.updates.autoCheck !== prev.updates.autoCheck) updates.setAutoCheck(next.updates.autoCheck);
+        if (next.updates.channel !== prev.updates.channel) void updates.check();
+        if (next.activity.retentionDays !== prev.activity.retentionDays) void activityLog.call('setRetention', next.activity.retentionDays).catch(console.error);
+      });
+      // 'system' theme follows the OS light/dark switch.
+      nativeTheme.on('updated', () => {
+        syncWindowBackground();
+        send(EVENTS.onTaskbarDark, taskbarDark());
+      });
+    }
 
     app.on('before-quit', (e) => {
       if (isQuitting()) return;
@@ -262,7 +267,50 @@ async function startNormalApp(): Promise<void> {
       });
     });
 
-    // Closing the last window keeps running only when close-to-tray is on; window.ts handles the quit.
-    app.on('window-all-closed', () => undefined);
-  }
+    setHourCycle(systemHourCycle());
+    try { storageWarning = await activityStorage().initialize(); }
+    catch (error) {
+      closeSplashWindow();
+      dialog.showErrorBox('Spillway could not open activity storage', String(error));
+      app.exit(1);
+      return;
+    }
+    try {
+      await loadSecrets((err) => {
+        closeSplashWindow();
+        return promptSecretsRecovery(err);
+      });
+    } catch (err) {
+      console.error('[startup] secrets unavailable, quitting:', err);
+      closeSplashWindow();
+      app.exit(1);
+      return;
+    }
+    finishSplashStep('storage');
+
+    watchQuitEvents();
+    registerIpc();
+    wireEvents();
+    installAppMenu(() => openSettingsSection('about'));
+    // Before the workers spawn: they take the cached catalog from their config.
+    priceCatalog.start();
+    activityLog.start();
+    void startAgentApiService();
+    restoreMobileAccess();
+    clickhouseUploader.start();
+    exportUsage(true);
+    applyLoginItem();
+    startTrays();
+    startClientDrift();
+    startNotices();
+    startUpdateInstaller();
+    updates.setAutoCheck(getSettings().updates.autoCheck);
+    finishSplashStep('services');
+
+    showMain = showMainWindow;
+    bindBootSplash({ mainWindow, revealMainWindow: showMainWindow });
+    if (getSettings().proxy.autoStart) void proxy.start();
+    if (keepHiddenAtBoot()) app.dock?.hide();
+    createMainWindow(false, { onReadyToShow: markMainWindowReady, onFirstShow: markMainWindowShown });
+  });
 }

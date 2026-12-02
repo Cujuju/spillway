@@ -116,3 +116,6 @@ export const appIconPath = () => resourcePath('icon.png');
 
 /** Window and tray icon. Windows gets the .ico: its pre-resampled 16-32 px sizes are sharper than Electron scaling the 256 px PNG. */
 export const shellIconPath = () => resourcePath(process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+
+/** Directory holding the self-contained boot splash assets. */
+export const splashDirPath = () => resourcePath('splash');

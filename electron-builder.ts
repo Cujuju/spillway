@@ -25,6 +25,8 @@ const config: Configuration = {
     // Notification and macOS/Linux tray icon (.png); Windows window and tray icon (.ico). Main reads them from process.resourcesPath.
     { from: 'resources/icon.png', to: 'icon.png' },
     { from: 'resources/icon.ico', to: 'icon.ico' },
+    // Self-contained boot splash assets; opened before the renderer bundle loads.
+    { from: 'resources/splash', to: 'splash' },
     // License notices for Spillway and the third-party work it ships. The proxy's comes from its fork (scripts/build-proxy.mjs).
     { from: 'LICENSE', to: 'licenses/Spillway.txt' },
     { from: 'resources/bin/${platform}-${arch}/LICENSE', to: 'licenses/CLIProxyAPI.txt' },
@@ -43,6 +45,7 @@ const config: Configuration = {
     const required = [
       { file: path.join(proxyDir, 'LICENSE'), fix: 'pnpm proxy:build for this target' },
       { file: path.join(proxyDir, 'licenses'), fix: 'pnpm proxy:build for this target' },
+      { file: path.join(import.meta.dirname, 'resources', 'splash', 'splash.html'), fix: 'restore resources/splash/' },
       ...['main', 'preload', 'renderer'].map((b) => ({ file: path.join(npmDir, `npm-${b}.txt`), fix: 'pnpm build' })),
       ...(context.electronPlatformName === 'darwin' ? [{ file: path.join(import.meta.dirname, 'resources', 'native', 'darwin', 'quit-reason.node'), fix: "pnpm build with Xcode's command-line tools" }] : []),
     ];

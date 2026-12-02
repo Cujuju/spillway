@@ -4,6 +4,10 @@ import { providerLabel } from './trayValues';
 export const DEFAULT_ACTIVITY_RELAY_URL = 'https://spillway.cujuju.foo/v1/activity';
 export const MAX_PROVIDER_ORDER = 64;
 
+export type QuotaActivityStyle = 'bars' | 'bands';
+export const DEFAULT_ACTIVITY_STYLE: QuotaActivityStyle = 'bars';
+export const normalizeActivityStyle = (value: unknown): QuotaActivityStyle => value === 'bands' ? 'bands' : 'bars';
+
 export interface MobileDisplayOrder {
   providers: string[];
   accounts: Record<string, string[]>;
@@ -14,6 +18,7 @@ export const EMPTY_DISPLAY_ORDER: MobileDisplayOrder = { providers: [], accounts
 export interface QuotaActivityContent {
   providers: { name: string; provider?: string; readings: { label: string; remaining: number | null }[] }[];
   quotaTime: number | null;
+  style?: QuotaActivityStyle;
 }
 
 /** The phone's ID (a UUID) for the desktop it registered with; push-started activities carry it back. */
@@ -100,11 +105,12 @@ export function normalizeActivityRelayUrl(value: unknown): string | null {
   } catch { return null; }
 }
 
-/** The phone and the push sender must publish the same windows, order, and timestamp. */
+/** The phone and the push sender must publish the same windows, order, style, and timestamp. */
 export function quotaActivityContent(
   snapshot: Pick<MobileSnapshot, 'providerQuotaPools' | 'quotaAt'>,
   hidden: readonly string[],
   providerOrder?: readonly string[],
+  style?: QuotaActivityStyle,
 ): QuotaActivityContent {
   const orderedRows = orderProviderQuotaPools(snapshot.providerQuotaPools ?? [], providerOrder);
   const providers = orderedRows.flatMap((row) => {
@@ -115,5 +121,9 @@ export function quotaActivityContent(
     return readings.length ? [{ name: row.label ?? providerLabel(row.provider), provider: row.provider, readings }] : [];
   });
   const milliseconds = Date.parse(snapshot.quotaAt ?? '');
-  return { providers, quotaTime: Number.isFinite(milliseconds) ? milliseconds / 1000 : null };
+  return {
+    providers,
+    quotaTime: Number.isFinite(milliseconds) ? milliseconds / 1000 : null,
+    ...(style === 'bands' ? { style } : {}),
+  };
 }

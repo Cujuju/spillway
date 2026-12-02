@@ -1,4 +1,11 @@
-import { EMPTY_DISPLAY_ORDER, normalizeDisplayOrder, type MobileDisplayOrder, type QuotaActivityContent } from '@shared/mobileQuotaActivity';
+import {
+  EMPTY_DISPLAY_ORDER,
+  normalizeActivityStyle,
+  normalizeDisplayOrder,
+  type MobileDisplayOrder,
+  type QuotaActivityContent,
+  type QuotaActivityStyle,
+} from '@shared/mobileQuotaActivity';
 import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 
 export type MobileTab = 'dashboard' | 'activity' | 'connection';
@@ -22,7 +29,7 @@ export interface MobilePendingPairing { id: string; name: string; transport: Mob
 type Command =
   | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'pendingPairingLink' | 'activityStatus' | 'endActivity' | 'displayOrder' }
   | { action: 'confirmPairingLink' | 'dismissPairingLink'; id: string }
-  | { action: 'setActivity'; hidden: string; content: string }
+  | { action: 'setActivity'; hidden: string; content: string; style: QuotaActivityStyle }
   | { action: 'setDisplayOrder'; order: string; content?: string }
   | { action: 'forget'; id?: string }
   | { action: 'reorder'; ids: string }
@@ -78,10 +85,13 @@ export const desktop = {
   desktops,
   displayOrder,
   setDisplayOrder,
-  activityStatus: () => invoke<{ active: boolean; hidden: string[] }>({ action: 'activityStatus' }),
+  activityStatus: async () => {
+    const raw = await invoke<{ active: boolean; hidden: string[]; style?: unknown }>({ action: 'activityStatus' });
+    return { active: raw.active, hidden: raw.hidden, style: normalizeActivityStyle(raw.style) };
+  },
   endActivity: () => invoke<null>({ action: 'endActivity' }),
-  setActivity: (hidden: string[], content: QuotaActivityContent) =>
-    invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content) }),
+  setActivity: (hidden: string[], content: QuotaActivityContent, style: QuotaActivityStyle) =>
+    invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content), style }),
   scanSupported: () => invoke<boolean>({ action: 'scanSupported' }),
   scan: () => invoke<string | null>({ action: 'scan' }),
   pendingPairingLink: () => invoke<MobilePendingPairing | null>({ action: 'pendingPairingLink' }).catch(() => null),

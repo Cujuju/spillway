@@ -17,6 +17,8 @@ struct QuotaPalette {
     var glass: Color { dark ? Color(rgb: 0x12161e).opacity(0.82) : Color(rgb: 0xfafcff).opacity(0.86) }
     var rule: Color { (dark ? Color.white : ink).opacity(0.07) }
     var track: Color { (dark ? Color.white : ink).opacity(dark ? 0.12 : 0.11) }
+    var bandSurface: Color { (dark ? Color.white : ink).opacity(dark ? 0.06 : 0.045) }
+    var bandBorder: Color { (dark ? Color.white : ink).opacity(dark ? 0.10 : 0.09) }
     var critical: Color { Color(rgb: dark ? 0xef4444 : 0xdc2626) }
 
     // Spillway's red, amber and green sRGB stops expressed as OKLCH (hue in radians), matching quotaColor's CSS interpolation.
@@ -58,6 +60,62 @@ struct QuotaBar: View {
                 }
             }
         }.frame(height: height).accessibilityHidden(true)
+    }
+}
+
+struct QuotaBand: View {
+    let reading: Reading
+    let palette: QuotaPalette
+    let hero: Bool
+    let dense: Bool
+
+    private var fraction: CGFloat {
+        guard let left = reading.remaining, left > 0 else { return 0 }
+        return min(1, max(0.04, CGFloat(left) / 100))
+    }
+
+    var body: some View {
+        let radius: CGFloat = hero ? 9 : 6.5
+        let edgeHeight: CGFloat = hero ? 3.5 : (dense ? 2 : 2.5)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            shape.fill(palette.bandSurface)
+            if let left = reading.remaining, left > 0 {
+                GeometryReader { space in
+                    LinearGradient(
+                        colors: [palette.fill(left).opacity(0.14), palette.fill(left).opacity(0.0)],
+                        startPoint: .leading, endPoint: .trailing
+                    ).frame(width: space.size.width * fraction)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(reading.label)
+                    .font(.system(size: hero ? 11.5 : (dense ? 9 : 9.5), weight: .medium))
+                    .foregroundStyle(palette.secondary)
+                Spacer(minLength: 2)
+                Text(reading.remaining.map { String(Int($0.rounded())) + "%" } ?? "—")
+                    .font(.system(size: dense ? 10 : (hero ? 16 : 11), weight: .bold)).monospacedDigit()
+                    .foregroundStyle(reading.remaining.map { $0 <= 20 } == true ? palette.critical : palette.ink)
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, hero ? 9 : 6)
+            .padding(.bottom, edgeHeight)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                GeometryReader { space in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(palette.track)
+                        if let left = reading.remaining, left > 0 {
+                            Rectangle().fill(palette.fill(left))
+                                .frame(width: space.size.width * fraction)
+                        }
+                    }
+                }.frame(height: edgeHeight)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(palette.bandBorder, lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 }
 

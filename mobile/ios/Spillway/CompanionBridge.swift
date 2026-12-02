@@ -172,7 +172,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     throw CompanionError.notPaired
                 }
                 let ready = try await confirmIfNeeded(current)
-                try await quotaActivity.configure(desktopID: ready.id, content: content, hidden: hidden, register: registrar(ready))
+                try await quotaActivity.configure(desktopID: ready.id, content: content, hidden: hidden,
+                                                  style: body["style"] ?? "bars", register: registrar(ready))
                 return ("null", nil)
             case "forget":
                 try await forget(body["id"])

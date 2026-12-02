@@ -24,5 +24,6 @@ struct QuotaAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         let providers: [Provider]
         let quotaTime: Double?
+        var style: String? = nil
     }
 }

@@ -3,6 +3,7 @@ import { encodeMobilePairing, mobilePairingUrl, type MobilePairing } from './mob
 import {
   DEFAULT_ACTIVITY_RELAY_URL,
   normalizeActivityRelayUrl,
+  normalizeActivityStyle,
   normalizeDisplayOrder,
   orderAccounts,
   orderProviderQuotaPools,
@@ -113,5 +114,10 @@ describe('mobileQuotaActivity', () => {
 
     const content = quotaActivityContent({ quotaAt: null, providerQuotaPools: orderedPools }, [], ['antigravity', 'claude']);
     expect(content.providers.map((p) => p.name)).toEqual(['Gemini', 'Claude & GPT', 'Claude', 'Codex']);
+    expect(content.style).toBeUndefined();
+
+    expect(normalizeActivityStyle('bands')).toBe('bands');
+    expect(normalizeActivityStyle('other')).toBe('bars');
+    expect(quotaActivityContent({ quotaAt: null, providerQuotaPools: orderedPools }, [], undefined, 'bands').style).toBe('bands');
   });
 });

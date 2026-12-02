@@ -1,36 +1,120 @@
 import { createMemo, For, Show } from 'solid-js';
-import type { MobileSnapshot } from '@shared/mobileCompanion';
+import { createReorderList } from '@cujuju/solid-reorder-list';
+import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
 import {
   accountOrderKey,
-  EMPTY_DISPLAY_ORDER,
   orderAccounts,
   orderProviders,
   type MobileDisplayOrder,
+  type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
-import { ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from '@/lib/icons';
+import { ChevronLeft, ChevronRight, Gauge, GripVertical } from '@/lib/icons';
 import { dashboardProviders } from '@/lib/poolWindows';
 
 const ICON_SIZE = 18;
-const MOVE_ICON_SIZE = 20;
+const GRIP_SIZE = 18;
+const TOUCH_HOLD_MS = 200;
 
-export function hasCustomOrder(order: MobileDisplayOrder): boolean {
-  return order.providers.length > 0 || Object.values(order.accounts).some((ids) => ids.length > 0);
+function moved<T>(items: readonly T[], from: number, to: number): T[] | null {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return null;
+  const next = [...items];
+  const [item] = next.splice(from, 1);
+  if (item === undefined) return null;
+  next.splice(to, 0, item);
+  return next;
 }
 
-export function OrderEntry(props: { order: MobileDisplayOrder; onOpen: () => void }) {
+function styleSummary(order: MobileDisplayOrder): string {
+  const pool = order.poolStyle ?? 'bands';
+  const account = order.accountStyle ?? 'bands';
+  if (pool === account) return pool === 'bands' ? 'Bands' : 'Bars';
+  return 'Mixed';
+}
+
+export function DashboardSettingsEntry(props: { order: MobileDisplayOrder; onOpen: () => void }) {
   return (
     <button type="button" class="settings-row" onClick={props.onOpen}>
-      <span class="settings-icon" aria-hidden="true"><ArrowLeftRight size={ICON_SIZE} /></span>
-      <span class="settings-row-label">Order</span>
-      <span class="settings-row-value">{hasCustomOrder(props.order) ? 'Custom' : 'Default'}</span>
+      <span class="settings-icon" aria-hidden="true"><Gauge size={ICON_SIZE} /></span>
+      <span class="settings-row-label">Dashboard</span>
+      <span class="settings-row-value">{styleSummary(props.order)}</span>
       <ChevronRight size={16} class="settings-chevron" />
     </button>
   );
 }
 
-export function OrderScreen(props: {
+function StyleToggleRow(props: {
+  label: string;
+  value: QuotaActivityStyle;
+  onChange: (next: QuotaActivityStyle) => void;
+}) {
+  return (
+    <div class="settings-control-row">
+      <span class="settings-row-label">{props.label}</span>
+      <div class="live-style-switch" role="group" aria-label={`${props.label} style`}>
+        <button type="button" aria-pressed={props.value === 'bars'} onClick={() => props.onChange('bars')}>Bars</button>
+        <button type="button" aria-pressed={props.value === 'bands'} onClick={() => props.onChange('bands')}>Bands</button>
+      </div>
+    </div>
+  );
+}
+
+function AccountOrderGroup(props: {
+  provider: string;
+  accounts: readonly MobileAccount[];
+  onReorder: (keys: string[]) => void;
+}) {
+  const keys = createMemo(() => props.accounts.map(accountOrderKey));
+  const move = (from: number, to: number) => {
+    const next = moved(keys(), from, to);
+    if (next) props.onReorder(next);
+  };
+  const reorder = createReorderList({
+    ids: keys,
+    axis: 'y',
+    touchHoldMs: TOUCH_HOLD_MS,
+    onReorder: move,
+  });
+
+  return (
+    <section class="settings-group" aria-labelledby={`order-accounts-${props.provider}`}>
+      <div class="section-head">
+        <h2 id={`order-accounts-${props.provider}`} class="section-label order-section-title">
+          <span class="order-section-glyph" aria-hidden="true"><ProviderGlyph provider={props.provider} size="sm" /></span>
+          {providerLabel(props.provider)} accounts
+        </h2>
+      </div>
+      <div class="card settings-rows reorder-card">
+        <ol class="reorder-list">
+          <For each={props.accounts}>{(account) => {
+            const key = accountOrderKey(account);
+            return (
+              <li {...reorder.itemProps(key)} class="reorder-row">
+                <strong class="reorder-title">{account.label}</strong>
+                <Show when={account.plan}><span class="plan">{account.plan}</span></Show>
+                <span
+                  class="reorder-grip"
+                  data-reorder-handle
+                  tabindex="0"
+                  aria-label={`Reorder ${account.label}`}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                    e.preventDefault();
+                    const from = keys().indexOf(key);
+                    move(from, from + (e.key === 'ArrowUp' ? -1 : 1));
+                  }}
+                ><GripVertical size={GRIP_SIZE} /></span>
+              </li>
+            );
+          }}</For>
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+export function DashboardSettingsScreen(props: {
   snapshot: MobileSnapshot;
   order: MobileDisplayOrder;
   onChange: (next: MobileDisplayOrder) => void;
@@ -43,103 +127,78 @@ export function OrderScreen(props: {
     accounts: orderAccounts(props.snapshot.accounts.filter((account) => account.provider === id), props.order.accounts[id]),
   })));
   const multiAccountGroups = createMemo(() => groups().filter((group) => group.accounts.length > 1));
+  const poolStyle = () => props.order.poolStyle ?? 'bands';
+  const accountStyle = () => props.order.accountStyle ?? 'bands';
 
-  function moveProvider(index: number, offset: number): void {
-    const ids = [...providers()];
-    const [moved] = ids.splice(index, 1);
-    if (!moved) return;
-    ids.splice(index + offset, 0, moved);
-    props.onChange({ ...props.order, providers: ids });
-  }
+  const moveProvider = (from: number, to: number) => {
+    const next = moved(providers(), from, to);
+    if (next) props.onChange({ ...props.order, providers: next });
+  };
 
-  function moveAccount(provider: string, index: number, offset: number): void {
-    const group = groups().find((entry) => entry.id === provider);
-    if (!group) return;
-    const keys = group.accounts.map(accountOrderKey);
-    const [moved] = keys.splice(index, 1);
-    if (!moved) return;
-    keys.splice(index + offset, 0, moved);
-    props.onChange({
-      ...props.order,
-      accounts: { ...props.order.accounts, [provider]: keys },
-    });
-  }
+  const providerReorder = createReorderList({
+    ids: providers,
+    axis: 'y',
+    touchHoldMs: TOUCH_HOLD_MS,
+    onReorder: moveProvider,
+  });
 
   return (
     <>
       <header class="live-nav">
-        <button type="button" onClick={props.onBack}><ChevronLeft size={15} />Settings</button>
-        <h1>Order</h1>
+        <button type="button" onClick={props.onBack}><ChevronLeft size={18} />Settings</button>
+        <h1>Dashboard</h1>
       </header>
       <div class="settings-index">
+        <section class="settings-group" aria-labelledby="dashboard-style">
+          <h2 id="dashboard-style" class="section-label">Style</h2>
+          <div class="card settings-rows">
+            <StyleToggleRow label="Quota pools" value={poolStyle()} onChange={(next) => props.onChange({ ...props.order, poolStyle: next })} />
+            <StyleToggleRow label="Accounts" value={accountStyle()} onChange={(next) => props.onChange({ ...props.order, accountStyle: next })} />
+          </div>
+        </section>
+
         <section class="settings-group" aria-labelledby="order-providers">
           <div class="section-head">
             <h2 id="order-providers" class="section-label">Providers</h2>
-            <Show when={hasCustomOrder(props.order)}>
-              <button type="button" class="section-text-action" onClick={() => props.onChange(EMPTY_DISPLAY_ORDER)}>Reset</button>
-            </Show>
           </div>
-          <div class="card settings-rows">
-            <ol class="desktops">
-              <For each={groups()} fallback={<li class="order-empty secondary">No active providers yet.</li>}>{(group, index) => (
-                <li class="desktop order-row">
-                  <div class="desktop-info">
-                    <span class="desktop-rank" aria-hidden="true">{index() + 1}</span>
-                    <span class="order-glyph" aria-hidden="true"><ProviderGlyph provider={group.id} size="sm" /></span>
-                    <div class="desktop-text">
-                      <strong>{providerLabel(group.id)}</strong>
-                      <span class="secondary">{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span>
-                    </div>
-                  </div>
+          <div class="card settings-rows reorder-card">
+            <ol class="reorder-list">
+              <For each={groups()} fallback={<li class="order-empty secondary">No active providers yet.</li>}>{(group) => (
+                <li {...(groups().length > 1 ? providerReorder.itemProps(group.id) : {})} class="reorder-row provider-order-row">
+                  <span class="provider-order-glyph" aria-hidden="true"><ProviderGlyph provider={group.id} size="lg" /></span>
+                  <strong class="reorder-title">{providerLabel(group.id)}</strong>
+                  <span class="secondary reorder-count">{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span>
                   <Show when={groups().length > 1}>
-                    <div class="desktop-actions">
-                      <button type="button" class="icon-button" aria-label={`Move ${providerLabel(group.id)} up`}
-                        disabled={index() === 0} onClick={() => moveProvider(index(), -1)}><ChevronUp size={MOVE_ICON_SIZE} /></button>
-                      <button type="button" class="icon-button" aria-label={`Move ${providerLabel(group.id)} down`}
-                        disabled={index() === groups().length - 1} onClick={() => moveProvider(index(), 1)}><ChevronDown size={MOVE_ICON_SIZE} /></button>
-                    </div>
+                    <span
+                      class="reorder-grip"
+                      data-reorder-handle
+                      tabindex="0"
+                      aria-label={`Reorder ${providerLabel(group.id)}`}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                        e.preventDefault();
+                        const from = providers().indexOf(group.id);
+                        moveProvider(from, from + (e.key === 'ArrowUp' ? -1 : 1));
+                      }}
+                    ><GripVertical size={GRIP_SIZE} /></span>
                   </Show>
                 </li>
               )}</For>
             </ol>
           </div>
-          <p class="secondary settings-footnote">Applies to Quota pools, accounts, and Live Activity.</p>
+          <p class="secondary settings-footnote">Hold and drag to reorder. Applies to Quota pools, accounts, and Live Activity.</p>
         </section>
 
         <For each={multiAccountGroups()}>{(group) => (
-          <section class="settings-group" aria-labelledby={`order-accounts-${group.id}`}>
-            <div class="section-head">
-              <h2 id={`order-accounts-${group.id}`} class="section-label order-section-title">
-                <span class="order-glyph" aria-hidden="true"><ProviderGlyph provider={group.id} size="sm" /></span>
-                {providerLabel(group.id)} accounts
-              </h2>
-            </div>
-            <div class="card settings-rows">
-              <ol class="desktops">
-                <For each={group.accounts}>{(account, index) => (
-                  <li class="desktop order-row">
-                    <div class="desktop-info">
-                      <span class="desktop-rank" aria-hidden="true">{index() + 1}</span>
-                      <div class="desktop-text">
-                        <strong>{account.label}</strong>
-                        <Show when={account.plan}><span class="secondary">{account.plan}</span></Show>
-                      </div>
-                    </div>
-                    <div class="desktop-actions">
-                      <button type="button" class="icon-button" aria-label={`Move ${account.label} up`}
-                        disabled={index() === 0} onClick={() => moveAccount(group.id, index(), -1)}><ChevronUp size={MOVE_ICON_SIZE} /></button>
-                      <button type="button" class="icon-button" aria-label={`Move ${account.label} down`}
-                        disabled={index() === group.accounts.length - 1} onClick={() => moveAccount(group.id, index(), 1)}><ChevronDown size={MOVE_ICON_SIZE} /></button>
-                    </div>
-                  </li>
-                )}</For>
-              </ol>
-            </div>
-          </section>
+          <AccountOrderGroup
+            provider={group.id}
+            accounts={group.accounts}
+            onReorder={(keys) => props.onChange({
+              ...props.order,
+              accounts: { ...props.order.accounts, [group.id]: keys },
+            })}
+          />
         )}</For>
-        <Show when={groups().length > 0 && multiAccountGroups().length === 0}>
-          <p class="secondary settings-footnote">Account order appears here when a provider has multiple accounts.</p>
-        </Show>
       </div>
     </>
   );

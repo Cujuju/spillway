@@ -11,6 +11,8 @@ export const normalizeActivityStyle = (value: unknown): QuotaActivityStyle => va
 export interface MobileDisplayOrder {
   providers: string[];
   accounts: Record<string, string[]>;
+  poolStyle?: QuotaActivityStyle;
+  accountStyle?: QuotaActivityStyle;
 }
 
 export const EMPTY_DISPLAY_ORDER: MobileDisplayOrder = { providers: [], accounts: {} };
@@ -42,7 +44,7 @@ function uniqueStrings(value: unknown): string[] {
 
 export function normalizeDisplayOrder(value: unknown): MobileDisplayOrder {
   if (!value || typeof value !== 'object') return EMPTY_DISPLAY_ORDER;
-  const raw = value as { providers?: unknown; accounts?: unknown };
+  const raw = value as { providers?: unknown; accounts?: unknown; poolStyle?: unknown; accountStyle?: unknown };
   const providers = uniqueStrings(raw.providers).slice(0, MAX_PROVIDER_ORDER);
   const accounts: Record<string, string[]> = {};
   if (raw.accounts && typeof raw.accounts === 'object' && !Array.isArray(raw.accounts)) {
@@ -52,7 +54,14 @@ export function normalizeDisplayOrder(value: unknown): MobileDisplayOrder {
       if (list.length) accounts[provider] = list;
     }
   }
-  return { providers, accounts };
+  const poolStyle = raw.poolStyle === 'bars' || raw.poolStyle === 'bands' ? raw.poolStyle : undefined;
+  const accountStyle = raw.accountStyle === 'bars' || raw.accountStyle === 'bands' ? raw.accountStyle : undefined;
+  return {
+    providers,
+    accounts,
+    ...(poolStyle ? { poolStyle } : {}),
+    ...(accountStyle ? { accountStyle } : {}),
+  };
 }
 
 /** Saved providers first, then remaining providers in their default order. */

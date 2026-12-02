@@ -84,7 +84,7 @@ export function LiveActivityScreen(props: {
   const end = () => void props.activity.apply(props.status.hidden, props.status.style);
 
   return <>
-    <header class="live-nav"><button type="button" onClick={props.onBack}><ChevronLeft size={15} />Settings</button><h1>Live Activity</h1></header>
+    <header class="live-nav"><button type="button" onClick={props.onBack}><ChevronLeft size={18} />Settings</button><h1>Live Activity</h1></header>
     <LiveActivityPreview content={content()} />
     <div class="live-style-row live-line">
       <h2>Style</h2>

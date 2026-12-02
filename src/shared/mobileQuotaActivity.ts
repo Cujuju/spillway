@@ -8,6 +8,9 @@ export interface QuotaActivityContent {
   quotaTime: number | null;
 }
 
+/** The phone's ID (a UUID) for the desktop it registered with; push-started activities carry it back. */
+export const ACTIVITY_ORIGIN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 export const quotaWindowID = (provider: string, window: string) => JSON.stringify([provider, window]);
 
 /** Accepts an HTTPS relay endpoint without embedded credentials or fragments. */

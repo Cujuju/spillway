@@ -315,15 +315,16 @@ it('does not restore a saved registration once it expires or its phone is unpair
 });
 
 const startToken = 'ef';
+const origin = '4F6B2C1E-0D3A-4B8E-9C2F-7A1D5E6B3C90';
 const bodyAt = (call: number) => JSON.parse(String(relay.mock.calls[call]?.[1]?.body));
 
 it('starts a new activity with the start token once iOS ends the current one', async () => {
-  await sender.register({ ...registration, startToken }, phone, authorized);
+  await sender.register({ ...registration, startToken, origin }, phone, authorized);
   relay.mockResolvedValueOnce(new Response(null, { status: 410 }));
   takeSnapshot.mockResolvedValue(snapshot(1, 60));
   await refresh();
   await refresh();
-  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true, origin });
   expect(bodyAt(2).content.providers[0].readings[0].remaining).toBe(60);
   expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ id: registration.id, restart: 'sent' });
 
@@ -351,6 +352,24 @@ it('starts a new activity when the current one reaches its lifetime', async () =
   await refresh();
   expect(relay).toHaveBeenCalledTimes(2);
   expect(bodyAt(1)).toMatchObject({ token: startToken, start: true });
+});
+
+it('stops restarting when the phone never registers the started activity', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs);
+  await refresh();
+  await refresh();
+  expect(bodyAt(1)).toMatchObject({ start: true });
+  vi.setSystemTime(Number(start) + 2 * activityLifetimeMs);
+  await refresh();
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  expect(stored.secrets.mobileActivities).toEqual([]);
+});
+
+it('rejects a registration whose origin is not a UUID', async () => {
+  await expect(sender.register({ ...registration, startToken, origin: 'desktop' }, phone, authorized)).rejects.toThrow('Invalid');
+  expect(relay).not.toHaveBeenCalled();
 });
 
 it('keeps the original lifetime when the phone re-registers the same activity', async () => {

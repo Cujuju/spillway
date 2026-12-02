@@ -1,11 +1,11 @@
-import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl, quotaActivityContent } from '@shared/mobileQuotaActivity';
+import { ACTIVITY_ORIGIN, DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl, quotaActivityContent } from '@shared/mobileQuotaActivity';
 import { mobileQuotaSnapshot } from './mobileData';
 import { logLiveActivity } from './liveActivityLog';
 import { getSecrets, getSettings, setMobileActivities } from './settingsStore';
 import { usage } from './usagePoller';
 
-/** `startToken` is the app's push-to-start token: when this activity ends, the desktop starts a new one with it. */
-interface Registration { id: string; token: string; hidden: string[]; sandbox?: boolean; startToken?: string }
+/** `startToken` is the app's push-to-start token: when this activity ends, the desktop starts a new one with it, tagged with `origin`. */
+interface Registration { id: string; token: string; hidden: string[]; sandbox?: boolean; startToken?: string; origin?: string }
 /** `due`: the activity ended and a start push is owed; `sent`: started, waiting for the phone to register the new activity. */
 type Restart = 'due' | 'sent';
 type Snapshot = Awaited<ReturnType<typeof mobileQuotaSnapshot>>;
@@ -55,18 +55,18 @@ export function mobileActivityPush() {
 
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
   const stored = getSecrets().mobileActivities ?? [];
-  for (const { id, token, hidden, sandbox, startToken, phoneId, expires, restart } of stored) {
+  for (const { id, token, hidden, sandbox, startToken, origin, phoneId, expires, restart } of stored) {
     if (!paired(phoneId) || (expires <= Date.now() && !startToken)) {
       logLiveActivity('removed', id, paired(phoneId) ? 'expired' : 'unpaired');
       continue;
     }
-    activities.set(id, { registration: { id, token, hidden, sandbox, startToken }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires, restart });
+    activities.set(id, { registration: { id, token, hidden, sandbox, startToken, origin }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires, restart });
     logLiveActivity('restored', id);
   }
 
   function persist() {
-    const saved = [...activities.values()].map(({ registration: { id, token, hidden, sandbox, startToken }, phoneId, expires, restart }) =>
-      ({ id, token, hidden, sandbox: sandbox === true, startToken, phoneId, expires, restart }));
+    const saved = [...activities.values()].map(({ registration: { id, token, hidden, sandbox, startToken, origin }, phoneId, expires, restart }) =>
+      ({ id, token, hidden, sandbox: sandbox === true, startToken, origin, phoneId, expires, restart }));
     setMobileActivities(saved).catch((error: unknown) => console.error('[live-activity] could not save registrations:', error));
   }
   if (activities.size < stored.length) persist();
@@ -137,13 +137,13 @@ export function mobileActivityPush() {
   }
 
   async function start(id: string, entry: Entry, snapshot: Snapshot) {
-    const { startToken, hidden, sandbox } = entry.registration;
+    const { startToken, hidden, sandbox, origin } = entry.registration;
     if ((entry.nextStartAt ?? 0) > Date.now()) return;
     entry.nextStartAt = Date.now() + START_RETRY_MS;
     const response = await fetch(resolveRelayEndpoint(), {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: startToken, sandbox: sandbox === true, start: true, content: quotaActivityContent(snapshot, hidden) }),
+      body: JSON.stringify({ token: startToken, sandbox: sandbox === true, start: true, origin, content: quotaActivityContent(snapshot, hidden) }),
     }).catch((error: unknown) => {
       logLiveActivity('start-failed', id, error instanceof Error ? error.name : 'error');
       throw error;
@@ -162,7 +162,8 @@ export function mobileActivityPush() {
     if (activities.get(id) !== entry || candidates.has(id)) return;
     if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
     if (entry.restart === 'due') return start(id, entry, snapshot);
-    if (entry.expires <= Date.now()) return ended(id, entry, 'expired');
+    // A start the phone never registered was refused (another desktop's, or ended); retrying would only alert it again.
+    if (entry.expires <= Date.now()) return entry.restart === 'sent' ? remove(activities, id, entry, 'start-unanswered') : ended(id, entry, 'expired');
     if (entry.restart === 'sent') return;
     entry.sending = deliver(entry, snapshot).finally(() => { entry.sending = undefined; });
     return entry.sending;
@@ -188,10 +189,11 @@ export function mobileActivityPush() {
         }
         return null;
       }
-      const { id, token, hidden, startToken } = registration;
+      const { id, token, hidden, startToken, origin } = registration;
       if (typeof id !== 'string' || !id.length || id.length > 128 || typeof token !== 'string' ||
         !HEX_TOKEN.test(token) || !Array.isArray(hidden) || !hidden.every((v) => typeof v === 'string') ||
-        (startToken !== undefined && (typeof startToken !== 'string' || !HEX_TOKEN.test(startToken)))) {
+        (startToken !== undefined && (typeof startToken !== 'string' || !HEX_TOKEN.test(startToken))) ||
+        (origin !== undefined && (typeof origin !== 'string' || !ACTIVITY_ORIGIN.test(origin)))) {
         throw new Error('Invalid Live Activity registration.');
       }
       if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');

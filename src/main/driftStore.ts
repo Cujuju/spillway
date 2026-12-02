@@ -94,7 +94,7 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
       stats.thinkingKnown++;
       if (e.thinkingTokens === 0) stats.noThinking++;
     }
-    if (observed && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
+    if (observed && e.stream === true && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
     if (observed && e.latencyMs != null) { add(stats, 'latencySumMs', e.latencyMs); stats.latencyCount++; }
     if (observed && e.stream === true
       && typeof e.outputTokens === 'number' && Number.isFinite(e.outputTokens) && e.outputTokens > 0

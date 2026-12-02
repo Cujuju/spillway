@@ -60,7 +60,7 @@ it('compares prior-range settings, scopes efforts/accounts/source and excludes f
   try {
     const a = parseRequestSettings({ max_tokens: 64000 })!, b = parseRequestSettings({ max_tokens: 128000 })!;
     for (const setting of [a, b]) db.prepare('INSERT INTO request_settings VALUES (?, ?, ?)').run(requestSettingsHash(setting), JSON.stringify(setting), '2026-11-01');
-    const base = parseActivityEvent(JSON.stringify({ request_id: 'a', provider: 'claude', model: 'alias', reasoning_effort: 'high', user_agent: 'claude-cli/1', auth_index: 'account', latency_ms: 20, ttft_ms: 10, reasoning_tokens: 0, output_tokens: 100 }))!;
+    const base = parseActivityEvent(JSON.stringify({ request_id: 'a', provider: 'claude', model: 'alias', reasoning_effort: 'high', user_agent: 'claude-cli/1', auth_index: 'account', stream: true, latency_ms: 20, ttft_ms: 10, reasoning_tokens: 0, output_tokens: 100 }))!;
     const add = (day: string, fields: object) => db.prepare('INSERT INTO requests(day,event) VALUES (?,?)').run(day, JSON.stringify({ ...base, at: `${day}T12:00:00Z`, ...fields }));
     add('2026-11-01', { settingsHash: requestSettingsHash(a) });
     add('2026-11-02', { settingsHash: requestSettingsHash(b), clientVersion: '2' });

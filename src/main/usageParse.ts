@@ -1,4 +1,5 @@
 import type { Credential, CredentialPlan, LimitWindow, ResetCreditGrant, ResetCredits, UsageSnapshot } from '@shared/types';
+import { parseRateLimitHeaders } from './rateLimitHeaders';
 
 /** Maps the proxy's snake_case /usage/windows payload to the app's types, dropping malformed entries. */
 
@@ -6,6 +7,8 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
 const s = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const utcTimestamp = (v: unknown): string | undefined =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(v) && Number.isFinite(Date.parse(v)) ? v : undefined;
 const STATUSES = ['allowed', 'allowed_warning', 'rejected'] as const;
 const CADENCES = ['fixed', 'on_use'] as const;
 /** The proxy's weight for credentials that set none (credentialweight.Default). */
@@ -139,6 +142,8 @@ function parseCredential(raw: unknown): Credential | null {
   const masked = s(key.masked);
   const apiKey = masked ? { masked, success: Math.max(0, n(key.success) ?? 0), failed: Math.max(0, n(key.failed) ?? 0) } : null;
   const disabled = c.disabled === true;
+  const rateLimitHeaders = parseRateLimitHeaders(c.rate_limit_headers);
+  const rateLimitHeadersObservedAt = rateLimitHeaders && utcTimestamp(c.rate_limit_headers_observed_at);
   return {
     id,
     name: s(c.name) ?? id,
@@ -157,6 +162,8 @@ function parseCredential(raw: unknown): Credential | null {
     priority: n(c.priority) ?? 0,
     cooldownUntil: s(c.cooldown_until),
     observedAt: s(c.observed_at),
+    ...(rateLimitHeaders && { rateLimitHeaders }),
+    ...(rateLimitHeadersObservedAt && { rateLimitHeadersObservedAt }),
     lastUsedAt: s(c.last_used_at),
     nextPick: c.next_pick === true,
     preferred: c.preferred === true,

@@ -87,6 +87,8 @@ export interface Credential {
   priority: number;
   cooldownUntil: string | null;
   observedAt: string | null;
+  rateLimitHeaders?: Record<string, string>;
+  rateLimitHeadersObservedAt?: string;
   /** The account the proxy would pick for a new conversation on this provider. */
   nextPick: boolean;
   /** The "use this account" override; it takes traffic ahead of the routing strategy while available. */

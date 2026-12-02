@@ -14,6 +14,26 @@ describe('SseParser', () => {
 });
 
 describe('parseActivityEvent', () => {
+  it('reads raw rate-limit values and tolerates missing or malformed headers', () => {
+    const parse = (headers?: unknown) => parseActivityEvent(JSON.stringify({ request_id: 'r', rate_limit_headers: headers }));
+    expect(parse({ 'retry-after': '020', 'x-ratelimit-empty': '', 'x-ratelimit-invalid': 1, 'x-ratelimit-control': 'x\ny' })?.rateLimitHeaders)
+      .toEqual({ 'retry-after': '020' });
+    for (const headers of [undefined, null, [], '10', {}]) {
+      expect(parse(headers)).toMatchObject({ requestId: 'r' });
+      expect(parse(headers)).not.toHaveProperty('rateLimitHeaders');
+    }
+  });
+
+  it('bounds retained rate-limit headers and excludes unrelated response metadata', () => {
+    const limits = Object.fromEntries(Array.from({ length: 64 }, (_, n) => [`x-ratelimit-limit-${n}`, '1']));
+    const event = parseActivityEvent(JSON.stringify({ request_id: 'r', rate_limit_headers: {
+      'set-cookie': 'private', 'anthropic-ratelimit-unified-5h-utilization': '0.3',
+      [`x-ratelimit-${'a'.repeat(117)}`]: '1', 'x-ratelimit-reset-tokens': 'é'.repeat(257),
+      ...limits, 'x-ratelimit-extra': '1',
+    } }));
+    expect(event?.rateLimitHeaders).toEqual(limits);
+  });
+
   it('preserves observed transport metadata without inferring historical transports', () => {
     expect(parseActivityEvent(JSON.stringify({ request_id: 'old', stream: true, executor_type: 'CodexWebsocketsExecutor' })))
       .toMatchObject({ downstreamTransport: null, upstreamTransport: null, transportFallbackReason: null });

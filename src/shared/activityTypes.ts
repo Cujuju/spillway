@@ -61,6 +61,7 @@ export interface ActivityEvent extends TransportMetadata {
   failed: boolean;
   /** Upstream HTTP status of the attempt when the proxy reported one, failed or successful. */
   statusCode: number | null;
+  rateLimitHeaders?: Record<string, string>;
   error: string | null;
   latencyMs: number | null;
   /** Time to first token; null when not measured (non-streaming or failed). */

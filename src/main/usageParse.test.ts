@@ -5,6 +5,22 @@ const parseOne = (fields: Record<string, unknown>) =>
   parseUsageSnapshot({ strategy: 'soonest-reset', credentials: [{ id: 'a', provider: 'claude', ...fields }] }).credentials[0]!;
 const labelOf = (fields: Record<string, unknown>) => parseOne(fields).label;
 
+it('reads the rate-limit response timestamp independently of the quota snapshot', () => {
+  const headers = { 'x-ratelimit-reset-tokens': '1m20s' };
+  const at = '2026-12-02T00:00:00Z';
+  const fields = { rate_limit_headers: headers, rate_limit_headers_observed_at: at, observed_at: '2026-12-02T01:00:00Z' };
+  expect(parseOne(fields)).toMatchObject({ rateLimitHeaders: headers, rateLimitHeadersObservedAt: at, observedAt: fields.observed_at, windows: [] });
+  for (const raw of [{}, { ...fields, rate_limit_headers: [] }, { ...fields, rate_limit_headers: { 'retry-after': 0 } }]) {
+    const credential = parseOne(raw);
+    expect(credential.id).toBe('a');
+    expect(credential).not.toHaveProperty('rateLimitHeaders');
+    expect(credential).not.toHaveProperty('rateLimitHeadersObservedAt');
+  }
+  for (const stamp of ['invalid', '1', null]) {
+    expect(parseOne({ ...fields, rate_limit_headers_observed_at: stamp })).not.toHaveProperty('rateLimitHeadersObservedAt');
+  }
+});
+
 describe('emailDomain', () => {
   it('returns the part after the @', () => expect(emailDomain('someone@example.com')).toBe('example.com'));
   it('is null without an email or domain', () => {

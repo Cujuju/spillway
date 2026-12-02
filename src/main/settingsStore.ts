@@ -11,7 +11,7 @@ import { ACTIVITY_ORIGIN } from '@shared/mobileQuotaActivity';
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
 /** A Live Activity the desktop pushes to (mobileActivityPush.ts); kept across restarts until it expires or its phone is revoked. */
 export interface StoredLiveActivity {
-  id: string; token: string; hidden: string[]; sandbox: boolean; startToken?: string; origin?: string; phoneId: string | null; expires: number;
+  id: string; token: string; hidden: string[]; providerOrder?: string[]; sandbox: boolean; startToken?: string; origin?: string; phoneId: string | null; expires: number;
   restart?: 'due' | 'sent';
 }
 
@@ -86,6 +86,7 @@ function validMobilePhone(phone: StoredMobilePhone | null): phone is StoredMobil
 function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
   return !!activity && present(activity.id) && typeof activity.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(activity.token)
     && Array.isArray(activity.hidden) && activity.hidden.every((v) => typeof v === 'string') && typeof activity.sandbox === 'boolean'
+    && (activity.providerOrder === undefined || (Array.isArray(activity.providerOrder) && activity.providerOrder.every((v) => typeof v === 'string')))
     && (activity.phoneId === null || present(activity.phoneId)) && Number.isSafeInteger(activity.expires)
     && (activity.startToken === undefined || /^(?:[0-9a-f]{2})+$/.test(activity.startToken))
     && (activity.origin === undefined || (typeof activity.origin === 'string' && ACTIVITY_ORIGIN.test(activity.origin)))

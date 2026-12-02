@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import { quotaActivityContent, quotaRowID, quotaWindowID, type QuotaActivityContent } from '@shared/mobileQuotaActivity';
+import { orderProviderQuotaPools, quotaActivityContent, quotaRowID, quotaWindowID, type QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
 import { Activity, Check, ChevronLeft, ChevronRight } from '@/lib/icons';
 import { desktop } from './desktop';
@@ -39,28 +39,27 @@ export function createLiveActivity() {
 
 export function LiveActivityEntry(props: { status?: Status; onOpen: () => void }) {
   return <Show when={props.status}>{(status) => (
-    <section class="settings-group" aria-labelledby="settings-display">
-      <h2 id="settings-display" class="section-label">Display</h2>
-      <div class="card settings-rows">
-        <button type="button" class="settings-row" onClick={props.onOpen}>
-          <span class="settings-icon" aria-hidden="true"><Activity size={18} /></span>
-          <span class="settings-row-label">Live Activity</span>
-          <span class="settings-row-value">{status().active ? 'Active' : 'Off'}</span>
-          <ChevronRight size={16} class="settings-chevron" />
-        </button>
-      </div>
-    </section>
+    <button type="button" class="settings-row" onClick={props.onOpen}>
+      <span class="settings-icon" aria-hidden="true"><Activity size={18} /></span>
+      <span class="settings-row-label">Live Activity</span>
+      <span class="settings-row-value">{status().active ? 'Active' : 'Off'}</span>
+      <ChevronRight size={16} class="settings-chevron" />
+    </button>
   )}</Show>;
 }
 
 export function LiveActivityScreen(props: {
-  snapshot: MobileSnapshot; status: Status; activity: ReturnType<typeof createLiveActivity>; onBack: () => void;
+  snapshot: MobileSnapshot;
+  status: Status;
+  providerOrder: readonly string[];
+  activity: ReturnType<typeof createLiveActivity>;
+  onBack: () => void;
 }) {
   const [draft, setDraft] = createSignal<string[]>();
   const hidden = () => draft() ?? props.status.hidden;
   const dirty = () => hidden().length !== props.status.hidden.length || hidden().some((id) => !props.status.hidden.includes(id));
-  const rows = () => props.snapshot.providerQuotaPools ?? [];
-  const content = createMemo(() => quotaActivityContent(props.snapshot, hidden()));
+  const rows = createMemo(() => orderProviderQuotaPools(props.snapshot.providerQuotaPools ?? [], props.providerOrder));
+  const content = createMemo(() => quotaActivityContent(props.snapshot, hidden(), props.providerOrder));
   const count = () => content().providers.reduce((n, row) => n + row.readings.length, 0);
   const total = () => rows().reduce((n, row) => n + row.columns.length, 0);
   const accounts = (provider: string) => props.snapshot.accounts.filter((account) => account.provider === provider).length;

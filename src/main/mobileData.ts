@@ -15,6 +15,7 @@ import { usage } from './usagePoller';
 
 export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boolean): MobileAccount[] {
   return (snapshot?.credentials ?? []).filter((c) => !c.disabled && !c.apiKey).map((c) => ({
+    id: c.authIndex,
     provider: c.provider,
     label: showEmails ? c.label : maskEmails(c.label),
     plan: c.plan && maskEmails(c.plan.label),

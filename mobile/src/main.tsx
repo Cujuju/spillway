@@ -1,22 +1,27 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { MOBILE_DEFAULT_RANGE, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+import { EMPTY_DISPLAY_ORDER, quotaActivityContent, type MobileDisplayOrder } from '@shared/mobileQuotaActivity';
 import { resolveTheme } from '@shared/themes';
 import { paintTheme } from '@/lib/theme';
 import { ActivityToolbar, filterBuckets, FilterSheet, NO_FILTER, type ActivityFilter } from './ActivityFilters';
 import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
 import { createLiveActivity, LiveActivityEntry, LiveActivityScreen } from './LiveActivitySettings';
+import { OrderEntry, OrderScreen } from './OrderSettings';
 import { Overview } from './Overview';
 import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileResume, type MobileTab } from './desktop';
 import '@/styles/tokens.css';
 import './mobile.css';
 
 const REFRESH_MS = 30_000;
+type SettingsSubpage = 'none' | 'live' | 'order';
+
 function App() {
   const [tab, select] = createSignal<MobileTab>('dashboard');
   const liveActivity = createLiveActivity();
-  const [subpage, setSubpage] = createSignal(false);
+  const [subpage, setSubpage] = createSignal<SettingsSubpage>('none');
+  const [displayOrder, setDisplayOrder] = createSignal<MobileDisplayOrder>(EMPTY_DISPLAY_ORDER);
   const [list, setList] = createSignal<MobileDesktops>();
   const paired = () => (list()?.desktops.length ?? 0) > 0;
   const [snapshot, setSnapshot] = createSignal<MobileSnapshot>();
@@ -44,7 +49,9 @@ function App() {
   });
   const theme = createMemo(() => resolveTheme(snapshot()?.theme ?? 'tonal', dark()));
   let generation = 0;
-  const liveScreen = () => subpage() && paired() && snapshot() && liveActivity.status();
+  const liveScreen = () => subpage() === 'live' && paired() && snapshot() && liveActivity.status();
+  const orderScreen = () => subpage() === 'order' && paired() && snapshot();
+  const activeSubpage = () => !!(liveScreen() || orderScreen());
 
   createEffect(() => {
     if (tab() === 'connection' && paired() && snapshot()) void liveActivity.refresh();
@@ -99,10 +106,18 @@ function App() {
   }
 
   function open(tab: MobileTab): void {
-    setSubpage(false);
+    setSubpage('none');
     select(tab);
     setSheet(false);
     window.scrollTo(0, 0);
+  }
+
+  function updateDisplayOrder(next: MobileDisplayOrder): void {
+    setDisplayOrder(next);
+    const data = snapshot();
+    const hidden = liveActivity.status()?.hidden ?? [];
+    const content = data ? quotaActivityContent(data, hidden, next.providers) : undefined;
+    void desktop.setDisplayOrder(next, content);
   }
 
   async function act(action: () => Promise<void>): Promise<void> {
@@ -202,6 +217,7 @@ function App() {
 
   onMount(() => {
     void desktop.scanSupported().then(setCanScan).catch(() => undefined);
+    void desktop.displayOrder().then(setDisplayOrder).catch(() => undefined);
     void desktop.resume().then(resume).finally(() => setResumed(true)).then(() => Promise.all([loadDesktops(), loadPendingLink()])).then(([value]) => {
       if (value?.desktops.length) return refresh();
       open('connection');
@@ -235,7 +251,7 @@ function App() {
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
       <main aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
-        <div class="page" classList={{ 'live-page': !!liveScreen(), 'settings-page': tab() === 'connection' && !liveScreen() }}>
+        <div class="page" classList={{ 'live-page': !!liveScreen(), 'settings-page': tab() === 'connection' && !activeSubpage() }}>
           <Show when={tab() === 'connection'} fallback={
             <Show when={paired()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
               <Show when={failure()}><div class="notice" role="status">{failure()}{snapshot() ? ' Showing the last successful update.' : ''}</div></Show>
@@ -247,23 +263,31 @@ function App() {
                 fallback={<Show when={loading()}><div class="card empty" role="status">Reading Spillway desktop…</div></Show>}>
                 {(data) => <Show when={tab() === 'dashboard'} fallback={
                   <div class="activity-body" classList={{ stale: stale() }} aria-busy={stale()}><Overview snapshot={activity()!} theme={theme()} /></div>
-                }><Dashboard snapshot={data()} /></Show>}
+                }><Dashboard snapshot={data()} order={displayOrder()} /></Show>}
               </Show>
               <Show when={tab() === 'activity' && sheet() && snapshot()}>{(data) =>
                 <FilterSheet snapshot={data()} filter={filter()} onFilter={setFilter} onClose={() => setSheet(false)} />}</Show>
             </Show>
           }>
-            <Show when={liveScreen()} fallback={<>
-              <header class="settings-header"><h1>Settings</h1></header>
-              <div class="settings-index">
-                <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
-                  onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
-                  onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
-                <Show when={paired() && snapshot()}>
-                  <LiveActivityEntry status={liveActivity.status()} onOpen={() => { setSubpage(true); window.scrollTo(0, 0); }} />
-                </Show>
-              </div>
-            </>}>{(status) => <LiveActivityScreen snapshot={snapshot()!} status={status()} activity={liveActivity} onBack={() => open('connection')} />}</Show>
+            <Show when={liveScreen()} fallback={
+              <Show when={orderScreen()} fallback={<>
+                <header class="settings-header"><h1>Settings</h1></header>
+                <div class="settings-index">
+                  <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
+                    onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
+                    onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
+                  <Show when={paired() && snapshot()}>
+                    <section class="settings-group" aria-labelledby="settings-display">
+                      <h2 id="settings-display" class="section-label">Display</h2>
+                      <div class="card settings-rows">
+                        <OrderEntry order={displayOrder()} onOpen={() => { setSubpage('order'); window.scrollTo(0, 0); }} />
+                        <LiveActivityEntry status={liveActivity.status()} onOpen={() => { setSubpage('live'); window.scrollTo(0, 0); }} />
+                      </div>
+                    </section>
+                  </Show>
+                </div>
+              </>}>{(data) => <OrderScreen snapshot={data()} order={displayOrder()} onChange={updateDisplayOrder} onBack={() => open('connection')} />}</Show>
+            }>{(status) => <LiveActivityScreen snapshot={snapshot()!} status={status()} providerOrder={displayOrder().providers} activity={liveActivity} onBack={() => open('connection')} />}</Show>
           </Show>
         </div>
       </main>

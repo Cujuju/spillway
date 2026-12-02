@@ -148,6 +148,16 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return ("null", nil)
             case "activityStatus":
                 return (try json(quotaActivity.status), nil)
+            case "displayOrder":
+                return (quotaActivity.displayOrderJSON, nil)
+            case "setDisplayOrder":
+                guard let order = body["order"] else { return (nil, "Invalid display order.") }
+                let desktops = (try? PairingStore.load()) ?? []
+                let target = desktops.first(where: { $0.id == quotaActivity.boundDesktopID })
+                    ?? desktops.first(where: { $0.id == activeID }) ?? desktops.first
+                await quotaActivity.saveDisplayOrder(order, content: body["content"], desktopID: target?.id,
+                                                     register: target.map(registrar))
+                return ("null", nil)
             case "endActivity":
                 // Tells the desktop to stop restarting it; an older desktop rejects this and the activity still ends.
                 if let id = quotaActivity.boundDesktopID, let desktop = try? PairingStore.desktop(id) {

@@ -1,4 +1,4 @@
-import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
+import { EMPTY_DISPLAY_ORDER, normalizeDisplayOrder, type MobileDisplayOrder, type QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 
 export type MobileTab = 'dashboard' | 'activity' | 'connection';
@@ -20,9 +20,10 @@ export interface MobileDesktops { desktops: MobileDesktop[]; canPair: boolean; s
 export interface MobilePendingPairing { id: string; name: string; transport: MobileTransport; destination: string | null }
 
 type Command =
-  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'pendingPairingLink' | 'activityStatus' | 'endActivity' }
+  | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'pendingPairingLink' | 'activityStatus' | 'endActivity' | 'displayOrder' }
   | { action: 'confirmPairingLink' | 'dismissPairingLink'; id: string }
   | { action: 'setActivity'; hidden: string; content: string }
+  | { action: 'setDisplayOrder'; order: string; content?: string }
   | { action: 'forget'; id?: string }
   | { action: 'reorder'; ids: string }
   | { action: 'pair'; code: string }
@@ -31,6 +32,7 @@ type Command =
   | ({ action: 'chrome' } & Chrome);
 
 const LEGACY_NAME = 'Spillway desktop';
+const ORDER_STORAGE_KEY = 'spillway.mobile.displayOrder';
 
 async function invoke<T>(command: Command): Promise<T> {
   const native = (window as Window & {
@@ -51,8 +53,31 @@ async function desktops(): Promise<MobileDesktops> {
   }
 }
 
+async function displayOrder(): Promise<MobileDisplayOrder> {
+  try {
+    return normalizeDisplayOrder(await invoke<unknown>({ action: 'displayOrder' }));
+  } catch {
+    try {
+      const saved = window.localStorage.getItem(ORDER_STORAGE_KEY);
+      return saved ? normalizeDisplayOrder(JSON.parse(saved)) : EMPTY_DISPLAY_ORDER;
+    } catch { return EMPTY_DISPLAY_ORDER; }
+  }
+}
+
+async function setDisplayOrder(order: MobileDisplayOrder, content?: QuotaActivityContent): Promise<void> {
+  const serialized = JSON.stringify(order);
+  try { window.localStorage.setItem(ORDER_STORAGE_KEY, serialized); } catch { /* ignore private/restricted storage */ }
+  try {
+    await invoke<null>(content
+      ? { action: 'setDisplayOrder', order: serialized, content: JSON.stringify(content) }
+      : { action: 'setDisplayOrder', order: serialized });
+  } catch { /* older iOS builds lack native order persistence */ }
+}
+
 export const desktop = {
   desktops,
+  displayOrder,
+  setDisplayOrder,
   activityStatus: () => invoke<{ active: boolean; hidden: string[] }>({ action: 'activityStatus' }),
   endActivity: () => invoke<null>({ action: 'endActivity' }),
   setActivity: (hidden: string[], content: QuotaActivityContent) =>

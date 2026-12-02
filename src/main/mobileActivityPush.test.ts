@@ -393,3 +393,34 @@ it('aborts a pending registration when the phone ends its Live Activity', async 
   await expect(pending).rejects.toThrow();
   expect(stored.secrets.mobileActivities ?? []).toEqual([]);
 });
+
+it('applies and persists providerOrder across Live Activity updates and restarts', async () => {
+  takeSnapshot.mockResolvedValue({
+    quotaAt: start.toISOString(),
+    providerQuotaPools: [
+      { provider: 'claude', columns: [{ label: '5h', pool: { remaining: 80, accounts: 1 } }] },
+      { provider: 'codex', columns: [{ label: '5h', pool: { remaining: 60, accounts: 1 } }] },
+    ],
+  });
+  await sender.register({ ...registration, providerOrder: ['codex', 'claude'] }, phone, authorized);
+  expect(contentAt(0).providers.map((p) => p.provider)).toEqual(['codex', 'claude']);
+  expect(stored.secrets.mobileActivities?.[0]?.providerOrder).toEqual(['codex', 'claude']);
+
+  sender.close();
+  sender = mobileActivityPush();
+  takeSnapshot.mockResolvedValue({
+    quotaAt: new Date(Number(start) + 1000).toISOString(),
+    providerQuotaPools: [
+      { provider: 'claude', columns: [{ label: '5h', pool: { remaining: 70, accounts: 1 } }] },
+      { provider: 'codex', columns: [{ label: '5h', pool: { remaining: 50, accounts: 1 } }] },
+    ],
+  });
+  await refresh();
+  expect(contentAt(1).providers.map((p) => p.provider)).toEqual(['codex', 'claude']);
+});
+
+it('rejects a registration whose providerOrder is malformed', async () => {
+  await expect(sender.register({ ...registration, providerOrder: [123 as unknown as string] }, phone, authorized))
+    .rejects.toThrow('Invalid');
+  expect(relay).not.toHaveBeenCalled();
+});

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import type { ClientSetupState } from '@shared/types';
 import { writeFileAtomic } from './settingsStore';
@@ -26,7 +26,7 @@ export class ClientDrift {
   private intent = new Set<string>();
   private states = '';
   private transitions = new Map<string, string>();
-  private watchers: FSWatcher[] = [];
+  private watchers = new Map<string, { watcher: FSWatcher; names: Set<string>; dev: bigint; ino: bigint }>();
   private timer: NodeJS.Timeout | undefined;
 
   constructor(private options: DriftOptions) {
@@ -99,8 +99,6 @@ export class ClientDrift {
   }
 
   private watchParents(): void {
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
     const dirs = new Map<string, Set<string>>();
     for (const { file } of this.options.targets) {
       let dir = path.dirname(file);
@@ -109,18 +107,34 @@ export class ClientDrift {
       if (!dirs.has(dir)) dirs.set(dir, new Set());
       dirs.get(dir)!.add(name);
     }
+    for (const [dir, { watcher }] of this.watchers) {
+      if (dirs.has(dir)) continue;
+      watcher.close();
+      this.watchers.delete(dir);
+    }
     for (const [dir, names] of dirs) {
+      const { dev, ino } = statSync(dir, { bigint: true });
+      const entry = this.watchers.get(dir);
+      if (entry && entry.dev === dev && entry.ino === ino) {
+        entry.names = names;
+        continue;
+      }
+      entry?.watcher.close();
       const watcher = watch(dir, (_event, filename) => {
-        if (filename === null || names.has(filename.toString())) this.schedule();
+        if (filename === null || this.watchers.get(dir)?.names.has(filename.toString())) this.schedule();
       });
-      watcher.on('error', () => this.schedule());
-      this.watchers.push(watcher);
+      watcher.on('error', () => {
+        watcher.close();
+        this.watchers.delete(dir);
+        this.schedule();
+      });
+      this.watchers.set(dir, { watcher, names, dev, ino });
     }
   }
 
   stop(): void {
     if (this.timer) clearTimeout(this.timer);
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
+    for (const { watcher } of this.watchers.values()) watcher.close();
+    this.watchers.clear();
   }
 }

@@ -6,8 +6,8 @@ import { PARENT_SESSION_SQL, IDENTITY_BY_ROW_INDEX, type Db } from './activityDb
 import { RETAINED_IDENTITY_MATCH } from './activityTransfer';
 import { connectionStatements } from './connectionStatements';
 import { estimateQuotaWindows, type QuotaContext } from './quotaValue';
-import { accountedUsage, countedUsage, identityKeySql, type IdentityRow } from './usageLedger';
-import { fallbackSessionRange } from './usageMerge';
+import { accountedUsage, countedUsage, identityEvent, identityKeySql, type IdentityRow } from './usageLedger';
+import { fallbackSessionRange, sameUsage, USAGE_MATCH_TOLERANCE_MS } from './usageMerge';
 
 const SESSION_SQL = `json_extract(event, '$.sessionId')`;
 /** The `:agent:` identity form names a subagent of the session before it (docs/desktop-api.md in the fork). */
@@ -22,7 +22,7 @@ export const SESSION_USAGE_SQL = {
     WHERE ${SESSION_SQL.replace('event', 'requests.event')} IN (SELECT value FROM json_each(?))`,
   children: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
   agents: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${SESSION_SQL} >= ? AND ${SESSION_SQL} < ?`,
-  // A matched client log points to its proxy twin's row. Identities outlive rows, so a reused row ID has a second matched proxy: treat it as aged out.
+  // Matched client logs follow their proxy twin's row; reused row IDs (count != 1) are resolved against the retained proxy.
   expired: `SELECT u.* FROM usage_identities AS u WHERE u.fallback_key >= ? AND u.fallback_key < ?
     AND CASE WHEN u.source = 'client-log' AND u.matched = 1
       THEN (SELECT count(*) FROM usage_identities AS p INDEXED BY ${IDENTITY_BY_ROW_INDEX}
@@ -31,6 +31,10 @@ export const SESSION_USAGE_SQL = {
           WHERE p.row_id = u.row_id AND p.source = 'proxy' AND p.matched = 1 AND ${RETAINED_IDENTITY_MATCH.replaceAll('u.', 'p.')})
       ELSE NOT EXISTS (SELECT 1 FROM requests AS r WHERE ${RETAINED_IDENTITY_MATCH})
     END`,
+  retainedProxy: `SELECT p.* FROM usage_identities AS p INDEXED BY ${IDENTITY_BY_ROW_INDEX} JOIN requests AS r ON r.id = p.row_id
+    WHERE p.row_id = ? AND p.source = 'proxy' AND p.matched = 1 AND ${RETAINED_IDENTITY_MATCH.replaceAll('u.', 'p.')}`,
+  matchedByRow: `SELECT u.* FROM usage_identities AS u INDEXED BY ${IDENTITY_BY_ROW_INDEX}
+    WHERE u.row_id = ? AND u.matched = 1`,
   oldest: 'SELECT min(day) AS day FROM requests',
 };
 const statementsFor = connectionStatements(SESSION_USAGE_SQL);
@@ -62,22 +66,135 @@ function closure(s: Statements, roots: string[]) {
 const inSet = (rootOf: ReadonlyMap<string, string>, session: string | null): boolean => !!session
   && (rootOf.has(session) || [...rootOf.keys()].some((m) => session.startsWith(`${m}${AGENT_INFIX}`)));
 
+/** True when a proxy and client identity could have paired via sameUsage or legacy token+time matching. */
+function canPairFallback(p: ActivityEvent, c: ActivityEvent): boolean {
+  if (sameUsage(c, p)) return true;
+  return !p.upstreamId && !p.sessionId && p.provider === c.provider && p.model === c.model
+    && p.inputTokens === c.inputTokens && p.outputTokens === c.outputTokens
+    && p.cachedTokens === c.cachedTokens && (p.cacheWriteTokens ?? 0) === (c.cacheWriteTokens ?? 0)
+    && Math.abs(Date.parse(p.at) - Date.parse(c.at)) <= USAGE_MATCH_TOLERANCE_MS;
+}
+
+/** Pairs forced in every complete pairing of proxies to clients (or mutually unique when incomplete). */
+function forcedFallbackPairs(
+  proxies: readonly { row: IdentityRow; event: ActivityEvent }[],
+  clients: readonly { row: IdentityRow; event: ActivityEvent }[],
+): [string, string][] {
+  const n = proxies.length;
+  const adj = proxies.map((p) => clients.flatMap((c, j) => (canPairFallback(p.event, c.event) ? [j] : [])));
+  const matchC = new Array<number>(clients.length).fill(-1);
+  const augment = (i: number, seen: boolean[]): boolean => {
+    for (const j of adj[i]!) {
+      if (seen[j]) continue;
+      seen[j] = true;
+      if (matchC[j] === -1 || augment(matchC[j]!, seen)) { matchC[j] = i; return true; }
+    }
+    return false;
+  };
+  let matched = 0;
+  for (let i = 0; i < n; i++) if (augment(i, new Array<boolean>(clients.length).fill(false))) matched++;
+  if (n !== clients.length || matched !== n) {
+    return proxies.flatMap((p, i) => {
+      if (adj[i]!.length !== 1) return [];
+      const j = adj[i]![0]!;
+      return adj.filter((cs) => cs.includes(j)).length === 1 ? [[clients[j]!.row.key, p.row.key] as [string, string]] : [];
+    });
+  }
+  const matchP = new Array<number>(n).fill(-1);
+  for (let j = 0; j < n; j++) matchP[matchC[j]!] = j;
+  // In the residual graph (unmatched P->C, matched C->P), edge (i, matchP[i]) is forced iff matchP[i] is unreachable from i.
+  const canReach = (start: number, target: number): boolean => {
+    const visited = new Array<boolean>(n).fill(false);
+    const stack = [start];
+    visited[start] = true;
+    while (stack.length) {
+      const i = stack.pop()!;
+      for (const j of adj[i]!) {
+        if (j === matchP[i]) continue;
+        if (j === target) return true;
+        const next = matchC[j]!;
+        if (!visited[next]) { visited[next] = true; stack.push(next); }
+      }
+    }
+    return false;
+  };
+  const forced: [string, string][] = [];
+  for (let i = 0; i < n; i++) {
+    const j = matchP[i]!;
+    if (!canReach(i, j)) forced.push([clients[j]!.row.key, proxies[i]!.row.key]);
+  }
+  return forced;
+}
+
+/** Pairs matched client-log and proxy identities on one row ID: exact upstream IDs first, then forced fallback pairs. */
+function resolveRowPairs(rows: readonly IdentityRow[]): Map<string, string> {
+  const partners = new Map<string, string>();
+  const proxies = rows.filter((r) => r.source === 'proxy');
+  const clients = rows.filter((r) => r.source === 'client-log');
+  const pairedProxies = new Set<string>();
+  const pairedClients = new Set<string>();
+
+  const byUpstream = (list: readonly IdentityRow[]) => {
+    const map = new Map<string, IdentityRow[]>();
+    for (const row of list) {
+      if (!row.upstream_id) continue;
+      const key = JSON.stringify([row.provider, row.upstream_id]);
+      const bucket = map.get(key) ?? [];
+      bucket.push(row);
+      map.set(key, bucket);
+    }
+    return map;
+  };
+  const clientsByUpstream = byUpstream(clients);
+  for (const [key, ps] of byUpstream(proxies)) {
+    const cs = clientsByUpstream.get(key);
+    if (ps.length !== 1 || cs?.length !== 1) continue;
+    partners.set(cs[0]!.key, ps[0]!.key);
+    pairedProxies.add(ps[0]!.key);
+    pairedClients.add(cs[0]!.key);
+  }
+
+  const freeProxies = proxies.filter((p) => !pairedProxies.has(p.key)).map((row) => ({ row, event: identityEvent(row) }));
+  const freeClients = clients.filter((c) => !pairedClients.has(c.key)).map((row) => ({ row, event: identityEvent(row) }));
+  for (const [clientKey, proxyKey] of forcedFallbackPairs(freeProxies, freeClients)) partners.set(clientKey, proxyKey);
+  return partners;
+}
+
 function expiredUsage(s: Statements, rootOf: ReadonlyMap<string, string>): SessionSetReport['expired'] {
   const sessions = new Set<string>();
-  const matchedLogs = new Map<number, IdentityRow>();
+  const matchedLogs: IdentityRow[] = [];
   const counted: IdentityRow[] = [];
+  const rowInfo = new Map<number, { retainedKey: string | null; partners: Map<string, string> }>();
+  const infoFor = (rowId: number) => {
+    let info = rowInfo.get(rowId);
+    if (!info) {
+      const proxy = s.retainedProxy.get(rowId) as IdentityRow | undefined;
+      info = { retainedKey: proxy?.key ?? null, partners: resolveRowPairs(s.matchedByRow.all(rowId) as IdentityRow[]) };
+      rowInfo.set(rowId, info);
+    }
+    return info;
+  };
   const ranges = new Map([...rootOf.keys()].map((id) => { const r = fallbackSessionRange(id); return [r[0], r] as const; }));
   for (const [lo, hi] of ranges.values()) {
     for (const row of s.expired.all(lo, hi) as IdentityRow[]) {
       const session = (JSON.parse(row.event) as { sessionId?: string | null }).sessionId ?? null;
       if (!session || !inSet(rootOf, session)) continue;
-      sessions.add(session);
-      if (row.source === 'client-log' && row.matched === 1) matchedLogs.set(row.row_id, row);
-      else counted.push(row);
+      if (row.source === 'client-log' && row.matched === 1) {
+        const { retainedKey, partners } = infoFor(row.row_id);
+        if (retainedKey && partners.get(row.key) === retainedKey) continue;
+        sessions.add(session);
+        matchedLogs.push(row);
+      } else {
+        sessions.add(session);
+        counted.push(row);
+      }
     }
   }
-  for (const row of counted) if (row.matched === 1) matchedLogs.delete(row.row_id);
-  const rows = [...counted, ...matchedLogs.values()];
+  const countedKeys = new Set(counted.map((row) => row.key));
+  const rows = [...counted, ...matchedLogs.filter((row) => {
+    const partner = infoFor(row.row_id).partners.get(row.key);
+    return !partner || !countedKeys.has(partner);
+  })];
   return { requests: rows.length, costUsd: rows.reduce((sum, row) => sum + countedUsage(row).costUsd, 0), sessions: [...sessions].sort() };
 }
 

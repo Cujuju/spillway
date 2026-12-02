@@ -1,8 +1,8 @@
-import { localDay } from '@shared/activityCounts';
 import { normalizeScope, type ActivityScope } from '@shared/activityScope';
 import { buildRateLimitHealth, HEALTH_BASELINE_MS, HEALTH_WINDOW_MS, type HealthAttemptInput, type HealthBaselineInput, type RateLimitHealthReport } from '@shared/rateLimitHealth';
 import type { Db } from './activityDb';
 import { scopeClause } from './activityStore';
+import { dayWindow } from './retainedTurns';
 
 const ISO_SECONDS_LENGTH = 19;
 const NANOSECOND_DIGITS = 9;
@@ -30,7 +30,8 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
   const baselineFromKey = timestampKey(baselineFrom);
   const recentFromKey = timestampKey(recentFrom);
   const nowKey = timestampKey(nowMs);
-  const nowDay = localDay(nowMs);
+  const recentDays = dayWindow(recentFrom, nowMs);
+  const baselineDays = dayWindow(baselineFrom, recentFrom);
   const clause = scopeClause(normalizeScope(scope));
   const where = `day BETWEEN ? AND ? AND ${observed}${clause ? ` AND ${clause.sql}` : ''}`;
   const params = clause?.params ?? [];
@@ -39,7 +40,7 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
     const recentFields = ['authIndex', 'statusCode', 'error', 'outputTokens', 'latencyMs', 'ttftMs'].map((name) => `${field(name)} AS ${name}`);
     const recent = db.prepare(`SELECT ${at} AS at, ${dimensions}, ${recentFields.join(', ')}, ${stream} AS stream, ${failed} AS failed
       FROM requests WHERE ${where} AND (${atKey}) BETWEEN ? AND ?`)
-      .all(localDay(recentFrom), nowDay, ...params, recentFromKey, nowKey) as AttemptRow[];
+      .all(recentDays.from, recentDays.to, ...params, recentFromKey, nowKey) as AttemptRow[];
     const baseline = db.prepare(`SELECT ${dimensions}, ${field('authIndex')} AS authIndex,
       ${sum(field('outputTokens'), decode)} AS decodeTokens,
       ${sum(`${field('latencyMs')} - ${field('ttftMs')}`, decode)} AS decodeMs,
@@ -48,7 +49,7 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
       count(*) FILTER (WHERE ${ttft}) AS ttftCount,
       min(${atKey}) FILTER (WHERE ${ttft}) || 'Z' AS oldestBaselineAt
       FROM requests WHERE ${where} AND (${atKey}) >= ? AND (${atKey}) < ? GROUP BY provider, model, authIndex`)
-      .all(localDay(baselineFrom), nowDay, ...params, baselineFromKey, recentFromKey) as HealthBaselineInput[];
+      .all(baselineDays.from, baselineDays.to, ...params, baselineFromKey, recentFromKey) as HealthBaselineInput[];
     return [recent, baseline] as const;
   })();
   const attempts = rows.map((row) => ({ ...row, stream: row.stream === 1, failed: Boolean(row.failed) }));

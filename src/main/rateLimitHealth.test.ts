@@ -17,13 +17,13 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
-function add(at: string, fields: Record<string, unknown> = {}, count = 1) {
+function add(at: string, fields: Record<string, unknown> = {}, count = 1, day = localDay(Date.parse(at))) {
   const event = {
     at, provider: 'claude', model: 'alias-a', effectiveModel: 'opus', authIndex: 'a', client: 'cli',
     stream: true, failed: false, ttftMs: 1_000, latencyMs: 2_000, outputTokens: 100, ...fields,
   };
   const insert = db.prepare('INSERT INTO requests VALUES (?, ?)');
-  for (let i = 0; i < count; i++) insert.run(localDay(Date.parse(at)), JSON.stringify(event));
+  for (let i = 0; i < count; i++) insert.run(day, JSON.stringify(event));
 }
 
 it('separates recent and baseline attempts at UTC fractional boundaries across local midnight', () => {
@@ -107,4 +107,29 @@ it.each([[100, 'account'], [60, 'fleet']] as const)('uses scoped proxy timings a
     recentDecodeCount: 5, baselineDecodeCount: 10, attribution, recentTtftMs: 1_000, baselineTtftMs: 1_000,
     accounts: [{ authIndex: 'a', ttftCount: 3, tpsRatio: 0.4 }, { authIndex: 'b', tokPerSec: peerTokens }],
   }, { model: 'sonnet', status: 'ok', recentAttempts: 1 }]);
+});
+
+it('includes recent and baseline rows whose stored day was recorded in another time zone', () => {
+  const HOUR_MS = 3_600_000;
+  const MINUTE_MS = 60_000;
+  const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const noon = new Date(2026, 10, 29, 12, 30, 0).getTime();
+  const recentCutoff = noon - HEALTH_WINDOW_MS;
+  const baselineStart = recentCutoff - HEALTH_BASELINE_DAYS * 24 * HEALTH_WINDOW_MS;
+  const recentAt = noon - 10 * MINUTE_MS;
+  const otherZoneDay = (ms: number) => {
+    const west = utcDay(ms - 12 * HOUR_MS);
+    return west !== localDay(ms) ? west : utcDay(ms + 14 * HOUR_MS);
+  };
+  const baselineWest = utcDay(baselineStart + 10 * MINUTE_MS - 12 * HOUR_MS);
+  const [baselineAt, baselineDay] = baselineWest < localDay(baselineStart)
+    ? [baselineStart + 10 * MINUTE_MS, baselineWest]
+    : [recentCutoff - 10 * MINUTE_MS, utcDay(recentCutoff - 10 * MINUTE_MS + 14 * HOUR_MS)];
+  add(iso(baselineAt), {}, 10, baselineDay);
+  add(iso(recentAt), { outputTokens: 40 }, 3, otherZoneDay(recentAt));
+  add(iso(recentAt), { failed: true, statusCode: 429 }, 1, otherZoneDay(recentAt));
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, noon).models).toMatchObject([{
+    status: 'rate-limited', recentAttempts: 4, rateLimited: 1,
+    recentDecodeCount: 3, baselineDecodeCount: 10, recentTokPerSec: 40, baselineTokPerSec: 100,
+  }]);
 });

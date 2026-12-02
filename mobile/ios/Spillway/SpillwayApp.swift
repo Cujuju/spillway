@@ -191,7 +191,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         if let name = state["tab"], let tab = CompanionTab(rawValue: name),
            let index = CompanionTab.allCases.firstIndex(of: tab) {
             tabs.selectedItem = tabs.items?[index]
-            let showTitle = tab == .connection
+            let showTitle = tab == .connection && state["subpage"] != "true"
             titleBar.isHidden = !showTitle
             if webBelowTitle.isActive != showTitle {
                 if showTitle {

@@ -20,6 +20,8 @@
 		A620E95DC5D2D7EA7467158D /* QuotaAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D0543F743A76D4420F76AC /* QuotaAttributes.swift */; };
 		BC1DB8ABF2FEC30D250DBE71 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */; };
 		D68A3F20873E56BA6E7546E2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E435783205D0C80DE7957121 /* Pairing.swift */; };
+		64DD658592694B839E52A87D /* QuotaVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E512273A064D119E9697AF /* QuotaVisuals.swift */; };
+		503E5580EEBB49CF86946D6A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7FC8BB62052440338F6EA24E /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -64,6 +66,8 @@
 		F4C5C3C69DFEF6B6E0759DEE /* QuotaActivityController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaActivityController.swift; sourceTree = "<group>"; };
 		F830390EEDF84EF6AA52AB7E /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F956C649D5613A07D14C2F85 /* SpillwayApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpillwayApp.swift; sourceTree = "<group>"; };
+		43E512273A064D119E9697AF /* QuotaVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaVisuals.swift; sourceTree = "<group>"; };
+		7FC8BB62052440338F6EA24E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +130,8 @@
 			children = (
 				05D0543F743A76D4420F76AC /* QuotaAttributes.swift */,
 				E4EF4D926910678E23DBF2A8 /* QuotaWidget.swift */,
+				7FC8BB62052440338F6EA24E /* Assets.xcassets */,
+				43E512273A064D119E9697AF /* QuotaVisuals.swift */,
 				AF86A8568FA85E6BEDB70E5F /* Info.plist */,
 			);
 			name = QuotaActivity;
@@ -227,6 +233,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				503E5580EEBB49CF86946D6A /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,6 +307,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				64DD658592694B839E52A87D /* QuotaVisuals.swift in Sources */,
 				21FD8F98745B22ED04E2B4C6 /* QuotaAttributes.swift in Sources */,
 				5BD2A16CB9E9209A578A39DE /* QuotaWidget.swift in Sources */,
 			);

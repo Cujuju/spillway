@@ -1,68 +1,87 @@
-import { createEffect, createMemo, createSignal, For, on, onMount, Show } from 'solid-js';
-import { quotaActivityContent, quotaWindowID } from '@shared/mobileQuotaActivity';
-import { providerLabel } from '@shared/trayValues';
+import { createMemo, createSignal, For, Show } from 'solid-js';
+import { quotaActivityContent, quotaRowID, quotaWindowID, type QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
-import { ProviderGlyph } from '@/components/ui';
-import { Check } from '@/lib/icons';
+import { Check, ChevronLeft, ChevronRight } from '@/lib/icons';
 import { desktop } from './desktop';
+import { ActivityMark, LiveActivityPreview, Percent, providerTitle, SolidBar } from './LiveActivityPreview';
 
-const CHECK_SIZE = 18;
+type Status = Awaited<ReturnType<typeof desktop.activityStatus>>;
+const quotaLabel = (left: number | null) => left === null ? 'unavailable' : Math.round(left) + '% left';
 
-export function LiveActivitySettings(props: { snapshot: MobileSnapshot }) {
-  const [enabled, setEnabled] = createSignal(false);
-  const [supported, setSupported] = createSignal(false);
+export function createLiveActivity() {
+  const [status, setStatus] = createSignal<Status>();
   const [busy, setBusy] = createSignal(false);
-  const [hidden, setHidden] = createSignal<string[]>([]);
   const [error, setError] = createSignal('');
-  const providers = () => props.snapshot.providerQuotaPools ?? [];
-  const content = createMemo(() => quotaActivityContent(props.snapshot, hidden()));
-
-  onMount(() => {
-    void desktop.activityStatus().then((status) => {
-      setSupported(true);
-      setEnabled(status.active);
-      setHidden(status.hidden);
-    }).catch(() => undefined);
-  });
-  // The app can start the activity on its own; keep the button current. The selection stays as the user left it.
-  createEffect(on(() => props.snapshot, () => {
+  let revision = 0;
+  async function refresh() {
     if (busy()) return;
-    void desktop.activityStatus().then((status) => { if (!busy()) setEnabled(status.active); }).catch(() => undefined);
-  }, { defer: true }));
-
-  async function apply(stop: boolean) {
+    const request = ++revision;
+    const value = await desktop.activityStatus().catch(() => undefined);
+    if (request === revision && value) setStatus(value);
+  }
+  async function apply(hidden: string[], content?: QuotaActivityContent) {
+    if (busy()) return false;
+    revision++;
     setBusy(true);
     setError('');
     try {
-      if (stop) await desktop.endActivity();
-      else await desktop.setActivity(hidden(), content());
-      setEnabled(!stop);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
+      if (content) await desktop.setActivity(hidden, content);
+      else await desktop.endActivity();
+      setStatus({ active: !!content, hidden });
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
+    } finally { setBusy(false); }
   }
+  return { status, busy, error, refresh, apply };
+}
 
-  return <Show when={supported()}>
-    <section class="card connection">
-      <h2>Live Activity</h2>
-      <p class="secondary">Choose the quota bars to show on your Lock Screen.</p>
-      <For each={providers()}>{({ provider, columns }) => <div class="choice-group">
-        <h3 class="group-label"><ProviderGlyph provider={provider} size="sm" />{providerLabel(provider)}</h3>
-        <div class="card choice-list">
-          <For each={columns}>{({ label }) => {
-            const id = quotaWindowID(provider, label);
-            const shown = () => !hidden().includes(id);
-            return <button class="choice" role="checkbox" aria-checked={shown()} disabled={busy()} onClick={() =>
-              setHidden((previous) => shown() ? [...previous, id] : previous.filter((x) => x !== id))}>
-              <span class="choice-label">{label}</span><Show when={shown()}><Check size={CHECK_SIZE} aria-hidden="true" /></Show>
-            </button>;
-          }}</For>
-        </div>
-      </div>}</For>
-      <button class="button primary" disabled={busy() || !content().providers.length} onClick={() => void apply(false)}>
-        {enabled() ? 'Update Live Activity' : 'Start Live Activity'}
-      </button>
-      <Show when={enabled()}><button class="button" disabled={busy()} onClick={() => void apply(true)}>End Live Activity</button></Show>
-      <Show when={error()}><p class="notice" role="alert">{error()}</p></Show>
-    </section>
-  </Show>;
+export function LiveActivityEntry(props: { status?: Status; onOpen: () => void }) {
+  return <Show when={props.status}>{(status) => <button class="card live-entry" onClick={props.onOpen}>
+    <strong>Live Activity</strong><span>{status().active ? 'Active on Lock Screen' : 'Off'}</span><ChevronRight size={16} />
+  </button>}</Show>;
+}
+
+export function LiveActivityScreen(props: {
+  snapshot: MobileSnapshot; status: Status; activity: ReturnType<typeof createLiveActivity>; onBack: () => void;
+}) {
+  const [draft, setDraft] = createSignal<string[]>();
+  const hidden = () => draft() ?? props.status.hidden;
+  const dirty = () => hidden().length !== props.status.hidden.length || hidden().some((id) => !props.status.hidden.includes(id));
+  const rows = () => props.snapshot.providerQuotaPools ?? [];
+  const content = createMemo(() => quotaActivityContent(props.snapshot, hidden()));
+  const count = () => content().providers.reduce((n, row) => n + row.readings.length, 0);
+  const total = () => rows().reduce((n, row) => n + row.columns.length, 0);
+  const accounts = (provider: string) => props.snapshot.accounts.filter((account) => account.provider === provider).length;
+  const busy = () => props.activity.busy();
+  const save = async () => { if (await props.activity.apply(hidden(), content())) setDraft(undefined); };
+  const end = () => void props.activity.apply(props.status.hidden);
+  return <>
+    <header class="live-nav"><button onClick={props.onBack}><ChevronLeft size={15} />Settings</button><h1>Live Activity</h1></header>
+    <LiveActivityPreview content={content()} />
+    <div class="live-section live-line"><h2>Quota bars</h2><span>{count()} of {total()} shown</span></div>
+    <section class="card live-picker" aria-label="Quota bars"><For each={rows()}>{(row) => <div class="live-group">
+      <div class="live-line"><strong class="live-provider"><ActivityMark provider={row.provider} />{providerTitle(row.provider, row.label)}</strong>
+        <small>{accounts(row.provider)} {accounts(row.provider) === 1 ? 'account' : 'accounts'}</small></div>
+      <div class="live-tiles" classList={{ single: row.columns.length === 1 }}><For each={row.columns}>{(column) => {
+        const id = quotaWindowID(quotaRowID(row), column.label);
+        const shown = () => !hidden().includes(id);
+        const left = () => column.pool?.remaining ?? null;
+        return <button class="live-tile" aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
+          aria-pressed={shown()} disabled={busy()} onClick={() => setDraft(shown() ? [...hidden(), id] : hidden().filter((key) => key !== id))}>
+          <span class="live-line">{column.label}<span class="live-check"><Check size={10} strokeWidth={3} /></span></span>
+          <span class="live-line"><Percent left={left()} /><small>left</small></span><SolidBar left={left()} />
+        </button>;
+      }}</For></div>
+    </div>}</For></section>
+    <footer class="live-actions"><Show when={!props.status.active || dirty()} fallback={
+      <div class="live-synced live-line">Active on Lock Screen<button disabled={busy()} onClick={end}>End</button></div>}>
+      <button class="button primary" disabled={!count() || busy()} onClick={() => void save()}>{props.status.active ? 'Save changes' : 'Start Live Activity'}</button>
+      <Show when={props.status.active}><div class="live-actions-row"><button class="button" disabled={busy()} onClick={() => setDraft(undefined)}>Discard</button>
+        <button class="live-end" disabled={busy()} onClick={end}>End Live Activity</button></div></Show>
+    </Show></footer>
+    <Show when={props.activity.error()}>{(error) => <p role="alert" class="notice">{error()}</p>}</Show>
+    <p class="live-note">5h bars span one-third width and weekly bars span two-thirds. Tap any window to preview changes before saving.</p>
+  </>;
 }

@@ -1,5 +1,6 @@
 import { parseRequestSettings } from '@shared/requestSettings';
 import { requestSettingsHash } from './requestSettings';
+import { parseRateLimitHeaders } from './rateLimitHeaders';
 import { sessionKind, type ActivityEvent } from '@shared/types';
 import { clientName } from '@shared/activityScope';
 import { activityTransport, transportReason } from '@shared/activityTransport';
@@ -58,6 +59,7 @@ export function parseActivityEvent(data: string): ActivityEvent | null {
   if (!requestId || (r.purpose === WINDOW_START_PURPOSE || r.purpose === 'canary' || r.purpose === 'thinking-test')) return null;
   const userAgent = s(r.user_agent);
   const settings = parseRequestSettings(r.request_settings);
+  const rateLimitHeaders = parseRateLimitHeaders(r.rate_limit_headers);
   return {
     at: s(r.at) ?? new Date().toISOString(),
     requestId,
@@ -81,6 +83,7 @@ export function parseActivityEvent(data: string): ActivityEvent | null {
     transportFallbackReason: transportReason(r.transport_fallback_reason),
     failed: r.failed === true,
     statusCode: positive(r.status_code),
+    ...(rateLimitHeaders && { rateLimitHeaders }),
     error: s(r.error),
     latencyMs: positive(r.latency_ms),
     ttftMs: positive(r.ttft_ms),

@@ -93,8 +93,12 @@ describe('mobileQuotaActivity', () => {
   );
 
   it('orders providers, accounts, and quota pools by saved order with fallback to defaults', () => {
-    expect(normalizeDisplayOrder({ providers: ['codex', 'codex', '', 42, 'claude'], accounts: { claude: ['a2', 'a2', 'a1'], empty: [] } }))
-      .toEqual({ providers: ['codex', 'claude'], accounts: { claude: ['a2', 'a1'] } });
+    expect(normalizeDisplayOrder({
+      providers: ['codex', 'codex', '', 42, 'claude'],
+      accounts: { claude: ['a2', 'a2', 'a1'], empty: [] },
+      poolStyle: 'bars',
+      accountStyle: 'invalid',
+    })).toEqual({ providers: ['codex', 'claude'], accounts: { claude: ['a2', 'a1'] }, poolStyle: 'bars' });
     expect(orderProviders(['claude', 'codex', 'antigravity'], ['antigravity', 'missing', 'claude']))
       .toEqual(['antigravity', 'claude', 'codex']);
     expect(orderAccounts([

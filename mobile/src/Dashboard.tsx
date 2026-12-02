@@ -5,6 +5,7 @@ import {
   orderProviderQuotaPools,
   orderProviders,
   type MobileDisplayOrder,
+  type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
@@ -51,7 +52,42 @@ function MeterBand(props: {
   );
 }
 
-function Limit(props: { limit: MobileAccount['windows'][number] }) {
+function CapsuleBar(props: {
+  label: string;
+  left: number | null;
+  usedPercent: number | null;
+  exhausted?: boolean;
+  scoped?: boolean;
+  meta?: string;
+  valueLabel?: string;
+  compact?: boolean;
+}) {
+  const fillWidth = () => (props.left === null || props.exhausted ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
+  const color = () => quotaColor(props.usedPercent, !!props.exhausted);
+  const reading = () => {
+    if (props.left === null) return props.exhausted ? '0%' : '—';
+    return quotaPercent(props.left);
+  };
+  return (
+    <div class="capsule-row" classList={{ compact: !!props.compact }}>
+      <div class="capsule-head">
+        <span class="meter-label">{props.label}</span>
+        <Show when={props.scoped}><span class="scoped-tag">Scoped</span></Show>
+        <Show when={props.meta}><span class="meter-meta">{props.meta}</span></Show>
+        <strong class="meter-pct" classList={{ critical: !!props.exhausted }} aria-label={props.valueLabel}>
+          {reading()}
+        </strong>
+      </div>
+      <div class="capsule-track" aria-hidden="true">
+        <Show when={fillWidth() > 0}>
+          <div class="capsule-fill" style={{ width: `${fillWidth()}%`, background: color() }} />
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaActivityStyle }) {
   const limit = () => props.limit;
   const exhausted = () => isExhausted(limit().usedPercent, limit().status === 'rejected');
   const left = () => {
@@ -70,35 +106,47 @@ function Limit(props: { limit: MobileAccount['windows'][number] }) {
     return `${quotaPercent(remaining)} left${exhausted() ? ', limit reached' : ''}`;
   };
   return (
-    <MeterBand
-      label={limit().label}
-      left={left()}
-      usedPercent={limit().usedPercent}
-      exhausted={exhausted()}
-      scoped={limit().scoped}
-      meta={meta()}
-      valueLabel={valueLabel()}
-    />
+    <Show when={props.style === 'bands'} fallback={
+      <CapsuleBar
+        label={limit().label}
+        left={left()}
+        usedPercent={limit().usedPercent}
+        exhausted={exhausted()}
+        scoped={limit().scoped}
+        meta={meta()}
+        valueLabel={valueLabel()}
+      />
+    }>
+      <MeterBand
+        label={limit().label}
+        left={left()}
+        usedPercent={limit().usedPercent}
+        exhausted={exhausted()}
+        scoped={limit().scoped}
+        meta={meta()}
+        valueLabel={valueLabel()}
+      />
+    </Show>
   );
 }
 
-function PoolBand(props: { label: string; pool: MobileQuotaPool | null | undefined }) {
+function PoolReading(props: { label: string; pool: MobileQuotaPool | null | undefined; style: QuotaActivityStyle }) {
   const left = () => props.pool ? Math.min(FULL_QUOTA, Math.max(0, props.pool.remaining)) : null;
   const exhausted = () => left() !== null && left()! <= 0;
   const used = () => left() === null ? null : FULL_QUOTA - left()!;
+  const valueLabel = () => props.pool ? `${quotaPercent(props.pool.remaining)} left` : 'No quota data';
   return (
-    <MeterBand
-      compact
-      label={props.label}
-      left={left()}
-      usedPercent={used()}
-      exhausted={exhausted()}
-      valueLabel={props.pool ? `${quotaPercent(props.pool.remaining)} left` : 'No quota data'}
-    />
+    <Show when={props.style === 'bands'} fallback={
+      <CapsuleBar compact label={props.label} left={left()} usedPercent={used()} exhausted={exhausted()} valueLabel={valueLabel()} />
+    }>
+      <MeterBand compact label={props.label} left={left()} usedPercent={used()} exhausted={exhausted()} valueLabel={valueLabel()} />
+    </Show>
   );
 }
 
 export function Dashboard(props: { snapshot: MobileSnapshot; order: MobileDisplayOrder }) {
+  const poolStyle = () => props.order.poolStyle ?? 'bands';
+  const accountStyle = () => props.order.accountStyle ?? 'bands';
   const defaultProviders = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
   const providers = createMemo(() => orderProviders(defaultProviders(), props.order.providers));
   const poolRows = createMemo(() => {
@@ -126,8 +174,8 @@ export function Dashboard(props: { snapshot: MobileSnapshot; order: MobileDispla
                 <span aria-hidden="true"><ProviderGlyph provider={row.provider} size="sm" /></span>
                 <span class="provider-pool-text">{row.label ?? providerLabel(row.provider)}</span>
               </span>
-              <div class="provider-pool-bands" classList={{ single: row.columns.length === 1 }}>
-                <For each={row.columns}>{(column) => <PoolBand label={column.label} pool={column.pool} />}</For>
+              <div class="provider-pool-bands" classList={{ single: row.columns.length === 1, bars: poolStyle() === 'bars' }}>
+                <For each={row.columns}>{(column) => <PoolReading label={column.label} pool={column.pool} style={poolStyle()} />}</For>
               </div>
             </div>
           )}</For>
@@ -154,8 +202,8 @@ export function Dashboard(props: { snapshot: MobileSnapshot; order: MobileDispla
                     <h3>{account.label}</h3>
                     <Show when={account.plan}><span class="plan">{account.plan}</span></Show>
                   </div>
-                  <div class="limit-bands">
-                    <For each={account.windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} />}</For>
+                  <div class="limit-bands" classList={{ bars: accountStyle() === 'bars' }}>
+                    <For each={account.windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} style={accountStyle()} />}</For>
                   </div>
                 </div>
               )}</For>

@@ -29,6 +29,7 @@ export { default as FlaskConical } from 'lucide-solid/icons/flask-conical';
 export { default as FolderInput } from 'lucide-solid/icons/folder-input';
 export { default as FolderOpen } from 'lucide-solid/icons/folder-open';
 export { default as Gauge } from 'lucide-solid/icons/gauge';
+export { default as GripVertical } from 'lucide-solid/icons/grip-vertical';
 export { default as Info } from 'lucide-solid/icons/info';
 export { default as KeyRound } from 'lucide-solid/icons/key-round';
 export { default as Layers } from 'lucide-solid/icons/layers';

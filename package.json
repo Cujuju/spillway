@@ -48,6 +48,7 @@
   "dependencies": {
     "@cujuju/electron-notices": "link:../solidjs-toolkit/packages/electron-notices",
     "@cujuju/electron-updates": "link:../solidjs-toolkit/packages/electron-updates",
+    "@cujuju/solid-reorder-list": "0.4.0",
     "@cujuju/solidjs-anchored-popover": "link:../solidjs-toolkit/packages/anchored-popover",
     "@cujuju/solidjs-color-picker": "0.3.0",
     "@cujuju/solidjs-glass": "link:../solidjs-toolkit/packages/glass",

@@ -55,6 +55,33 @@ it.each([false, true])('does not open or decompress a completed unchanged file (
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+it.each([true, false])('resumes a compressed rollout from its plain predecessor (prefix matches: %s)', async (matches) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-predecessor-'));
+  const plain = path.join(dir, 'rollout.jsonl');
+  const states = new Map<string, string>();
+  const records = new Map<string, ActivityEvent>();
+  const sink: ImportSink = { checkpoint: (f) => states.get(f), importBatch: (f, s, events) => {
+    states.set(f, s); for (const e of events) records.set(e.requestId, e);
+  } };
+  const line = (id: string) => JSON.stringify({ timestamp: '2026-10-29', type: 'assistant', sessionId: 's', message: {
+    id, model: 'claude-opus-5-5', usage: { input_tokens: 1 } } }) + '\n';
+  try {
+    await writeFile(plain, line('msg_1') + line('msg_2'));
+    await importClientFile(plain, 'claude', sink);
+    const prefix = matches ? line('msg_1') + line('msg_2') : line('msg_x') + line('msg_y');
+    const archive = `${plain}.zst`;
+    await writeFile(archive, zstdCompressSync(prefix + line('msg_3')));
+    await rm(plain);
+    vi.mocked(parseClientLine).mockClear();
+    expect(await importClientFile(archive, 'claude', sink)).toBe(true);
+    // A matching prefix is skipped unparsed; a mismatch re-imports the whole archive.
+    expect(parseClientLine).toHaveBeenCalledTimes(matches ? 1 : 3);
+    expect(records.size).toBe(matches ? 3 : 5);
+    const archiveState = [...states].find(([key]) => key.endsWith('.zst'))![1];
+    expect(JSON.parse(archiveState)).toMatchObject({ offset: Buffer.byteLength(prefix + line('msg_3')), complete: true });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 it('commits the final plain-log records with the completed checkpoint and the consumed-byte anchor', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'spillway-final-batch-'));
   const file = path.join(dir, 'session.jsonl');

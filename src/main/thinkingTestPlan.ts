@@ -3,12 +3,12 @@ import { inScope, normalizeScope } from '@shared/activityScope';
 import type { ArchiveDetail } from '@shared/archive';
 import { promptTokens, tokenCost } from '@shared/modelPrices';
 import { settingKey, TURN_KINDS, type TurnKind, type ThinkingSetting } from '@shared/thinking';
-import { TEST_TURN_CHOICES, type TestPlan, type TestPlanRequest } from '@shared/thinkingTest';
+import { TEST_TURN_CHOICES, type CaptureGap, type TestPlan, type TestPlanRequest } from '@shared/thinkingTest';
 import type { ActivityEvent } from '@shared/types';
 import { kind, setting } from './activityThinking';
 import { loadRetainedTurns, type RetainedTurns, type Turn } from './retainedTurns';
 import type { Db } from './activityDb';
-import type { ArchiveStore } from './archiveStore';
+import { MAX_METADATA, type ArchiveStore } from './archiveStore';
 import { object } from './evalCaseCodec';
 import { assembleResponse, nextMove, TEST_ROUTES } from './thinkingTestCodec';
 
@@ -22,9 +22,30 @@ export const JUDGE_OUTPUT_TOKENS = 256;
 export const judgeSetting = (s: ThinkingSetting): ThinkingSetting => ({ ...s, effort: 'none' });
 export interface TestSample { turnAt: string; traceId: string | null; kind: TurnKind; route: string; body: Record<string, unknown>; response: string; event: ActivityEvent }
 export interface PreparedTest { plan: TestPlan; samples: TestSample[]; shares: Record<TurnKind, number> }
+/** The body budget is set in whole MiB (RequestCapture.tsx). */
+const MIB = 1024 * 1024;
+/** Entry reasons that mean capture was off when the request ran (archiveStore.ts). */
+const CAPTURE_OFF_REASONS = new Set(['metadata-only', 'capture-disabled']);
+type CaptureWindow = ReturnType<ArchiveStore['captureWindow']>;
+const NOT_RECORDED = 'no body recorded (the proxy did not deliver it)';
+/** Why a request has no recorded body; null when it has one. */
+export function captureGap(e: ActivityEvent, m: ReturnType<ArchiveStore['captureMetadata']>, w: CaptureWindow): { cause: CaptureGap; reason: string } | null {
+  if (!e.traceId) return { cause: 'local-log', reason: 'local-log turn (never went through the proxy)' };
+  if (!m) {
+    return w.oldestAt && Date.parse(e.at) < Date.parse(w.oldestAt)
+      ? { cause: 'aged-out', reason: `older than the archive's newest ${MAX_METADATA.toLocaleString('en-US')} requests` }
+      : { cause: 'not-recorded', reason: NOT_RECORDED };
+  }
+  if (m.bytes) return null;
+  if (m.state === 'pending') return { cause: 'pending', reason: 'body not ingested yet (capture is catching up)' };
+  if (m.state === 'expired') return { cause: 'expired', reason: `body expired or evicted (keeps ${w.policy.retentionDays} days, ${w.policy.maxBytes / MIB} MiB budget)` };
+  if (CAPTURE_OFF_REASONS.has(m.reason)) return { cause: 'capture-off', reason: 'request capture was off then' };
+  return { cause: 'not-recorded', reason: NOT_RECORDED };
+}
 export function capturedRequest(d: ArchiveDetail | null): { route: string; body: Record<string, unknown>; response: string } {
-  if (!d || !d.request || !d.response) throw new Error('request not captured (turn on request capture)');
+  if (!d) throw new Error(NOT_RECORDED);
   if (d.format === 'websocket') throw new Error('WebSocket turn depends on earlier server state');
+  if (!d.request || !d.response) throw new Error('body incomplete');
   if (d.state !== 'complete' || d.requestCut || d.responseCut) throw new Error('body incomplete');
   if (d.method !== 'POST' || !TEST_ROUTES.includes(d.path)) throw new Error('unsupported request route');
   if ((!d.requestDecoded && !['', 'identity'].includes(d.requestEncoding)) || (!d.responseDecoded && !['', 'identity'].includes(d.responseEncoding))) throw new Error('body encoding unsupported');
@@ -50,27 +71,29 @@ export function coldCost(s: ThinkingSetting, inputTokens: number, outputTokens: 
   const priced = tokenCost(s.provider, s.model, Date.now(), { inputTokens, outputTokens, cachedTokens: 0, cacheWriteTokens: 0 });
   if (!priced) throw new Error(`No list price for ${s.model}`); return priced.usd;
 }
-export function prepareTest(db: Db, archive: Pick<ArchiveStore, 'captureMetadata' | 'detail'>, req: TestPlanRequest, retained: Pick<RetainedTurns, 'get'> = { get: loadRetainedTurns }): PreparedTest {
+export function prepareTest(db: Db, archive: Pick<ArchiveStore, 'captureMetadata' | 'captureWindow' | 'detail'>, req: TestPlanRequest, retained: Pick<RetainedTurns, 'get'> = { get: loadRetainedTurns }): PreparedTest {
   if (!req || !TEST_TURN_CHOICES.some((n) => n === req.turns) || !req.alternatives.length || !Number.isFinite(req.query.from) || !Number.isFinite(req.query.to) || req.query.from > req.query.to) throw new Error('Invalid thinking test request');
   if (req.alternatives.some((a) => a.provider !== req.setting.provider) || new Set(req.alternatives.map(settingKey)).size !== req.alternatives.length) throw new Error('Alternatives must be distinct settings from the same provider');
   const scope = normalizeScope(req.query.scope);
   const turns = retained.get(db, req.query.from, req.query.to).turns.filter((t) => Date.parse(t.first.at) >= req.query.from && Date.parse(t.first.at) <= req.query.to && settingKey(setting(t.first)) === settingKey(req.setting) && t.requests.some((e) => inScope(scope, e)));
-  const available: { turn: Turn; kind: TurnKind; candidates: ActivityEvent[] }[] = [], skipped = new Map<string, number>();
-  const skip = (reason: string) => skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+  const available: { turn: Turn; kind: TurnKind; candidates: ActivityEvent[] }[] = [], skipped = new Map<string, { turns: number; cause?: CaptureGap }>();
+  const skip = (reason: string, cause?: CaptureGap) => skipped.set(reason, { turns: (skipped.get(reason)?.turns ?? 0) + 1, cause });
+  const window = archive.captureWindow();
   for (const t of turns) {
-    const candidates: ActivityEvent[] = []; let reason = 'request not captured (turn on request capture)';
+    const candidates: ActivityEvent[] = []; let why: { reason: string; cause?: CaptureGap } = { reason: NOT_RECORDED, cause: 'not-recorded' };
     for (const e of t.requests) {
       if (e.sessionKind === 'subagent' || e.sessionId !== t.first.sessionId || !inScope(scope, e) || settingKey(setting(e)) !== settingKey(req.setting)) continue;
-      if (e.failed || e.sessionKind === 'compaction') { reason = e.failed ? 'failed request' : 'compaction request'; continue; }
+      if (e.failed || e.sessionKind === 'compaction') { why = { reason: e.failed ? 'failed request' : 'compaction request' }; continue; }
       const metadata = e.traceId ? archive.captureMetadata(e.traceId) : null;
-      if (!metadata || !metadata.bytes) { reason = 'request not captured (turn on request capture)'; continue; }
-      if (metadata.format === 'websocket') { reason = 'WebSocket turn depends on earlier server state'; continue; }
-      if (metadata.state !== 'complete') { reason = 'body incomplete'; continue; }
-      if (metadata.method !== 'POST' || !TEST_ROUTES.includes(metadata.path)) { reason = 'unsupported request route'; continue; }
+      const gap = captureGap(e, metadata, window);
+      if (gap || !metadata) { why = gap ?? { reason: NOT_RECORDED, cause: 'not-recorded' }; continue; }
+      if (metadata.format === 'websocket') { why = { reason: 'WebSocket turn depends on earlier server state' }; continue; }
+      if (metadata.state !== 'complete') { why = { reason: 'body incomplete' }; continue; }
+      if (metadata.method !== 'POST' || !TEST_ROUTES.includes(metadata.path)) { why = { reason: 'unsupported request route' }; continue; }
       candidates.push(e);
     }
     if (candidates.length) available.push({ turn: t, kind: kind(t), candidates });
-    else skip(reason);
+    else skip(why.reason, why.cause);
   }
   const samples: TestSample[] = [];
   let replayableTurns = available.length;
@@ -93,5 +116,5 @@ export function prepareTest(db: Db, archive: Pick<ArchiveStore, 'captureMetadata
   }
   const shares = Object.fromEntries(TURN_KINDS.map((k) => [k, turns.length ? turns.filter((t) => kind(t) === k).length / turns.length : 0])) as Record<TurnKind, number>;
   const estimatedCostUsd = samples.reduce((total, s) => total + req.alternatives.reduce((n, a) => n + coldCost(a, promptTokens(s.event.provider, s.event), s.event.outputTokens) + coldCost(judgeSetting(req.setting), JUDGE_INPUT_TOKENS, JUDGE_OUTPUT_TOKENS), 0), 0);
-  return { samples, shares, plan: { id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, skipped: [...skipped].map(([reason, turns]) => ({ reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };
+  return { samples, shares, plan: { id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, skipped: [...skipped].map(([reason, { turns, cause }]) => (cause ? { reason, turns, cause } : { reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };
 }

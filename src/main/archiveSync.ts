@@ -11,8 +11,13 @@ const DRAIN_YIELD_MS = 0;
 const LEASE_RENEW_MS = 20_000;
 /** Proxy spool page size (CapturePageRecords in CLIProxyAPI). */
 const CAPTURE_PAGE_LIMIT = 4;
-/** Pages committed in one durable transaction + proxy ack (~4 MiB max) while draining a backlog. */
-const PAGES_PER_BATCH = 16;
+/** Payload committed in one durable transaction + proxy ack while draining: 16 full pages of 64 KiB chunks. */
+const BATCH_PAYLOAD_BYTES = 4 * 1024 * 1024;
+/** Page cap for small records (~1.3 KB WebSocket messages): ~2,000 records, about one second of ingest per round trip. */
+const MAX_PAGES_PER_BATCH = 512;
+/** Body bytes a page carries: v2 chunk data, or v1 request, response and message text. */
+const pagePayloadBytes = (page: CapturePage): number => page.records.reduce((n, r) =>
+  n + (r.chunk?.data.length ?? 0) + (r.request?.length ?? 0) + (r.response?.length ?? 0) + (r.frames?.reduce((m, f) => m + f.payload.length, 0) ?? 0), 0);
 /** Backlog lag threshold before surfacing a visible capture-behind warning to the user. */
 const CAPTURE_LAG_ALERT_MS = 5 * 60_000;
 
@@ -91,7 +96,8 @@ export class ArchiveSync extends EventEmitter {
       let batch: CapturePage[] = [];
       let lastPage: CapturePage | null = null;
       let epochChanged = false;
-      for (let pages = 0; pages < PAGES_PER_BATCH && gen === this.generation; pages++) {
+      let payload = 0;
+      for (let pages = 0; pages < MAX_PAGES_PER_BATCH && payload < BATCH_PAYLOAD_BYTES && gen === this.generation; pages++) {
         let page: CapturePage;
         try { page = await management.captures(cursor); }
         catch (err) {
@@ -116,6 +122,7 @@ export class ArchiveSync extends EventEmitter {
           && page.version === 2 && this.settled && (cursor === 0 || this.acked?.epoch === epoch && this.acked.sequence === cursor);
         if (idleAcked) break;
         batch.push(page);
+        payload += pagePayloadBytes(page);
         if (!page.records.length) break;
         cursor = page.records.at(-1)!.sequence;
         if (page.records.length < CAPTURE_PAGE_LIMIT) break;

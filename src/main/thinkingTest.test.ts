@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
-import type { ArchiveDetail } from '@shared/archive';
+import { DEFAULT_ARCHIVE_POLICY, type ArchiveDetail } from '@shared/archive';
 import { settingKey } from '@shared/thinking';
-import type { ThinkingTest } from '@shared/thinkingTest';
+import { captureAdvice, type ThinkingTest } from '@shared/thinkingTest';
 import type { ActivityEvent } from '@shared/types';
 import { openActivityDb, openKeyed, type Db } from './activityDb';
 import { ActivityLog } from './activityStore';
 import { assembleResponse, exactTools, nextMove, parseJudge, responseTokens, rewriteTestBody } from './thinkingTestCodec';
 import { group } from './retainedTurns';
-import { capturedRequest, prepareTest, stratify, TEST_PLAN_TTL_MS, type PreparedTest } from './thinkingTestPlan';
+import { captureGap, capturedRequest, prepareTest, stratify, TEST_PLAN_TTL_MS, type PreparedTest } from './thinkingTestPlan';
 import { JUDGE_ARGUMENT_VALUE_CHARS, JUDGE_DATA_CHARS, ThinkingTestRunner, testResults } from './thinkingTestRunner';
 import { tokenCost } from '@shared/modelPrices';
 
@@ -60,8 +60,9 @@ it('parses strict judge verdicts and rejects malformed answers', () => {
 it('reports plain skip reasons for incomplete, uncaptured, unsupported and stateful traffic', () => {
   const d = { state: 'complete', method: 'POST', path: '/v1/responses', format: 'http', request: '{"model":"synthetic","input":"hi"}', response: '{"output":[{"type":"message","content":[{"type":"output_text","text":"yes"}]}]}', requestEncoding: '', responseEncoding: '' } as ArchiveDetail;
   expect(capturedRequest(d).body).toEqual({ model: 'synthetic', input: 'hi' });
-  expect(() => capturedRequest(null)).toThrow('turn on request capture');
+  expect(() => capturedRequest(null)).toThrow('no body recorded');
   expect(() => capturedRequest({ ...d, state: 'partial' })).toThrow('body incomplete');
+  expect(() => capturedRequest({ ...d, response: '' })).toThrow('body incomplete');
   expect(() => capturedRequest({ ...d, format: 'websocket' })).toThrow('earlier server state');
   expect(() => capturedRequest({ ...d, request: '{"model":"synthetic","input":"hi","previous_response_id":"x"}' })).toThrow('earlier server state');
   expect(() => capturedRequest({ ...d, path: '/unknown' })).toThrow('unsupported request route');
@@ -188,15 +189,24 @@ it('migrates a legacy thinking test and its queued ClickHouse reference', () => 
   expect(queued).toEqual([{ record_key: firstRun.id }]);
 });
 
-it('plans from retained root turns, counts skips and prices cold prompts', () => {
+it('plans from retained root turns, names each skip cause and prices cold prompts', () => {
   const log = new ActivityLog({ activityDb: path.join(dir, 'plan.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
   const at = new Date().toISOString();
   const event = (id: number): ActivityEvent => ({ at, requestId: `r${id}`, traceId: `synthetic-trace-${id}`, selectionId: null, upstreamId: null, source: 'proxy', client: null, provider: setting.provider, model: setting.model, effectiveModel: setting.model, reasoningEffort: setting.effort, authIndex: null, stream: false, failed: false, statusCode: 200, error: null, latencyMs: 1, ttftMs: null, inputTokens: 100, outputTokens: 20, cachedTokens: 200, cacheWriteTokens: 100, sessionId: `root-${id}`, turnKey: 'turn', sessionKind: 'root', movedFrom: null, userAgent: null });
   for (let id = 0; id < 3; id++) { const e = event(id); log.append(e); log.archiveObserve(e); }
   log.archivePolicy({ captureBodies: true, retentionDays: 7, maxBytes: 1024 * 1024 });
+  const pending = event(3); log.append(pending); log.archiveObserve(pending);
+  log.append({ ...event(4), traceId: null, source: 'client-log' });
   log.archiveIngest({ version: 1, epoch: 'synthetic', dropped: 0, records: [{ id: 'capture', traceId: event(0).traceId!, epoch: 'synthetic', sequence: 1, startedAt: at, method: 'POST', path: '/v1/messages', status: 200, state: 'complete', reason: '', request: JSON.stringify(body), response, requestCut: null, responseCut: null, requestType: 'application/json', responseType: 'application/json', requestEncoding: '', responseEncoding: '' }] });
   const p = log.thinkingTestPrepare({ setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at) - 1, to: Date.parse(at) + 1, scope: { accounts: null, clients: null } } });
-  expect(p.plan).toMatchObject({ eligibleTurns: 3, replayableTurns: 1, sampled: [{ kind: 'question', turns: 1 }, { kind: 'change', turns: 0 }, { kind: 'long', turns: 0 }], skipped: [{ reason: 'request not captured (turn on request capture)', turns: 2 }] });
+  expect(p.plan).toMatchObject({ eligibleTurns: 5, replayableTurns: 1, sampled: [{ kind: 'question', turns: 1 }, { kind: 'change', turns: 0 }, { kind: 'long', turns: 0 }] });
+  expect(p.plan.skipped).toHaveLength(3);
+  expect(p.plan.skipped).toEqual(expect.arrayContaining([
+    { reason: 'request capture was off then', turns: 2, cause: 'capture-off' },
+    { reason: 'body not ingested yet (capture is catching up)', turns: 1, cause: 'pending' },
+    { reason: 'local-log turn (never went through the proxy)', turns: 1, cause: 'local-log' },
+  ]));
+  expect(captureAdvice(p.plan.skipped)).toHaveLength(3);
   expect(p.plan.estimatedCostUsd).toBeGreaterThan(0); expect(p.shares.question).toBe(1); log.close();
 });
 it('marks judge failures as ungraded errors and cancellation aborts live calls', async () => {
@@ -221,7 +231,7 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
   } as ActivityEvent))).flat();
   const db = {} as Db, retained = { get: () => group(events) };
   const detail = vi.fn(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
-  const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), detail };
+  const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, oldestAt: null }), detail };
   const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
   const plan = prepareTest(db, archive, req, retained);
   expect(plan.samples).toHaveLength(req.turns);
@@ -246,4 +256,17 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
   expect(recovered.plan.replayableTurns).toBe(retainedTurns);
   expect(recovered.plan.skipped).toEqual([]);
 
+});
+it('names expired, aged-out and undelivered bodies with the policy that applied', () => {
+  const at = '2026-11-30T12:00:00.000Z';
+  const e = { at, traceId: 'trace' } as ActivityEvent;
+  const policy = { captureBodies: true, retentionDays: 35, maxBytes: 100 * 1024 * 1024 };
+  const meta = (state: 'complete' | 'expired' | 'missing', reason = '', bytes = 0) => ({ state, reason, method: 'POST', path: '/v1/messages', format: 'http' as const, bytes });
+  expect(captureGap(e, meta('complete', '', 10), { policy, oldestAt: null })).toBeNull();
+  expect(captureGap(e, meta('expired', 'retention-or-byte-budget'), { policy, oldestAt: null })).toEqual({ cause: 'expired', reason: 'body expired or evicted (keeps 35 days, 100 MiB budget)' });
+  expect(captureGap(e, meta('missing', 'capture-disabled'), { policy, oldestAt: null })?.cause).toBe('capture-off');
+  expect(captureGap(e, meta('missing', 'capture-unavailable-or-interrupted'), { policy, oldestAt: null })?.cause).toBe('not-recorded');
+  expect(captureGap(e, null, { policy, oldestAt: '2026-11-30T13:00:00.000Z' })).toEqual({ cause: 'aged-out', reason: "older than the archive's newest 20,000 requests" });
+  expect(captureGap(e, null, { policy, oldestAt: at })?.cause).toBe('not-recorded');
+  expect(captureAdvice([{ reason: 'a', turns: 1, cause: 'expired' }, { reason: 'b', turns: 1, cause: 'expired' }, { reason: 'c', turns: 1, cause: 'not-recorded' }])).toHaveLength(1);
 });

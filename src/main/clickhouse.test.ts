@@ -80,12 +80,21 @@ it('applies current label and content policy at prepare time without changing st
   expect(lines(store.prepare()!.facts)[0].content_policy).toBe('included');
   store.clear(); store.append(fact()); expect(lines(store.prepare()!.facts)[0].content_policy).toBe('source-unavailable');
 });
-it.each(['reopen', 'disabled', 'restart', 'timeout'])('emits finalized facts on %s settlement', (mode) => {
-  const { db, archive, store } = setup(); archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); enable(store); observe(archive); store.clear();
-  if (mode === 'reopen') new ArchiveStore(db, store);
+/** An empty durable page: the journal backlog is drained. */
+const caughtUp = (archive: ArchiveStore) => archive.ingest({ version: 2, epoch: 'epoch-a', dropped: 0, records: [] });
+it.each(['disabled', 'restart', 'timeout'])('emits finalized facts on %s settlement', (mode) => {
+  const { archive, store } = setup(); archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); enable(store); observe(archive); store.clear();
   if (mode === 'disabled') archive.setPolicy(DEFAULT_ARCHIVE_POLICY);
   if (mode === 'restart') { ingest(archive, record(1, { traceId: 'other-trace' })); ingest(archive, record(1, { epoch: 'epoch-b', traceId: 'third-trace' })); }
-  if (mode === 'timeout') archive.prune(Date.now() + 11 * 60_000, true);
+  if (mode === 'timeout') { caughtUp(archive); archive.prune(Date.now() + 11 * 60_000, true); }
+  const finals = lines(store.prepare()!.facts).filter((r) => r.kind === 'finalized'); expect(finals).toHaveLength(1); expect(finals[0].trace_id).toBe('full-trace-0001');
+});
+it('keeps observed requests pending across a reopen until the durable journal is caught up', () => {
+  const { db, archive, store } = setup(); archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); enable(store); observe(archive); store.clear();
+  const reopened = new ArchiveStore(db, store);
+  reopened.prune(Date.now() + 11 * 60_000, true);
+  expect(store.prepare()).toBeNull(); expect(reopened.captureMetadata('full-trace-0001')?.state).toBe('pending');
+  caughtUp(reopened); reopened.prune(Date.now() + 11 * 60_000, true);
   const finals = lines(store.prepare()!.facts).filter((r) => r.kind === 'finalized'); expect(finals).toHaveLength(1); expect(finals[0].trace_id).toBe('full-trace-0001');
 });
 it('pages backfill within a batch budget and pauses at the outbox budget', () => {

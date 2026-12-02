@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, Show, untrack } from 'solid-js';
 import { settingKey, type KindStat, type SettingReport, type ThinkingQuery, type ThinkingSetting } from '@shared/thinking';
-import { DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
+import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
 import { dateTime, usd } from '../lib/format';
 import { defaultAlternatives } from '../lib/thinkingTests';
 import { KIND_TEXT, settingName, share } from '../lib/thinkingReport';
@@ -80,7 +80,7 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
             <Show when={p().skipped.length}>
               <ul class="think-skipped"><For each={p().skipped}>{(r) => <li>{r.turns.toLocaleString(appLocale())} · {r.reason}</li>}</For></ul>
             </Show>
-            <Show when={sampledTotal() === 0}><p class="think-dialog-error">Nothing to replay yet. Turn on request capture in Settings → Data, use your agent for a while, then test.</p></Show>
+            <Show when={sampledTotal() === 0}><p class="think-dialog-error">Nothing to replay in this range. {captureAdvice(p().skipped).join(' ')}</p></Show>
           </div>
         )}
       </Show>

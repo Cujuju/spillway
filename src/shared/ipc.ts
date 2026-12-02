@@ -66,6 +66,8 @@ export interface DesktopApi {
   diagnosticDiscard(tokenOrOperationId: string): Promise<void>;
   archiveDetail(traceId: string): Promise<ArchiveDetail | null>;
   archiveStatus(): Promise<ArchiveStatus & { syncError: string | null; syncLagAt: string | null }>;
+  /** Portable export cleanup problem, if any; separate so storage status never waits on the writer worker. */
+  archiveExportWarning(): Promise<string | null>;
   archivePolicy(policy: ArchivePolicy): Promise<ArchiveStatus>;
   archiveClear(): Promise<void>;
   driftQuery(query: DriftQuery): Promise<DriftReport>;

@@ -36,18 +36,33 @@ it('surfaces failed commits and retries from the durable cursor instead of skipp
   expect(mocks.captures.mock.calls).toEqual([[42], [42]]);
   expect(alerts).toHaveLength(1);
 });
-it('bounds each poll batch and stops rescheduling after a generation change', async () => {
+/** One 64 KiB capture chunk, base64 (CAPTURE_CHUNK_BYTES in archive.ts). */
+const FULL_CHUNK = { data: 'A'.repeat(64 * 1024) };
+const fullPages = (version: 1 | 2, more: () => boolean = () => true) => (cursor: number) => Promise.resolve({
+  version, epoch: 'old', dropped: 0,
+  records: more() ? [1, 2, 3, 4].map((i) => ({ sequence: cursor + i, startedAt: new Date().toISOString(), ...version === 2 ? { chunk: FULL_CHUNK } : { request: FULL_CHUNK.data } })) : [],
+});
+it('bounds each poll batch by payload bytes and stops rescheduling after a generation change', async () => {
   mocks.call.mockResolvedValue(status());
-  mocks.captures.mockImplementation((cursor: number) => Promise.resolve({
-    version: 2, epoch: 'old', dropped: 0,
-    records: [1, 2, 3, 4].map((i) => ({ sequence: cursor + i, startedAt: new Date().toISOString() })),
-  }));
+  mocks.captures.mockImplementation(fullPages(2));
   const sync = new ArchiveSync(); await sync.start(); sync.stop();
+  // 16 pages of four 64 KiB chunks reach the 4 MiB batch payload.
   expect(mocks.captures).toHaveBeenCalledTimes(16);
   expect(mocks.call).toHaveBeenCalledWith('archiveIngestBatch', expect.any(Array));
   expect(mocks.ack).toHaveBeenCalledOnce();
   expect(mocks.ack).toHaveBeenCalledWith('old', 42 + 64);
   await vi.advanceTimersByTimeAsync(60_000); expect(mocks.captures).toHaveBeenCalledTimes(16);
+});
+it('carries many small WebSocket messages per batch, up to the page cap', async () => {
+  mocks.call.mockResolvedValue(status());
+  mocks.captures.mockImplementation((cursor: number) => Promise.resolve({
+    version: 2, epoch: 'old', dropped: 0,
+    records: [1, 2, 3, 4].map((i) => ({ sequence: cursor + i, startedAt: new Date().toISOString(), chunk: { data: 'A'.repeat(1300) } })),
+  }));
+  const sync = new ArchiveSync(); await sync.start(); sync.stop();
+  expect(mocks.captures).toHaveBeenCalledTimes(512);
+  expect(mocks.call.mock.calls.filter(([method]) => method === 'archiveIngestBatch')).toHaveLength(1);
+  expect(mocks.ack).toHaveBeenCalledWith('old', 42 + 512 * 4);
 });
 it('refreshing stored policy does not start a stopped proxy poller', async () => {
   const sync = new ArchiveSync(); await sync.refresh();
@@ -58,10 +73,8 @@ it('sends a disabled lease once and drains full batches again promptly', async (
   const sync = new ArchiveSync(); await sync.start();
   await vi.advanceTimersByTimeAsync(9_000); expect(mocks.lease).toHaveBeenCalledTimes(1); sync.stop();
   vi.clearAllMocks(); mocks.lease.mockResolvedValue(undefined); mocks.call.mockResolvedValue(status());
-  mocks.captures.mockImplementation((cursor: number) => Promise.resolve({
-    version: 1, epoch: 'old', dropped: 0,
-    records: mocks.captures.mock.calls.length <= 16 ? [1, 2, 3, 4].map((i) => ({ sequence: cursor + i })) : [],
-  }));
+  mocks.captures.mockImplementation(fullPages(1, () => mocks.captures.mock.calls.length <= 16));
+
   await sync.start(); expect(mocks.captures).toHaveBeenCalledTimes(16);
   const now = Date.now(); await vi.advanceTimersToNextTimerAsync(); expect(Date.now()).toBe(now); expect(mocks.captures).toHaveBeenCalledTimes(17); sync.stop();
 });
@@ -117,7 +130,7 @@ it('alerts once only when full-batch draining persists past the lag threshold, i
     if (calls <= 48) {
       return Promise.resolve({
         version: 2, epoch: 'old', dropped: 0,
-        records: [1, 2, 3, 4].map((i) => ({ sequence: cursor + i, startedAt: oldStreamStart })),
+        records: [1, 2, 3, 4].map((i) => ({ sequence: cursor + i, startedAt: oldStreamStart, chunk: FULL_CHUNK })),
       });
     }
     return Promise.resolve({ version: 2, epoch: 'old', dropped: 0, records: [] });

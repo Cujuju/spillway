@@ -178,7 +178,10 @@ it('pages with a durable tuple cursor even after the last displayed row is remov
 });
 it('clears index and bodies and makes timed-out pending states explicit', () => {
   const { store } = setup(); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); observe(store);
-  store.prune(Date.now() + 11 * 60_000);
+  store.prune(Date.now() + 11 * 60_000, true);
+  expect(store.detail('inbound-full-1')?.state).toBe('pending');
+  store.ingest({ version: 2, epoch: 'epoch-a', dropped: 0, records: [] });
+  store.prune(Date.now() + 11 * 60_000, true);
   expect(store.detail('inbound-full-1')?.state).toBe('missing');
   store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] }); store.clear();
   expect(store.query({ text: 'needle' }).entries).toEqual([]); expect(store.status().entries).toBe(0);

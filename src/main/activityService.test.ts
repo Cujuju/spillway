@@ -98,7 +98,7 @@ describe('ActivityRouter', () => {
     await closing;
   });
 
-  it('routes trace reads to the WAL reader, keeps archive status on the writer, and forwards bucket deltas', async () => {
+  it('routes trace and capture-storage reads to the WAL reader, keeps archive status on the writer, and forwards bucket deltas', async () => {
     const { router, writerPort, readerPorts } = createHarness();
     router.start();
     writerPort.emit('message', { event: 'reset' });
@@ -116,6 +116,10 @@ describe('ActivityRouter', () => {
     expect(writerPort.sent.at(-1)?.method).toBe('archiveStatus');
     writerPort.reply({});
     await status;
+    const storage = router.call('archiveStorage');
+    expect(reader.sent.at(-1)?.method).toBe('archiveStorage');
+    reader.reply({});
+    await storage;
 
     const buckets = vi.fn();
     router.on('buckets', buckets);

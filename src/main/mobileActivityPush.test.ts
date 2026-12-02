@@ -309,4 +309,5 @@ it('does not restore a saved registration once it expires or its phone is unpair
   sender = mobileActivityPush();
   await refresh();
   expect(relay).toHaveBeenCalledTimes(1);
+  expect(stored.secrets.mobileActivities).toEqual([]);
 });

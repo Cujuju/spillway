@@ -45,9 +45,12 @@ export function mobileActivityPush() {
   let pending = Promise.resolve();
 
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
-  for (const saved of getSecrets().mobileActivities ?? []) {
-    if (saved.expires <= Date.now() || !paired(saved.phoneId)) continue;
-    const { id, token, hidden, sandbox, phoneId, expires } = saved;
+  const stored = getSecrets().mobileActivities ?? [];
+  for (const { id, token, hidden, sandbox, phoneId, expires } of stored) {
+    if (expires <= Date.now() || !paired(phoneId)) {
+      logLiveActivity('removed', id, expires <= Date.now() ? 'expired' : 'unpaired');
+      continue;
+    }
     activities.set(id, { registration: { id, token, hidden, sandbox }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires });
     logLiveActivity('restored', id);
   }
@@ -57,6 +60,7 @@ export function mobileActivityPush() {
       ({ id, token, hidden, sandbox: sandbox === true, phoneId, expires }));
     setMobileActivities(saved).catch((error: unknown) => console.error('[live-activity] could not save registrations:', error));
   }
+  if (activities.size < stored.length) persist();
 
   function checkAuthorization(entry: Entry) {
     shutdown.signal.throwIfAborted();

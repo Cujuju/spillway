@@ -18,22 +18,44 @@ function centreOnWholePixel(panel: HTMLElement) {
   });
 }
 
-/** Modal rendered on <body>, so it never inherits styles from where it's opened (e.g. a right-aligned table cell). */
+/** Native modal <dialog> on <body>: inherits no opener styles, and makes the app inert so focus can't leave it. Only `onClose` closes it. */
 export function Dialog(props: { title: string; onClose: () => void; children: JSX.Element; actions?: JSX.Element; class?: string }) {
-  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
-  onMount(() => window.addEventListener('keydown', onKey));
-  onCleanup(() => window.removeEventListener('keydown', onKey));
+  let modal!: HTMLDialogElement;
+  const opener = document.activeElement;
+  // Cancelling Escape's keydown stops the browser's own close request, which would hide the dialog without its owner.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    props.onClose();
+  };
+  onMount(() => {
+    window.addEventListener('keydown', onKey);
+    modal.showModal();
+  });
+  onCleanup(() => {
+    window.removeEventListener('keydown', onKey);
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  });
   return (
     <Portal>
-      <div class="dialog-backdrop" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
-        <div class={props.class ? `dialog ${props.class}` : 'dialog'} role="dialog" aria-label={props.title} ref={centreOnWholePixel}>
+      <dialog
+        ref={modal}
+        class="dialog-backdrop"
+        aria-label={props.title}
+        onCancel={(e) => {
+          e.preventDefault();
+          props.onClose();
+        }}
+        onClick={(e) => e.target === e.currentTarget && props.onClose()}
+      >
+        <div class={props.class ? `dialog ${props.class}` : 'dialog'} ref={centreOnWholePixel}>
           <h2 class="card-title">{props.title}</h2>
           {props.children}
           <Show when={props.actions}>
             <div class="dialog-actions">{props.actions}</div>
           </Show>
         </div>
-      </div>
+      </dialog>
     </Portal>
   );
 }

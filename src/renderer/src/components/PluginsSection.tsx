@@ -5,11 +5,13 @@ import { HoverTip } from './ChartTip';
 import { PluginSettingsDialog } from './PluginSettingsDialog';
 import { PluginStoreDialog } from './PluginStoreDialog';
 import { Dialog, Notice, Toggle } from './ui';
+import { createReconciled } from '@/lib/reconciled';
 
 const ICON_PX = 14;
 
 export function PluginsSection() {
-  const [list, { mutate }] = createResource(() => window.api.plugins());
+  // Reconciled by plugin ID, so a refresh keeps each row and the button focus returns to after a dialog.
+  const [list, { mutate }] = createResource(() => window.api.plugins(), { storage: createReconciled });
   const [storeOpen, setStoreOpen] = createSignal(false);
   const [deleting, setDeleting] = createSignal<InstalledPlugin | null>(null);
   const [editing, setEditing] = createSignal<InstalledPlugin | null>(null);

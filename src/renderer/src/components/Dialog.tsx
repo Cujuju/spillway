@@ -18,6 +18,22 @@ function centreOnWholePixel(panel: HTMLElement) {
   });
 }
 
+/**
+ * Returns focus to the dialog's opener. An action may disable the opener until it finishes, so it then
+ * gets focus when re-enabled, unless focus moved elsewhere meanwhile.
+ */
+function restoreFocus(opener: Element | null) {
+  if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
+  if (!opener.matches(':disabled')) return opener.focus();
+  const observer = new MutationObserver(() => {
+    if (opener.matches(':disabled')) return;
+    observer.disconnect();
+    const focused = document.activeElement;
+    if (opener.isConnected && (focused === null || focused === document.body)) opener.focus();
+  });
+  observer.observe(opener, { attributes: true, attributeFilter: ['disabled'] });
+}
+
 // Dialogs and their pickers portal to <body>, outside the app root, so they stay live while it's inert.
 let openDialogs = 0;
 const appRoot = () => document.getElementById('root');
@@ -37,7 +53,7 @@ export function Dialog(props: { title: string; onClose: () => void; children: JS
   onCleanup(() => {
     window.removeEventListener('keydown', onKey);
     if (--openDialogs === 0) appRoot()?.removeAttribute('inert');
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    restoreFocus(opener);
   });
   return (
     <Portal>

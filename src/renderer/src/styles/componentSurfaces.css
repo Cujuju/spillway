@@ -147,6 +147,10 @@
   /* The page inset. The title is trimmed to its caps, so the top inset is the visible gap. */
   padding: var(--page-pad);
 }
+/* The panel takes focus on open so Tab starts inside it; it is a container, not a control, so no ring. */
+.dialog:focus {
+  outline: none;
+}
 /* Whole-pixel height: a fractional cap height would shift everything below off the pixel grid. */
 .dialog > .card-title {
   text-box: trim-both cap alphabetic;

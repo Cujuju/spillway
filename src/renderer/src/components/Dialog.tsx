@@ -18,15 +18,38 @@ function centreOnWholePixel(panel: HTMLElement) {
   });
 }
 
+// Dialogs and their pickers portal to <body>, outside the app root, so they stay live while it's inert.
+let openDialogs = 0;
+const appRoot = () => document.getElementById('root');
+
 /** Modal rendered on <body>, so it never inherits styles from where it's opened (e.g. a right-aligned table cell). */
 export function Dialog(props: { title: string; onClose: () => void; children: JSX.Element; actions?: JSX.Element; class?: string }) {
+  let panel!: HTMLDivElement;
+  const opener = document.activeElement;
   const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
-  onMount(() => window.addEventListener('keydown', onKey));
-  onCleanup(() => window.removeEventListener('keydown', onKey));
+  onMount(() => {
+    window.addEventListener('keydown', onKey);
+    // An inert app keeps keyboard focus out of the page, so it can't switch pages and unmount the dialog.
+    openDialogs++;
+    appRoot()?.setAttribute('inert', '');
+    panel.focus();
+  });
+  onCleanup(() => {
+    window.removeEventListener('keydown', onKey);
+    if (--openDialogs === 0) appRoot()?.removeAttribute('inert');
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  });
   return (
     <Portal>
       <div class="dialog-backdrop" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
-        <div class={props.class ? `dialog ${props.class}` : 'dialog'} role="dialog" aria-label={props.title} ref={centreOnWholePixel}>
+        <div
+          class={props.class ? `dialog ${props.class}` : 'dialog'}
+          role="dialog"
+          aria-modal="true"
+          aria-label={props.title}
+          tabIndex={-1}
+          ref={(el) => { panel = el; centreOnWholePixel(el); }}
+        >
           <h2 class="card-title">{props.title}</h2>
           {props.children}
           <Show when={props.actions}>

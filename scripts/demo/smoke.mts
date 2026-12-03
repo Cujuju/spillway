@@ -141,8 +141,7 @@ function keepCrashDumps(dir: string): string {
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
   const app = await launchDemo({ debuggingPort: port, mobile: true, activityDays: SMOKE_ACTIVITY_DAYS });
-  const appExited = () => app.child.exitCode !== null || app.child.signalCode !== null;
-  const exited = () => (appExited() ? `the app exited (${exitText(app.child)})` : null);
+  const exited = () => (app.child.exitCode === null && app.child.signalCode === null ? null : `the app exited (${exitText(app.child)})`);
   try {
     const cdp = await Cdp.mainWindow(port, exited);
     const errors: string[] = [];
@@ -166,9 +165,10 @@ export async function smoke(): Promise<string[]> {
     if (errors.length) throw new Error(`renderer failures:\n${errors.join('\n')}`);
     return pages;
   } catch (error) {
+    // Any failure may follow a native crash; a renderer crash leaves the app running.
     await Promise.race([app.exited, sleep(EXIT_EVENT_GRACE_MS)]);
-    if (!appExited()) throw error;
-    throw new Error(`${(error as Error).message}; ${exited()}; ${keepCrashDumps(app.crashDumps)}`, { cause: error });
+    const state = exited() ?? 'the app was still running';
+    throw new Error(`${(error as Error).message}; ${state}; ${keepCrashDumps(app.crashDumps)}`, { cause: error });
   } finally {
     await app.close();
   }

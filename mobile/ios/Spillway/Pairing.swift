@@ -175,6 +175,7 @@ struct DesktopList: Encodable {
 enum PairingStore {
     private static let listAccount = "desktops"
     private static let legacyAccount = "desktop"
+    private static let listAccessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
 
     private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -198,10 +199,16 @@ enum PairingStore {
 
     private static func read(_ account: String) throws -> Data? {
         var item: CFTypeRef?
-        let match = query(account).merging([kSecReturnData as String: true]) { _, new in new }
+        let query = query(account)
+        let match = query.merging([kSecReturnData as String: true, kSecReturnAttributes as String: true]) { _, new in new }
         let status = SecItemCopyMatching(match as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw CompanionError.keychain }
+        guard status == errSecSuccess, let attributes = item as? [String: Any],
+              let data = attributes[kSecValueData as String] as? Data else { throw CompanionError.keychain }
+        if account == listAccount, attributes[kSecAttrAccessible as String] as? String != listAccessibility {
+            let update = [kSecAttrAccessible as String: listAccessibility]
+            _ = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        }
         return data
     }
 
@@ -213,7 +220,7 @@ enum PairingStore {
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw CompanionError.keychain }
         let item = query.merging(attributes) { _, new in new }
-            .merging([kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { _, new in new }
+            .merging([kSecAttrAccessible as String: listAccessibility]) { _, new in new }
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw CompanionError.keychain }
     }
 }
@@ -236,7 +243,7 @@ enum SnapshotCache {
         return try? JSONDecoder().decode(CachedSnapshot.self, from: data)
     }
 
-    /// Nil deletes the cache. Readable only while the phone is unlocked, like the pairing keychain item.
+    /// Nil deletes the cache. The cache file is readable only while the phone is unlocked.
     static func save(_ snapshot: CachedSnapshot?) {
         writes.async {
             guard let snapshot, let data = try? JSONEncoder().encode(snapshot) else {

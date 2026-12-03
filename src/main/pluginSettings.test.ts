@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
+import type { PluginSettingValue } from '@shared/plugins';
+import { management } from './managementClient';
+import { listPlugins, setPluginSettings } from './plugins';
+
+const fixture = vi.hoisted(() => ({
+  yaml: '',
+  attached: true,
+  applyConfig: vi.fn(),
+}));
+vi.mock('./proxyLaunch', () => ({
+  ensureUserConfigFile: vi.fn(),
+  readUserConfig: () => fixture.yaml,
+  writeUserConfig: (yaml: string) => { fixture.yaml = yaml; },
+}));
+vi.mock('./proxySupervisor', () => ({
+  proxy: {
+    get attached() { return fixture.attached; },
+    isRunning: () => true,
+    applyConfig: fixture.applyConfig,
+  },
+}));
+
+const ENDPOINT = 'http://127.0.0.1:8317';
+const BASE = `${ENDPOINT}/v8/management`;
+const fetch = vi.fn<typeof globalThis.fetch>();
+const listing = (plugins: object[], configGeneration?: number) => Response.json({ plugins, config_generation: configGeneration });
+// `priority` is host-owned, so listings hide it and saves refuse it.
+const withFields = { id: 'gemini-cli', enabled: true, registered: true, effective_enabled: true, config_fields: [
+  { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'] },
+  { name: 'max-entries', type: 'integer', default: 100 }, { name: 'priority', type: 'integer', default: 0 },
+  { name: 'filters', type: 'array', default: [] }, { name: 'routes', type: 'object' },
+] };
+const requests = () => fetch.mock.calls.map(([url, options]) => `${options?.method} ${String(url).slice(BASE.length)}`);
+const SAVED_YAML = `plugins:
+  enabled: true # Global switch
+  configs:
+    gemini-cli:
+      enabled: true # Plugin switch
+      store: { version: 1.0.0 } # Store metadata
+      log-level: info # Audit log level
+      max-entries: 500
+      filters: [/health]
+`;
+const GENERATION = 0;
+
+beforeEach(() => {
+  fixture.yaml = '# Keep my comments\nrouting:\n  strategy: soonest-reset\n';
+  fixture.attached = true;
+  fixture.applyConfig.mockClear();
+  fetch.mockReset();
+  vi.stubGlobal('fetch', fetch);
+  management.configure(ENDPOINT, 'test-management');
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const FILTERS_YAML = '- /health\n- /metrics';
+it.each([[true, true], [false, true], [false, false]])('saves and clears settings (attached: %s, reports generation: %s)', async (attached, reportsGeneration) => {
+  fixture.attached = attached;
+  fixture.yaml += SAVED_YAML;
+  const configError = 'routes must include a default route';
+  fetch.mockResolvedValueOnce(listing([withFields], reportsGeneration ? GENERATION : undefined));
+  if (reportsGeneration) fetch.mockResolvedValueOnce(listing([withFields], GENERATION))
+    .mockResolvedValueOnce(listing([{ ...withFields, config_error: configError }], GENERATION + 1));
+  const { list, confirmed } = await setPluginSettings('gemini-cli', { 'log-level': 'debug', 'max-entries': null, filters: FILTERS_YAML, routes: '{ a: 1 }' });
+  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: {
+    'gemini-cli': { enabled: true, store: { version: '1.0.0' }, 'log-level': 'debug', filters: ['/health', '/metrics'], routes: { a: 1 } },
+  } });
+  expect(list.plugins[0]?.settings.map((s) => s.value)).toEqual(['debug', null, FILTERS_YAML, 'a: 1']);
+  expect(list.plugins[0]?.configError).toBe(reportsGeneration ? configError : null);
+  // Without a generation, the proxy cannot say which reload its answer came from.
+  expect(confirmed).toBe(reportsGeneration);
+  for (const comment of ['Keep my comments', 'Global switch', 'Plugin switch', 'Store metadata', 'Audit log level']) expect(fixture.yaml).toContain(`# ${comment}`);
+  expect(fixture.applyConfig).toHaveBeenCalledOnce();
+  expect(requests()).toEqual(reportsGeneration ? ['GET /plugins', 'GET /plugins', 'GET /plugins'] : ['GET /plugins']);
+});
+
+it('reports a save whose reload poll fails as unconfirmed', async () => {
+  fixture.yaml += SAVED_YAML;
+  fetch.mockResolvedValueOnce(listing([{ ...withFields, config_error: 'old rejection' }], GENERATION))
+    .mockRejectedValueOnce(new Error('connection reset'));
+  const { list, confirmed } = await setPluginSettings('gemini-cli', { 'max-entries': 5 });
+  expect(confirmed).toBe(false);
+  expect(list.plugins[0]?.settings.find((s) => s.name === 'max-entries')?.value).toBe(5);
+  expect(requests()).toEqual(['GET /plugins', 'GET /plugins']);
+});
+
+it('skips values config.user.yaml already holds, without writing or waiting', async () => {
+  fixture.yaml += SAVED_YAML;
+  const before = fixture.yaml;
+  fetch.mockResolvedValue(listing([withFields], GENERATION));
+  // Same values, other spellings; routes is already unset.
+  const { confirmed } = await setPluginSettings('gemini-cli', { 'log-level': 'info', 'max-entries': 500, filters: '- /health', routes: null });
+  expect(confirmed).toBe(true);
+  expect(fixture.yaml).toBe(before);
+  expect(fixture.applyConfig).not.toHaveBeenCalled();
+  expect(requests()).toEqual(['GET /plugins']);
+});
+
+it('hides host-owned keys and refuses undeclared, host-owned or mistyped values without writing', async () => {
+  fetch.mockImplementation(async () => listing([withFields]));
+  const before = fixture.yaml;
+  expect((await listPlugins()).plugins[0]?.settings.map((s) => s.name)).toEqual(['log-level', 'max-entries', 'filters', 'routes']);
+  const refused: Record<string, PluginSettingValue>[] = [{ priority: 5 }, { enabled: false }, { unknown: 'x' }, { 'log-level': 'verbose' }, { 'max-entries': 1.5 }, { 'max-entries': '5' },
+    { filters: 'a: 1' }, { filters: '[unclosed' }, { routes: '[1]' }, { routes: 3 }];
+  for (const values of refused) await expect(setPluginSettings('gemini-cli', values)).rejects.toThrow();
+  fetch.mockImplementation(async () => listing([withFields], GENERATION)); await setPluginSettings('gemini-cli', {});
+  await expect(setPluginSettings('missing', {})).rejects.toThrow('not installed');
+  expect(fixture.yaml).toBe(before);
+  expect(fixture.applyConfig).not.toHaveBeenCalled();
+});

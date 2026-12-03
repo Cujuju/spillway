@@ -8,7 +8,7 @@ import type { EvalAnnotation, EvalCase, EvalCaseSummary, EvalExportPreview, Eval
 import type { ClickHouseConfig, ClickHouseCredentials, ClickHouseStatus } from './clickhouse';
 import type { TraceQuery, TracePage, TraceAttemptQuery, TraceAttemptPage } from './sessionTrace';
 import type { ApiKeyFamily, ApiProviderDraft, ApiProviderGroup, ApiProviderList, ApiProviderTarget, UpstreamModelsRequest } from './apiProviders';
-import type { PluginList, PluginSettingValue, StorePlugin } from './plugins';
+import type { PluginList, PluginSettingsResult, PluginSettingValue, StorePlugin } from './plugins';
 import type { ActivityScope } from './activityScope';
 import type { OlderBuckets, OlderDays, OlderDaysQuery, OlderPage, OlderPageQuery, OlderRead } from './activityOlder';
 import type { ThinkingQuery, ThinkingReport } from './thinking';
@@ -185,7 +185,7 @@ export interface DesktopApi {
   pluginStore(refresh: boolean): Promise<StorePlugin[]>;
   installPlugin(id: string): Promise<PluginList>;
   setPluginEnabled(id: string, enabled: boolean): Promise<PluginList>;
-  setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginList>;
+  setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginSettingsResult>;
   deletePlugin(id: string): Promise<PluginList>;
   /** API-key upstreams from config.user.yaml's `api-keys` section; keys arrive masked. */
   apiProviders(): Promise<ApiProviderList>;

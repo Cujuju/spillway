@@ -36,6 +36,8 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
   const [error, setError] = createSignal<string | null>(null);
   // The plugin's answer to its saved settings: seeded from the row, then from each save's reload.
   const [rejected, setRejected] = createSignal(untrack(() => props.plugin.configError));
+  // The last save's reload went unseen, so the plugin's answer is unknown.
+  const [unconfirmed, setUnconfirmed] = createSignal(false);
   const set = (name: string, text: string | null) => setDraft({ ...draft(), [name]: text });
   const text = (name: string) => draft()[name] ?? null;
   // A save in flight owns the dialog; closing early would let its completion close the next one.
@@ -48,13 +50,15 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
       const submitted = draft();
       const changed = props.plugin.settings.filter((s) => text(s.name) !== saved[s.name]);
       const values = Object.fromEntries(changed.map((s) => [s.name, parse(s, text(s.name))]));
-      const list = await window.api.setPluginSettings(props.plugin.id, values);
+      const { list, confirmed } = await window.api.setPluginSettings(props.plugin.id, values);
       saved = submitted;
       props.onSaved(list);
       const reason = list.plugins.find((p) => p.id === props.plugin.id)?.configError ?? null;
-      // Stays open on a rejection, so the values that failed are still there to fix.
-      if (reason) setRejected(reason);
-      else props.onClose();
+      setUnconfirmed(!confirmed);
+      // An unseen reload leaves any error from before the save, which no longer describes these values.
+      setRejected(confirmed ? reason : null);
+      // Stays open on a rejection or an unseen reload, so the values are still there to check.
+      if (confirmed && !reason) props.onClose();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -89,6 +93,9 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
     >
       <Show when={error()}>
         <Notice tone="error">{error()}</Notice>
+      </Show>
+      <Show when={unconfirmed()}>
+        <Notice tone="warn">Saved, but the proxy hasn't confirmed it reloaded them. Check the plugin's status in the Plugins list.</Notice>
       </Show>
       <Show when={rejected()}>
         {(reason) => <Notice tone="error">{props.plugin.name} rejected the saved settings and kept its previous ones: {reason()}</Notice>}

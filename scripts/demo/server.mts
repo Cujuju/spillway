@@ -148,7 +148,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
 
   function events(res: ServerResponse): void {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-    res.write('event: ready\ndata: {}\n\n');
+    res.write('id: 0\nevent: ready\ndata: {}\n\n');
     streams.add(res);
     res.on('close', () => streams.delete(res));
     // Replayed once: the app stores what it reads, so a reconnect must not add the same requests again.
@@ -158,7 +158,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
 
   async function replay(res: ServerResponse): Promise<void> {
     for (let i = 0; i < data.events.length && streams.has(res); i += REPLAY_BATCH) {
-      res.write(data.events.slice(i, i + REPLAY_BATCH).map((e) => `event: request\ndata: ${JSON.stringify({ ...e, cache_creation_1h_tokens: 0, cache_creation_long_tokens: 0, tier: e.tier ?? 'standard', trace_id: demoTrace(e.request_id) })}\n\n`).join(''));
+      res.write(data.events.slice(i, i + REPLAY_BATCH).map((e, offset) => `id: ${i + offset + 1}\nevent: request\ndata: ${JSON.stringify({ ...e, cache_creation_1h_tokens: 0, cache_creation_long_tokens: 0, tier: e.tier ?? 'standard', trace_id: demoTrace(e.request_id) })}\n\n`).join(''));
       await sleep(REPLAY_PAUSE_MS);
     }
   }
@@ -230,6 +230,16 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
           else disabled.delete(body.name);
         }
         return json(res, {});
+      }
+      case 'POST /server/handoff': {
+        const body = await readBody(req);
+        const graceMs = typeof body.grace_ms === 'number' && body.grace_ms > 0 ? body.grace_ms : 60_000;
+        const token = typeof body.handoff_token === 'string' && body.handoff_token.length >= 32 ? body.handoff_token : '0'.repeat(64);
+        return json(res, { status: 'handoff_pending', handoff_token: token, grace_ms: graceMs, expires_at: new Date(Date.now() + graceMs).toISOString() });
+      }
+      case 'POST /server/claim': {
+        const body = await readBody(req);
+        return json(res, { status: 'claimed', parent_pid: typeof body.parent_pid === 'number' ? body.parent_pid : 0 });
       }
       case 'DELETE /server/lockouts':
       case 'POST /server/shutdown':

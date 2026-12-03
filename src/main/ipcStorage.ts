@@ -34,7 +34,7 @@ async function moveActivityStorage(useDefault?: boolean): Promise<void> {
     const result = window ? await dialog.showMessageBox(window, confirm) : await dialog.showMessageBox(confirm);
     if (result.response !== 0 || isQuitting()) return;
     storageDestination = destination;
-    try { await requestQuit({ relaunch: true, confirmed: true }); }
+    try { await requestQuit({ relaunch: true, confirmed: true, handoffProxy: false }); }
     catch (error) { storageDestination = undefined; throw error; }
   } finally { movingStorage = false; }
 }

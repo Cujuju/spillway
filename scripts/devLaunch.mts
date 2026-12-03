@@ -14,9 +14,11 @@ import {
 } from '../src/main/devLaunch.ts';
 import {
   createShutdownController,
+  defaultDevUserDataDir,
   DEV_SPLASH_DIR_PREFIX,
   DEV_SPLASH_MAX_AFTER_VITE_MS,
   pruneStaleSplashDirs,
+  requestDevHandoffExit,
   startHandoffServer,
 } from '../src/main/devLaunchSupervisor.ts';
 import type { DevLaunchStepId } from '../src/main/splashSteps.ts';
@@ -130,7 +132,20 @@ const mobileWebCode = await runNode([viteBin, 'build', '--config', 'mobile/vite.
 if (mobileWebCode !== 0) shutdown.onExit(mobileWebCode);
 finish('mobile');
 
-const extraArgs = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const restartExisting = rawArgs.includes('--restart') || process.env.SPILLWAY_DEV_HANDOFF === '1';
+const extraArgs = rawArgs.filter((arg) => arg !== '--restart');
+const userDataSwitch = extraArgs.find((arg) => arg.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
+
+if (restartExisting) {
+  const controlFile = path.join(userDataSwitch ? path.resolve(userDataSwitch) : defaultDevUserDataDir(), 'dev-control.json');
+  const result = await requestDevHandoffExit(controlFile);
+  if (result === 'timeout') {
+    console.error('[dev-launch] running Spillway Dev instance did not exit in time for handoff restart');
+    shutdown.onExit(1);
+  }
+}
+
 electronVite = spawn(process.execPath, [electronViteBin, 'dev', ...extraArgs], {
   cwd: root,
   stdio: ['inherit', 'inherit', 'inherit', 'ipc'],

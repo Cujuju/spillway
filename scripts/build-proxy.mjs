@@ -119,13 +119,14 @@ function fail(message, dest) {
 }
 
 /**
- * Stamps the binary like upstream's release workflow; the proxy reports these in its X-CPA-* headers.
- * Version is the newest upstream release tag in the fork, so the fork must never add its own v* tags.
+ * Stamps the binary deterministically from the fork's commit so identical proxy commits
+ * produce identical SHA-256 hashes across releases (enabling zero-downtime handoff adoption).
  */
 function ldflags() {
   const baseTag = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*', 'HEAD'], { cwd: src, encoding: 'utf8' }).trim();
-  const stamp = { Version: baseTag, Commit: gitBuild(src), BuildDate: new Date().toISOString() };
-  return ['-s', '-w', ...Object.entries(stamp).map(([name, value]) => `-X main.${name}=${value}`)].join(' ');
+  const commitDate = execFileSync('git', ['log', '-1', '--format=%cI', 'HEAD'], { cwd: src, encoding: 'utf8' }).trim();
+  const stamp = { Version: baseTag, Commit: gitBuild(src), BuildDate: new Date(commitDate).toISOString() };
+  return ['-s', '-w', '-buildid=', ...Object.entries(stamp).map(([name, value]) => `-X main.${name}=${value}`)].join(' ');
 }
 
 for (const target of pending) {

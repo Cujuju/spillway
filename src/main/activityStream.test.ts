@@ -1,7 +1,8 @@
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('./activityService', () => ({ activityLog: { call: vi.fn(), get unacknowledgedEvents() { return 0; } } }));
-vi.mock('./managementClient', () => ({ management: {} }));
+const eventsMock = vi.fn();
+vi.mock('./managementClient', () => ({ management: { events: eventsMock } }));
 vi.mock('./usagePoller', () => ({ usage: { poll: vi.fn() } }));
 const { activityLog } = await import('./activityService');
 const { activity, STREAM_APPEND_HIGH_WATER_MARK } = await import('./activityStream');
@@ -94,4 +95,96 @@ it('pauses a burst at the append high-water mark until the newest append is ackn
     abort.abort();
   }
   await reading;
+});
+
+it('tracks last acknowledged event id and sends Last-Event-ID on reconnect', async () => {
+  vi.useFakeTimers();
+  const pending: (() => void)[] = [];
+  vi.mocked(activityLog.call).mockImplementation(() => new Promise((resolve) => {
+    pending.push(() => resolve(null));
+  }));
+
+  const encoder = new TextEncoder();
+  const makeStream = (chunks: string[]) => new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+
+  // First connection gets ready (cursor boot-0) + 2 requests, then drops.
+  eventsMock
+    .mockResolvedValueOnce(makeStream([
+      'id: boot-0\nevent: ready\ndata: {}\n\n',
+      'id: boot-1\nevent: request\ndata: {"request_id":"r1"}\n\n',
+      'id: boot-2\nevent: request\ndata: {"request_id":"r2"}\n\n',
+    ]))
+    .mockImplementationOnce((signal: AbortSignal) => new Promise<ReadableStream<Uint8Array>>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }));
+
+  activity.setLastEventId(null);
+  activity.start();
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+  // Before appends commit, lastEventId stays at ready cursor (boot-0).
+  expect(activity.getLastEventId()).toBe('boot-0');
+  // Out-of-order commit of boot-2 must not skip uncommitted boot-1.
+  pending[1]!();
+  await Promise.resolve();
+  expect(activity.getLastEventId()).toBe('boot-0');
+  // Committing boot-1 advances contiguously through boot-2.
+  pending[0]!();
+  await Promise.resolve();
+  expect(activity.getLastEventId()).toBe('boot-2');
+
+  // Reconnect passes Last-Event-ID: boot-2.
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(eventsMock).toHaveBeenCalledTimes(2);
+  expect(eventsMock.mock.calls[1]![1]).toBe('boot-2');
+  await activity.stop();
+});
+
+it('freezes the cursor across a failed append and forces Last-Event-ID replay on reconnect', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  let call = 0;
+  vi.mocked(activityLog.call).mockImplementation(() => {
+    call++;
+    if (call === 1) return Promise.reject(new Error('sqlite busy'));
+    return Promise.resolve(null);
+  });
+
+  const encoder = new TextEncoder();
+  let controller1!: ReadableStreamDefaultController<Uint8Array>;
+  const stream1 = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller1 = controller;
+      controller.enqueue(encoder.encode(
+        'id: boot-10\nevent: ready\ndata: {}\n\n' +
+        'id: boot-11\nevent: request\ndata: {"request_id":"r11"}\n\n' +
+        'id: boot-12\nevent: request\ndata: {"request_id":"r12"}\n\n',
+      ));
+    },
+  });
+
+  eventsMock
+    .mockResolvedValueOnce(stream1)
+    .mockImplementationOnce((signal: AbortSignal) => new Promise<ReadableStream<Uint8Array>>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }));
+
+  activity.setLastEventId(null);
+  activity.start();
+  await vi.waitFor(() => expect(call).toBe(2));
+  await Promise.resolve();
+  // boot-11 failed so boot-12 succeeding must NOT advance the cursor past boot-10!
+  expect(activity.getLastEventId()).toBe('boot-10');
+
+  // Reconnect is triggered automatically with Last-Event-ID: boot-10 so boot-11 replays.
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(eventsMock).toHaveBeenCalledTimes(2);
+  expect(eventsMock.mock.calls[1]![1]).toBe('boot-10');
+  void controller1;
+  await activity.stop();
 });

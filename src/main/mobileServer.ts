@@ -50,7 +50,7 @@ export async function startMobileServer(
   port: number,
   access: { authorize: (header: string) => string | null | false; confirm: (header: string, invitation: string) => Promise<boolean> },
   overview: (range: MobileRange) => Promise<MobileSnapshot>,
-  ui?: MobileUIBundle,
+  ui?: MobileUIBundle | (() => MobileUIBundle | Promise<MobileUIBundle>),
   register?: ActivityRegister,
 ) {
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
@@ -73,7 +73,16 @@ export async function startMobileServer(
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
     const [pathname, search] = req.url.split('?', 2);
-    if (pathname === MOBILE_UI_PATH && ui) return reply(res, 200, ui);
+    if (pathname === MOBILE_UI_PATH && ui) {
+      if (typeof ui === 'function') {
+        void Promise.resolve().then(() => ui()).then((bundle) => reply(res, 200, bundle), (error: unknown) => {
+          console.error('[mobile] ui read failed:', error);
+          reply(res, 503, { error: 'Mobile UI is temporarily unavailable.' });
+        });
+        return;
+      }
+      return reply(res, 200, ui);
+    }
     if (pathname !== MOBILE_PATH) return reply(res, 404, { error: 'Unknown path.' });
     const range = new URLSearchParams(search).get('range') ?? MOBILE_DEFAULT_RANGE;
     if (!MOBILE_RANGES.includes(range as MobileRange)) return reply(res, 400, { error: 'Unknown time range.' });

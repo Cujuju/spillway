@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, existsSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import {
   DEV_SHUTDOWN_GRACE_MS,
   DEV_SPLASH_DIR_PREFIX,
   pruneStaleSplashDirs,
+  requestDevHandoffExit,
   startHandoffServer,
   type ProcessHandle,
 } from './devLaunchSupervisor';
@@ -164,6 +166,44 @@ describe('pruneStaleSplashDirs', () => {
       expect(existsSync(other)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('dev-launcher proxy handoff', () => {
+  it('requests authenticated /handoff-quit and waits for the previous dev Electron PID to exit', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'spillway-dev-ctrl-'));
+    let alive = true;
+    let receivedAuth = '';
+    const srv = createServer((req, res) => {
+      receivedAuth = req.headers.authorization ?? '';
+      if (req.method === 'POST' && req.url === '/handoff-quit' && receivedAuth === 'Bearer secret-token') {
+        res.writeHead(204).end();
+        setTimeout(() => { alive = false; }, 20);
+        return;
+      }
+      res.writeHead(401).end();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('no port');
+    const controlFile = path.join(dir, 'dev-control.json');
+    writeFileSync(controlFile, JSON.stringify({ url: `http://127.0.0.1:${addr.port}`, pid: 4242, token: 'secret-token' }));
+
+    try {
+      const handedOff = await requestDevHandoffExit(controlFile, { timeoutMs: 2_000, checkAlive: () => alive });
+      expect(handedOff).toBe('exited');
+      expect(receivedAuth).toBe('Bearer secret-token');
+      expect(alive).toBe(false);
+
+      // Timeout when running instance refuses to exit.
+      expect(await requestDevHandoffExit(controlFile, { timeoutMs: 50, checkAlive: () => true })).toBe('timeout');
+
+      // Missing control file returns 'none' cleanly.
+      expect(await requestDevHandoffExit(path.join(dir, 'missing.json'))).toBe('none');
+    } finally {
+      srv.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

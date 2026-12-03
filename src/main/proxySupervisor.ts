@@ -1,12 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { app } from 'electron';
-import { createWriteStream, existsSync, renameSync, type FSWatcher, type WriteStream } from 'node:fs';
-import type { BuildInfo } from '@shared/buildInfo';
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, renameSync, type FSWatcher, type WriteStream } from 'node:fs';
+import path from 'node:path';
+import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
 import type { LogLine, ProxyStatus } from '@shared/types';
 import { activityStorage, appPaths, resolveProxyExecutable } from './paths';
 import { captureJournalKey, newSupervisorPassword, portInUse, SUPERVISOR_PASSWORD_ENV, watchUserConfig } from './proxyLaunch';
 import { ProxyConfigApplication } from './proxyConfigApplication';
+import { computeStartupEnvHash, consumeProxyHandoff, DEV_HANDOFF_GRACE_MS, HANDOFF_GRACE_MS, writeProxyHandoff, type ConsumedProxyHandoff } from './proxyHandoff';
+import { ProxyLogTailer } from './proxyLogTailer';
+import { createAdoptedProxy, createSpawnedProxy, isPidAlive, killPid, waitForPidExit, type LiveProxy } from './proxyProcess';
+import { pruneProxyRuntime, stageProxyBinary } from './proxyRuntime';
 import { getSecrets, getSettings } from './settingsStore';
 import { management } from './managementClient';
 import { LogBuffer } from './logBuffer';
@@ -33,19 +38,31 @@ const ATTACH_SWITCH = 'proxy-endpoint';
 const attachEndpoint = app.commandLine.getSwitchValue(ATTACH_SWITCH) || null;
 
 type StartOptions = { throwOnConfigError?: boolean };
+export type HandoffDrainCallback = () => Promise<{ drained: boolean; lastEventId: string | null }>;
+
+function rotateFile(file: string): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  if (existsSync(file)) {
+    try { renameSync(file, file.replace(/\.log$/, '.prev.log')); } catch { /* Best-effort rotation. */ }
+  }
+}
 
 class ProxySupervisor extends EventEmitter {
-  private proc: ChildProcess | null = null;
+  private live: LiveProxy | null = null;
+  private spawning: ChildProcess | null = null;
   private stopping = false;
+  private handingOff = false;
   private readonly crashWindow = new CrashWindow({
     maxAttempts: MAX_CRASH_RESTARTS, windowMs: CRASH_WINDOW_MS, backoffBaseMs: RESTART_BACKOFF_BASE_MS,
   });
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
-  private logFile: WriteStream | null = null;
+  private readonly stdoutTailer = new ProxyLogTailer();
+  private readonly stderrTailer = new ProxyLogTailer();
+  private appLogFile: WriteStream | null = null;
   private userConfigWatcher: FSWatcher | null = null;
   private readonly configApplication = new ProxyConfigApplication({
-    isLive: () => this.attached || (this.proc !== null && !this.stopping),
-    getChild: () => this.proc,
+    isLive: () => this.attached || ((this.live !== null || this.spawning !== null) && !this.stopping && !this.handingOff),
+    getInstance: () => this.live ?? this.spawning,
     getLastError: () => this.status.lastError,
     setStatus: (patch) => this.setStatus(patch),
     log: (message) => this.log('app', message),
@@ -88,19 +105,45 @@ class ProxySupervisor extends EventEmitter {
 
   private log(stream: LogLine['stream'], text: string): void {
     for (const line of this.logs.push(stream, text)) {
-      this.logFile?.write(`${line.at} ${line.stream} ${line.text}
-`);
+      if (stream === 'app') this.appLogFile?.write(`${line.at} app ${line.text}\n`);
       this.emit('log', line);
     }
   }
 
-  /** One file per run: the previous run is kept as proxy.prev.log for crash diagnosis. */
-  private rotateLogFile(): void {
-    this.logFile?.end();
-    const file = appPaths.proxyLogFile;
-    if (existsSync(file)) renameSync(file, file.replace(/\.log$/, '.prev.log'));
-    this.logFile = createWriteStream(file, { flags: 'w' });
-    this.logFile.on('error', (error) => console.error('[proxy] could not write console log:', error));
+  private openAppLogFile(rotate: boolean): void {
+    this.appLogFile?.end();
+    const file = appPaths.proxyAppLogFile;
+    if (rotate) rotateFile(file);
+    else mkdirSync(path.dirname(file), { recursive: true });
+    this.appLogFile = createWriteStream(file, { flags: rotate ? 'w' : 'a' });
+    this.appLogFile.on('error', (error) => console.error('[proxy] could not write supervisor log:', error));
+  }
+
+  /** Opens fresh append-mode stdout/stderr log files per proxy lifetime, keeping previous logs for diagnosis. */
+  private openFreshLogFiles(): { stdoutFd: number; stderrFd: number } {
+    this.stopLogTailers();
+    rotateFile(appPaths.proxyLogFile);
+    rotateFile(appPaths.proxyErrLogFile);
+    this.openAppLogFile(true);
+    const stdoutFd = openSync(appPaths.proxyLogFile, 'a');
+    try {
+      return { stdoutFd, stderrFd: openSync(appPaths.proxyErrLogFile, 'a') };
+    } catch (error) {
+      try { closeSync(stdoutFd); } catch { /* Already closed. */ }
+      throw error;
+    }
+  }
+
+  private startLogTailers(fromStart: boolean): void {
+    this.stdoutTailer.start(appPaths.proxyLogFile, { fromStart, onChunk: (chunk) => this.log('stdout', chunk) });
+    this.stderrTailer.start(appPaths.proxyErrLogFile, { fromStart, onChunk: (chunk) => this.log('stderr', chunk) });
+  }
+
+  private stopLogTailers(): void {
+    this.stdoutTailer.poll();
+    this.stderrTailer.poll();
+    this.stdoutTailer.stop();
+    this.stderrTailer.stop();
   }
 
   isRunning(): boolean {
@@ -110,7 +153,7 @@ class ProxySupervisor extends EventEmitter {
   async start({ throwOnConfigError }: StartOptions = {}): Promise<void> {
     this.cancelRestart();
     if (attachEndpoint) return this.attach(attachEndpoint);
-    if (this.proc) return;
+    if (this.live || this.spawning) return;
     const settings = getSettings();
     const exe = resolveProxyExecutable(settings.proxy.executablePath);
     const port = settings.proxy.port;
@@ -120,50 +163,98 @@ class ProxySupervisor extends EventEmitter {
       return;
     }
     this.stopping = false;
-    const [inUse, path] = await Promise.all([portInUse(port, settings.proxy.allowLan), userPath()]);
-    if (this.stopping || this.proc) return;
-    if (path.error) this.log('app', `using the inherited PATH; could not read the current one: ${path.error}`);
+    this.handingOff = false;
+
+    const [pathResult, staged] = await Promise.all([
+      userPath(),
+      stageProxyBinary(exe, appPaths.proxyRuntimeDir).catch((error) => {
+        const message = `Could not stage proxy binary: ${error instanceof Error ? error.message : String(error)}`;
+        this.log('app', message);
+        this.setStatus({ state: 'crashed', executablePath: exe, port, endpoint, lastError: message, pid: null, startedAt: null, build: null });
+        return null;
+      }),
+    ]);
+    if (!staged || this.stopping || this.live || this.spawning) return;
+    if (pathResult.error) this.log('app', `using the inherited PATH; could not read the current one: ${pathResult.error}`);
+
+    const secrets = getSecrets();
+    const captureKey = captureJournalKey(secrets.databaseKey);
+    const envHash = computeStartupEnvHash({
+      path: pathResult.value,
+      captureDir: appPaths.captureDir,
+      captureKey,
+      configFile: appPaths.proxyConfigFile,
+      proxyDir: appPaths.proxyDir,
+      port,
+      allowLan: settings.proxy.allowLan,
+    });
+
+    const consumed = consumeProxyHandoff(appPaths.proxyHandoffFile, secrets.databaseKey);
+    if (consumed) {
+      const adopted = await this.tryAdoptHandoff(consumed, { exe, port, endpoint, binaryHash: staged.binaryHash, envHash, throwOnConfigError });
+      if (adopted) return;
+      if (this.stopping || this.live || this.spawning) return;
+    }
+
+    const inUse = await portInUse(port, settings.proxy.allowLan);
+    if (this.stopping || this.live || this.spawning) return;
     if (inUse) {
-      // Not a crash: restarting cannot help until the other program exits or the port changes.
       const lastError = `Port ${port} is already in use by another program`;
       this.log('app', lastError);
       this.setStatus({ state: 'port-busy', executablePath: exe, port, endpoint, lastError, pid: null, startedAt: null });
       return;
     }
+
     try { this.configApplication.applyOnce(); }
     catch (error) {
       this.setStatus({ state: 'crashed', executablePath: exe, port, endpoint, lastError: this.configApplication.logError(error), pid: null, startedAt: null, build: null });
       if (throwOnConfigError) throw error;
       return;
     }
-    // Saving config.user.yaml applies it live: the proxy reloads config.yaml when it changes.
-    this.userConfigWatcher ??= watchUserConfig(() => {
-      if (this.proc) void this.applyConfig().catch(() => {});
-    });
+    this.ensureUserConfigWatcher();
+
     const password = newSupervisorPassword();
     management.configure(endpoint, password);
-    try { activityStorage().verifyActive(); this.rotateLogFile(); }
-    catch (error) {
+    let fds: { stdoutFd: number; stderrFd: number };
+    try {
+      activityStorage().verifyActive();
+      fds = this.openFreshLogFiles();
+    } catch (error) {
       this.setStatus({ state: 'crashed', lastError: String(error) });
       return;
     }
     this.setStatus({ state: 'starting', executablePath: exe, port, endpoint, lastError: null, pid: null, startedAt: null, build: null });
-    this.log('app', `starting ${exe} on port ${port}`);
+    this.log('app', `starting ${staged.stagedPath} on port ${port}`);
 
-    // -parent-pid makes the proxy exit if this app dies without stopping it.
-    const child = spawn(exe, ['-config', appPaths.proxyConfigFile, '-parent-pid', String(process.pid)], {
-      cwd: appPaths.proxyDir,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...withPath(process.env, path.value), [SUPERVISOR_PASSWORD_ENV]: password, SPILLWAY_CAPTURE_DIR: appPaths.captureDir, SPILLWAY_CAPTURE_KEY: captureJournalKey(getSecrets().databaseKey) },
-    });
-    this.proc = child;
-    child.stdout?.on('data', (d: Buffer) => this.log('stdout', d.toString('utf8')));
-    child.stderr?.on('data', (d: Buffer) => this.log('stderr', d.toString('utf8')));
+    // Detached with file-backed stdout/stderr so Electron exit never triggers SIGPIPE/EPIPE; -parent-pid keeps crash protection.
+    let child: ChildProcess;
+    try {
+      child = spawn(staged.stagedPath, ['-config', appPaths.proxyConfigFile, '-parent-pid', String(process.pid)], {
+        cwd: appPaths.proxyDir,
+        detached: true,
+        windowsHide: true,
+        stdio: ['ignore', fds.stdoutFd, fds.stderrFd],
+        env: { ...withPath(process.env, pathResult.value), [SUPERVISOR_PASSWORD_ENV]: password, SPILLWAY_CAPTURE_DIR: appPaths.captureDir, SPILLWAY_CAPTURE_KEY: captureKey },
+      });
+    } finally {
+      try { closeSync(fds.stdoutFd); } catch { /* Already closed. */ }
+      try { closeSync(fds.stderrFd); } catch { /* Already closed. */ }
+    }
+    child.unref?.();
+    this.spawning = child;
+    const live = child.pid !== undefined ? createSpawnedProxy(child, child.pid, staged.binaryHash, envHash) : null;
+    if (live) {
+      this.live = live;
+      this.spawning = null;
+    }
+    this.startLogTailers(true);
+
     child.on('error', (err) => {
-      if (this.proc !== child) return;
+      if (this.live !== live && this.spawning !== child) return;
       if (child.pid === undefined) {
-        this.proc = null;
+        this.spawning = null;
+        this.live = null;
+        this.stopLogTailers();
         this.log('app', `spawn failed: ${err.message}`);
         this.setStatus({ state: 'crashed', lastError: err.message, pid: null, startedAt: null, build: null });
       } else {
@@ -171,23 +262,131 @@ class ProxySupervisor extends EventEmitter {
         this.setStatus({ lastError: err.message });
       }
     });
-    child.on('exit', (code, signal) => this.onExit(child, code, signal));
+    child.on('exit', (code, signal) => this.onExit(live ?? child, code, signal));
     this.setStatus({ pid: child.pid ?? null });
 
-    const build = await this.waitReady(() => this.proc === child);
-    if (build) this.markReady(build);
-    else if (this.proc === child) void this.adoptWhenReady(child);
+    const current = live ?? child;
+    const build = await this.waitReady(() => (this.live ?? this.spawning) === current);
+    if (build) {
+      pruneProxyRuntime(staged.binaryHash, appPaths.proxyRuntimeDir);
+      this.markReady(build, null);
+    } else if ((this.live ?? this.spawning) === current) {
+      void this.adoptWhenReady(current, staged.binaryHash);
+    }
+  }
+
+  private ensureUserConfigWatcher(): void {
+    this.userConfigWatcher ??= watchUserConfig(() => {
+      if (this.live) void this.applyConfig().catch(() => {});
+    });
+  }
+
+  private async tryAdoptHandoff(
+    consumed: ConsumedProxyHandoff,
+    target: { exe: string; port: number; endpoint: string; binaryHash: string; envHash: string; throwOnConfigError?: boolean },
+  ): Promise<boolean> {
+    const { state, expired } = consumed;
+    const alive = isPidAlive(state.pid);
+    const matches = !expired && alive && state.port === target.port && state.binaryHash === target.binaryHash && state.envHash === target.envHash;
+
+    if (matches) {
+      const password = newSupervisorPassword();
+      let claimed: { build: BuildInfo | null; parentPid: number } | null = null;
+      try {
+        claimed = await management.claim(target.endpoint, {
+          handoffToken: state.handoffToken,
+          supervisorPassword: password,
+          parentPid: process.pid,
+        });
+      } catch (error) {
+        this.log('app', `handoff claim failed (${error instanceof Error ? error.message : String(error)}); replacing proxy`);
+      }
+
+      if (claimed) {
+        // If stop() raced while claim was in flight, immediately stop using the newly claimed password.
+        if (this.stopping) {
+          await management.shutdownAt(target.endpoint, password);
+          if (!(await waitForPidExit(state.pid, GRACEFUL_STOP_MS))) {
+            killPid(state.pid, 'SIGKILL');
+            await waitForPidExit(state.pid, KILL_EXIT_WAIT_MS);
+          }
+          return false;
+        }
+        management.configure(target.endpoint, password);
+        const build = claimed.build ?? await management.ping() ?? parseBuildInfo(null, null, null);
+        const adopted = createAdoptedProxy(state.pid, state.binaryHash, state.envHash, () => {
+          this.onExit(adopted, null, null);
+        });
+        this.live = adopted;
+        this.ensureUserConfigWatcher();
+        try {
+          activityStorage().verifyActive();
+          this.openAppLogFile(false);
+          this.startLogTailers(false);
+        } catch (error) {
+          this.log('app', `could not tail proxy logs: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        let configFailure: unknown = null;
+        try { this.configApplication.applyOnce(); }
+        catch (error) {
+          configFailure = error;
+          this.setStatus({ lastError: this.configApplication.logError(error) });
+        }
+        this.setStatus({
+          executablePath: target.exe,
+          port: target.port,
+          endpoint: target.endpoint,
+          pid: state.pid,
+          lastError: configFailure ? this.status.lastError : this.configApplication.error,
+        });
+        pruneProxyRuntime(target.binaryHash, appPaths.proxyRuntimeDir);
+        this.log('app', `adopted running proxy pid ${state.pid} on port ${target.port}`);
+        this.markReady(build, state.lastEventId);
+        if (configFailure && target.throwOnConfigError) throw configFailure;
+        return true;
+      }
+    } else if (alive) {
+      const reason = expired ? 'lease expired' : state.binaryHash !== target.binaryHash ? 'proxy binary updated' : 'proxy environment changed';
+      this.log('app', `replacing handed-off proxy pid ${state.pid} (${reason})`);
+    }
+
+    if (alive) await this.stopHandedOffProxy(consumed);
+    return false;
+  }
+
+  /** Gracefully stops an incompatible or failed-claim handed-off proxy before spawning a replacement. */
+  private async stopHandedOffProxy(consumed: ConsumedProxyHandoff): Promise<void> {
+    const { state, expired } = consumed;
+    const oldEndpoint = `http://127.0.0.1:${state.port}`;
+    let accepted = false;
+    if (!expired) {
+      const tempPassword = newSupervisorPassword();
+      try {
+        await management.claim(oldEndpoint, { handoffToken: state.handoffToken, supervisorPassword: tempPassword, parentPid: process.pid });
+        accepted = await management.shutdownAt(oldEndpoint, tempPassword);
+      } catch { /* Fall back to stable management key below. */ }
+    }
+    if (!accepted) {
+      const managementKey = getSecrets().managementKey;
+      if (managementKey) accepted = await management.shutdownAt(oldEndpoint, managementKey);
+    }
+    this.log('app', `stopping handed-off proxy pid ${state.pid} (graceful request ${accepted ? 'accepted' : 'unavailable'})`);
+    if (await waitForPidExit(state.pid, GRACEFUL_STOP_MS)) return;
+    this.log('app', `handed-off proxy pid ${state.pid} did not exit in time; killing`);
+    killPid(state.pid, 'SIGKILL');
+    await waitForPidExit(state.pid, KILL_EXIT_WAIT_MS);
   }
 
   /** A live proxy that missed the startup window (a slow disk, Rosetta translating it) still becomes `running` once it answers. */
-  private async adoptWhenReady(child: ChildProcess): Promise<void> {
-    while (this.proc === child && !this.stopping) {
+  private async adoptWhenReady(current: LiveProxy | ChildProcess, binaryHash: string): Promise<void> {
+    while ((this.live ?? this.spawning) === current && !this.stopping && !this.handingOff) {
       const build = await management.ping();
       if (build) {
-        if (this.proc !== child || this.stopping) return;
+        if ((this.live ?? this.spawning) !== current || this.stopping || this.handingOff) return;
         this.log('app', 'proxy answered after the startup window');
         this.setStatus({ lastError: this.configApplication.error });
-        this.markReady(build);
+        pruneProxyRuntime(binaryHash, appPaths.proxyRuntimeDir);
+        this.markReady(build, null);
         return;
       }
       await sleep(READY_POLL_MS);
@@ -201,13 +400,13 @@ class ProxySupervisor extends EventEmitter {
     this.setStatus({ state: 'starting', executablePath: null, port, endpoint, lastError: null, pid: null, startedAt: null, build: null });
     this.log('app', `using the proxy at ${endpoint}`);
     const build = await this.waitReady(() => this.status.state === 'starting');
-    if (build) this.markReady(build);
+    if (build) this.markReady(build, null);
     else this.setStatus({ state: 'stopped', startedAt: null, build: null });
   }
 
-  private markReady(build: BuildInfo): void {
+  private markReady(build: BuildInfo, lastEventId: string | null): void {
     this.setStatus({ state: 'running', startedAt: new Date().toISOString(), build });
-    this.emit('ready');
+    this.emit('ready', lastEventId);
   }
 
   /** The proxy's build once it answers; null if `current()` turns false or it times out first. */
@@ -224,9 +423,13 @@ class ProxySupervisor extends EventEmitter {
     return null;
   }
 
-  private onExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
-    if (this.proc !== child) return;
-    this.proc = null;
+  private onExit(source: LiveProxy | ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.live !== source && this.spawning !== source) return;
+    this.live?.stopMonitor();
+    this.live = null;
+    this.spawning = null;
+    this.stopLogTailers();
+    if (this.handingOff) return;
     this.log('app', `proxy exited (code=${code}, signal=${signal})`);
     if (this.stopping) {
       this.setStatus({ state: 'stopped', pid: null, startedAt: null, build: null });
@@ -248,7 +451,7 @@ class ProxySupervisor extends EventEmitter {
     this.log('app', `restarting in ${backoff} ms`);
     this.restartTimer = setTimeout(() => {
       this.restartTimer = undefined;
-      if (!this.proc && !this.stopping && getSettings().proxy.restartOnCrash) void this.start();
+      if (!this.live && !this.spawning && !this.stopping && getSettings().proxy.restartOnCrash) void this.start();
     }, backoff);
   }
 
@@ -257,26 +460,94 @@ class ProxySupervisor extends EventEmitter {
     this.restartTimer = undefined;
   }
 
+  /**
+   * Acquires a handoff lease before draining activity; returns handedOff=false without stopping
+   * the proxy if the lease fails so the caller can run the normal drain-and-stop path.
+   */
+  async handoff(drainBeforePersist?: HandoffDrainCallback): Promise<{ handedOff: boolean; drained: boolean }> {
+    this.cancelRestart();
+    if (this.attached) return { handedOff: false, drained: false };
+    const live = this.live;
+    if (!live || this.status.state !== 'running') return { handedOff: false, drained: false };
+
+    const graceMs = app.isPackaged ? HANDOFF_GRACE_MS : DEV_HANDOFF_GRACE_MS;
+    let lease: { handoffToken: string; graceMs: number; expiresAt: string };
+    try {
+      lease = await management.handoff(graceMs);
+    } catch (error) {
+      this.log('app', `proxy handoff lease failed (${error instanceof Error ? error.message : String(error)}); falling back to stop`);
+      return { handedOff: false, drained: false };
+    }
+
+    this.handingOff = true;
+    this.configApplication.reset();
+    let drained = true;
+    let lastEventId: string | null = null;
+    if (drainBeforePersist) {
+      const result = await drainBeforePersist();
+      drained = result.drained;
+      lastEventId = result.lastEventId;
+    }
+
+    try {
+      writeProxyHandoff(appPaths.proxyHandoffFile, {
+        port: this.status.port,
+        pid: live.pid,
+        binaryHash: live.binaryHash,
+        envHash: live.envHash,
+        handoffToken: lease.handoffToken,
+        lastEventId,
+        expiresAt: lease.expiresAt,
+      }, getSecrets().databaseKey);
+      live.stopMonitor();
+      this.live = null;
+      this.stopLogTailers();
+      this.log('app', `handed off proxy pid ${live.pid} (lease expires ${lease.expiresAt})`);
+      return { handedOff: true, drained };
+    } catch (error) {
+      this.handingOff = false;
+      this.log('app', `could not write handoff file (${error instanceof Error ? error.message : String(error)}); stopping proxy`);
+      await this.stop();
+      return { handedOff: false, drained };
+    }
+  }
+
   async stop(): Promise<void> {
     this.cancelRestart();
     this.stopping = true;
+    this.handingOff = false;
     this.configApplication.reset();
-    const child = this.proc;
-    if (!child) {
+    const live = this.live;
+    if (!live) {
+      this.spawning = null;
+      this.stopLogTailers();
       if (this.status.state !== 'missing-binary') this.setStatus({ state: 'stopped', lastError: null });
       return;
     }
     this.setStatus({ state: 'stopping' });
-    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
     const accepted = await management.shutdown();
     this.log('app', `stopping proxy (graceful request ${accepted ? 'accepted' : 'unavailable'})`);
-    if (await exitsWithin(exited, GRACEFUL_STOP_MS) || this.proc !== child) return;
-    // Plain kill() is SIGTERM on macOS and Linux, which the proxy handles; SIGKILL can't be caught (TerminateProcess on Windows).
+    if (live.child === null) {
+      if (await waitForPidExit(live.pid, GRACEFUL_STOP_MS)) {
+        this.onExit(live, 0, null);
+        return;
+      }
+      this.log('app', 'proxy did not exit in time; killing');
+      const signalled = live.kill('SIGKILL');
+      if (await waitForPidExit(live.pid, KILL_EXIT_WAIT_MS)) {
+        this.onExit(live, null, 'SIGKILL');
+        return;
+      }
+      const lastError = `Proxy (pid ${live.pid}) did not exit after ${signalled ? 'SIGKILL' : 'a failed kill'}`;
+      this.log('app', lastError);
+      this.setStatus({ lastError });
+      return;
+    }
+    if (await exitsWithin(live.exited, GRACEFUL_STOP_MS) || this.live !== live) return;
     this.log('app', 'proxy did not exit in time; killing');
-    const signalled = child.kill('SIGKILL');
-    if (await exitsWithin(exited, KILL_EXIT_WAIT_MS) || this.proc !== child) return;
-    // Callers (Quit, Restart, update install) must not hang on a process the OS won't end.
-    const lastError = `Proxy (pid ${child.pid}) did not exit after ${signalled ? 'SIGKILL' : 'a failed kill'}`;
+    const signalled = live.kill('SIGKILL');
+    if (await exitsWithin(live.exited, KILL_EXIT_WAIT_MS) || this.live !== live) return;
+    const lastError = `Proxy (pid ${live.pid}) did not exit after ${signalled ? 'SIGKILL' : 'a failed kill'}`;
     this.log('app', lastError);
     this.setStatus({ lastError });
   }

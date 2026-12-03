@@ -7,7 +7,7 @@ export const ACTIVITY_FILES = {
   database: 'activity.db', legacy: 'activity', history: 'usage-history.json',
   summaries: 'window-summaries.json', observed: 'observed-spans.json', resetCredits: 'reset-credits.jsonl', proxy: 'proxy',
 } as const;
-const CAPTURE_FILES = ['captures.db', 'proxy.log', 'proxy.prev.log'];
+const CAPTURE_FILES = ['captures.db', 'proxy.log', 'proxy.prev.log', 'proxy.err.log', 'proxy.err.prev.log', 'supervisor.log', 'supervisor.prev.log'];
 const DATABASE_FILES = /^activity\.db(?:(?:\.pre-merge-\d+|\.unreadable-\d+)?(?:-wal|-shm|-journal)?|(?:-wal|-shm)\.pre-merge-\d+)$/;
 const MARKER = '.spillway-storage';
 const PROFILE_FILE = 'activity-storage.json';

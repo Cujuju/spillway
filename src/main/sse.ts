@@ -6,6 +6,7 @@ import { clientName } from '@shared/activityScope';
 import { activityTransport, transportReason } from '@shared/activityTransport';
 
 export interface SseMessage {
+  id?: string;
   event: string;
   data: string;
 }
@@ -20,6 +21,7 @@ export class SseParser {
     this.buffer = blocks.pop() ?? '';
     const out: SseMessage[] = [];
     for (const block of blocks) {
+      let id: string | undefined;
       let event = 'message';
       const data: string[] = [];
       for (const line of block.split(/\r?\n/)) {
@@ -27,10 +29,11 @@ export class SseParser {
         const colon = line.indexOf(':');
         const field = colon < 0 ? line : line.slice(0, colon);
         const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
-        if (field === 'event') event = value;
+        if (field === 'id' && !value.includes('\0')) id = value;
+        else if (field === 'event') event = value;
         else if (field === 'data') data.push(value);
       }
-      if (data.length) out.push({ event, data: data.join('\n') });
+      if (data.length) out.push({ ...(id === undefined ? {} : { id }), event, data: data.join('\n') });
     }
     return out;
   }

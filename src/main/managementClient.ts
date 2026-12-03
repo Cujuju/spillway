@@ -156,6 +156,58 @@ class ManagementClient {
     }
   }
 
+  async shutdownAt(endpoint: string, key: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${endpoint}/v8/management/server/shutdown`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Initiates a bounded supervisor handoff lease on the currently supervised proxy. */
+  async handoff(graceMs?: number): Promise<{ handoffToken: string; graceMs: number; expiresAt: string }> {
+    const body = graceMs === undefined ? {} : { grace_ms: graceMs };
+    const data = (await this.request('POST', '/server/handoff', body)) as { handoff_token?: unknown; grace_ms?: unknown; expires_at?: unknown };
+    if (typeof data?.handoff_token !== 'string' || typeof data.grace_ms !== 'number' || typeof data.expires_at !== 'string') {
+      throw new ManagementError('Proxy returned an invalid handoff response', 0);
+    }
+    return { handoffToken: data.handoff_token, graceMs: data.grace_ms, expiresAt: data.expires_at };
+  }
+
+  /** Claims a handed-off proxy using its single-use token, rotating the supervisor password and parent PID. */
+  async claim(
+    endpoint: string,
+    params: { handoffToken: string; supervisorPassword: string; parentPid: number },
+  ): Promise<{ build: BuildInfo | null; parentPid: number }> {
+    const res = await fetch(`${endpoint}/v8/management/server/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        handoff_token: params.handoffToken,
+        supervisor_password: params.supervisorPassword,
+        parent_pid: params.parentPid,
+      }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    const text = await res.text();
+    let data: unknown = undefined;
+    try { data = text ? JSON.parse(text) : undefined; } catch { data = text; }
+    if (!res.ok) {
+      const detail = typeof data === 'object' ? data as { error?: unknown; message?: unknown } | null : null;
+      const message = optStr(detail?.message) ?? (detail?.error === undefined ? `HTTP ${res.status}` : String(detail.error));
+      const code = typeof detail?.error === 'string' ? detail.error : null;
+      throw new ManagementError(message, res.status, code);
+    }
+    const build = parseBuildInfo(res.headers.get('X-CPA-VERSION'), res.headers.get('X-CPA-COMMIT'), res.headers.get('X-CPA-BUILD-DATE'));
+    return { build, parentPid: params.parentPid };
+  }
+
   async startOAuth(target: OAuthAuthTarget): Promise<OAuthStart> {
     const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown };
     if (typeof data?.url !== 'string' || typeof data.state !== 'string') throw new ManagementError('Proxy returned no sign-in URL', 0);
@@ -213,9 +265,11 @@ class ManagementClient {
   }
 
   /** Opens the live request stream (server-sent events); the caller reads and closes the body. */
-  async events(signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  async events(signal: AbortSignal, lastEventId?: string | null): Promise<ReadableStream<Uint8Array>> {
     if (!this.base) throw new ManagementError('Proxy not configured', 0);
-    const res = await fetch(`${this.base}/usage/events`, { headers: { Authorization: `Bearer ${this.key}`, Accept: 'text/event-stream' }, signal });
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.key}`, Accept: 'text/event-stream' };
+    if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+    const res = await fetch(`${this.base}/usage/events`, { headers, signal });
     if (!res.ok || !res.body) throw new ManagementError(`HTTP ${res.status}`, res.status);
     return res.body;
   }

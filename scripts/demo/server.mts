@@ -4,7 +4,7 @@ import { CANARY_PROBES } from '../../src/shared/canary.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CAPTURE_BODY_LIMIT } from '../../src/shared/archive.ts';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { parseDocument } from 'yaml';
 import { ACCOUNTS, disabledKeyAccounts, usageWindows, type DemoData } from './fixtures.mts';
 import { demoResetCredits } from './resetCredits.mts';
@@ -28,6 +28,9 @@ const DEMO_HISTORY_TURNS = 96;
 const DEMO_TURN_TEXT = 'Captured exchanges keep the original protocol body for local inspection. ';
 const DEMO_TURN_REPEATS = Math.ceil(CAPTURE_BODY_LIMIT / DEMO_HISTORY_TURNS / Buffer.byteLength(DEMO_TURN_TEXT));
 const DEMO_PLUGINS_DIR = '/demo/plugins';
+const INITIAL_CONFIG_GENERATION = 0;
+const AUDIT_MAX_ENTRIES_FIELD = 'max-entries';
+const AUDIT_MIN_ENTRIES = 1;
 const DEMO_PLUGINS = [
   { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli' },
   { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit' },
@@ -35,7 +38,7 @@ const DEMO_PLUGINS = [
 const AUDIT_CONFIG_FIELDS = [
   { name: 'include-bodies', type: 'boolean', default: false, description: 'Include request bodies in audit records.' },
   { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'], description: 'Audit log level.' },
-  { name: 'max-entries', type: 'integer', default: 500, description: 'Maximum audit records to keep.' },
+  { name: AUDIT_MAX_ENTRIES_FIELD, type: 'integer', default: 500, description: 'Maximum audit records to keep.' },
   { name: 'sample-rate', type: 'number', default: 1, description: 'Fraction of requests to record.' },
   { name: 'label', type: 'string', default: '', description: 'Label to add to each audit record.' },
   { name: 'skip-paths', type: 'array', default: [], description: 'Request paths to leave out, one YAML list item each.' },
@@ -87,28 +90,34 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
   const installedPlugins = new Set<string>();
   const pluginConfig = () => {
     try {
-      return userConfigPath ? parseDocument(readFileSync(userConfigPath, 'utf8')) : undefined;
+      if (!userConfigPath) return undefined;
+      const configGeneration = statSync(userConfigPath).mtimeMs;
+      return { doc: parseDocument(readFileSync(userConfigPath, 'utf8')), configGeneration };
     } catch {
       return undefined;
     }
   };
   const pluginPath = (id: string) => `${DEMO_PLUGINS_DIR}/${id}`;
   const installedPluginList = () => {
-    const doc = pluginConfig();
+    const { doc, configGeneration = INITIAL_CONFIG_GENERATION } = pluginConfig() ?? {};
     const plugins_enabled = doc?.getIn(['plugins', 'enabled']) === true;
     const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, version, author, repository }) => {
       const enabled = doc?.getIn(['plugins', 'configs', id, 'enabled']) !== false;
       const effectiveEnabled = plugins_enabled && enabled;
       const provider = id === 'gemini-cli' ? id : '';
+      const auditLoaded = effectiveEnabled && id === 'request-audit';
+      const maxEntries = doc?.getIn(['plugins', 'configs', id, AUDIT_MAX_ENTRIES_FIELD]);
       return {
         id, path: pluginPath(id), configured: true, registered: effectiveEnabled, enabled, effective_enabled: effectiveEnabled,
         supports_oauth: !!provider, oauth_provider: provider, oauth_providers: provider ? [provider] : [],
         oauth_provider_entries: provider ? [{ identifier: provider, name }] : [],
         metadata: { name, version, author, github_repository: repository },
-        config_fields: effectiveEnabled && id === 'request-audit' ? AUDIT_CONFIG_FIELDS : undefined,
+        config_fields: auditLoaded ? AUDIT_CONFIG_FIELDS : undefined,
+        config_error: auditLoaded && typeof maxEntries === 'number' && maxEntries < AUDIT_MIN_ENTRIES
+          ? `${AUDIT_MAX_ENTRIES_FIELD} must be at least ${AUDIT_MIN_ENTRIES}` : undefined,
       };
     });
-    return { plugins_enabled, plugins_dir: DEMO_PLUGINS_DIR, plugins };
+    return { plugins_enabled, plugins_dir: DEMO_PLUGINS_DIR, config_generation: configGeneration, plugins };
   };
   let replayed = false;
   let captureEnabled = false;
@@ -261,7 +270,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         if (configId) {
           const plugin = DEMO_PLUGINS.find(({ id }) => id === configId && installedPlugins.has(id));
           if (!plugin) return json(res, { error: 'not_found' }, 404);
-          return json(res, pluginConfig()?.getIn(['plugins', 'configs', configId]) ?? { enabled: true, store: plugin });
+          return json(res, pluginConfig()?.doc.getIn(['plugins', 'configs', configId]) ?? { enabled: true, store: plugin });
         }
         const deleteId = /^DELETE \/plugins\/([^/]+)$/.exec(route)?.[1];
         if (deleteId && installedPlugins.delete(deleteId)) return json(res, { status: 'deleted', id: deleteId });

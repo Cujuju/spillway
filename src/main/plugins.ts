@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isCollection, isMap, isScalar, parse as parseYaml, parseDocument, stringify as stringifyYaml, type Document } from 'yaml';
-import type { InstalledPlugin, PluginList, PluginSetting, PluginSettingType, PluginSettingValue, StorePlugin } from '@shared/plugins';
+import type { PluginList, PluginSetting, PluginSettingType, PluginSettingValue, StorePlugin } from '@shared/plugins';
 import { providerLabel } from '@shared/trayValues';
 import { parseForEdit } from './apiProviders';
 import { ManagementError, management } from './managementClient';
@@ -16,6 +16,7 @@ const PLUGIN_CONFIGS = [...PLUGINS, 'configs'];
 const PLUGINS_ENABLED = [...PLUGINS, 'enabled'];
 const pluginPath = (id: string) => [...PLUGIN_CONFIGS, id];
 type PluginListing = Awaited<ReturnType<typeof management.plugins>>;
+type PluginListWithGeneration = Awaited<ReturnType<typeof listPluginsWithGeneration>>;
 
 /** Keys the proxy host or the store owns in a plugin's config node (fork `PluginInstanceConfig`); never plugin settings. */
 const HOST_PLUGIN_KEYS = new Set(['enabled', 'priority', 'store']);
@@ -79,7 +80,12 @@ function copyPluginConfig(doc: Document, path: string[], config: Record<string, 
 }
 
 export async function listPlugins(timeoutMs?: number): Promise<PluginList> {
-  return pluginList(await management.plugins(timeoutMs), parseDocument(readUserConfig()));
+  return (await listPluginsWithGeneration(timeoutMs)).list;
+}
+
+async function listPluginsWithGeneration(timeoutMs?: number) {
+  const listing = await management.plugins(timeoutMs);
+  return { list: pluginList(listing, parseDocument(readUserConfig())), configGeneration: listing.configGeneration };
 }
 
 function pluginList({ entries, cgo }: PluginListing, doc: Document): PluginList {
@@ -95,6 +101,7 @@ function pluginList({ entries, cgo }: PluginListing, doc: Document): PluginList 
         version: optionalString(entry.metadata?.version) ?? optionalString(configValue('store', 'version')),
         enabled: entry.enabled,
         loaded,
+        configError: optionalString(entry.config_error),
         oauthProviders: loaded
           ? entry.oauth_provider_entries?.map(({ identifier, name }) => ({ id: identifier, label: name }))
             ?? (entry.oauth_providers ?? []).map((id) => ({ id, label: providerLabel(id) }))
@@ -134,23 +141,29 @@ export async function pluginStore(refresh: boolean): Promise<StorePlugin[]> {
 }
 
 async function listAfterReload(id: string, enabled: boolean): Promise<PluginList> {
-  let list = await listPlugins();
-  if (proxy.attached) return list;
+  const initial = await listPluginsWithGeneration();
+  if (proxy.attached) return initial.list;
+  return pollPlugins(initial, ({ list }) => {
+    const plugin = list.plugins.find((entry) => entry.id === id);
+    return plugin?.enabled === enabled && plugin.loaded === enabled;
+  });
+}
 
+async function pollPlugins(initial: PluginListWithGeneration, done: (listing: PluginListWithGeneration) => boolean): Promise<PluginList> {
+  let listing = initial;
   const deadline = performance.now() + PLUGIN_RELOAD_TIMEOUT_MS;
-  const settled = (plugin?: InstalledPlugin) => plugin?.enabled === enabled && plugin.loaded === enabled;
-  while (!settled(list.plugins.find((plugin) => plugin.id === id))) {
+  while (!done(listing)) {
     const requestMs = Math.floor(deadline - performance.now()) - PLUGIN_RELOAD_POLL_MS;
     if (requestMs <= 0) break;
     await delay(PLUGIN_RELOAD_POLL_MS);
     // The change is saved; a failed poll only ends the wait.
     try {
-      list = await listPlugins(requestMs);
+      listing = await listPluginsWithGeneration(requestMs);
     } catch {
       break;
     }
   }
-  return list;
+  return listing.list;
 }
 
 export async function installPlugin(id: string): Promise<PluginList> {
@@ -199,7 +212,7 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<Pl
 
 /** Saves values for the plugin's declared settings only; null clears one back to the plugin's default. */
 export async function setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginList> {
-  // One listing validates and answers, so a failed refresh can't hide a write that landed.
+  // The validating listing also supplies the fallback if the reload cannot be confirmed.
   const listing = await management.plugins();
   const plugin = pluginList(listing, parseDocument(readUserConfig())).plugins.find((entry) => entry.id === id);
   if (!plugin) throw new Error(`Plugin ${id} is not installed.`);
@@ -211,6 +224,8 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
     if (write === undefined) throw new Error(`${plugin.name} setting ${name} must be a valid ${setting.type}.`);
     return [name, write] as const;
   });
+  // Nothing to save means no reload to wait for.
+  if (writes.length === 0) return pluginList(listing, parseDocument(readUserConfig()));
   const doc = await editUserConfig((edit) => {
     const path = pluginPath(id);
     preparePluginEdit(edit, path, false);
@@ -221,7 +236,10 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
       else edit.setIn(key, typeof write === 'object' ? edit.createNode(write) : write);
     }
   });
-  return pluginList(listing, doc);
+  const list = pluginList(listing, doc);
+  const { configGeneration } = listing;
+  if (configGeneration === null) return list;
+  return pollPlugins({ list, configGeneration }, ({ configGeneration: current }) => current !== null && current !== configGeneration);
 }
 
 export async function deletePlugin(id: string): Promise<PluginList> {

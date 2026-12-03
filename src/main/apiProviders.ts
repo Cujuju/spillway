@@ -82,6 +82,7 @@ export function readGroups(doc: Document): ApiProviderGroup[] {
           })
         : [];
       groups.push({
+        id: `${family}/${name}`,
         family,
         name,
         baseUrl: str(item.get('base-url')),

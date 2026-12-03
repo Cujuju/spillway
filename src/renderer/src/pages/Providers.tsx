@@ -15,7 +15,7 @@ const ICON_PX = 14;
 
 /** Everything the proxy routes to: signed-in logins, then API-key upstreams from config.user.yaml's `api-keys` section. */
 export function Providers() {
-  // Reconciled by position (groups have no ID), so a refresh keeps the rows and the button focus returns to after a dialog.
+  // Reconciled by group ID, so a refresh keeps each row and the button focus returns to after a dialog.
   const [list, { mutate, refetch }] = createResource(() => window.api.apiProviders(), { storage: createReconciled });
   const [editing, setEditing] = createSignal<{ target: ApiProviderTarget; group: ApiProviderGroup | null } | null>(null);
   const [deleting, setDeleting] = createSignal<ApiProviderGroup | null>(null);

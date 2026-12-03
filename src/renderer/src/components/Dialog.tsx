@@ -20,18 +20,22 @@ function centreOnWholePixel(panel: HTMLElement) {
 
 /**
  * Returns focus to the dialog's opener. An action may disable the opener until it finishes, so it then
- * gets focus when re-enabled, unless focus moved elsewhere meanwhile.
+ * gets focus when re-enabled, unless focus moved to anything else meanwhile.
  */
 function restoreFocus(opener: Element | null) {
   if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
   if (!opener.matches(':disabled')) return opener.focus();
+  const cancel = () => {
+    observer.disconnect();
+    document.removeEventListener('focusin', cancel);
+  };
   const observer = new MutationObserver(() => {
     if (opener.matches(':disabled')) return;
-    observer.disconnect();
-    const focused = document.activeElement;
-    if (opener.isConnected && (focused === null || focused === document.body)) opener.focus();
+    cancel();
+    if (opener.isConnected) opener.focus();
   });
   observer.observe(opener, { attributes: true, attributeFilter: ['disabled'] });
+  document.addEventListener('focusin', cancel);
 }
 
 // Dialogs and their pickers portal to <body>, outside the app root, so they stay live while it's inert.

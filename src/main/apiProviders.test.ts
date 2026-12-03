@@ -57,7 +57,7 @@ describe('applyDraft', () => {
     const doc = parseForEdit('');
     applyDraft(doc, draft({ family: 'openai-compatibility', name: 'local', baseUrl: 'http://127.0.0.1:11434/v1', models: [{ name: 'qwen3', alias: null }] }), null);
     expect(readGroups(doc)).toEqual([
-      { family: 'openai-compatibility', name: 'local', baseUrl: 'http://127.0.0.1:11434/v1', prefix: null, disabled: false, keys: [], models: [{ name: 'qwen3', alias: null }] },
+      { id: 'openai-compatibility/local', family: 'openai-compatibility', name: 'local', baseUrl: 'http://127.0.0.1:11434/v1', prefix: null, disabled: false, keys: [], models: [{ name: 'qwen3', alias: null }] },
     ]);
   });
 

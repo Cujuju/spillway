@@ -32,6 +32,12 @@ export interface PluginList {
   plugins: InstalledPlugin[];
 }
 
+export interface PluginSettingsResult {
+  list: PluginList;
+  /** False when the save's reload went unseen (a poll failed, it timed out, or the proxy reports no generation), so `configError` may predate the save. */
+  confirmed: boolean;
+}
+
 export interface StorePlugin {
   id: string;
   name: string;

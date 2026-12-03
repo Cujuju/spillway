@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { isCollection, isMap, isScalar, parse as parseYaml, parseDocument, stringify as stringifyYaml, type Document } from 'yaml';
-import type { PluginList, PluginSetting, PluginSettingType, PluginSettingValue, StorePlugin } from '@shared/plugins';
+import type { PluginList, PluginSetting, PluginSettingsResult, PluginSettingType, PluginSettingValue, StorePlugin } from '@shared/plugins';
 import { providerLabel } from '@shared/trayValues';
 import { parseForEdit } from './apiProviders';
 import { ManagementError, management } from './managementClient';
@@ -17,6 +18,12 @@ const PLUGINS_ENABLED = [...PLUGINS, 'enabled'];
 const pluginPath = (id: string) => [...PLUGIN_CONFIGS, id];
 type PluginListing = Awaited<ReturnType<typeof management.plugins>>;
 type PluginListWithGeneration = Awaited<ReturnType<typeof listPluginsWithGeneration>>;
+
+/**
+ * Per plugin, the config generation before a settings write whose reload went unseen (apply or poll failed,
+ * or timed out). Any later generation settles it: that reload read the file.
+ */
+const unseenReloads = new Map<string, number | null>();
 
 /** Keys the proxy host or the store owns in a plugin's config node (fork `PluginInstanceConfig`); never plugin settings. */
 const HOST_PLUGIN_KEYS = new Set(['enabled', 'priority', 'store']);
@@ -143,27 +150,29 @@ export async function pluginStore(refresh: boolean): Promise<StorePlugin[]> {
 async function listAfterReload(id: string, enabled: boolean): Promise<PluginList> {
   const initial = await listPluginsWithGeneration();
   if (proxy.attached) return initial.list;
-  return pollPlugins(initial, ({ list }) => {
-    const plugin = list.plugins.find((entry) => entry.id === id);
+  const { list } = await pollPlugins(initial, ({ list: current }) => {
+    const plugin = current.plugins.find((entry) => entry.id === id);
     return plugin?.enabled === enabled && plugin.loaded === enabled;
   });
+  return list;
 }
 
-async function pollPlugins(initial: PluginListWithGeneration, done: (listing: PluginListWithGeneration) => boolean): Promise<PluginList> {
+/** Polls until `done`; `confirmed` is false when the deadline or a failed poll ended the wait first. */
+async function pollPlugins(initial: PluginListWithGeneration, done: (listing: PluginListWithGeneration) => boolean): Promise<PluginSettingsResult> {
   let listing = initial;
   const deadline = performance.now() + PLUGIN_RELOAD_TIMEOUT_MS;
   while (!done(listing)) {
     const requestMs = Math.floor(deadline - performance.now()) - PLUGIN_RELOAD_POLL_MS;
-    if (requestMs <= 0) break;
+    if (requestMs <= 0) return { list: listing.list, confirmed: false };
     await delay(PLUGIN_RELOAD_POLL_MS);
     // The change is saved; a failed poll only ends the wait.
     try {
       listing = await listPluginsWithGeneration(requestMs);
     } catch {
-      break;
+      return { list: listing.list, confirmed: false };
     }
   }
-  return listing.list;
+  return { list: listing.list, confirmed: true };
 }
 
 export async function installPlugin(id: string): Promise<PluginList> {
@@ -210,24 +219,39 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<Pl
   return listAfterReload(id, enabled);
 }
 
+/** Whether config.user.yaml already holds `write` at `key`, so writing it would change nothing. */
+function isSaved(doc: Document, key: string[], write: unknown): boolean {
+  if (doc.errors.length) return false;
+  const node = doc.getIn(key);
+  const saved = isCollection(node) ? node.toJSON() : node;
+  return write === null ? saved === undefined : isDeepStrictEqual(write, saved);
+}
+
 /** Saves values for the plugin's declared settings only; null clears one back to the plugin's default. */
-export async function setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginList> {
+export async function setPluginSettings(id: string, values: Record<string, PluginSettingValue | null>): Promise<PluginSettingsResult> {
   // The validating listing also supplies the fallback if the reload cannot be confirmed.
   const listing = await management.plugins();
-  const plugin = pluginList(listing, parseDocument(readUserConfig())).plugins.find((entry) => entry.id === id);
+  const current = parseDocument(readUserConfig());
+  const plugin = pluginList(listing, current).plugins.find((entry) => entry.id === id);
   if (!plugin) throw new Error(`Plugin ${id} is not installed.`);
+  const { configGeneration } = listing;
+  const unseenFrom = unseenReloads.get(id);
+  if (unseenFrom !== undefined && configGeneration !== null && configGeneration !== unseenFrom) unseenReloads.delete(id);
+  const unseen = unseenReloads.has(id);
+  const path = pluginPath(id);
   const settings = new Map(plugin.settings.map((setting) => [setting.name, setting]));
-  const writes = Object.entries(values).map(([name, value]) => {
+  const writes = Object.entries(values).flatMap(([name, value]) => {
     const setting = settings.get(name);
     if (!setting) throw new Error(`${plugin.name} has no setting named ${name}.`);
     const write = value === null ? null : settingWrite(setting, value);
     if (write === undefined) throw new Error(`${plugin.name} setting ${name} must be a valid ${setting.type}.`);
-    return [name, write] as const;
+    // A respelling such as 0500 for 500 changes nothing, and the proxy would not reload for it.
+    // While a write is unseen, rewriting re-applies it, in case its apply failed.
+    return !unseen && isSaved(current, [...path, name], write) ? [] : [[name, write] as const];
   });
-  // Nothing to save means no reload to wait for.
-  if (writes.length === 0) return pluginList(listing, parseDocument(readUserConfig()));
+  // Nothing to save means no reload to wait for; an unseen earlier write stays unconfirmed.
+  if (writes.length === 0) return { list: pluginList(listing, current), confirmed: !unseen };
   const doc = await editUserConfig((edit) => {
-    const path = pluginPath(id);
     preparePluginEdit(edit, path, false);
     for (const [name, write] of writes) {
       const key = [...path, name];
@@ -235,11 +259,12 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
       // A plain scalar updates the existing node in place, keeping its comment.
       else edit.setIn(key, typeof write === 'object' ? edit.createNode(write) : write);
     }
-  });
+  }, () => unseenReloads.set(id, configGeneration));
   const list = pluginList(listing, doc);
-  const { configGeneration } = listing;
-  if (configGeneration === null) return list;
-  return pollPlugins({ list, configGeneration }, ({ configGeneration: current }) => current !== null && current !== configGeneration);
+  if (configGeneration === null) return { list, confirmed: false };
+  const result = await pollPlugins({ list, configGeneration }, ({ configGeneration: now }) => now !== null && now !== configGeneration);
+  if (result.confirmed) unseenReloads.delete(id);
+  return result;
 }
 
 export async function deletePlugin(id: string): Promise<PluginList> {

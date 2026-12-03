@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, onCleanup, Show } from 'solid-js';
 import { createReorderList } from '@cujuju/solid-reorder-list';
 import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
 import {
@@ -12,10 +12,47 @@ import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { ChevronLeft, ChevronRight, Gauge, GripVertical } from '@/lib/icons';
 import { dashboardProviders } from '@/lib/poolWindows';
+import { desktop } from './desktop';
 
 const ICON_SIZE = 18;
 const GRIP_SIZE = 18;
 const TOUCH_HOLD_MS = 200;
+
+let scrollLockCount = 0;
+function acquireScrollLock(): void {
+  if (++scrollLockCount === 1) void desktop.scrollLock(true);
+}
+function releaseScrollLock(): void {
+  scrollLockCount = Math.max(0, scrollLockCount - 1);
+  if (scrollLockCount === 0) {
+    queueMicrotask(() => {
+      if (scrollLockCount === 0) void desktop.scrollLock(false);
+    });
+  }
+}
+
+/** Locks native page scrolling while a press-and-hold reorder is armed or dragging. */
+function useTouchDragScrollLock(active: () => boolean): void {
+  let held = false;
+  createEffect(() => {
+    const next = active();
+    if (next === held) return;
+    held = next;
+    if (next) acquireScrollLock();
+    else releaseScrollLock();
+  });
+  const blockTouchScroll = (event: TouchEvent) => {
+    if (held && event.cancelable) event.preventDefault();
+  };
+  window.addEventListener('touchmove', blockTouchScroll, { passive: false });
+  onCleanup(() => {
+    window.removeEventListener('touchmove', blockTouchScroll);
+    if (held) {
+      held = false;
+      releaseScrollLock();
+    }
+  });
+}
 
 function moved<T>(items: readonly T[], from: number, to: number): T[] | null {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return null;
@@ -76,6 +113,7 @@ function AccountOrderGroup(props: {
     touchHoldMs: TOUCH_HOLD_MS,
     onReorder: move,
   });
+  useTouchDragScrollLock(() => reorder.armedId() !== null || reorder.isDragging());
 
   return (
     <section class="settings-group" aria-labelledby={`order-accounts-${props.provider}`}>
@@ -91,11 +129,8 @@ function AccountOrderGroup(props: {
             const key = accountOrderKey(account);
             return (
               <li {...reorder.itemProps(key)} class="reorder-row">
-                <strong class="reorder-title">{account.label}</strong>
-                <Show when={account.plan}><span class="plan">{account.plan}</span></Show>
                 <span
                   class="reorder-grip"
-                  data-reorder-handle
                   tabindex="0"
                   aria-label={`Reorder ${account.label}`}
                   onKeyDown={(e) => {
@@ -105,6 +140,8 @@ function AccountOrderGroup(props: {
                     move(from, from + (e.key === 'ArrowUp' ? -1 : 1));
                   }}
                 ><GripVertical size={GRIP_SIZE} /></span>
+                <strong class="reorder-title">{account.label}</strong>
+                <Show when={account.plan}><span class="plan">{account.plan}</span></Show>
               </li>
             );
           }}</For>
@@ -141,6 +178,7 @@ export function DashboardSettingsScreen(props: {
     touchHoldMs: TOUCH_HOLD_MS,
     onReorder: moveProvider,
   });
+  useTouchDragScrollLock(() => providerReorder.armedId() !== null || providerReorder.isDragging());
 
   return (
     <>
@@ -165,13 +203,9 @@ export function DashboardSettingsScreen(props: {
             <ol class="reorder-list">
               <For each={groups()} fallback={<li class="order-empty secondary">No active providers yet.</li>}>{(group) => (
                 <li {...(groups().length > 1 ? providerReorder.itemProps(group.id) : {})} class="reorder-row provider-order-row">
-                  <span class="provider-order-glyph" aria-hidden="true"><ProviderGlyph provider={group.id} size="lg" /></span>
-                  <strong class="reorder-title">{providerLabel(group.id)}</strong>
-                  <span class="secondary reorder-count">{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span>
                   <Show when={groups().length > 1}>
                     <span
                       class="reorder-grip"
-                      data-reorder-handle
                       tabindex="0"
                       aria-label={`Reorder ${providerLabel(group.id)}`}
                       onKeyDown={(e) => {
@@ -182,11 +216,14 @@ export function DashboardSettingsScreen(props: {
                       }}
                     ><GripVertical size={GRIP_SIZE} /></span>
                   </Show>
+                  <span class="provider-order-glyph" aria-hidden="true"><ProviderGlyph provider={group.id} size="lg" /></span>
+                  <strong class="reorder-title">{providerLabel(group.id)}</strong>
+                  <span class="secondary reorder-count">{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span>
                 </li>
               )}</For>
             </ol>
           </div>
-          <p class="secondary settings-footnote">Hold and drag to reorder. Applies to Quota pools, accounts, and Live Activity.</p>
+          <p class="secondary settings-footnote">Hold any row to drag and reorder. Applies to Quota pools, accounts, and Live Activity.</p>
         </section>
 
         <For each={multiAccountGroups()}>{(group) => (

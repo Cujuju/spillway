@@ -30,7 +30,9 @@ type Command =
   | { action: 'status' | 'desktops' | 'addDesktop' | 'scanSupported' | 'scan' | 'pendingPairingLink' | 'activityStatus' | 'endActivity' | 'displayOrder' }
   | { action: 'confirmPairingLink' | 'dismissPairingLink'; id: string }
   | { action: 'setActivity'; hidden: string; content: string; style: QuotaActivityStyle }
+  | { action: 'setActivityPreferences'; hidden: string; style: QuotaActivityStyle; content?: string }
   | { action: 'setDisplayOrder'; order: string; content?: string }
+  | { action: 'scrollLock'; locked: 'true' | 'false' }
   | { action: 'forget'; id?: string }
   | { action: 'reorder'; ids: string }
   | { action: 'pair'; code: string }
@@ -92,6 +94,24 @@ export const desktop = {
   endActivity: () => invoke<null>({ action: 'endActivity' }),
   setActivity: (hidden: string[], content: QuotaActivityContent, style: QuotaActivityStyle) =>
     invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content), style }),
+  setActivityPreferences: async (hidden: string[], style: QuotaActivityStyle, content: QuotaActivityContent, active: boolean) => {
+    try {
+      await invoke<null>({
+        action: 'setActivityPreferences',
+        hidden: JSON.stringify(hidden),
+        style,
+        content: JSON.stringify(content),
+      });
+    } catch (error) {
+      // Older iOS builds lack `setActivityPreferences`; fall back to `setActivity` while active.
+      if (active && content.providers.length > 0 && error instanceof Error && error.message === 'Unknown app request.') {
+        await invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content), style });
+        return;
+      }
+      throw error;
+    }
+  },
+  scrollLock: (locked: boolean) => invoke<null>({ action: 'scrollLock', locked: locked ? 'true' : 'false' }).catch(() => null),
   scanSupported: () => invoke<boolean>({ action: 'scanSupported' }),
   scan: () => invoke<string | null>({ action: 'scan' }),
   pendingPairingLink: () => invoke<MobilePendingPairing | null>({ action: 'pendingPairingLink' }).catch(() => null),

@@ -165,6 +165,22 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 }
                 await quotaActivity.end(declined: true)
                 return ("null", nil)
+            case "scrollLock":
+                self.controller?.setScrollLocked(body["locked"] == "true")
+                return ("null", nil)
+            case "setActivityPreferences":
+                guard let hidden = body["hidden"] else { return (nil, "Invalid Live Activity settings.") }
+                let desktops = (try? PairingStore.load()) ?? []
+                let target = desktops.first(where: { $0.id == quotaActivity.boundDesktopID })
+                    ?? desktops.first(where: { $0.id == activeID }) ?? desktops.first
+                try await quotaActivity.savePreferences(
+                    hidden: hidden,
+                    style: body["style"] ?? "bars",
+                    content: body["content"],
+                    desktopID: target?.id,
+                    register: target.map(registrar)
+                )
+                return ("null", nil)
             case "setActivity":
                 guard let content = body["content"], let hidden = body["hidden"] else { throw CompanionError.notPaired }
                 let desktops = try PairingStore.load()

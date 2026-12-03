@@ -72,22 +72,48 @@ function WeeklyStack(props: { rows: Row[]; minimal?: boolean }) {
 }
 function AppIcon() { return <img class="live-icon" src={icon} alt="" />; }
 export function LiveActivityPreview(props: { content: QuotaActivityContent }) {
-  const [island, setIsland] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
   const timer = window.setInterval(() => setNow(Date.now()), MINUTE_MS);
   onCleanup(() => window.clearInterval(timer));
   const rows = () => props.content.providers;
   const bands = () => props.content.style === 'bands';
-  const empty = () => island() ? 'No bars selected' : 'Select at least one quota bar to preview on your Lock Screen.';
-  return <section class="live-stage" aria-label="Live Activity preview">
-    <div class="live-stage-top live-line"><strong>{timestamp.formatToParts(now()).filter((p) => p.type !== 'dayPeriod').map((p) => p.value).join('').trim()}</strong>
-      <div class="live-switch" role="group" aria-label="Preview surface"><button aria-pressed={!island()} onClick={() => setIsland(false)}>Lock Screen</button>
-        <button aria-pressed={island()} onClick={() => setIsland(true)}>Island</button></div></div>
-    <Show when={island()}><div class="live-islands"><div class="live-compact"><AppIcon /><i class="live-lens" /><WeeklyStack rows={rows()} /></div>
-      <div class="live-minimal"><WeeklyStack rows={rows()} minimal /></div></div></Show>
-    <div class="live-card" classList={{ island: island(), dense: rows().length > REGULAR_ROW_LIMIT }}>
-      <Show when={rows().length || island()}><div class="live-head"><span class="live-brand"><AppIcon />Spillway</span>
-        <Show when={island()}><i class="live-camera" /></Show><time>{props.content.quotaTime === null ? '—' : timestamp.format(props.content.quotaTime * 1000)}</time></div></Show>
-      <Show when={rows().length} fallback={<div class="live-empty">{empty()}</div>}><Rows rows={rows()} hero={!island() && rows().length === 1} bands={bands()} /></Show>
-    </div></section>;
+  const formattedTime = () => props.content.quotaTime === null ? '—' : timestamp.format(props.content.quotaTime * 1000);
+  const clock = () => timestamp.formatToParts(now()).filter((p) => p.type !== 'dayPeriod').map((p) => p.value).join('').trim();
+  return (
+    <section class="live-stage" aria-label="Live Activity preview">
+      <div class="live-stage-block">
+        <div class="live-stage-top live-line">
+          <span class="live-stage-label">Lock Screen</span>
+          <strong>{clock()}</strong>
+        </div>
+        <div class="live-card" classList={{ dense: rows().length > REGULAR_ROW_LIMIT }}>
+          <Show when={rows().length}>
+            <div class="live-head"><span class="live-brand"><AppIcon />Spillway</span><time>{formattedTime()}</time></div>
+          </Show>
+          <Show when={rows().length} fallback={<div class="live-empty">Select at least one quota bar to preview on your Lock Screen.</div>}>
+            <Rows rows={rows()} hero={rows().length === 1} bands={bands()} />
+          </Show>
+        </div>
+      </div>
+      <div class="live-stage-block">
+        <div class="live-stage-top live-line">
+          <span class="live-stage-label">Dynamic Island</span>
+          <div class="live-islands">
+            <div class="live-compact"><AppIcon /><i class="live-lens" /><WeeklyStack rows={rows()} /></div>
+            <div class="live-minimal"><WeeklyStack rows={rows()} minimal /></div>
+          </div>
+        </div>
+        <div class="live-card island" classList={{ dense: rows().length > REGULAR_ROW_LIMIT }}>
+          <div class="live-head">
+            <span class="live-brand"><AppIcon />Spillway</span>
+            <i class="live-camera" />
+            <time>{formattedTime()}</time>
+          </div>
+          <Show when={rows().length} fallback={<div class="live-empty">No bars selected</div>}>
+            <Rows rows={rows()} hero={false} bands={bands()} />
+          </Show>
+        </div>
+      </div>
+    </section>
+  );
 }

@@ -82,7 +82,7 @@ export function useSwipeBack(options: {
 
   const excluded = (target: EventTarget | null) => {
     if (!(target instanceof Element)) return true;
-    if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], [data-reorder-handle], [data-no-swipe-back]')) return true;
+    if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], [data-no-swipe-back]')) return true;
     const root = options.mount();
     for (let node: Element | null = target; node && node !== root; node = node.parentElement) {
       if (node.scrollWidth > node.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return true;
@@ -116,6 +116,7 @@ export function useSwipeBack(options: {
     const dx = touch.clientX - current.x;
     const dy = Math.abs(touch.clientY - current.y);
     if (!current.claimed) {
+      if (document.querySelector('.reorder-armed, .reorder-active')) { reset(); return; }
       if (dx < -DIRECTION_SLOP || (dy >= DIRECTION_SLOP && dy >= Math.abs(dx))) { reset(); return; }
       if (dx < DIRECTION_SLOP || dx < dy * 1.25) return;
       current.claimed = true;

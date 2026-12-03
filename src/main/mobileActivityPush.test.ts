@@ -321,6 +321,7 @@ it('does not restore a saved registration once it expires or its phone is unpair
 });
 
 const startToken = 'ef';
+const updatedStartToken = '0123';
 const origin = '4F6B2C1E-0D3A-4B8E-9C2F-7A1D5E6B3C90';
 const bodyAt = (call: number) => JSON.parse(String(relay.mock.calls[call]?.[1]?.body));
 
@@ -340,6 +341,98 @@ it('starts a new activity with the start token once iOS ends the current one', a
 
   await sender.register({ ...registration, id: 'started-id', token: 'cd', startToken }, phone, authorized);
   expect(stored.secrets.mobileActivities?.map((a) => a.id)).toEqual(['started-id']);
+});
+
+it('retries an owed start without waiting for backoff when the phone changes its token', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  relay.mockResolvedValueOnce(new Response(null, { status: 410 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  await refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay).toHaveBeenCalledTimes(3);
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+
+  await expect(sender.register({ startToken: updatedStartToken }, phone, authorized)).resolves.toBeNull();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay).toHaveBeenCalledTimes(4);
+  expect(bodyAt(3)).toMatchObject({ token: updatedStartToken, start: true });
+});
+
+it('retries with the new token when an in-flight start is rejected with 410', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  const starting = deferred<Response>();
+  relay.mockResolvedValueOnce(new Response(null, { status: 410 })).mockReturnValueOnce(starting.promise);
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  await refresh();
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+
+  const updated = sender.register({ startToken: updatedStartToken }, phone, authorized);
+  starting.resolve(new Response(null, { status: 410 }));
+  await updated;
+  await setImmediate();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay).toHaveBeenCalledTimes(4);
+  expect(bodyAt(3)).toMatchObject({ token: updatedStartToken, start: true });
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ restart: 'sent', startToken: updatedStartToken });
+});
+
+it('retries with the full registration token when both the old start and the update return 410', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  const starting = deferred<Response>();
+  relay.mockResolvedValueOnce(new Response(null, { status: 410 })).mockReturnValueOnce(starting.promise)
+    .mockResolvedValueOnce(new Response(null, { status: 410 }));
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  await refresh();
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+
+  const updated = sender.register({ ...registration, startToken: updatedStartToken }, phone, authorized);
+  starting.resolve(new Response(null, { status: 410 }));
+  await expect(updated).rejects.toThrow('delivery failed');
+  expect(bodyAt(3)).toMatchObject({ token: registration.token });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay).toHaveBeenCalledTimes(5);
+  expect(bodyAt(4)).toMatchObject({ token: updatedStartToken, start: true });
+});
+
+it('keeps the start token of a registration refused while the same activity registers', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  const delivering = deferred<Response>();
+  relay.mockReturnValueOnce(delivering.promise);
+  const first = sender.register({ ...registration, startToken }, phone, authorized);
+  await setImmediate();
+  await expect(sender.register({ ...registration, startToken: updatedStartToken }, phone, authorized)).rejects.toThrow('already in progress');
+  expect(stored.secrets.mobileActivities?.[0]?.startToken).toBe(updatedStartToken);
+  delivering.resolve(new Response(null, { status: 204 }));
+  await first;
+  expect(stored.secrets.mobileActivities?.[0]?.startToken).toBe(updatedStartToken);
+});
+
+it('accepts a standalone start token only when it is hex and the phone is authorized', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  await expect(sender.register({ startToken: updatedStartToken }, phone, () => false)).rejects.toThrow('Invalid');
+  await expect(sender.register({ startToken: 'not-hex' }, phone, authorized)).rejects.toThrow('Invalid');
+  expect(stored.secrets.mobileActivities?.[0]?.startToken).toBe(startToken);
+  await expect(sender.register({ startToken: updatedStartToken }, phone, authorized)).resolves.toBeNull();
+  expect(stored.secrets.mobileActivities?.[0]?.startToken).toBe(updatedStartToken);
+  expect(relay).toHaveBeenCalledTimes(1);
+});
+
+it('commits the new start token when it arrives during an activity registration', async () => {
+  const delivery = deferred<Response>();
+  relay.mockReturnValueOnce(delivery.promise);
+  const pending = sender.register({ ...registration, startToken }, phone, authorized);
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+  const updated = expect(sender.register({ startToken: updatedStartToken }, phone, authorized)).resolves.toBeNull();
+  delivery.resolve(new Response(null, { status: 204 }));
+  await Promise.all([pending, updated]);
+  expect(stored.secrets.mobileActivities?.[0]?.startToken).toBe(updatedStartToken);
 });
 
 it('stops updates and restarts when the phone ends its Live Activity', async () => {

@@ -9,11 +9,15 @@ import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shar
 import { ACTIVITY_ORIGIN, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
+/** Owed pushes. `retire`: end, then start (near iOS's limit). `due`: start. `sent`: started, awaiting the phone's registration. */
+export const LIVE_ACTIVITY_RESTARTS = ['retire', 'due', 'sent'] as const;
+export type LiveActivityRestart = typeof LIVE_ACTIVITY_RESTARTS[number];
+
 /** A Live Activity the desktop pushes to (mobileActivityPush.ts); kept across restarts until it expires or its phone is revoked. */
 export interface StoredLiveActivity {
   id: string; token: string; hidden: string[]; providerOrder?: string[]; style?: QuotaActivityStyle;
   sandbox: boolean; startToken?: string; origin?: string; phoneId: string | null; expires: number;
-  restart?: 'due' | 'sent';
+  restart?: LiveActivityRestart;
 }
 
 /** Stored using the platform's existing secrets mechanism; destination credentials stay in the main process. */
@@ -95,7 +99,7 @@ function validLiveActivity(activity: StoredLiveActivity | null): activity is Sto
     && (activity.phoneId === null || present(activity.phoneId)) && Number.isSafeInteger(activity.expires)
     && (activity.startToken === undefined || /^(?:[0-9a-f]{2})+$/.test(activity.startToken))
     && (activity.origin === undefined || (typeof activity.origin === 'string' && ACTIVITY_ORIGIN.test(activity.origin)))
-    && (activity.restart === undefined || activity.restart === 'due' || activity.restart === 'sent');
+    && (activity.restart === undefined || LIVE_ACTIVITY_RESTARTS.includes(activity.restart));
 }
 
 async function encode(value: Secrets): Promise<Buffer> {

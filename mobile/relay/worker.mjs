@@ -94,11 +94,16 @@ export default {
     const now = Math.floor(Date.now() / 1000);
     // A start goes to the app's push-to-start token and asks iOS for the new activity's update token.
     const start = input.start === true;
+    // An end removes the activity from the Lock Screen at once, before the desktop starts its replacement.
+    const end = !start && input.end === true;
     // `origin` lets the app refuse starts from a desktop it isn't bound to.
     const origin = typeof input.origin === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.origin) ? input.origin : undefined;
+    // `startedAt` travels with the activity, so the desktop can count iOS's lifetime limit from the real start.
     const aps = start
-      ? { timestamp: now, event: 'start', 'content-state': input.content, 'attributes-type': 'QuotaAttributes', attributes: origin ? { origin } : {},
+      ? { timestamp: now, event: 'start', 'content-state': input.content, 'attributes-type': 'QuotaAttributes',
+        attributes: { ...(origin ? { origin } : {}), startedAt: now },
         alert: { title: 'Spillway', body: 'Quota bars are back on your Lock Screen.' }, 'input-push-token': 1 }
+      : end ? { timestamp: now, event: 'end', 'content-state': input.content, 'dismissal-date': now }
       : { timestamp: now, event: 'update', 'content-state': input.content };
     const payload = JSON.stringify({ aps });
     if (new TextEncoder().encode(payload).length > 4096) return empty(413);
@@ -110,7 +115,7 @@ export default {
       const result = await fetch('https://' + host + '/3/device/' + input.token, {
         method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5000), body: payload,
         headers: { authorization: 'bearer ' + await cached.token, 'apns-topic': 'com.cujuju.spillway.push-type.liveactivity',
-          'apns-push-type': 'liveactivity', 'apns-priority': start ? '10' : '5', 'content-type': 'application/json' },
+          'apns-push-type': 'liveactivity', 'apns-priority': start || end ? '10' : '5', 'content-type': 'application/json' },
       });
       if (result.ok) return empty(204);
       if (result.status === 410 || (await result.json()).reason === 'BadDeviceToken') return empty(410);

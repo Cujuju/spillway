@@ -31,6 +31,8 @@ final class QuotaActivityController {
         let startToken: String?
         /// The desktop returns it in the attributes of activities it starts.
         let origin: String
+        /// Lets the desktop end the activity before iOS's lifetime limit, even when it registers hours after a push-start.
+        let startedAt: Double?
     }
 
     private struct DisplayOrder: Decodable {
@@ -209,8 +211,9 @@ final class QuotaActivityController {
         let content = ActivityContent(state: state, staleDate: nil)
         let previousDesktopID = binding?.desktopID
         let existing = previousDesktopID == desktopID ? activity : nil
-        let current = try existing ?? Quota.request(attributes: QuotaAttributes(origin: desktopID.uuidString), content: content,
-                                                    pushType: .token)
+        let current = try existing ?? Quota.request(attributes: QuotaAttributes(origin: desktopID.uuidString,
+                                                                                startedAt: Date().timeIntervalSince1970),
+                                                    content: content, pushType: .token)
         if existing == nil { stagedID = current.id }
         do {
             if existing != nil {
@@ -221,7 +224,7 @@ final class QuotaActivityController {
             try Task.checkCancellation()
             let token = try await pushToken(for: current)
             try Task.checkCancellation()
-            var freshState = try await send(token, current.id, selection, style, desktopID, register) ?? state
+            var freshState = try await send(token, current, selection, style, desktopID, register) ?? state
             // Preserve the requested style even if an older desktop reply omits `style`.
             if freshState.style == nil && style == "bands" { freshState.style = "bands" }
             try Task.checkCancellation()
@@ -268,14 +271,15 @@ final class QuotaActivityController {
         }
     }
 
-    private func send(_ token: Data, _ id: String, _ selection: [String], _ style: String, _ desktopID: UUID,
+    private func send(_ token: Data, _ current: Quota, _ selection: [String], _ style: String, _ desktopID: UUID,
                       _ register: Register) async throws -> QuotaAttributes.ContentState? {
         let hex = { (data: Data) in data.map { String(format: "%02x", $0) }.joined() }
         let order = providerOrder
-        let registration = Registration(id: id, sandbox: Self.sandbox, token: hex(token), hidden: selection,
+        let registration = Registration(id: current.id, sandbox: Self.sandbox, token: hex(token), hidden: selection,
                                         providerOrder: order.isEmpty ? nil : order,
                                         style: style == "bands" ? "bands" : nil,
-                                        startToken: Quota.pushToStartToken.map(hex), origin: desktopID.uuidString)
+                                        startToken: Quota.pushToStartToken.map(hex), origin: desktopID.uuidString,
+                                        startedAt: current.attributes.startedAt)
         let payload = try JSONEncoder().encode(registration)
         do {
             let reply = try await register(String(decoding: payload, as: UTF8.self))
@@ -356,13 +360,13 @@ final class QuotaActivityController {
                     defer { if !Task.isCancelled { syncing = false } }
                     await endOtherActivities(current)
                     try Task.checkCancellation()
-                    if let token = current.pushToken, (try? await send(token, current.id, status.hidden, status.style, desktopID, register)) != nil {
+                    if let token = current.pushToken, (try? await send(token, current, status.hidden, status.style, desktopID, register)) != nil {
                         needsSync = false
                     }
                 }
                 for await token in current.pushTokenUpdates {
                     try Task.checkCancellation()
-                    _ = try await send(token, current.id, status.hidden, status.style, desktopID, register)
+                    _ = try await send(token, current, status.hidden, status.style, desktopID, register)
                     needsSync = false
                 }
             } catch { return }

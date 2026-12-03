@@ -1,6 +1,6 @@
 import type { ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import { createComputed, createRoot, createSignal } from 'solid-js';
-import { createStore, reconcile, unwrap } from 'solid-js/store';
+import { unwrap } from 'solid-js/store';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
 import { maskEmails, maskSnapshot } from '@shared/privacy';
 import { rollPastResets } from '@shared/usageWindows';
@@ -8,6 +8,7 @@ import { msToNextMinute } from '@shared/resetTime';
 import { resolveTheme, THEMES, type Theme } from '@shared/themes';
 import { paintTheme } from './lib/theme';
 import { persistedSignal } from './lib/persisted';
+import { createReconciled } from './lib/reconciled';
 import { createActivityBucketStore } from './activityBucketStore';
 import { installCatalogPrices, type PriceCatalogInfo, type PriceCatalogState } from '@shared/modelPrices';
 import type { HistorySample, LogLine, ObservedSpan, ProxyStatus, UsageSnapshot, WindowSummary } from '@shared/types';
@@ -40,17 +41,6 @@ export function openSettings(section: SettingsSection): void {
   setSettingsSection(section);
   setPage('settings');
 }
-/**
- * State from main that lists render, diffed in by `id` so unchanged objects keep identity and `<For>`
- * keeps rows' local state. Read-only; `unwrap` before cloning or IPC.
- */
-function createReconciled<T>(initial: T): [get: () => T, set: (next: T) => void] {
-  const [state, setState] = createStore({ value: initial });
-  // The getter is an accessor: callers read it inside their own tracked scopes.
-  // oxlint-disable-next-line solid/reactivity
-  return [() => state.value, (next) => setState('value', reconcile(next, { key: 'id' }))];
-}
-
 export const [settings, setSettingsSignal] = createReconciled<AppSettings>(DEFAULT_SETTINGS);
 /** Ticks on each wall-clock minute so countdowns re-render without each component owning a timer. */
 export const [now, setNow] = createSignal(Date.now());

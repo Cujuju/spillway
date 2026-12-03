@@ -7,6 +7,7 @@ import { PluginsSection } from '../components/PluginsSection';
 import { ProviderDialog } from '../components/ProviderDialog';
 import { Dialog, Notice, ProviderGlyph, Toggle } from '../components/ui';
 import { providerVar } from '../lib/providers';
+import { createReconciled } from '../lib/reconciled';
 import { PageHeader } from '../components/PageHeader';
 import { appLocale } from '@shared/timeFormat';
 
@@ -14,7 +15,8 @@ const ICON_PX = 14;
 
 /** Everything the proxy routes to: signed-in logins, then API-key upstreams from config.user.yaml's `api-keys` section. */
 export function Providers() {
-  const [list, { mutate, refetch }] = createResource(() => window.api.apiProviders());
+  // Reconciled by group ID, so a refresh keeps each row and the button focus returns to after a dialog.
+  const [list, { mutate, refetch }] = createResource(() => window.api.apiProviders(), { storage: createReconciled });
   const [editing, setEditing] = createSignal<{ target: ApiProviderTarget; group: ApiProviderGroup | null } | null>(null);
   const [deleting, setDeleting] = createSignal<ApiProviderGroup | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -169,9 +171,10 @@ export function Providers() {
             groups={groups()}
             onClose={() => setEditing(null)}
             onSaved={(next) => {
-              setEditing(null);
-              setError(null);
+              // Refresh first: the dialog's close returns focus to its opener, and a later row move would drop it.
               mutate({ groups: next, error: null });
+              setError(null);
+              setEditing(null);
             }}
           />
         )}

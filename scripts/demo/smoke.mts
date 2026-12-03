@@ -15,6 +15,8 @@ import { launchDemo, type DemoApp } from './launch.mts';
 const PAGE_SETTLE_MS = 1_000;
 /** Yesterday and today put key usage in the first replay batch, even at midnight. */
 const SMOKE_ACTIVITY_DAYS = 2;
+/** A crash can drop DevTools before Node sees the app exit; a failing run waits this long for the exit code. */
+const EXIT_EVENT_GRACE_MS = 2_000;
 const NAV_LABELS_JS = `[...document.querySelectorAll('button.nav-btn[aria-label]')].map((b) => b.getAttribute('aria-label'))`;
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
@@ -128,7 +130,7 @@ const exitText = ({ exitCode, signalCode }: DemoApp['child']) =>
   exitCode === null ? String(signalCode) : `${exitCode}, 0x${(exitCode >>> 0).toString(16).toUpperCase()}`;
 
 /** Copies any native crash dumps out of the scratch folder before `close()` deletes it. */
-export function keepCrashDumps(dir: string): string {
+function keepCrashDumps(dir: string): string {
   const dumps = existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.dmp')) : [];
   if (!dumps.length) return 'no crash dump was written';
   const kept = mkdtempSync(path.join(tmpdir(), 'spillway-smoke-crash-'));
@@ -164,8 +166,9 @@ export async function smoke(): Promise<string[]> {
     if (errors.length) throw new Error(`renderer failures:\n${errors.join('\n')}`);
     return pages;
   } catch (error) {
+    await Promise.race([app.exited, sleep(EXIT_EVENT_GRACE_MS)]);
     if (!appExited()) throw error;
-    throw new Error(`${(error as Error).message}; ${keepCrashDumps(app.crashDumps)}`, { cause: error });
+    throw new Error(`${(error as Error).message}; ${exited()}; ${keepCrashDumps(app.crashDumps)}`, { cause: error });
   } finally {
     await app.close();
   }

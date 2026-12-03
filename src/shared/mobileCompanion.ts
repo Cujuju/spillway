@@ -5,7 +5,10 @@ export const MOBILE_CONFIRM_PATH = '/v1/pairing/confirm';
 export const MOBILE_PAIRING_LINK_BASE = 'https://spillway.cujuju.foo/pair';
 export const MOBILE_TAILSCALE_PORT = 8443;
 export const MOBILE_UI_PATH = '/v1/ui';
+export const MOBILE_UI_HAVE_PARAM = 'have';
 export interface MobileUIBundle { javascript: string; stylesheet: string }
+/** Bundle fields are omitted when the request's `have` equals `version`. */
+export interface MobileUIReply extends Partial<MobileUIBundle> { version: string }
 
 export const MOBILE_PATH = '/v1/overview';
 export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;

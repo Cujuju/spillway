@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_UI_PATH, type MobileUIBundle, MOBILE_PATH, MOBILE_RANGES, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
+import { gzip } from 'node:zlib';
+import {
+  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RANGES,
+  MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileRange, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
+} from '@shared/mobileCompanion';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 
 const LOOPBACK = '127.0.0.1';
@@ -7,10 +12,32 @@ const HEADER_TIMEOUT_MS = 5_000;
 const ACTIVITY_PATH = '/v1/live-activity';
 const MAX_REGISTRATION_BYTES = 8_192;
 
+function acceptsGzip(header: string | undefined): boolean {
+  return header?.toLowerCase().split(',').some((entry) => {
+    const [name, quality] = entry.trim().split(/\s*;\s*/, 2);
+    return name === 'gzip' && !/^q\s*=\s*0(?:\.0*)?$/.test(quality ?? '');
+  }) ?? false;
+}
+
 function reply(res: ServerResponse, status: number, value: unknown): void {
   if (res.destroyed) return;
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(value));
+  const body = JSON.stringify(value);
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  if (!acceptsGzip(res.req.headers['accept-encoding'])) {
+    res.writeHead(status, headers);
+    res.end(body);
+    return;
+  }
+  gzip(body, (error, compressed) => {
+    if (res.destroyed) return;
+    res.writeHead(status, error ? headers : { ...headers, 'Content-Encoding': 'gzip' });
+    res.end(error ? body : compressed);
+  });
+}
+
+function versionUI({ javascript, stylesheet }: MobileUIBundle): Required<MobileUIReply> {
+  const version = createHash('sha256').update(JSON.stringify([javascript, stylesheet])).digest('hex');
+  return { version, javascript, stylesheet };
 }
 
 export type ActivityRegister = (
@@ -53,6 +80,7 @@ export async function startMobileServer(
   ui?: MobileUIBundle | (() => MobileUIBundle | Promise<MobileUIBundle>),
   register?: ActivityRegister,
 ) {
+  const staticUI = ui && typeof ui !== 'function' ? versionUI(ui) : undefined;
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
   const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
     const authorization = req.headers.authorization ?? '';
@@ -73,15 +101,17 @@ export async function startMobileServer(
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
     const [pathname, search] = req.url.split('?', 2);
-    if (pathname === MOBILE_UI_PATH && ui) {
+    if (pathname === MOBILE_UI_PATH) {
+      const have = new URLSearchParams(search).get(MOBILE_UI_HAVE_PARAM);
+      const sendUI = (bundle: MobileUIReply) => reply(res, 200, bundle.version === have ? { version: bundle.version } : bundle);
+      if (staticUI) return sendUI(staticUI);
       if (typeof ui === 'function') {
-        void Promise.resolve().then(() => ui()).then((bundle) => reply(res, 200, bundle), (error: unknown) => {
+        void Promise.resolve().then(() => ui()).then(versionUI).then(sendUI, (error: unknown) => {
           console.error('[mobile] ui read failed:', error);
           reply(res, 503, { error: 'Mobile UI is temporarily unavailable.' });
         });
         return;
       }
-      return reply(res, 200, ui);
     }
     if (pathname !== MOBILE_PATH) return reply(res, 404, { error: 'Unknown path.' });
     const range = new URLSearchParams(search).get('range') ?? MOBILE_DEFAULT_RANGE;

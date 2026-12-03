@@ -95,7 +95,7 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
         <Notice tone="error">{error()}</Notice>
       </Show>
       <Show when={unconfirmed()}>
-        <Notice tone="warn">Saved, but the proxy hasn't confirmed it reloaded them. Check the plugin's status in the Plugins list.</Notice>
+        <Notice tone="warn">Saved, but the proxy hasn't confirmed it reloaded them. Save again in a moment to check.</Notice>
       </Show>
       <Show when={rejected()}>
         {(reason) => <Notice tone="error">{props.plugin.name} rejected the saved settings and kept its previous ones: {reason()}</Notice>}

@@ -19,6 +19,12 @@ const pluginPath = (id: string) => [...PLUGIN_CONFIGS, id];
 type PluginListing = Awaited<ReturnType<typeof management.plugins>>;
 type PluginListWithGeneration = Awaited<ReturnType<typeof listPluginsWithGeneration>>;
 
+/**
+ * Per plugin, the config generation before a settings write whose reload went unseen (apply or poll failed,
+ * or timed out). Any later generation settles it: that reload read the file.
+ */
+const unseenReloads = new Map<string, number | null>();
+
 /** Keys the proxy host or the store owns in a plugin's config node (fork `PluginInstanceConfig`); never plugin settings. */
 const HOST_PLUGIN_KEYS = new Set(['enabled', 'priority', 'store']);
 
@@ -228,6 +234,10 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
   const current = parseDocument(readUserConfig());
   const plugin = pluginList(listing, current).plugins.find((entry) => entry.id === id);
   if (!plugin) throw new Error(`Plugin ${id} is not installed.`);
+  const { configGeneration } = listing;
+  const unseenFrom = unseenReloads.get(id);
+  if (unseenFrom !== undefined && configGeneration !== null && configGeneration !== unseenFrom) unseenReloads.delete(id);
+  const unseen = unseenReloads.has(id);
   const path = pluginPath(id);
   const settings = new Map(plugin.settings.map((setting) => [setting.name, setting]));
   const writes = Object.entries(values).flatMap(([name, value]) => {
@@ -236,10 +246,12 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
     const write = value === null ? null : settingWrite(setting, value);
     if (write === undefined) throw new Error(`${plugin.name} setting ${name} must be a valid ${setting.type}.`);
     // A respelling such as 0500 for 500 changes nothing, and the proxy would not reload for it.
-    return isSaved(current, [...path, name], write) ? [] : [[name, write] as const];
+    // While a write is unseen, rewriting re-applies it, in case its apply failed.
+    return !unseen && isSaved(current, [...path, name], write) ? [] : [[name, write] as const];
   });
-  // Nothing to save means no reload to wait for.
-  if (writes.length === 0) return { list: pluginList(listing, current), confirmed: true };
+  // Nothing to save means no reload to wait for; an unseen earlier write stays unconfirmed.
+  if (writes.length === 0) return { list: pluginList(listing, current), confirmed: !unseen };
+  unseenReloads.set(id, configGeneration);
   const doc = await editUserConfig((edit) => {
     preparePluginEdit(edit, path, false);
     for (const [name, write] of writes) {
@@ -250,9 +262,10 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
     }
   });
   const list = pluginList(listing, doc);
-  const { configGeneration } = listing;
   if (configGeneration === null) return { list, confirmed: false };
-  return pollPlugins({ list, configGeneration }, ({ configGeneration: current }) => current !== null && current !== configGeneration);
+  const result = await pollPlugins({ list, configGeneration }, ({ configGeneration: now }) => now !== null && now !== configGeneration);
+  if (result.confirmed) unseenReloads.delete(id);
+  return result;
 }
 
 export async function deletePlugin(id: string): Promise<PluginList> {

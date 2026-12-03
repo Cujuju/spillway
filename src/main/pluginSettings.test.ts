@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import type { PluginSettingValue } from '@shared/plugins';
-import { management } from './managementClient';
-import { listPlugins, setPluginSettings } from './plugins';
+
+// Fresh modules per test: plugins.ts remembers unseen reloads across calls.
+let listPlugins: typeof import('./plugins').listPlugins;
+let setPluginSettings: typeof import('./plugins').setPluginSettings;
 
 const fixture = vi.hoisted(() => ({
   yaml: '',
@@ -45,13 +47,15 @@ const SAVED_YAML = `plugins:
 `;
 const GENERATION = 0;
 
-beforeEach(() => {
+beforeEach(async () => {
   fixture.yaml = '# Keep my comments\nrouting:\n  strategy: soonest-reset\n';
   fixture.attached = true;
-  fixture.applyConfig.mockClear();
+  fixture.applyConfig.mockReset();
   fetch.mockReset();
   vi.stubGlobal('fetch', fetch);
-  management.configure(ENDPOINT, 'test-management');
+  vi.resetModules();
+  ({ listPlugins, setPluginSettings } = await import('./plugins'));
+  (await import('./managementClient')).management.configure(ENDPOINT, 'test-management');
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -76,7 +80,7 @@ it.each([[true, true], [false, true], [false, false]])('saves and clears setting
   expect(requests()).toEqual(reportsGeneration ? ['GET /plugins', 'GET /plugins', 'GET /plugins'] : ['GET /plugins']);
 });
 
-it('reports a save whose reload poll fails as unconfirmed', async () => {
+it('keeps a save whose reload poll failed unconfirmed until a later reload', async () => {
   fixture.yaml += SAVED_YAML;
   fetch.mockResolvedValueOnce(listing([{ ...withFields, config_error: 'old rejection' }], GENERATION))
     .mockRejectedValueOnce(new Error('connection reset'));
@@ -84,6 +88,25 @@ it('reports a save whose reload poll fails as unconfirmed', async () => {
   expect(confirmed).toBe(false);
   expect(list.plugins[0]?.settings.find((s) => s.name === 'max-entries')?.value).toBe(5);
   expect(requests()).toEqual(['GET /plugins', 'GET /plugins']);
+
+  // No reload since: an empty save stays unconfirmed, and a same-value save writes and waits again.
+  fetch.mockResolvedValueOnce(listing([withFields], GENERATION));
+  expect((await setPluginSettings('gemini-cli', {})).confirmed).toBe(false);
+  fetch.mockResolvedValueOnce(listing([withFields], GENERATION)).mockResolvedValueOnce(listing([withFields], GENERATION + 1));
+  expect((await setPluginSettings('gemini-cli', { 'max-entries': 5 })).confirmed).toBe(true);
+  expect(fixture.applyConfig).toHaveBeenCalledTimes(2);
+  fetch.mockResolvedValueOnce(listing([withFields], GENERATION + 1));
+  expect((await setPluginSettings('gemini-cli', {})).confirmed).toBe(true);
+});
+
+it('reapplies a same-value save after a failed apply', async () => {
+  fixture.yaml += SAVED_YAML;
+  fixture.applyConfig.mockRejectedValueOnce(new Error('config.yaml is locked'));
+  fetch.mockResolvedValueOnce(listing([withFields], GENERATION));
+  await expect(setPluginSettings('gemini-cli', { 'max-entries': 5 })).rejects.toThrow('locked');
+  fetch.mockResolvedValueOnce(listing([withFields], GENERATION)).mockResolvedValueOnce(listing([withFields], GENERATION + 1));
+  expect((await setPluginSettings('gemini-cli', { 'max-entries': 5 })).confirmed).toBe(true);
+  expect(fixture.applyConfig).toHaveBeenCalledTimes(2);
 });
 
 it('skips values config.user.yaml already holds, without writing or waiting', async () => {

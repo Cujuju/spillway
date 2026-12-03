@@ -7,13 +7,17 @@ package main
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"unsafe"
 
 	"spillway/mobile/transport"
 )
 
-var calls transport.CancelRegistry
+var (
+	calls   transport.CancelRegistry
+	tunnels transport.Tunnels
+)
 
 //export SpillwayTailcatBegin
 func SpillwayTailcatBegin() C.uint64_t {
@@ -32,23 +36,35 @@ func SpillwayTailcatRelease(handle C.uint64_t) {
 
 //export SpillwayTailcatSnapshot
 func SpillwayTailcatSnapshot(handle C.uint64_t, address, token, rangeID *C.char) *C.char {
-	return encode(transport.Snapshot(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(rangeID)))
+	return encode(tunnels.Snapshot(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(rangeID)))
 }
 
 //export SpillwayTailcatActivity
 func SpillwayTailcatActivity(handle C.uint64_t, address, token, payload *C.char) *C.char {
-	return encode(transport.RegisterActivity(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(payload)))
+	return encode(tunnels.RegisterActivity(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(payload)))
 }
 
 //export SpillwayTailcatUI
 func SpillwayTailcatUI(handle C.uint64_t, address, token *C.char) *C.char {
-	return encode(transport.UI(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token)))
+	return encode(tunnels.UI(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token)))
 }
 
 //export SpillwayTailcatConfirm
 func SpillwayTailcatConfirm(handle C.uint64_t, address, token, invitation *C.char) *C.char {
-	return encode(transport.Confirm(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(invitation)))
+	return encode(tunnels.Confirm(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(invitation)))
 }
+
+// SpillwayTailcatWarm brings up a desktop's tunnel ahead of its first request; blocks up to RequestTimeout.
+//
+//export SpillwayTailcatWarm
+func SpillwayTailcatWarm(address *C.char) {
+	ctx, cancel := context.WithTimeout(context.Background(), transport.RequestTimeout)
+	defer cancel()
+	_ = tunnels.Warm(ctx, C.GoString(address))
+}
+
+//export SpillwayTailcatForget
+func SpillwayTailcatForget(address *C.char) { tunnels.Forget(C.GoString(address)) }
 
 func encode(reply transport.Reply, err error) *C.char {
 	if err != nil {

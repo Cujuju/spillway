@@ -42,7 +42,7 @@ func TestCancelRegistryCancelsInFlightAndPreCanceledHandles(t *testing.T) {
 func TestRequestHonorsPreCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := request(ctx, "tcInvalid", "token", "GET", overviewPath, "", nil)
+	_, err := new(Tunnels).request(ctx, "tcInvalid", "token", "GET", overviewPath, "", nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled before address/network work, got %v", err)
 	}

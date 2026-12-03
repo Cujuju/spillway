@@ -59,6 +59,7 @@
   --opacity-dim: 0.45;
 
   --z-raised: 1;
+  --z-dialog: 50;
 
   /* Bar fills ease to new values; the busy spinner turns once per period. */
   --duration-bar: 300ms;

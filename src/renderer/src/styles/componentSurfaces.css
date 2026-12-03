@@ -120,24 +120,13 @@
 
 /* ── Dialog ─────────────────────────────────────────────────────── */
 /* Centres dialogs across; Dialog sets the top margin so they sit on a whole pixel down. */
-/* A modal <dialog> filling the window: it is the backdrop, so the browser's own box and ::backdrop are reset. */
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  color: inherit;
   background: var(--color-backdrop);
   display: grid;
   place-items: center;
-}
-.dialog-backdrop::backdrop {
-  background: transparent;
+  z-index: var(--z-dialog);
 }
 .dialog {
   /* Between the title, subtitle, content and actions: the card gap, so blocks space like the cards in them. */
@@ -157,6 +146,10 @@
   box-shadow: var(--shadow-floating);
   /* The page inset. The title is trimmed to its caps, so the top inset is the visible gap. */
   padding: var(--page-pad);
+}
+/* The panel takes focus on open so Tab starts inside it; it is a container, not a control, so no ring. */
+.dialog:focus {
+  outline: none;
 }
 /* Whole-pixel height: a fractional cap height would shift everything below off the pixel grid. */
 .dialog > .card-title {

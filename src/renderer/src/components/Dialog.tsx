@@ -18,44 +18,45 @@ function centreOnWholePixel(panel: HTMLElement) {
   });
 }
 
-/** Native modal <dialog> on <body>: inherits no opener styles, and makes the app inert so focus can't leave it. Only `onClose` closes it. */
+// Dialogs and their pickers portal to <body>, outside the app root, so they stay live while it's inert.
+let openDialogs = 0;
+const appRoot = () => document.getElementById('root');
+
+/** Modal rendered on <body>, so it never inherits styles from where it's opened (e.g. a right-aligned table cell). */
 export function Dialog(props: { title: string; onClose: () => void; children: JSX.Element; actions?: JSX.Element; class?: string }) {
-  let modal!: HTMLDialogElement;
+  let panel!: HTMLDivElement;
   const opener = document.activeElement;
-  // Cancelling Escape's keydown stops the browser's own close request, which would hide the dialog without its owner.
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    props.onClose();
-  };
+  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
   onMount(() => {
     window.addEventListener('keydown', onKey);
-    modal.showModal();
+    // An inert app keeps keyboard focus out of the page, so it can't switch pages and unmount the dialog.
+    openDialogs++;
+    appRoot()?.setAttribute('inert', '');
+    panel.focus();
   });
   onCleanup(() => {
     window.removeEventListener('keydown', onKey);
+    if (--openDialogs === 0) appRoot()?.removeAttribute('inert');
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   });
   return (
     <Portal>
-      <dialog
-        ref={modal}
-        class="dialog-backdrop"
-        aria-label={props.title}
-        onCancel={(e) => {
-          e.preventDefault();
-          props.onClose();
-        }}
-        onClick={(e) => e.target === e.currentTarget && props.onClose()}
-      >
-        <div class={props.class ? `dialog ${props.class}` : 'dialog'} ref={centreOnWholePixel}>
+      <div class="dialog-backdrop" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
+        <div
+          class={props.class ? `dialog ${props.class}` : 'dialog'}
+          role="dialog"
+          aria-modal="true"
+          aria-label={props.title}
+          tabIndex={-1}
+          ref={(el) => { panel = el; centreOnWholePixel(el); }}
+        >
           <h2 class="card-title">{props.title}</h2>
           {props.children}
           <Show when={props.actions}>
             <div class="dialog-actions">{props.actions}</div>
           </Show>
         </div>
-      </dialog>
+      </div>
     </Portal>
   );
 }

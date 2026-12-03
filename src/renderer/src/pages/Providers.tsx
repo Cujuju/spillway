@@ -171,9 +171,10 @@ export function Providers() {
             groups={groups()}
             onClose={() => setEditing(null)}
             onSaved={(next) => {
-              setEditing(null);
-              setError(null);
+              // Refresh first: the dialog's close returns focus to its opener, and a later row move would drop it.
               mutate({ groups: next, error: null });
+              setError(null);
+              setEditing(null);
             }}
           />
         )}

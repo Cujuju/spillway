@@ -60,7 +60,7 @@ export const appPaths = {
   get priceCatalogFile() {
     return path.join(this.root, 'price-catalog.json');
   },
-  /** Loopback agent API's address (agentApi.ts). */
+  /** Loopback agent API's address and per-launch token (agentApi.ts). */
   get agentApiFile() {
     return path.join(this.root, AGENT_API_FILE);
   },

@@ -48,6 +48,8 @@ export interface DemoApp {
   exited: Promise<void>;
   /** The app's `--user-data-dir`. */
   profile: string;
+  /** Native crash dumps (`--crash-dumps`); inside the scratch folder that `close()` deletes. */
+  crashDumps: string;
   /** What the fake proxy serves. */
   data: DemoData;
   /** Quits the app if still running, stops the fake proxy and deletes the throwaway folders. */
@@ -138,7 +140,8 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, ac
   if (process.platform === 'linux') env.XDG_CONFIG_HOME = path.join(home, '.config');
   for (const name of [...CLIENT_HOME_VARS, 'ELECTRON_RUN_AS_NODE']) delete env[name];
   const electron = createRequire(import.meta.url)('electron') as string;
-  const args = ['.', `--user-data-dir=${profile}`, `--proxy-endpoint=${proxy.endpoint}`];
+  const crashDumps = path.join(scratch, 'crash-dumps');
+  const args = ['.', `--user-data-dir=${profile}`, `--proxy-endpoint=${proxy.endpoint}`, `--crash-dumps=${crashDumps}`];
   // The throwaway home has no login keychain, so macOS would block startup on a Keychain prompt; Chromium's mock keychain stands in.
   if (process.platform === 'darwin') args.push('--use-mock-keychain');
   if (mobile) args.push('--mobile-demo');
@@ -152,6 +155,7 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, ac
     clickhouse,
     exited,
     profile,
+    crashDumps,
     data,
     async close() {
       if (child.exitCode === null) {

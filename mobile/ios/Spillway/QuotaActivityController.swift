@@ -83,6 +83,8 @@ final class QuotaActivityController {
     private var observer: Task<Void, Never>?
     private var observedID: String?
     private var needsSync = false
+    /// The start token changed during a change; only that change consumes it, so another observer's send can't clear it.
+    private var startTokenChanged = false
     private var syncing = false
     private var change: (desktopID: UUID, task: Task<Void, Error>)?
     private var stagedID: String?
@@ -177,10 +179,17 @@ final class QuotaActivityController {
             }
         }
         Task {
-            for await _ in Quota.pushToStartTokenUpdates {
-                guard let current = activity, let desktopID = binding?.desktopID,
+            for await token in Quota.pushToStartTokenUpdates {
+                // A change in progress may have encoded the old token; it registers again once it completes.
+                if change != nil { startTokenChanged = true }
+                guard !ending, let desktopID = binding?.desktopID,
                       let target = resolve(desktopID), target.desktopID == desktopID else { continue }
-                observe(current, desktopID: desktopID, sendCurrent: true, register: target.register)
+                // A change's registration may fail, so the bound desktop gets the token on its own too.
+                if change == nil, let current = activity {
+                    observe(current, desktopID: desktopID, sendCurrent: true, register: target.register)
+                } else {
+                    _ = try? await target.register("{\"startToken\":\"\(hex(token))\"}")
+                }
             }
         }
     }
@@ -232,8 +241,9 @@ final class QuotaActivityController {
             binding = Binding(activityID: current.id, desktopID: desktopID)
             UserDefaults.standard.removeObject(forKey: stoppedPreference)
             UserDefaults.standard.removeObject(forKey: declinedPreference)
-            let resend = needsSync
+            let resend = needsSync || startTokenChanged
             needsSync = false
+            startTokenChanged = false
             stagedID = nil
             if persistPreferences {
                 UserDefaults.standard.set(selection, forKey: preference)
@@ -271,9 +281,12 @@ final class QuotaActivityController {
         }
     }
 
+    private func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
     private func send(_ token: Data, _ current: Quota, _ selection: [String], _ style: String, _ desktopID: UUID,
                       _ register: Register) async throws -> QuotaAttributes.ContentState? {
-        let hex = { (data: Data) in data.map { String(format: "%02x", $0) }.joined() }
         let order = providerOrder
         let registration = Registration(id: current.id, sandbox: Self.sandbox, token: hex(token), hidden: selection,
                                         providerOrder: order.isEmpty ? nil : order,

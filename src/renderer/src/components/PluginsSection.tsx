@@ -1,6 +1,7 @@
 import { SlidersHorizontal, Trash2 } from '@/lib/icons';
 import { createResource, createSignal, For, Show } from 'solid-js';
 import type { InstalledPlugin, PluginList } from '@shared/plugins';
+import { HoverTip } from './ChartTip';
 import { PluginSettingsDialog } from './PluginSettingsDialog';
 import { PluginStoreDialog } from './PluginStoreDialog';
 import { Dialog, Notice, Toggle } from './ui';
@@ -82,7 +83,15 @@ export function PluginsSection() {
                   <tr>
                     <td class="fill truncate" title={plugin.name}>{plugin.name}</td>
                     <td class="muted tabular nowrap">{plugin.version}</td>
-                    <td class="nowrap">{plugin.loaded ? 'Loaded' : plugin.enabled ? 'Not loaded' : 'Off'}</td>
+                    <td class="nowrap">
+                      <Show when={plugin.configError} fallback={plugin.loaded ? 'Loaded' : plugin.enabled ? 'Not loaded' : 'Off'}>
+                        {(reason) => (
+                          <HoverTip title="Settings rejected" rows={[{ label: 'Plugin', value: plugin.name }, { label: 'Error', value: reason() }]}>
+                            <span class="badge red">Settings rejected</span>
+                          </HoverTip>
+                        )}
+                      </Show>
+                    </td>
                     <td class="col-enabled">
                       <Toggle
                         value={plugin.enabled}

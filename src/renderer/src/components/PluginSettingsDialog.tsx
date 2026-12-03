@@ -34,6 +34,8 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
   const [draft, setDraft] = createSignal<Draft>(initial);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // The plugin's answer to its saved settings: seeded from the row, then from each save's reload.
+  const [rejected, setRejected] = createSignal(untrack(() => props.plugin.configError));
   const set = (name: string, text: string | null) => setDraft({ ...draft(), [name]: text });
   const text = (name: string) => draft()[name] ?? null;
   // A save in flight owns the dialog; closing early would let its completion close the next one.
@@ -45,8 +47,12 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
     try {
       const changed = props.plugin.settings.filter((s) => text(s.name) !== initial[s.name]);
       const values = Object.fromEntries(changed.map((s) => [s.name, parse(s, text(s.name))]));
-      props.onSaved(await window.api.setPluginSettings(props.plugin.id, values));
-      props.onClose();
+      const list = await window.api.setPluginSettings(props.plugin.id, values);
+      props.onSaved(list);
+      const reason = list.plugins.find((p) => p.id === props.plugin.id)?.configError ?? null;
+      // Stays open on a rejection, so the values that failed are still there to fix.
+      if (reason) setRejected(reason);
+      else props.onClose();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -81,6 +87,9 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
     >
       <Show when={error()}>
         <Notice tone="error">{error()}</Notice>
+      </Show>
+      <Show when={rejected()}>
+        {(reason) => <Notice tone="error">{props.plugin.name} rejected the saved settings and kept its previous ones: {reason()}</Notice>}
       </Show>
       <div class="form">
         <For each={props.plugin.settings}>

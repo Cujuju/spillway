@@ -22,6 +22,7 @@ export interface InstalledPlugin {
   version: string | null;
   enabled: boolean;
   loaded: boolean;
+  configError: string | null;
   oauthProviders: PluginOAuthProvider[];
   settings: PluginSetting[];
 }

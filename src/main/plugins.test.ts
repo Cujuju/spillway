@@ -31,7 +31,7 @@ const ENDPOINT = 'http://127.0.0.1:8317';
 const BASE = `${ENDPOINT}/v8/management`;
 const fetch = vi.fn<typeof globalThis.fetch>();
 const plugin = (enabled: boolean, registered: boolean) => ({ id: 'gemini-cli', enabled, registered, effective_enabled: enabled && registered });
-const listing = (plugins: object[], support = '0') => Response.json({ plugins }, { headers: { 'X-CPA-SUPPORT-PLUGIN': support } });
+const listing = (plugins: object[], support = '0', configGeneration?: number) => Response.json({ plugins, config_generation: configGeneration }, { headers: { 'X-CPA-SUPPORT-PLUGIN': support } });
 // `priority` is host-owned, so listings hide it and saves refuse it.
 const withFields = { ...plugin(true, true), config_fields: [
   { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'] },
@@ -75,7 +75,7 @@ it('copies the installed config, enables plugins and waits for a supervised relo
     .mockResolvedValueOnce(listing([plugin(true, true)]));
 
   expect((await installPlugin('gemini-cli')).plugins).toEqual([
-    { id: 'gemini-cli', name: 'Gemini CLI', version: '1.0.0', enabled: true, loaded: true, oauthProviders: [], settings: [] },
+    { id: 'gemini-cli', name: 'Gemini CLI', version: '1.0.0', enabled: true, loaded: true, configError: null, oauthProviders: [], settings: [] },
   ]);
   expect(requests()).toEqual([
     'POST /plugins/store/gemini-cli/install', 'GET /config/plugins/configs/gemini-cli', 'GET /plugins', 'GET /plugins',
@@ -187,7 +187,8 @@ it('waits for the proxy to report a disabled entry before returning', async () =
 });
 
 const FILTERS_YAML = '- /health\n- /metrics';
-it('saves and clears plugin settings in one edit, preserving comments and host fields', async () => {
+it.each([[true, true], [false, true], [false, false]])('saves and clears settings (attached: %s, reports generation: %s)', async (attached, reportsGeneration) => {
+  fixture.attached = attached;
   fixture.yaml += `plugins:
   enabled: true # Global switch
   configs:
@@ -197,16 +198,20 @@ it('saves and clears plugin settings in one edit, preserving comments and host f
       log-level: info # Audit log level
       max-entries: 500
 `;
-  fetch.mockImplementation(async () => listing([withFields]));
+  const generation = 0;
+  const configError = 'routes must include a default route';
+  fetch.mockResolvedValueOnce(listing([withFields], undefined, reportsGeneration ? generation : undefined));
+  if (reportsGeneration) fetch.mockResolvedValueOnce(listing([withFields], undefined, generation))
+    .mockResolvedValueOnce(listing([{ ...withFields, config_error: configError }], undefined, generation + 1));
   const saved = await setPluginSettings('gemini-cli', { 'log-level': 'debug', 'max-entries': null, filters: FILTERS_YAML, routes: '{ a: 1 }' });
-  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: { 'gemini-cli': {
-    enabled: true, store: { version: '1.0.0' }, 'log-level': 'debug', filters: ['/health', '/metrics'], routes: { a: 1 },
-  } } });
-  // The answer comes from the validating listing and the written file, with no second fetch.
+  expect(parse(fixture.yaml).plugins).toEqual({ enabled: true, configs: {
+    'gemini-cli': { enabled: true, store: { version: '1.0.0' }, 'log-level': 'debug', filters: ['/health', '/metrics'], routes: { a: 1 } },
+  } });
   expect(saved.plugins[0]?.settings.map((s) => s.value)).toEqual(['debug', null, FILTERS_YAML, 'a: 1']);
+  expect(saved.plugins[0]?.configError).toBe(reportsGeneration ? configError : null);
   for (const comment of ['Keep my comments', 'Global switch', 'Plugin switch', 'Store metadata', 'Audit log level']) expect(fixture.yaml).toContain(`# ${comment}`);
   expect(fixture.applyConfig).toHaveBeenCalledOnce();
-  expect(requests()).toEqual(['GET /plugins']);
+  expect(requests()).toEqual(reportsGeneration ? ['GET /plugins', 'GET /plugins', 'GET /plugins'] : ['GET /plugins']);
 });
 
 it('hides host-owned keys and refuses undeclared, host-owned or mistyped values without writing', async () => {
@@ -216,6 +221,7 @@ it('hides host-owned keys and refuses undeclared, host-owned or mistyped values 
   const refused: Record<string, PluginSettingValue>[] = [{ priority: 5 }, { enabled: false }, { unknown: 'x' }, { 'log-level': 'verbose' }, { 'max-entries': 1.5 }, { 'max-entries': '5' },
     { filters: 'a: 1' }, { filters: '[unclosed' }, { routes: '[1]' }, { routes: 3 }];
   for (const values of refused) await expect(setPluginSettings('gemini-cli', values)).rejects.toThrow();
+  fetch.mockImplementation(async () => listing([withFields], undefined, 0)); await setPluginSettings('gemini-cli', {});
   await expect(setPluginSettings('missing', {})).rejects.toThrow('not installed');
   expect(fixture.yaml).toBe(before);
   expect(fixture.applyConfig).not.toHaveBeenCalled();
@@ -257,25 +263,22 @@ it('prefers loaded metadata and returns OAuth providers only for loaded plugins'
     { id: 'fallback', enabled: true, registered: true, effective_enabled: true, oauth_providers: ['gemini-cli'] },
   ]));
   expect((await listPlugins()).plugins).toEqual([
-    { id: 'gemini-cli', name: 'Gemini plugin', version: '2.0.0', enabled: true, loaded: true, oauthProviders: [{ id: 'gemini-cli', label: 'Gemini sign-in' }], settings: [] },
-    { id: 'audit', name: 'Request Audit', version: '1.0.0', enabled: false, loaded: false, oauthProviders: [], settings: [] },
-    { id: 'fallback', name: 'fallback', version: null, enabled: true, loaded: true, oauthProviders: [{ id: 'gemini-cli', label: 'Gemini CLI' }], settings: [] },
+    { id: 'gemini-cli', name: 'Gemini plugin', version: '2.0.0', enabled: true, loaded: true, configError: null, oauthProviders: [{ id: 'gemini-cli', label: 'Gemini sign-in' }], settings: [] },
+    { id: 'audit', name: 'Request Audit', version: '1.0.0', enabled: false, loaded: false, configError: null, oauthProviders: [], settings: [] },
+    { id: 'fallback', name: 'fallback', version: null, enabled: true, loaded: true, configError: null, oauthProviders: [{ id: 'gemini-cli', label: 'Gemini CLI' }], settings: [] },
   ]);
 });
 
 it('maps declared plugin settings with current values and omits unknown types', async () => {
   fixture.yaml += 'plugins:\n  configs:\n    gemini-cli: { log-level: debug, max-entries: 0, include-bodies: false, label: { nested: value }, filters: [a] }\n';
-  fetch.mockResolvedValueOnce(listing([{
-    ...plugin(true, true),
-    config_fields: [
-      { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'], description: 'Audit log level.' },
-      { name: 'max-entries', type: 'integer', enum_values: null },
-      { name: 'include-bodies', type: 'boolean', default: true },
-      { name: 'sample-rate', type: 'number', default: [1] },
-      { name: 'label', type: 'string', default: '' },
-      { name: 'filters', type: 'array', default: [] }, { name: 'color', type: 'rgb' },
-    ],
-  }]));
+  fetch.mockResolvedValueOnce(listing([{ ...plugin(true, true), config_fields: [
+    { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'], description: 'Audit log level.' },
+    { name: 'max-entries', type: 'integer', enum_values: null },
+    { name: 'include-bodies', type: 'boolean', default: true },
+    { name: 'sample-rate', type: 'number', default: [1] },
+    { name: 'label', type: 'string', default: '' },
+    { name: 'filters', type: 'array', default: [] }, { name: 'color', type: 'rgb' },
+  ] }]));
   expect((await listPlugins()).plugins[0]?.settings).toEqual([
     { name: 'log-level', type: 'enum', defaultValue: 'info', options: ['info', 'debug'], description: 'Audit log level.', value: 'debug' },
     { name: 'max-entries', type: 'integer', defaultValue: null, options: [], description: '', value: 0 },

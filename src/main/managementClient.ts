@@ -24,6 +24,7 @@ interface PluginEntry {
   oauth_providers?: string[];
   metadata?: { name?: string; version?: string };
   config_fields?: { name: string; type: string; default?: unknown; enum_values?: string[] | null; description?: string }[];
+  config_error?: string;
 }
 
 interface PluginStoreEntry {
@@ -282,9 +283,10 @@ class ManagementClient {
     await this.request('DELETE', '/server/lockouts');
   }
 
-  async plugins(timeoutMs = REQUEST_TIMEOUT_MS): Promise<{ entries: PluginEntry[]; cgo: boolean }> {
+  async plugins(timeoutMs = REQUEST_TIMEOUT_MS): Promise<{ entries: PluginEntry[]; cgo: boolean; configGeneration: number | null }> {
     const { data, headers } = await this.send('GET', '/plugins', undefined, timeoutMs);
-    return { entries: (data as { plugins: PluginEntry[] }).plugins, cgo: headers.get('X-CPA-SUPPORT-PLUGIN') === '1' };
+    const { plugins, config_generation } = data as { plugins: PluginEntry[]; config_generation?: number };
+    return { entries: plugins, cgo: headers.get('X-CPA-SUPPORT-PLUGIN') === '1', configGeneration: config_generation ?? null };
   }
 
   async pluginStore(refresh: boolean): Promise<PluginStoreEntry[]> {

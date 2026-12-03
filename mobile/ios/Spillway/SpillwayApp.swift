@@ -160,7 +160,12 @@ final class CompanionController: UIViewController, UITabBarDelegate {
 
     private func load(_ page: URL) {
         bridge.page = page
+        web?.scrollView.panGestureRecognizer.isEnabled = true
         web?.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+
+    func setScrollLocked(_ locked: Bool) {
+        web?.scrollView.panGestureRecognizer.isEnabled = !locked
     }
 
     func applyChrome(_ state: [String: String]) {
@@ -175,6 +180,9 @@ final class CompanionController: UIViewController, UITabBarDelegate {
 
         if let name = state["tab"], let tab = CompanionTab(rawValue: name),
            let index = CompanionTab.allCases.firstIndex(of: tab) {
+            if tabs.selectedItem !== tabs.items?[index] {
+                web?.scrollView.panGestureRecognizer.isEnabled = true
+            }
             tabs.selectedItem = tabs.items?[index]
         }
         tabs.isHidden = state["editing"] == "true"

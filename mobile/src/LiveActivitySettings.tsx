@@ -23,28 +23,64 @@ export function createLiveActivity() {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
   let revision = 0;
+  let pending: { hidden: string[]; style: QuotaActivityStyle; content: QuotaActivityContent } | null = null;
+  let flushing = false;
+
+  async function flush() {
+    if (flushing || busy()) return;
+    flushing = true;
+    try {
+      while (pending && !busy()) {
+        const next = pending;
+        pending = null;
+        try {
+          await desktop.setActivityPreferences(next.hidden, next.style, next.content, !!status()?.active);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      }
+    } finally {
+      flushing = false;
+      if (pending && !busy()) void flush();
+    }
+  }
+
   async function refresh() {
-    if (busy()) return;
+    if (busy() || flushing || pending) return;
     const request = ++revision;
     const value = await desktop.activityStatus().catch(() => undefined);
     if (request === revision && value) setStatus(value);
   }
-  async function apply(hidden: string[], style: QuotaActivityStyle, content?: QuotaActivityContent) {
-    if (busy()) return false;
+
+  function update(hidden: string[], style: QuotaActivityStyle, content: QuotaActivityContent) {
+    revision++;
+    setError('');
+    setStatus((current) => current ? { ...current, hidden, style } : { active: false, hidden, style });
+    pending = { hidden, style, content };
+    void flush();
+  }
+
+  async function toggleActive(content?: QuotaActivityContent) {
+    const current = status();
+    if (!current || busy()) return false;
     revision++;
     setBusy(true);
     setError('');
     try {
-      if (content) await desktop.setActivity(hidden, content, style);
+      if (content) await desktop.setActivity(current.hidden, content, current.style);
       else await desktop.endActivity();
-      setStatus({ active: !!content, hidden, style });
+      setStatus((latest) => latest ? { ...latest, active: !!content } : { active: !!content, hidden: current.hidden, style: current.style });
       return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       return false;
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+      if (pending) void flush();
+    }
   }
-  return { status, busy, error, refresh, apply };
+
+  return { status, busy, error, refresh, update, toggleActive };
 }
 
 export function LiveActivityEntry(props: { status?: Status; onOpen: () => void }) {
@@ -65,34 +101,45 @@ export function LiveActivityScreen(props: {
   activity: ReturnType<typeof createLiveActivity>;
   onBack: () => void;
 }) {
-  const [draft, setDraft] = createSignal<string[]>();
-  const [draftStyle, setDraftStyle] = createSignal<QuotaActivityStyle>();
-  const hidden = () => draft() ?? props.status.hidden;
-  const style = () => draftStyle() ?? props.status.style;
+  const hidden = () => props.status.hidden;
+  const style = () => props.status.style;
   const bands = () => style() === 'bands';
-  const hiddenChanged = () => hidden().length !== props.status.hidden.length || hidden().some((id) => !props.status.hidden.includes(id));
-  const dirty = () => hiddenChanged() || style() !== props.status.style;
   const rows = createMemo(() => orderProviderQuotaPools(props.snapshot.providerQuotaPools ?? [], props.providerOrder));
   const content = createMemo(() => quotaActivityContent(props.snapshot, hidden(), props.providerOrder, style()));
   const count = () => content().providers.reduce((n, row) => n + row.readings.length, 0);
   const total = () => rows().reduce((n, row) => n + row.columns.length, 0);
   const accounts = (provider: string) => props.snapshot.accounts.filter((account) => account.provider === provider).length;
   const busy = () => props.activity.busy();
-  const toggleWindow = (id: string, shown: boolean) => setDraft(shown ? [...hidden(), id] : hidden().filter((key) => key !== id));
-  const discard = () => { setDraft(undefined); setDraftStyle(undefined); };
-  const save = async () => { if (await props.activity.apply(hidden(), style(), content())) discard(); };
-  const end = () => void props.activity.apply(props.status.hidden, props.status.style);
+
+  const applyChange = (nextHidden: string[], nextStyle: QuotaActivityStyle) => {
+    const nextContent = quotaActivityContent(props.snapshot, nextHidden, props.providerOrder, nextStyle);
+    props.activity.update(nextHidden, nextStyle, nextContent);
+  };
+  const setStyle = (next: QuotaActivityStyle) => {
+    if (next !== style()) applyChange(hidden(), next);
+  };
+  const toggleWindow = (id: string, shown: boolean) => {
+    const nextHidden = shown ? [...hidden(), id] : hidden().filter((key) => key !== id);
+    applyChange(nextHidden, style());
+  };
+  const start = () => void props.activity.toggleActive(content());
+  const end = () => void props.activity.toggleActive();
 
   return <>
     <header class="live-nav"><button type="button" onClick={props.onBack}><ChevronLeft size={18} />Settings</button><h1>Live Activity</h1></header>
-    <LiveActivityPreview content={content()} />
-    <div class="live-style-row live-line">
-      <h2>Style</h2>
-      <div class="live-style-switch" role="group" aria-label="Live Activity style">
-        <button type="button" aria-pressed={!bands()} disabled={busy()} onClick={() => setDraftStyle('bars')}>Bars</button>
-        <button type="button" aria-pressed={bands()} disabled={busy()} onClick={() => setDraftStyle('bands')}>Bands</button>
+    <section class="settings-group" aria-labelledby="live-style">
+      <h2 id="live-style" class="section-label">Style</h2>
+      <div class="card settings-rows">
+        <div class="settings-control-row">
+          <span class="settings-row-label">Live Activity</span>
+          <div class="live-style-switch" role="group" aria-label="Live Activity style">
+            <button type="button" aria-pressed={!bands()} onClick={() => setStyle('bars')}>Bars</button>
+            <button type="button" aria-pressed={bands()} onClick={() => setStyle('bands')}>Bands</button>
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
+    <LiveActivityPreview content={content()} />
     <div class="live-section live-line"><h2>Quota bars</h2><span>{count()} of {total()} shown</span></div>
     <section class="card live-picker" aria-label="Quota bars">
       <Show when={bands()} fallback={
@@ -104,7 +151,7 @@ export function LiveActivityScreen(props: {
             const shown = () => !hidden().includes(id);
             const left = () => column.pool?.remaining ?? null;
             return <button type="button" class="live-tile" aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
-              aria-pressed={shown()} disabled={busy()} onClick={() => toggleWindow(id, shown())}>
+              aria-pressed={shown()} onClick={() => toggleWindow(id, shown())}>
               <span class="live-line">{column.label}<span class="live-check"><Check size={10} strokeWidth={3} /></span></span>
               <span class="live-line"><Percent left={left()} muted={!shown()} /><Show when={left() !== null}><small>left</small></Show></span><SolidBar left={left()} />
             </button>;
@@ -123,7 +170,7 @@ export function LiveActivityScreen(props: {
                 const color = () => quotaColor(FULL - (left() ?? 0), false);
                 return (
                   <button type="button" class="live-band-btn" aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
-                    aria-pressed={shown()} disabled={busy()} onClick={() => toggleWindow(id, shown())}>
+                    aria-pressed={shown()} onClick={() => toggleWindow(id, shown())}>
                     <Show when={shown() && width() > 0}><div class="meter-wash" aria-hidden="true" style={{ width: `${width()}%`, background: color() }} /></Show>
                     <span class="live-check"><Check size={9} strokeWidth={3} /></span>
                     <span class="live-band-lbl">{column.label}</span>
@@ -139,13 +186,14 @@ export function LiveActivityScreen(props: {
         )}</For>
       </Show>
     </section>
-    <footer class="live-actions"><Show when={!props.status.active || dirty()} fallback={
-      <div class="live-synced live-line">Active on Lock Screen<button type="button" disabled={busy()} onClick={end}>End</button></div>}>
-      <button type="button" class="button primary" disabled={!count() || busy()} onClick={() => void save()}>{props.status.active ? 'Save changes' : 'Start Live Activity'}</button>
-      <Show when={props.status.active}><div class="live-actions-row"><button type="button" class="button" disabled={busy()} onClick={discard}>Discard</button>
-        <button type="button" class="live-end" disabled={busy()} onClick={end}>End Live Activity</button></div></Show>
-    </Show></footer>
+    <footer class="live-actions">
+      <Show when={props.status.active} fallback={
+        <button type="button" class="button primary" disabled={!count() || busy()} onClick={start}>Start Live Activity</button>
+      }>
+        <div class="live-synced live-line">Active on Lock Screen<button type="button" disabled={busy()} onClick={end}>End</button></div>
+      </Show>
+    </footer>
     <Show when={props.activity.error()}>{(error) => <p role="alert" class="notice">{error()}</p>}</Show>
-    <p class="live-note">Single-window rows span the full width. Switch between Bars and Bands, or tap any window to preview changes before saving.</p>
+    <p class="live-note">Single-window rows span the full width. Changes apply immediately.</p>
   </>;
 }

@@ -128,11 +128,29 @@ final class QuotaActivityController {
 
     func saveDisplayOrder(_ raw: String, content: String?, desktopID: UUID?, register: Register?) async {
         UserDefaults.standard.set(raw, forKey: displayOrderPreference)
+        await pushCurrentUpdate(content, desktopID: desktopID, register: register)
+    }
+
+    func savePreferences(hidden: String, style: String, content: String?, desktopID: UUID?, register: Register?) async throws {
+        let selection = try JSONDecoder().decode([String].self, from: Data(hidden.utf8))
+        let normalizedStyle = style == "bands" ? "bands" : "bars"
+        UserDefaults.standard.set(selection, forKey: preference)
+        UserDefaults.standard.set(normalizedStyle, forKey: stylePreference)
+        await pushCurrentUpdate(content, desktopID: desktopID, register: register)
+    }
+
+    private func pushCurrentUpdate(_ content: String?, desktopID: UUID?, register: Register?) async {
         guard let current = activity else { return }
         if let content, let state = try? JSONDecoder().decode(QuotaAttributes.ContentState.self, from: Data(content.utf8)) {
+            guard !state.providers.isEmpty else { return }
             await current.update(ActivityContent(state: state, staleDate: nil))
         }
-        guard let desktopID, let register, change == nil, !ending else { return }
+        guard !ending else { return }
+        if change != nil {
+            needsSync = true
+            return
+        }
+        guard let desktopID, let register else { return }
         observe(current, desktopID: desktopID, sendCurrent: true, register: register)
     }
 
@@ -175,17 +193,18 @@ final class QuotaActivityController {
     }
 
     private func startChange(desktopID: UUID, state: QuotaAttributes.ContentState, selection: [String], style: String,
-                             register: @escaping Register) -> Task<Void, Error> {
+                             persistPreferences: Bool = true, register: @escaping Register) -> Task<Void, Error> {
         let task = Task {
             defer { change = nil }
-            try await registerActivity(desktopID: desktopID, state: state, selection: selection, style: style, register: register)
+            try await registerActivity(desktopID: desktopID, state: state, selection: selection, style: style,
+                                       persistPreferences: persistPreferences, register: register)
         }
         change = (desktopID, task)
         return task
     }
 
     private func registerActivity(desktopID: UUID, state: QuotaAttributes.ContentState, selection: [String], style: String,
-                                  register: @escaping Register) async throws {
+                                  persistPreferences: Bool, register: @escaping Register) async throws {
         try Task.checkCancellation()
         let content = ActivityContent(state: state, staleDate: nil)
         let previousDesktopID = binding?.desktopID
@@ -210,14 +229,17 @@ final class QuotaActivityController {
             binding = Binding(activityID: current.id, desktopID: desktopID)
             UserDefaults.standard.removeObject(forKey: stoppedPreference)
             UserDefaults.standard.removeObject(forKey: declinedPreference)
+            let resend = needsSync
             needsSync = false
             stagedID = nil
-            UserDefaults.standard.set(selection, forKey: preference)
-            UserDefaults.standard.set(style, forKey: stylePreference)
+            if persistPreferences {
+                UserDefaults.standard.set(selection, forKey: preference)
+                UserDefaults.standard.set(style, forKey: stylePreference)
+            }
             await current.update(ActivityContent(state: freshState, staleDate: nil))
             await endOtherActivities(current)
             if let previousDesktopID, previousDesktopID != desktopID { optOut(previousDesktopID) }
-            if !Task.isCancelled { observe(current, desktopID: desktopID, register: register) }
+            if !Task.isCancelled { observe(current, desktopID: desktopID, sendCurrent: resend, register: register) }
         } catch {
             if existing == nil {
                 await current.end(nil, dismissalPolicy: .immediate)
@@ -273,7 +295,8 @@ final class QuotaActivityController {
             return
         }
         if binding?.desktopID != desktopID {
-            _ = startChange(desktopID: desktopID, state: current.content.state, selection: status.hidden, style: status.style, register: register)
+            _ = startChange(desktopID: desktopID, state: current.content.state, selection: status.hidden, style: status.style,
+                            persistPreferences: false, register: register)
         } else if observedID != current.id || (needsSync && !syncing) {
             observe(current, desktopID: desktopID, sendCurrent: true, register: register)
         }
@@ -289,7 +312,7 @@ final class QuotaActivityController {
         triedAutoStarts.insert(desktopID)
         // Empty until the desktop's registration reply fills it in.
         let task = startChange(desktopID: desktopID, state: QuotaAttributes.ContentState(providers: [], quotaTime: nil, style: savedStyle == "bands" ? "bands" : nil),
-                               selection: status.hidden, style: savedStyle, register: register)
+                               selection: status.hidden, style: savedStyle, persistPreferences: false, register: register)
         Task {
             switch await task.result {
             case .success:

@@ -251,7 +251,6 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
   });
   // Nothing to save means no reload to wait for; an unseen earlier write stays unconfirmed.
   if (writes.length === 0) return { list: pluginList(listing, current), confirmed: !unseen };
-  unseenReloads.set(id, configGeneration);
   const doc = await editUserConfig((edit) => {
     preparePluginEdit(edit, path, false);
     for (const [name, write] of writes) {
@@ -260,7 +259,7 @@ export async function setPluginSettings(id: string, values: Record<string, Plugi
       // A plain scalar updates the existing node in place, keeping its comment.
       else edit.setIn(key, typeof write === 'object' ? edit.createNode(write) : write);
     }
-  });
+  }, () => unseenReloads.set(id, configGeneration));
   const list = pluginList(listing, doc);
   if (configGeneration === null) return { list, confirmed: false };
   const result = await pollPlugins({ list, configGeneration }, ({ configGeneration: now }) => now !== null && now !== configGeneration);

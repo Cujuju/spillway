@@ -8,13 +8,17 @@ let setPluginSettings: typeof import('./plugins').setPluginSettings;
 
 const fixture = vi.hoisted(() => ({
   yaml: '',
+  writeError: null as Error | null,
   attached: true,
   applyConfig: vi.fn(),
 }));
 vi.mock('./proxyLaunch', () => ({
   ensureUserConfigFile: vi.fn(),
   readUserConfig: () => fixture.yaml,
-  writeUserConfig: (yaml: string) => { fixture.yaml = yaml; },
+  writeUserConfig: (yaml: string) => {
+    if (fixture.writeError) throw fixture.writeError;
+    fixture.yaml = yaml;
+  },
 }));
 vi.mock('./proxySupervisor', () => ({
   proxy: {
@@ -49,6 +53,7 @@ const GENERATION = 0;
 
 beforeEach(async () => {
   fixture.yaml = '# Keep my comments\nrouting:\n  strategy: soonest-reset\n';
+  fixture.writeError = null;
   fixture.attached = true;
   fixture.applyConfig.mockReset();
   fetch.mockReset();
@@ -99,6 +104,15 @@ it('keeps a save whose reload poll failed unconfirmed until a later reload', asy
   expect((await setPluginSettings('gemini-cli', {})).confirmed).toBe(true);
 });
 
+it('leaves nothing pending when config.user.yaml cannot be written', async () => {
+  fixture.yaml += SAVED_YAML;
+  fixture.writeError = new Error('config.user.yaml is locked');
+  fetch.mockImplementation(async () => listing([withFields], GENERATION));
+  await expect(setPluginSettings('gemini-cli', { 'max-entries': 5 })).rejects.toThrow('locked');
+  expect((await setPluginSettings('gemini-cli', {})).confirmed).toBe(true);
+  expect(fixture.applyConfig).not.toHaveBeenCalled();
+});
+
 it('reapplies a same-value save after a failed apply', async () => {
   fixture.yaml += SAVED_YAML;
   fixture.applyConfig.mockRejectedValueOnce(new Error('config.yaml is locked'));
@@ -112,7 +126,7 @@ it('reapplies a same-value save after a failed apply', async () => {
 it('skips values config.user.yaml already holds, without writing or waiting', async () => {
   fixture.yaml += SAVED_YAML;
   const before = fixture.yaml;
-  fetch.mockResolvedValue(listing([withFields], GENERATION));
+  fetch.mockImplementation(async () => listing([withFields], GENERATION));
   // Same values, other spellings; routes is already unset.
   const { confirmed } = await setPluginSettings('gemini-cli', { 'log-level': 'info', 'max-entries': 500, filters: '- /health', routes: null });
   expect(confirmed).toBe(true);

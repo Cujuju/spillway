@@ -17,9 +17,10 @@ export function writeUserConfigEdit(edit: (doc: Document) => void): Document {
   return doc;
 }
 
-/** Edits config.user.yaml with comments intact and applies it to a running proxy; returns the file after. */
-export async function editUserConfig(edit: (doc: Document) => void): Promise<Document> {
+/** Edits config.user.yaml with comments intact and applies it to a running proxy; returns the file after. `onWritten` runs before the apply. */
+export async function editUserConfig(edit: (doc: Document) => void, onWritten?: () => void): Promise<Document> {
   const doc = writeUserConfigEdit(edit);
+  onWritten?.();
   if (!proxy.isRunning()) return doc;
   await proxy.applyConfig();
   // Another save can land while the apply retries.

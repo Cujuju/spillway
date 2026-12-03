@@ -8,9 +8,27 @@ import { getSettings } from './settingsStore';
 const CONFIRM_BUTTON = 0;
 /** One confirmation at a time: a second Quit while it is open does nothing. */
 let confirming = false;
+/** Armed when this quit will relaunch Spillway so before-quit hands off the proxy instead of stopping it. */
+let proxyHandoffArmed = false;
+
+export function armProxyHandoff(): void {
+  proxyHandoffArmed = true;
+}
+
+export function disarmProxyHandoff(): void {
+  proxyHandoffArmed = false;
+}
+
+export function consumeProxyHandoffIntent(): boolean {
+  const armed = proxyHandoffArmed;
+  proxyHandoffArmed = false;
+  return armed;
+}
 
 /** Quits the app, or restarts it with `relaunch`, asking first when the user enabled quit confirmation. */
-export async function requestQuit({ relaunch = false, confirmed = false } = {}): Promise<void> {
+export async function requestQuit(
+  { relaunch = false, confirmed = false, handoffProxy = relaunch }: { relaunch?: boolean; confirmed?: boolean; handoffProxy?: boolean } = {},
+): Promise<void> {
   if (!confirmed && getSettings().general.confirmQuit) {
     if (confirming) return;
     confirming = true;
@@ -25,13 +43,17 @@ export async function requestQuit({ relaunch = false, confirmed = false } = {}):
       title: `${verb} ${APP_NAME}`,
       message: `${verb} ${APP_NAME}?`,
       detail: relaunch
-        ? 'The proxy restarts too, so Claude Code and other clients lose their connection briefly.'
+        ? (handoffProxy
+          ? 'The proxy keeps running in the background while Spillway restarts.'
+          : 'The proxy restarts too, so Claude Code and other clients lose their connection briefly.')
         : 'The proxy stops too, so Claude Code and other clients lose their connection.',
     }).finally(() => { confirming = false; });
     if (r.response !== CONFIRM_BUTTON) return;
   }
   if (relaunch) {
-    // Restart after the proxy stops (before-quit), letting the toolkit finish a staged update first.
+    if (handoffProxy) armProxyHandoff();
+    else disarmProxyHandoff();
+    // Restart after the proxy hands off or stops (before-quit), letting the toolkit finish a staged update first.
     if (app.isPackaged) {
       const { installsOnQuit, updates } = await import('./updater');
       if (installsOnQuit() && updates.status().state === 'ready') updates.installOnQuit(true);
@@ -39,6 +61,8 @@ export async function requestQuit({ relaunch = false, confirmed = false } = {}):
     }
     else if (app.commandLine.hasSwitch('user-data-dir')) app.relaunch();
     else relaunchDev();
+  } else {
+    disarmProxyHandoff();
   }
   app.quit();
 }

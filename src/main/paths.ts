@@ -70,6 +70,18 @@ export const appPaths = {
   get proxyDir() {
     return path.join(this.root, 'proxy');
   },
+  /** Content-addressed staged proxy runtime binaries (`<sha256>/<exe>`). */
+  get proxyRuntimeDir() {
+    return path.join(this.proxyDir, 'runtime');
+  },
+  /** Encrypted pending handoff lease written on update/restart and consumed on startup. */
+  get proxyHandoffFile() {
+    return path.join(this.proxyDir, 'handoff.json');
+  },
+  /** Loopback dev-launcher control endpoint (unpackaged dev builds only). */
+  get devControlFile() {
+    return path.join(this.root, 'dev-control.json');
+  },
   get proxyConfigFile() {
     return path.join(this.proxyDir, 'config.yaml');
   },
@@ -82,6 +94,12 @@ export const appPaths = {
   },
   get proxyLogFile() {
     return path.join(this.captureDir, 'proxy.log');
+  },
+  get proxyErrLogFile() {
+    return path.join(this.captureDir, 'proxy.err.log');
+  },
+  get proxyAppLogFile() {
+    return path.join(this.captureDir, 'supervisor.log');
   },
   get captureDir() {
     return path.join(activityStorage().directory, ACTIVITY_FILES.proxy);

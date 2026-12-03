@@ -11,7 +11,7 @@ import { history } from './historyStore';
 import { getSettings, loadSecrets, onSettingsChange } from './settingsStore';
 import { HIDDEN_ARG, setLinuxLoginItem } from './linuxLoginItem';
 import { promptSecretsRecovery } from './secretsRecovery';
-import { confirmsSystemQuit, requestQuit } from './quit';
+import { confirmsSystemQuit, consumeProxyHandoffIntent, requestQuit } from './quit';
 import { watchQuitEvents } from './quitReason';
 import { activityStorage } from './paths';
 import {
@@ -72,6 +72,7 @@ function startNormalApp(): void {
       { registerIpc, requestedStorageDestination },
       { restoreMobileAccess, stopMobileAccess },
       { startAgentApiService, stopAgentApiService },
+      { startDevControl, stopDevControl },
       { stopDiagnosticExport },
       { invalidateEval },
       { thinkingTestRunner },
@@ -97,6 +98,7 @@ function startNormalApp(): void {
       import('./ipc'),
       import('./mobileService'),
       import('./agentApiService'),
+      import('./devControl'),
       import('./diagnosticService'),
       import('./evalService'),
       import('./thinkingTestService'),
@@ -182,7 +184,8 @@ function startNormalApp(): void {
       activity.on('reset', () => send(EVENTS.onActivityReset, undefined));
       activity.on('event', (e) => send(EVENTS.onActivity, e));
       proxy.on('log', (l) => send(EVENTS.onProxyLog, l));
-      proxy.on('ready', () => {
+      proxy.on('ready', (adoptedLastEventId?: string | null) => {
+        activity.setLastEventId(adoptedLastEventId ?? null);
         void archiveSync.start();
         activity.start();
         void syncPreferredAccounts().finally(() => usage.start());
@@ -232,20 +235,33 @@ function startNormalApp(): void {
     app.off('before-quit', onEarlyQuit);
     app.on('before-quit', (e) => {
       if (isQuitting()) return;
-      // Stop the proxy gracefully before the process exits.
+      // Stop or hand off the proxy gracefully before the process exits.
       e.preventDefault();
       if (confirmsSystemQuit()) return void requestQuit();
       markQuitting();
       closeSplashWindow();
       stopAgentApiService();
+      stopDevControl();
       // Writes the renderer's saved view state (localStorage) to disk before exit.
       session.defaultSession.flushStorageData();
       usage.stop();
       try { history.flush(); } catch (error) { console.error('[history] could not save:', error); }
       invalidateEval();
       archiveSync.stop();
+      const handoff = consumeProxyHandoffIntent() && !requestedStorageDestination() && !proxy.attached;
+      const normalDrain = () => drainActivity(() => proxy.stop(), (drain) => activity.stop(drain && !proxy.attached), activityLog);
+      const stopOrHandoff = async () => {
+        if (!handoff) return normalDrain();
+        let ranDrain = false;
+        const result = await proxy.handoff(async () => {
+          ranDrain = true;
+          const drained = await drainActivity(() => Promise.resolve(), () => activity.stop(false), activityLog);
+          return { drained, lastEventId: activity.getLastEventId() };
+        });
+        return ranDrain ? result.drained : normalDrain();
+      };
       const closing = Promise.allSettled([
-        thinkingTestRunner.clear().then(() => { priceCatalog.stop(); return stopActivityReprice(); }).then(() => cancelClickHouse(true)).catch(console.error).then(() => drainActivity(() => proxy.stop(), (drain) => activity.stop(drain && !proxy.attached), activityLog)),
+        thinkingTestRunner.clear().then(() => { priceCatalog.stop(); return stopActivityReprice(); }).then(() => cancelClickHouse(true)).catch(console.error).then(stopOrHandoff),
         stopDiagnosticExport(),
         stopMobileAccess(),
       ]);
@@ -306,6 +322,7 @@ function startNormalApp(): void {
     priceCatalog.start();
     activityLog.start();
     void startAgentApiService();
+    if (!app.isPackaged) void startDevControl().catch((error) => console.error('[dev-control] startup failed:', error));
     restoreMobileAccess();
     clickhouseUploader.start();
     exportUsage(true);

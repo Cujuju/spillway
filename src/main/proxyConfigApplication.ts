@@ -2,15 +2,17 @@ import type { ChildProcess } from 'node:child_process';
 import type { ProxyStatus } from '@shared/types';
 import { appPaths } from './paths';
 import { writeProxyConfig } from './proxyLaunch';
+import type { LiveProxy } from './proxyProcess';
 
 /** Brief pauses let Windows readers close their handles while keeping live saves responsive. */
 const CONFIG_RETRY_DELAY_MS = 50;
 const MAX_CONFIG_RETRIES = 10;
 
-type ConfigApply = { child: ChildProcess | null; promise: Promise<void> };
+type ProxyInstance = LiveProxy | ChildProcess;
+type ConfigApply = { instance: ProxyInstance | null; promise: Promise<void> };
 type ConfigApplicationContext = {
   isLive(): boolean;
-  getChild(): ChildProcess | null;
+  getInstance(): ProxyInstance | null;
   getLastError(): string | null;
   setStatus(patch: Partial<Pick<ProxyStatus, 'lastError' | 'userConfigError'>>): void;
   log(message: string): void;
@@ -53,16 +55,16 @@ export class ProxyConfigApplication {
   apply(): Promise<void> {
     if (this.heldApply) return this.heldApply;
     if (!this.context.isLive()) return Promise.resolve();
-    const child = this.context.getChild();
-    if (this.pending?.child === child) return this.pending.promise;
-    const apply: ConfigApply = { child, promise: Promise.resolve().then(() => this.applyWithRetry(apply)) };
+    const instance = this.context.getInstance();
+    if (this.pending?.instance === instance) return this.pending.promise;
+    const apply: ConfigApply = { instance, promise: Promise.resolve().then(() => this.applyWithRetry(apply)) };
     this.pending = apply;
     return apply.promise;
   }
 
   private async applyWithRetry(apply: ConfigApply): Promise<void> {
     try {
-      for (let retries = 0; this.pending === apply && this.context.getChild() === apply.child; retries++) {
+      for (let retries = 0; this.pending === apply && this.context.getInstance() === apply.instance; retries++) {
         try { this.applyOnce(); return; }
         catch (error) {
           const fsError = error as (NodeJS.ErrnoException & { dest?: string }) | null;

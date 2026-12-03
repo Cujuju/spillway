@@ -1,8 +1,9 @@
 // Supervises dev-launcher handoff HTTP server, child cleanup, and stale splash profile pruning. Pure erasable TS.
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 const HANDOFF_TOKEN_BYTES = 32;
@@ -121,6 +122,78 @@ export interface ShutdownControllerOptions {
   forceKill?: (child: ProcessHandle | null) => void;
   graceMs?: number;
   platform?: NodeJS.Platform;
+}
+
+/** Loopback regex for dev-control.json endpoints. */
+const DEV_CONTROL_URL_RE = /^http:\/\/127\.0\.0\.1:\d+$/;
+const DEV_CONTROL_POLL_MS = 100;
+const DEV_CONTROL_REQUEST_TIMEOUT_MS = 5_000;
+const DEV_APP_NAME = 'Spillway Dev';
+
+/** Default Electron `userData` directory for the unpackaged dev build. */
+export function defaultDevUserDataDir(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): string {
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', DEV_APP_NAME);
+  if (platform === 'win32') return path.join(env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), DEV_APP_NAME);
+  return path.join(env.XDG_CONFIG_HOME ?? path.join(home, '.config'), DEV_APP_NAME);
+}
+
+function isDevPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException | null)?.code === 'EPERM';
+  }
+}
+
+export type DevHandoffExitResult = 'none' | 'exited' | 'timeout';
+
+/**
+ * Asks a running Spillway Dev instance (registered in `dev-control.json`) to hand off its proxy
+ * and exit so a replacement dev instance can adopt the unchanged proxy without downtime.
+ */
+export async function requestDevHandoffExit(
+  controlFile: string,
+  options: { timeoutMs?: number; checkAlive?: (pid: number) => boolean } = {},
+): Promise<DevHandoffExitResult> {
+  const timeoutMs = options.timeoutMs ?? DEV_SHUTDOWN_GRACE_MS;
+  const checkAlive = options.checkAlive ?? isDevPidAlive;
+  let parsed: { url?: unknown; pid?: unknown; token?: unknown };
+  try {
+    parsed = JSON.parse(readFileSync(controlFile, 'utf8')) as { url?: unknown; pid?: unknown; token?: unknown };
+  } catch {
+    return 'none';
+  }
+  if (
+    typeof parsed.url !== 'string' || !DEV_CONTROL_URL_RE.test(parsed.url) ||
+    typeof parsed.pid !== 'number' || !Number.isInteger(parsed.pid) || parsed.pid <= 0 ||
+    typeof parsed.token !== 'string' || !parsed.token
+  ) {
+    return 'none';
+  }
+  if (!checkAlive(parsed.pid)) return 'none';
+
+  try {
+    const res = await fetch(`${parsed.url}/handoff-quit`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${parsed.token}` },
+      signal: AbortSignal.timeout(DEV_CONTROL_REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) return 'timeout';
+  } catch {
+    return 'timeout';
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!checkAlive(parsed.pid)) return 'exited';
+    await new Promise((r) => setTimeout(r, DEV_CONTROL_POLL_MS));
+  }
+  return checkAlive(parsed.pid) ? 'timeout' : 'exited';
 }
 
 /** Kills build steps immediately on signal, but lets electron-vite shut Electron down cleanly until `graceMs`. */

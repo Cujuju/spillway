@@ -9,25 +9,92 @@ class Child extends EventEmitter {
   stderr = new EventEmitter();
   constructor(readonly pid: number | undefined) { super(); }
   kill = vi.fn((_signal?: NodeJS.Signals) => { this.emit('exit', 0, null); return true; });
+  unref = vi.fn();
 }
 let settings: AppSettings;
+let binaryHash = '1'.repeat(64);
+let consumedHandoff: import('./proxyHandoff').ConsumedProxyHandoff | null = null;
+let alivePids = new Set<number>();
 const journalDatabaseKey = randomBytes(32).toString('hex');
 const children: Child[] = [];
 const spawn = vi.fn(() => {
   const child = new Child(children.length + 1);
+  if (child.pid !== undefined) alivePids.add(child.pid);
   children.push(child);
   return child;
 });
 const ping = vi.fn();
-const shutdown = vi.fn(async () => { children.at(-1)?.emit('exit', 0, null); return true; });
+const shutdown = vi.fn(async () => {
+  const last = children.at(-1);
+  if (last?.pid !== undefined) alivePids.delete(last.pid);
+  last?.emit('exit', 0, null);
+  return true;
+});
+const shutdownAt = vi.fn(async () => { alivePids.clear(); return true; });
+const handoff = vi.fn(async (graceMs = 60_000) => ({
+  handoffToken: 't'.repeat(64),
+  graceMs,
+  expiresAt: new Date(Date.now() + graceMs).toISOString(),
+}));
+const claim = vi.fn(async () => ({ build: parseBuildInfo('1', 'adopted', null), parentPid: process.pid }));
+const writeProxyHandoff = vi.fn();
+const consumeProxyHandoff = vi.fn(() => {
+  const next = consumedHandoff;
+  consumedHandoff = null;
+  return next;
+});
+const pruneProxyRuntime = vi.fn();
 const writeProxyConfig = vi.fn<() => string | null>();
 const configFile = '/test/config.yaml';
 const renameError = () => Object.assign(new Error('EPERM replacing config.yaml'), { code: 'EPERM', syscall: 'rename', dest: configFile });
 vi.mock('node:child_process', () => ({ spawn, execFile: vi.fn() }));
-vi.mock('node:fs', () => ({ existsSync: () => false, createWriteStream: () => ({ write: vi.fn(), end: vi.fn(), on: vi.fn() }) }));
-vi.mock('electron', () => ({ app: { commandLine: { getSwitchValue: () => '' } } }));
+vi.mock('node:fs', () => ({
+  existsSync: () => false,
+  mkdirSync: vi.fn(),
+  openSync: vi.fn(() => 99),
+  closeSync: vi.fn(),
+  renameSync: vi.fn(),
+  createWriteStream: () => ({ write: vi.fn(), end: vi.fn(), on: vi.fn() }),
+}));
+vi.mock('electron', () => ({ app: { isPackaged: true, commandLine: { getSwitchValue: () => '' } } }));
 vi.mock('./paths', () => ({ activityStorage: () => ({ verifyActive: vi.fn() }),
-  appPaths: { captureDir: 'capture-storage', proxyConfigFile: configFile }, resolveProxyExecutable: () => 'test-proxy' }));
+  appPaths: {
+    captureDir: 'capture-storage',
+    proxyDir: '/test/proxy',
+    proxyConfigFile: configFile,
+    proxyLogFile: '/test/proxy/proxy.log',
+    proxyErrLogFile: '/test/proxy/proxy.err.log',
+    proxyAppLogFile: '/test/proxy/supervisor.log',
+    proxyHandoffFile: '/test/proxy/handoff.json',
+    proxyRuntimeDir: '/test/proxy/runtime',
+  }, resolveProxyExecutable: () => 'test-proxy' }));
+vi.mock('./proxyRuntime', () => ({
+  stageProxyBinary: async (exe: string) => ({ stagedPath: `/test/proxy/runtime/${binaryHash}/${exe}`, binaryHash }),
+  pruneProxyRuntime,
+}));
+vi.mock('./proxyHandoff', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./proxyHandoff')>()),
+  writeProxyHandoff,
+  consumeProxyHandoff,
+}));
+vi.mock('./proxyLogTailer', () => ({
+  ProxyLogTailer: class {
+    start = vi.fn();
+    poll = vi.fn();
+    stop = vi.fn();
+  },
+}));
+vi.mock('./proxyProcess', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('./proxyProcess')>();
+  return {
+    ...orig,
+    createAdoptedProxy: (pid: number, bh: string, eh: string, onExit: () => void) =>
+      orig.createAdoptedProxy(pid, bh, eh, onExit, (p) => alivePids.has(p)),
+    isPidAlive: (pid: number) => alivePids.has(pid),
+    waitForPidExit: async (pid: number) => !alivePids.has(pid),
+    killPid: vi.fn((pid: number) => { alivePids.delete(pid); return true; }),
+  };
+});
 vi.mock('./proxyLaunch', async (importOriginal) => ({
   captureJournalKey: (await importOriginal<typeof import('./proxyLaunch')>()).captureJournalKey,
   newSupervisorPassword: () => 'test-password', portInUse: async () => false, SUPERVISOR_PASSWORD_ENV: 'TEST_PASSWORD',
@@ -36,14 +103,17 @@ vi.mock('./proxyLaunch', async (importOriginal) => ({
 vi.mock('./userPath', async (importOriginal) => ({
   withPath: (await importOriginal<typeof import('./userPath')>()).withPath, userPath: async () => ({ value: 'user-path' }),
 }));
-vi.mock('./settingsStore', () => ({ getSettings: () => settings, getSecrets: () => ({ databaseKey: journalDatabaseKey }) }));
-vi.mock('./managementClient', () => ({ management: { configure: vi.fn(), ping, shutdown } }));
+vi.mock('./settingsStore', () => ({ getSettings: () => settings, getSecrets: () => ({ databaseKey: journalDatabaseKey, managementKey: 'stable-mgmt-key' }) }));
+vi.mock('./managementClient', () => ({ management: { configure: vi.fn(), ping, shutdown, shutdownAt, handoff, claim } }));
 
 let proxy: (typeof import('./proxySupervisor'))['proxy'];
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetModules();
   vi.clearAllMocks();
+  binaryHash = '1'.repeat(64);
+  consumedHandoff = null;
+  alivePids = new Set<number>();
   writeProxyConfig.mockReset().mockReturnValue(null);
   children.length = 0;
   settings = normalizeSettings({});
@@ -267,6 +337,172 @@ describe('proxy lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(proxy.isRunning()).toBe(true);
+    await proxy.stop();
+  });
+});
+
+describe('proxy handoff and adoption', () => {
+  it('hands off a running proxy without stopping it and adopts it on matching hash and env', async () => {
+    await proxy.start();
+    expect(spawn).toHaveBeenCalledOnce();
+    const pid = proxy.getStatus().pid!;
+
+    const result = await proxy.handoff(async () => ({ drained: true, lastEventId: 'boot1234-42' }));
+    expect(result).toEqual({ handedOff: true, drained: true });
+    expect(handoff).toHaveBeenCalledOnce();
+    expect(shutdown).not.toHaveBeenCalled();
+    expect(writeProxyHandoff).toHaveBeenCalledOnce();
+
+    const savedState = writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState;
+    expect(savedState).toMatchObject({ pid, port: settings.proxy.port, binaryHash, lastEventId: 'boot1234-42' });
+
+    // Next Electron process starts with the same binary & env hashes: adopts without spawning.
+    consumedHandoff = { state: savedState, expired: false };
+    const readyIds: (string | null | undefined)[] = [];
+    proxy.on('ready', (lastEventId?: string | null) => readyIds.push(lastEventId));
+
+    await proxy.start();
+    expect(claim).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledOnce(); // zero new spawns!
+    expect(proxy.getStatus()).toMatchObject({ state: 'running', pid });
+    expect(readyIds).toEqual(['boot1234-42']);
+    expect(pruneProxyRuntime).toHaveBeenCalledWith(binaryHash, '/test/proxy/runtime');
+
+    // Normal Quit still stops an adopted proxy immediately.
+    shutdown.mockImplementationOnce(async () => { alivePids.delete(pid); return true; });
+    await proxy.stop();
+    expect(shutdown).toHaveBeenCalledOnce();
+    expect(proxy.getStatus().state).toBe('stopped');
+  });
+
+  it('keeps an adopted proxy alive when applyOnce throws after a successful claim', async () => {
+    await proxy.start();
+    const pid = proxy.getStatus().pid!;
+    await proxy.handoff(async () => ({ drained: true, lastEventId: 'boot1-5' }));
+    const savedState = writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState;
+
+    consumedHandoff = { state: savedState, expired: false };
+    writeProxyConfig.mockImplementationOnce(() => { throw new Error('disk full'); });
+
+    await expect(proxy.start({ throwOnConfigError: true })).rejects.toThrow('disk full');
+    expect(claim).toHaveBeenCalledOnce();
+    expect(shutdownAt).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledOnce(); // healthy adopted proxy was NOT killed or replaced!
+    expect(proxy.getStatus()).toMatchObject({ state: 'running', pid, lastError: expect.stringContaining('disk full') });
+
+    shutdown.mockImplementationOnce(async () => { alivePids.delete(pid); return true; });
+    await proxy.stop();
+  });
+
+  it('falls back to graceful stop and respawn when claim fails on matching hashes', async () => {
+    await proxy.start();
+    const oldPid = proxy.getStatus().pid!;
+    await proxy.handoff(async () => ({ drained: true, lastEventId: null }));
+    const savedState = writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState;
+
+    consumedHandoff = { state: savedState, expired: false };
+    claim.mockRejectedValueOnce(new Error('401 invalid token')).mockRejectedValueOnce(new Error('401 invalid token'));
+
+    await proxy.start();
+    expect(shutdownAt).toHaveBeenCalledOnce();
+    expect(alivePids.has(oldPid)).toBe(false);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(proxy.getStatus().state).toBe('running');
+    await proxy.stop();
+  });
+
+  it('shuts down a claimed proxy if stop() races while claim is in flight', async () => {
+    await proxy.start();
+    const pid = proxy.getStatus().pid!;
+    await proxy.handoff(async () => ({ drained: true, lastEventId: null }));
+    const savedState = writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState;
+
+    consumedHandoff = { state: savedState, expired: false };
+    let resolveClaim!: (value: { build: ReturnType<typeof parseBuildInfo>; parentPid: number }) => void;
+    claim.mockImplementationOnce(() => new Promise((resolve) => { resolveClaim = resolve; }));
+
+    const starting = proxy.start();
+    await vi.waitFor(() => expect(claim).toHaveBeenCalledOnce());
+    const stopping = proxy.stop();
+    resolveClaim({ build: parseBuildInfo('1', 'adopted', null), parentPid: process.pid });
+    await Promise.all([starting, stopping]);
+
+    expect(shutdownAt).toHaveBeenCalledOnce();
+    expect(alivePids.has(pid)).toBe(false);
+    expect(proxy.getStatus().state).toBe('stopped');
+  });
+
+  it('detects unexpected exit of an adopted proxy via PID monitor and restarts it on crash', async () => {
+    await proxy.start();
+    const pid = proxy.getStatus().pid!;
+    await proxy.handoff(async () => ({ drained: true, lastEventId: null }));
+    const savedState = writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState;
+
+    consumedHandoff = { state: savedState, expired: false };
+    await proxy.start();
+    expect(proxy.getStatus()).toMatchObject({ state: 'running', pid });
+
+    // Simulate adopted proxy dying unexpectedly: 2s monitor detects it and crash-restarts.
+    const crashed = vi.fn();
+    proxy.on('crashed', crashed);
+    alivePids.delete(pid);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(crashed).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(proxy.getStatus().state).toBe('running');
+    await proxy.stop();
+  });
+
+  it('gracefully stops and respawns when the staged binary hash changed across handoff', async () => {
+    await proxy.start();
+    const oldPid = proxy.getStatus().pid!;
+    await proxy.handoff(async () => ({ drained: true, lastEventId: 'boot1234-9' }));
+    const savedState = writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState;
+
+    // Simulate updated proxy binary in the new app build.
+    binaryHash = '2'.repeat(64);
+    consumedHandoff = { state: savedState, expired: false };
+
+    await proxy.start();
+    expect(claim).toHaveBeenCalledOnce();
+    expect(shutdownAt).toHaveBeenCalledOnce();
+    expect(alivePids.has(oldPid)).toBe(false);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(proxy.getStatus().state).toBe('running');
+    await proxy.stop();
+  });
+
+  it('does not drain or stop on lease failure so caller can run normal drain, and cleans up expired handoffs', async () => {
+    await proxy.start();
+    const drainSpy = vi.fn(async () => ({ drained: true, lastEventId: null }));
+    handoff.mockRejectedValueOnce(new Error('404 not found'));
+    expect(await proxy.handoff(drainSpy)).toEqual({ handedOff: false, drained: false });
+    expect(drainSpy).not.toHaveBeenCalled();
+    expect(shutdown).not.toHaveBeenCalled();
+    await proxy.stop();
+    expect(shutdown).toHaveBeenCalledOnce();
+
+    // Expired handoff on startup must not be adopted.
+    const expiredPid = 7777;
+    alivePids.add(expiredPid);
+    consumedHandoff = {
+      state: {
+        port: settings.proxy.port,
+        pid: expiredPid,
+        binaryHash,
+        envHash: 'e'.repeat(64),
+        handoffToken: 't'.repeat(64),
+        lastEventId: 'old-1',
+        expiresAt: new Date(Date.now() - 10_000).toISOString(),
+      },
+      expired: true,
+    };
+
+    await proxy.start();
+    expect(claim).not.toHaveBeenCalled();
+    expect(shutdownAt).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledTimes(2);
     await proxy.stop();
   });
 });

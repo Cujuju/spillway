@@ -11,6 +11,17 @@ describe('SseParser', () => {
   it('joins multi-line data', () => {
     expect(new SseParser().push('data: a\ndata: b\n\n')).toEqual([{ event: 'message', data: 'a\nb' }]);
   });
+
+  it('parses SSE id lines and ignores ids containing NUL', () => {
+    const p = new SseParser();
+    expect(p.push('id: boot1-0\nevent: ready\ndata: {}\n\nid: boot1-1\nevent: request\ndata: {"request_id":"r1"}\n\n')).toEqual([
+      { id: 'boot1-0', event: 'ready', data: '{}' },
+      { id: 'boot1-1', event: 'request', data: '{"request_id":"r1"}' },
+    ]);
+    expect(p.push('id: bad\0id\nevent: request\ndata: {}\n\n')).toEqual([
+      { event: 'request', data: '{}' },
+    ]);
+  });
 });
 
 describe('parseActivityEvent', () => {

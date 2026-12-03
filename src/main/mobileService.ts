@@ -61,12 +61,17 @@ function change(next: () => Promise<void>): Promise<void> {
   return operation;
 }
 
-async function listen(key: string): Promise<void> {
-  const root = path.join(app.getAppPath(), 'out', 'mobile-ui');
-  const ui = {
+function readMobileUiBundle(root: string) {
+  return {
     javascript: readFileSync(path.join(root, 'app.js'), 'utf8'),
     stylesheet: readFileSync(path.join(root, 'app.css'), 'utf8'),
   };
+}
+
+async function listen(key: string): Promise<void> {
+  const root = path.join(app.getAppPath(), 'out', 'mobile-ui');
+  // Packaged builds cache mobile UI in memory; unpackaged dev builds read fresh from disk per request.
+  const ui = app.isPackaged ? readMobileUiBundle(root) : () => readMobileUiBundle(root);
   const access = createMobilePairing(key);
   const sender = mobileActivityPush();
   try { running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui, sender.register); }

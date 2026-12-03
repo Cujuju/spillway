@@ -217,3 +217,33 @@ enum PairingStore {
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw CompanionError.keychain }
     }
 }
+
+/// The last overview shown, kept on disk so a cold launch paints it while the desktop is reached.
+struct CachedSnapshot: Codable, Sendable {
+    let payload: String
+    let range: String
+    let desktopID: UUID
+}
+
+enum SnapshotCache {
+    private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("last-snapshot.json")
+    // Serial, so writes land in the order snapshots arrive.
+    private static let writes = DispatchQueue(label: "com.cujuju.spillway.snapshot-cache")
+
+    static func load() -> CachedSnapshot? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(CachedSnapshot.self, from: data)
+    }
+
+    /// Nil deletes the cache. Readable only while the phone is unlocked, like the pairing keychain item.
+    static func save(_ snapshot: CachedSnapshot?) {
+        writes.async {
+            guard let snapshot, let data = try? JSONEncoder().encode(snapshot) else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            try? data.write(to: file, options: [.atomic, .completeFileProtection])
+        }
+    }
+}

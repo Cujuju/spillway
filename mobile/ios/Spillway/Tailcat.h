@@ -8,3 +8,5 @@ char *SpillwayTailcatUI(uint64_t handle, const char *address, const char *token)
 char *SpillwayTailcatSnapshot(uint64_t handle, const char *address, const char *token, const char *rangeID);
 char *SpillwayTailcatConfirm(uint64_t handle, const char *address, const char *token, const char *invitation);
 void SpillwayTailcatFree(char *value);
+void SpillwayTailcatWarm(const char *address);
+void SpillwayTailcatForget(const char *address);

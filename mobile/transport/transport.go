@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailscale/tailcat"
@@ -93,49 +95,148 @@ func (h *Host) Close() {
 
 func discardLog(string, ...any) {}
 
+// reusedDialTimeout bounds a dial over a kept tunnel. A live tunnel dials in milliseconds, or one
+// relay round trip after a WireGuard rekey; one whose host restarted never answers. It leaves
+// RequestTimeout room for a fresh tunnel.
+const reusedDialTimeout = 3 * time.Second
+
+// Tunnels keeps one Tailcat client per desktop address, so only the first request pays relay setup
+// and handshakes. Each request opens its own TCP connection over the kept tunnel.
+type Tunnels struct {
+	mu      sync.Mutex
+	tunnels map[string]*tunnel
+}
+
+type tunnel struct {
+	client *tailcat.Client
+	// proven is set after the first successful dial; only proven tunnels get reusedDialTimeout.
+	proven atomic.Bool
+}
+
+func (t *Tunnels) get(address string) *tunnel {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if kept, ok := t.tunnels[address]; ok {
+		return kept
+	}
+	client := tailcat.NewClient(tailcat.Addr(address))
+	client.Logf = discardLog
+	kept := &tunnel{client: client}
+	if t.tunnels == nil {
+		t.tunnels = make(map[string]*tunnel)
+	}
+	t.tunnels[address] = kept
+	return kept
+}
+
+// drop closes kept unless a concurrent caller already replaced it.
+func (t *Tunnels) drop(address string, kept *tunnel) {
+	t.mu.Lock()
+	current := t.tunnels[address] == kept
+	if current {
+		delete(t.tunnels, address)
+	}
+	t.mu.Unlock()
+	if current {
+		kept.client.Close()
+	}
+}
+
+// Forget closes the tunnel to a desktop the phone no longer uses.
+func (t *Tunnels) Forget(address string) {
+	t.mu.Lock()
+	kept := t.tunnels[address]
+	t.mu.Unlock()
+	if kept != nil {
+		t.drop(address, kept)
+	}
+}
+
+// dial opens a TCP connection to the desktop. A kept tunnel that stops answering is replaced once by
+// a fresh one; nothing has been sent at that point, so a POST is never repeated.
+func (t *Tunnels) dial(ctx context.Context, address string) (net.Conn, error) {
+	kept := t.get(address)
+	if kept.proven.Load() {
+		reuse, cancel := context.WithTimeout(ctx, reusedDialTimeout)
+		conn, err := kept.client.DialTCPPort(reuse, tunnelPort)
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		t.drop(address, kept)
+		kept = t.get(address)
+	}
+	conn, err := kept.client.DialTCPPort(ctx, tunnelPort)
+	if err != nil {
+		// A cancelled caller leaves the tunnel to concurrent callers still starting it.
+		if ctx.Err() == nil {
+			t.drop(address, kept)
+		}
+		return nil, err
+	}
+	kept.proven.Store(true)
+	return conn, nil
+}
+
+// Warm brings up the tunnel before the app needs it, overlapping relay setup with page load.
+func (t *Tunnels) Warm(ctx context.Context, address string) error {
+	if err := validAddress(address); err != nil {
+		return err
+	}
+	conn, err := t.dial(ctx, address)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+func validAddress(address string) error {
+	info, err := tailcat.ParseAddr(tailcat.Addr(address))
+	if err != nil || info.PresharedKey.IsZero() {
+		return errors.New("invalid Tailcat address")
+	}
+	return nil
+}
+
 type Reply struct {
 	Status int    `json:"status"`
 	Body   string `json:"body"`
 }
 
-func Snapshot(ctx context.Context, address, token, rangeID string) (Reply, error) {
+func (t *Tunnels) Snapshot(ctx context.Context, address, token, rangeID string) (Reply, error) {
 	switch rangeID {
 	case "24h", "7d", "30d", "90d":
 	default:
 		return Reply{}, errors.New("invalid time range")
 	}
-	return request(ctx, address, token, http.MethodGet, overviewPath+"?range="+rangeID, "", nil)
+	return t.request(ctx, address, token, http.MethodGet, overviewPath+"?range="+rangeID, "", nil)
 }
 
-func UI(ctx context.Context, address, token string) (Reply, error) {
-	return request(ctx, address, token, http.MethodGet, uiPath, "", nil)
+func (t *Tunnels) UI(ctx context.Context, address, token string) (Reply, error) {
+	return t.request(ctx, address, token, http.MethodGet, uiPath, "", nil)
 }
 
-func Confirm(ctx context.Context, address, token, invitation string) (Reply, error) {
-	return request(ctx, address, token, http.MethodPost, confirmPath, invitation, nil)
+func (t *Tunnels) Confirm(ctx context.Context, address, token, invitation string) (Reply, error) {
+	return t.request(ctx, address, token, http.MethodPost, confirmPath, invitation, nil)
 }
 
-func RegisterActivity(ctx context.Context, address, token, payload string) (Reply, error) {
-	return request(ctx, address, token, http.MethodPost, registrationPath, "", strings.NewReader(payload))
+func (t *Tunnels) RegisterActivity(ctx context.Context, address, token, payload string) (Reply, error) {
+	return t.request(ctx, address, token, http.MethodPost, registrationPath, "", strings.NewReader(payload))
 }
 
-func request(ctx context.Context, address, token, method, suffix, invitation string, payload io.Reader) (Reply, error) {
+func (t *Tunnels) request(ctx context.Context, address, token, method, suffix, invitation string, payload io.Reader) (Reply, error) {
 	if err := ctx.Err(); err != nil {
 		return Reply{}, err
 	}
-	info, err := tailcat.ParseAddr(tailcat.Addr(address))
-	if err != nil || info.PresharedKey.IsZero() {
-		return Reply{}, errors.New("invalid Tailcat address")
+	if err := validAddress(address); err != nil {
+		return Reply{}, err
 	}
-	tunnel := tailcat.NewClient(tailcat.Addr(address))
-	tunnel.Logf = discardLog
-	defer tunnel.Close()
-	stop := context.AfterFunc(ctx, func() { tunnel.Close() })
-	defer stop()
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return tunnel.DialTCPPort(ctx, tunnelPort)
+	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return t.dial(ctx, address)
 	}}
-	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport, Timeout: RequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

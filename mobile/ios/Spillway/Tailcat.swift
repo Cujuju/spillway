@@ -1,6 +1,18 @@
 import Foundation
 
 enum Tailcat {
+    /// Brings up the desktop's kept tunnel in the background, so the first request skips relay setup.
+    static func warm(_ pairing: Pairing) {
+        let address = pairing.address
+        Task.detached { address.withCString { SpillwayTailcatWarm($0) } }
+    }
+
+    /// Closes the kept tunnel to a desktop the phone no longer uses.
+    static func forget(_ pairing: Pairing) {
+        let address = pairing.address
+        Task.detached { address.withCString { SpillwayTailcatForget($0) } }
+    }
+
     private struct Reply: Decodable {
         let status: Int
         let body: String

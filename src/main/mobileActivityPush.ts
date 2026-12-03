@@ -80,6 +80,7 @@ export function mobileActivityPush() {
   /** When the entry next needs a push that a usage snapshot may not trigger in time (polls can be an hour apart). Fixed, never "now". */
   function wakeAt(entry: Entry): number | undefined {
     if (entry.restart === 'sent') return undefined;
+    if (entry.restart === 'due' && !entry.registration.startToken) return entry.expires;
     // An owed push not yet attempted (restored from disk) is due from the start of time.
     return entry.restart ? entry.nextStartAt ?? 0 : entry.expires - RETIRE_LEAD_MS;
   }
@@ -192,7 +193,12 @@ export function mobileActivityPush() {
     const { startToken } = entry.registration;
     const response = await post(id, entry, 'start', { token: startToken, sandbox: sandbox === true, start: true, origin, content });
     if (activities.get(id) !== entry) return;
-    if (response.status === 410 && entry.registration.startToken === startToken) return remove(activities, id, entry, 'start-rejected');
+    if (response.status === 410 && entry.registration.startToken === startToken) {
+      entry.registration.startToken = undefined;
+      entry.nextStartAt = undefined;
+      entry.expires = Date.now() + ACTIVITY_LIFETIME_MS;
+      persist();
+    }
     if (!response.ok) return logLiveActivity('start-failed', id, String(response.status));
     entry.nextStartAt = undefined;
     entry.restart = 'sent';
@@ -206,6 +212,9 @@ export function mobileActivityPush() {
     if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
     // A start the phone never registered was refused (another desktop's, or ended); retrying would only alert it again.
     if (entry.restart === 'sent') return entry.expires <= Date.now() ? remove(activities, id, entry, 'start-unanswered') : undefined;
+    if (entry.restart === 'due' && !entry.registration.startToken) {
+      return entry.expires <= Date.now() ? remove(activities, id, entry, 'start-rejected') : undefined;
+    }
     if (!entry.restart && entry.expires - RETIRE_LEAD_MS <= Date.now()) ended(id, entry, 'expiring', 'retire');
     if (activities.get(id) !== entry) return;
     // Tracked so a same-ID registration waits for the end and start pushes too.
@@ -236,12 +245,12 @@ export function mobileActivityPush() {
     for (const entries of [activities, candidates]) {
       for (const [id, entry] of entries) {
         if (entry.phoneId !== phoneId || entry.registration.startToken === startToken) continue;
-        const backedOff = entry.restart === 'due' && entry.nextStartAt !== undefined;
+        const restartDue = entry.restart === 'due';
         entry.registration.startToken = startToken;
-        if (backedOff) entry.nextStartAt = undefined;
+        if (restartDue) entry.nextStartAt = undefined;
         if (entries !== activities) continue;
         changed = true;
-        retry ||= backedOff;
+        retry ||= restartDue;
         logLiveActivity('start-token-received', id);
       }
     }

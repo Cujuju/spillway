@@ -361,6 +361,31 @@ it('retries an owed start without waiting for backoff when the phone changes its
   expect(bodyAt(3)).toMatchObject({ token: updatedStartToken, start: true });
 });
 
+it('waits up to one activity lifetime for a new token after a start returns 410', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  relay.mockResolvedValueOnce(new Response(null, { status: 410 }))
+    .mockResolvedValueOnce(new Response(null, { status: 410 }))
+    .mockResolvedValueOnce(new Response(null, { status: 410 }));
+  takeSnapshot.mockResolvedValue(snapshot(1, 60));
+  await refresh();
+  await refresh();
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+
+  await sender.register({ startToken: updatedStartToken }, phone, authorized);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay).toHaveBeenCalledTimes(4);
+  expect(bodyAt(3)).toMatchObject({ token: updatedStartToken, start: true });
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ restart: 'due', startToken: undefined });
+
+  takeSnapshot.mockClear();
+  await vi.advanceTimersByTimeAsync(activityLifetimeMs - 1);
+  expect(takeSnapshot).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(stored.secrets.mobileActivities).toEqual([]);
+  expect(relay).toHaveBeenCalledTimes(4);
+});
+
 it('retries with the new token when an in-flight start is rejected with 410', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   await sender.register({ ...registration, startToken }, phone, authorized);

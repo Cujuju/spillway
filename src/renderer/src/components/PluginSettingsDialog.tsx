@@ -29,9 +29,9 @@ function parse(s: PluginSetting, text: string | null): PluginSettingValue | null
 
 /** Edits a plugin's declared config fields. Saves only the fields changed here, so other edits to config.user.yaml survive. */
 export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: () => void; onSaved: (list: PluginList) => void }) {
-  // Seeded once from the saved values.
-  const initial: Draft = untrack(() => Object.fromEntries(props.plugin.settings.map((s) => [s.name, toText(s.value)])));
-  const [draft, setDraft] = createSignal<Draft>(initial);
+  // What config.user.yaml holds: seeded from the row, then each written draft, so a retry after a rejection diffs against the file.
+  let saved: Draft = untrack(() => Object.fromEntries(props.plugin.settings.map((s) => [s.name, toText(s.value)])));
+  const [draft, setDraft] = createSignal<Draft>(saved);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   // The plugin's answer to its saved settings: seeded from the row, then from each save's reload.
@@ -45,9 +45,11 @@ export function PluginSettingsDialog(props: { plugin: InstalledPlugin; onClose: 
     setSaving(true);
     setError(null);
     try {
-      const changed = props.plugin.settings.filter((s) => text(s.name) !== initial[s.name]);
+      const submitted = draft();
+      const changed = props.plugin.settings.filter((s) => text(s.name) !== saved[s.name]);
       const values = Object.fromEntries(changed.map((s) => [s.name, parse(s, text(s.name))]));
       const list = await window.api.setPluginSettings(props.plugin.id, values);
+      saved = submitted;
       props.onSaved(list);
       const reason = list.plugins.find((p) => p.id === props.plugin.id)?.configError ?? null;
       // Stays open on a rejection, so the values that failed are still there to fix.

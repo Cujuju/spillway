@@ -80,6 +80,7 @@ export function mobileActivityPush() {
   /** When the entry next needs a push that a usage snapshot may not trigger in time (polls can be an hour apart). Fixed, never "now". */
   function wakeAt(entry: Entry): number | undefined {
     if (entry.restart === 'sent') return undefined;
+    if (entry.restart === 'due' && !entry.registration.startToken) return entry.expires;
     // An owed push not yet attempted (restored from disk) is due from the start of time.
     return entry.restart ? entry.nextStartAt ?? 0 : entry.expires - RETIRE_LEAD_MS;
   }
@@ -176,7 +177,7 @@ export function mobileActivityPush() {
 
   /** A retiring activity is ended and dismissed first, so the started one never sits beside it frozen. */
   async function start(id: string, entry: Entry, snapshot: Snapshot) {
-    const { token, startToken, hidden, providerOrder, style, sandbox, origin } = entry.registration;
+    const { token, hidden, providerOrder, style, sandbox, origin } = entry.registration;
     if ((entry.nextStartAt ?? 0) > Date.now()) return;
     entry.nextStartAt = Date.now() + START_RETRY_MS;
     const content = quotaActivityContent(snapshot, hidden, providerOrder, style);
@@ -189,9 +190,15 @@ export function mobileActivityPush() {
       logLiveActivity('retired', id, String(ending.status));
       persist();
     }
+    const { startToken } = entry.registration;
     const response = await post(id, entry, 'start', { token: startToken, sandbox: sandbox === true, start: true, origin, content });
     if (activities.get(id) !== entry) return;
-    if (response.status === 410) return remove(activities, id, entry, 'start-rejected');
+    if (response.status === 410 && entry.registration.startToken === startToken) {
+      entry.registration.startToken = undefined;
+      entry.nextStartAt = undefined;
+      entry.expires = Date.now() + ACTIVITY_LIFETIME_MS;
+      persist();
+    }
     if (!response.ok) return logLiveActivity('start-failed', id, String(response.status));
     entry.nextStartAt = undefined;
     entry.restart = 'sent';
@@ -205,6 +212,9 @@ export function mobileActivityPush() {
     if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
     // A start the phone never registered was refused (another desktop's, or ended); retrying would only alert it again.
     if (entry.restart === 'sent') return entry.expires <= Date.now() ? remove(activities, id, entry, 'start-unanswered') : undefined;
+    if (entry.restart === 'due' && !entry.registration.startToken) {
+      return entry.expires <= Date.now() ? remove(activities, id, entry, 'start-rejected') : undefined;
+    }
     if (!entry.restart && entry.expires - RETIRE_LEAD_MS <= Date.now()) ended(id, entry, 'expiring', 'retire');
     if (activities.get(id) !== entry) return;
     // Tracked so a same-ID registration waits for the end and start pushes too.
@@ -228,18 +238,45 @@ export function mobileActivityPush() {
       // A failed quota read retries due work after START_RETRY_MS rather than waiting for the next poll.
       .finally(() => readFailed ? scheduleWake(undefined, START_RETRY_MS) : scheduleWake(refreshedAt));
   }
+
+  function updateStartToken(phoneId: string | null, startToken: string) {
+    let changed = false;
+    let retry = false;
+    for (const entries of [activities, candidates]) {
+      for (const [id, entry] of entries) {
+        if (entry.phoneId !== phoneId || entry.registration.startToken === startToken) continue;
+        const restartDue = entry.restart === 'due';
+        entry.registration.startToken = startToken;
+        if (restartDue) entry.nextStartAt = undefined;
+        if (entries !== activities) continue;
+        changed = true;
+        retry ||= restartDue;
+        logLiveActivity('start-token-received', id);
+      }
+    }
+    if (changed) persist();
+    // Queue behind any in-flight push whose refresh would otherwise clear the wake.
+    if (retry && usage.latest()) refresh();
+  }
+
   usage.on('snapshot', refresh);
   // Timers pause while the computer sleeps; re-arm from the wall clock.
   const rearm = () => scheduleWake();
   powerMonitor.on('resume', rearm);
   return {
-    async register(registration: Registration | { end: true }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
+    async register(registration: Registration | { end: true } | { startToken: string }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
       // The phone's "End Live Activity": stop updates and restarts for that phone.
       if ('end' in registration) {
         if (registration.end !== true || !isAuthorized()) throw new Error('Invalid Live Activity registration.');
         for (const entries of [activities, candidates]) {
           for (const [key, entry] of entries) if (entry.phoneId === phoneId) remove(entries, key, entry, 'ended-by-phone');
         }
+        return null;
+      }
+      if (!('id' in registration)) {
+        const { startToken } = registration;
+        if (typeof startToken !== 'string' || !HEX_TOKEN.test(startToken) || !isAuthorized()) throw new Error('Invalid Live Activity registration.');
+        updateStartToken(phoneId, startToken);
         return null;
       }
       const { id, token, hidden, providerOrder, style, startToken, origin, startedAt } = registration;
@@ -252,6 +289,8 @@ export function mobileActivityPush() {
         (startedAt !== undefined && (typeof startedAt !== 'number' || !Number.isFinite(startedAt) || startedAt <= 0))) {
         throw new Error('Invalid Live Activity registration.');
       }
+      // The start token is the phone's, so it applies even when this registration is refused or fails.
+      if (startToken !== undefined && isAuthorized()) updateStartToken(phoneId, startToken);
       if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');
       const previous = activities.get(id);
       // Push-started activities may register hours late, so count from `startedAt`, capped at now.

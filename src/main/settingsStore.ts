@@ -1,6 +1,6 @@
 import { safeStorage } from 'electron';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
 import type { MobilePhone } from '@shared/mobileCompanion';
@@ -35,10 +35,13 @@ interface Secrets {
 const SECRET_BYTES = 32;
 
 /** Write-then-rename so a crash mid-write never leaves a truncated file. */
-export function writeFileAtomic(file: string, data: string | Buffer): void {
+export function writeFileAtomic(file: string, data: string | Buffer, options?: { mode?: number }): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  writeFileSync(tmp, data);
+  // Unlink any leftover temp file before writing with a restricted mode so secrets never touch a looser inode.
+  if (options?.mode !== undefined) rmSync(tmp, { force: true });
+  writeFileSync(tmp, data, options?.mode === undefined ? undefined : { mode: options.mode });
+  if (options?.mode !== undefined && process.platform !== 'win32') chmodSync(tmp, options.mode);
   renameSync(tmp, file);
 }
 

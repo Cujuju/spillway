@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AGENT_API_FILE, SESSION_USAGE_PATH, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
+import { AGENT_API_FILE, SESSION_USAGE_PATH, type AgentApiDiscovery, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
 import type { MobilePairing, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
 import { MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle } from '../../src/shared/mobileCompanion.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
@@ -42,16 +42,18 @@ async function checkKeyConsumption(cdp: Cdp): Promise<void> {
 }
 
 /** The agent API answers a live session-set query: the newest demo subagent's root, complete and with that subagent. */
-async function checkAgentApi(app: DemoApp, cdp: Cdp, exited: () => string | null): Promise<void> {
+async function checkAgentApi(app: DemoApp, exited: () => string | null): Promise<void> {
   const root = app.data.events.findLast((e) => e.session_kind === 'subagent')?.parent_session_id;
   if (!root) throw new Error('the demo data has no subagent session');
-  const key = await cdp.eval<string | null>('window.api.proxyKeys().then((k) => k.managementKey)');
-  const { url } = await until('the agent API file', () => readFile(path.join(app.profile, AGENT_API_FILE), 'utf8').then((t) => JSON.parse(t) as { url: string }, () => null), exited);
+  const { url, token } = await until('the agent API file', () => readFile(path.join(app.profile, AGENT_API_FILE), 'utf8').then((t) => {
+    const parsed = JSON.parse(t) as Partial<AgentApiDiscovery>;
+    return typeof parsed.url === 'string' && typeof parsed.token === 'string' && parsed.token ? { url: parsed.url, token: parsed.token } : null;
+  }, () => null), exited);
   const query = `${url}${SESSION_USAGE_PATH}?session=${encodeURIComponent(root)}`;
   // Requests reach the database while pages open; poll until the tree is in, and name the last answer on failure.
   let last = 'none';
   await until('a complete agent API report with the subagent', async () => {
-    const res = await fetch(query, { headers: { authorization: `Bearer ${key}` } });
+    const res = await fetch(query, { headers: { authorization: `Bearer ${token}` } });
     const body = await res.json() as { report?: SessionSetReport };
     last = `${res.status} ${JSON.stringify(body).slice(0, 500)}`;
     const r = body.report;
@@ -138,7 +140,7 @@ export async function smoke(): Promise<string[]> {
       if (page === 'Dashboard') await checkKeyConsumption(cdp);
       await sleep(PAGE_SETTLE_MS);
     }
-    await checkAgentApi(app, cdp, exited);
+    await checkAgentApi(app, exited);
     await checkMobileApi(cdp, exited);
     cdp.close();
     const crash = exited();

@@ -15,9 +15,11 @@ vi.mock('./settingsStore', () => ({
   setMobileActivities: async (mobileActivities: StoredLiveActivity[]) => { stored.secrets = { ...stored.secrets, mobileActivities }; },
 }));
 vi.mock('./liveActivityLog', () => ({ logLiveActivity: () => undefined }));
+vi.mock('electron', () => ({ powerMonitor: { on: vi.fn(), off: vi.fn() } }));
+const latestUsage = vi.hoisted(() => ({ value: {} as object | null }));
 vi.mock('./usagePoller', async () => {
   const { EventEmitter } = await import('node:events');
-  return { usage: new EventEmitter() };
+  return { usage: Object.assign(new EventEmitter(), { latest: () => latestUsage.value }) };
 });
 
 const relay = vi.fn<typeof fetch>();
@@ -30,6 +32,8 @@ const start = new Date('2026-12-01T12:00:00Z');
 const lookupInterval = 15 * 60 * 1000;
 const registrationTimeoutMs = 10_000;
 const activityLifetimeMs = 8 * 60 * 60 * 1000;
+const startRetryMs = 5 * 60 * 1000;
+const retireLeadMs = 2 * startRetryMs;
 const snapshot = (time: number, remaining = 80) => ({
   quotaAt: new Date(Number(start) + time).toISOString(),
   providerQuotaPools: [{ provider: 'claude', columns: [{ label: '5-hour', pool: { remaining, accounts: 1 } }] }],
@@ -62,6 +66,7 @@ beforeEach(() => {
   relay.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
   takeSnapshot.mockReset().mockResolvedValue(snapshot(0));
   stored.secrets = { mobileAccess: 'epoch', mobilePhones: [{ id: phone }] };
+  latestUsage.value = {};
   sender = mobileActivityPush();
 });
 
@@ -346,25 +351,163 @@ it('stops updates and restarts when the phone ends its Live Activity', async () 
   expect(relay).toHaveBeenCalledTimes(1);
 });
 
-it('starts a new activity when the current one reaches its lifetime', async () => {
+it('ends and dismisses the activity before the iOS lifetime limit, then starts its replacement', async () => {
   await sender.register({ ...registration, startToken }, phone, authorized);
-  vi.setSystemTime(Number(start) + activityLifetimeMs);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs - 1);
   await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
+
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(3);
+  expect(bodyAt(1)).toMatchObject({ token: registration.token, end: true });
+  expect(bodyAt(1).content.providers[0].readings[0].remaining).toBe(80);
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ restart: 'sent' });
+});
+
+it('waits to start until the end push lands, and starts once iOS already ended the activity', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
+  relay.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await refresh();
   expect(relay).toHaveBeenCalledTimes(2);
-  expect(bodyAt(1)).toMatchObject({ token: startToken, start: true });
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ restart: 'retire' });
+
+  // A restart before the retry keeps the owed end push.
+  sender.close();
+  sender = mobileActivityPush();
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs + startRetryMs);
+  relay.mockResolvedValueOnce(new Response(null, { status: 410 }));
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(4);
+  expect(bodyAt(2)).toMatchObject({ token: registration.token, end: true });
+  expect(bodyAt(3)).toMatchObject({ token: startToken, start: true });
+});
+
+it('counts the lifetime from the activity start when a push-started activity registers late', async () => {
+  const startedAt = (Number(start) - activityLifetimeMs + retireLeadMs) / 1000;
+  await sender.register({ ...registration, startToken, startedAt }, phone, authorized);
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(3);
+  expect(bodyAt(1)).toMatchObject({ end: true });
+  expect(bodyAt(2)).toMatchObject({ start: true });
+});
+
+it('retires the activity on time without a usage snapshot', async () => {
+  sender.close();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.setSystemTime(start);
+  sender = mobileActivityPush();
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  await vi.advanceTimersByTimeAsync(activityLifetimeMs - retireLeadMs);
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(3));
+  expect(bodyAt(1)).toMatchObject({ end: true });
+  expect(bodyAt(2)).toMatchObject({ start: true });
+});
+
+it('stores a whole-millisecond expiry from a fractional startedAt', async () => {
+  await sender.register({ ...registration, startToken, startedAt: Number(start) / 1000 - 0.123456 }, phone, authorized);
+  expect(Number.isSafeInteger(stored.secrets.mobileActivities?.[0]?.expires)).toBe(true);
+});
+
+it('waits for the first usage snapshot before retiring a restored activity', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  sender.close();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
+  latestUsage.value = null;
+  sender = mobileActivityPush();
+  await vi.advanceTimersByTimeAsync(retireLeadMs / 2);
+  expect(relay).toHaveBeenCalledTimes(1);
+
+  latestUsage.value = {};
+  await refresh();
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(3));
+  expect(bodyAt(1)).toMatchObject({ end: true });
+});
+
+it('never extends the expiry when the same activity re-registers with a later startedAt', async () => {
+  await sender.register({ ...registration, startToken, startedAt: Number(start) / 1000 }, phone, authorized);
+  vi.setSystemTime(Number(start) + lookupInterval);
+  await sender.register({ ...registration, startToken, startedAt: (Number(start) + lookupInterval) / 1000 }, phone, authorized);
+  expect(stored.secrets.mobileActivities?.[0]?.expires).toBe(Number(start) + activityLifetimeMs);
+});
+
+it('retries a retirement after a failed quota read instead of waiting for the next poll', async () => {
+  sender.close();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.setSystemTime(start);
+  sender = mobileActivityPush();
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  takeSnapshot.mockRejectedValueOnce(new Error('read failed'));
+  await vi.advanceTimersByTimeAsync(activityLifetimeMs - retireLeadMs);
+  expect(relay).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(startRetryMs);
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(3));
+  expect(bodyAt(1)).toMatchObject({ end: true });
+});
+
+it('retries a restored retirement after a failed quota read', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
+  relay.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await refresh();
+  sender.close();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  takeSnapshot.mockRejectedValueOnce(new Error('read failed'));
+  sender = mobileActivityPush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relay).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(startRetryMs);
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(4));
+  expect(bodyAt(2)).toMatchObject({ end: true });
+  expect(bodyAt(3)).toMatchObject({ start: true });
+});
+
+it('keeps an owed retirement and its expiry when the same activity re-registers', async () => {
+  const startedAt = Number(start) / 1000;
+  await sender.register({ ...registration, startToken, startedAt }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
+  relay.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await refresh();
+  await sender.register({ ...registration, startToken, startedAt: startedAt + retireLeadMs / 1000 }, phone, authorized);
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ restart: 'retire', expires: Number(start) + activityLifetimeMs });
+});
+
+it('lets an end push in flight finish before the same activity re-registers', async () => {
+  await sender.register({ ...registration, startToken }, phone, authorized);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
+  const ending = deferred<Response>();
+  relay.mockReturnValueOnce(ending.promise);
+  usage.emit('snapshot');
+  await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+  const reregistered = sender.register({ ...registration, startToken }, phone, authorized);
+  ending.resolve(new Response(null, { status: 204 }));
+  await reregistered;
+  expect(bodyAt(1)).toMatchObject({ end: true });
+  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+  expect(stored.secrets.mobileActivities?.[0]).toMatchObject({ restart: 'sent' });
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(4);
+});
+
+it('rejects a registration whose startedAt is not a positive number', async () => {
+  for (const startedAt of [0, -1, Number.NaN, '1']) {
+    await expect(sender.register({ ...registration, startedAt } as never, phone, authorized)).rejects.toThrow('Invalid');
+  }
+  expect(relay).not.toHaveBeenCalled();
 });
 
 it('stops restarting when the phone never registers the started activity', async () => {
   await sender.register({ ...registration, startToken }, phone, authorized);
   vi.setSystemTime(Number(start) + activityLifetimeMs);
   await refresh();
-  await refresh();
-  expect(bodyAt(1)).toMatchObject({ start: true });
+  expect(bodyAt(2)).toMatchObject({ start: true });
   vi.setSystemTime(Number(start) + 2 * activityLifetimeMs);
   await refresh();
   await refresh();
-  expect(relay).toHaveBeenCalledTimes(2);
+  expect(relay).toHaveBeenCalledTimes(3);
   expect(stored.secrets.mobileActivities).toEqual([]);
 });
 
@@ -377,10 +520,13 @@ it('keeps the original lifetime when the phone re-registers the same activity', 
   await sender.register({ ...registration, startToken }, phone, authorized);
   vi.setSystemTime(Number(start) + activityLifetimeMs - lookupInterval);
   await sender.register({ ...registration, startToken }, phone, authorized);
-  vi.setSystemTime(Number(start) + activityLifetimeMs);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs - 1);
   await refresh();
+  expect(relay).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(Number(start) + activityLifetimeMs - retireLeadMs);
   await refresh();
-  expect(bodyAt(2)).toMatchObject({ token: startToken, start: true });
+  expect(bodyAt(2)).toMatchObject({ end: true });
+  expect(bodyAt(3)).toMatchObject({ token: startToken, start: true });
 });
 
 it('aborts a pending registration when the phone ends its Live Activity', async () => {

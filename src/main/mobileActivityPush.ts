@@ -1,13 +1,12 @@
+import { powerMonitor } from 'electron';
 import { ACTIVITY_ORIGIN, DEFAULT_ACTIVITY_RELAY_URL, MAX_PROVIDER_ORDER, normalizeActivityRelayUrl, quotaActivityContent, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 import { mobileQuotaSnapshot } from './mobileData';
 import { logLiveActivity } from './liveActivityLog';
-import { getSecrets, getSettings, setMobileActivities } from './settingsStore';
+import { getSecrets, getSettings, setMobileActivities, type LiveActivityRestart } from './settingsStore';
 import { usage } from './usagePoller';
 
-/** `startToken` is the app's push-to-start token: when this activity ends, the desktop starts a new one with it, tagged with `origin`. */
-interface Registration { id: string; token: string; hidden: string[]; providerOrder?: string[]; style?: QuotaActivityStyle; sandbox?: boolean; startToken?: string; origin?: string }
-/** `due`: the activity ended and a start push is owed; `sent`: started, waiting for the phone to register the new activity. */
-type Restart = 'due' | 'sent';
+/** `startToken` starts the next activity, tagged with `origin`. `startedAt` (Unix seconds, from the attributes) starts iOS's lifetime clock. */
+interface Registration { id: string; token: string; hidden: string[]; providerOrder?: string[]; style?: QuotaActivityStyle; sandbox?: boolean; startToken?: string; origin?: string; startedAt?: number }
 type Snapshot = Awaited<ReturnType<typeof mobileQuotaSnapshot>>;
 interface Entry {
   registration: Registration;
@@ -15,12 +14,13 @@ interface Entry {
   isAuthorized: () => boolean;
   controller: AbortController;
   expires: number;
-  restart?: Restart;
-  /** A failed start push waits until then. */
+  restart?: LiveActivityRestart;
+  /** A failed end or start push waits until then. */
   nextStartAt?: number;
   last?: { bars: string; quotaTime: number | null; sentAt: number };
   sending?: Promise<unknown>;
 }
+/** iOS ends an activity this long after it starts, then leaves it on the Lock Screen for up to 4 hours. */
 const ACTIVITY_LIFETIME_MS = 8 * 60 * 60 * 1000;
 const RELAY_TIMEOUT_MS = 15_000;
 const REGISTER_TIMEOUT_MS = 10_000; // Leave time to respond before the phone's 15-second deadline.
@@ -29,6 +29,9 @@ const TIMESTAMP_REFRESH_MS = 15 * 60 * 1000;
 const RECOVERY_TIMESTAMP_GAP_MS = 1_500;
 /** A failed start push waits this long, so a relay outage costs one attempt per interval rather than one per usage poll. */
 const START_RETRY_MS = 5 * 60 * 1000;
+/** The desktop ends the activity this long before iOS does: room for one retry of a failed end push. */
+const RETIRE_LEAD_MS = 2 * START_RETRY_MS;
+const MS_PER_SECOND = 1000;
 const HEX_TOKEN = /^(?:[0-9a-f]{2}){1,512}$/;
 
 function resolveRelayEndpoint(): string {
@@ -52,6 +55,7 @@ export function mobileActivityPush() {
   const minSendAtByToken = new Map<string, number>();
   const shutdown = new AbortController();
   let pending = Promise.resolve();
+  let wakeTimer: NodeJS.Timeout | undefined;
 
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
   const stored = getSecrets().mobileActivities ?? [];
@@ -68,8 +72,29 @@ export function mobileActivityPush() {
     const saved = [...activities.values()].map(({ registration: { id, token, hidden, providerOrder, style, sandbox, startToken, origin }, phoneId, expires, restart }) =>
       ({ id, token, hidden, ...(providerOrder?.length ? { providerOrder } : {}), ...(style === 'bands' ? { style } : {}), sandbox: sandbox === true, startToken, origin, phoneId, expires, restart }));
     setMobileActivities(saved).catch((error: unknown) => console.error('[live-activity] could not save registrations:', error));
+    scheduleWake();
   }
   if (activities.size < stored.length) persist();
+  scheduleWake();
+
+  /** When the entry next needs a push that a usage snapshot may not trigger in time (polls can be an hour apart). Fixed, never "now". */
+  function wakeAt(entry: Entry): number | undefined {
+    if (entry.restart === 'sent') return undefined;
+    // An owed push not yet attempted (restored from disk) is due from the start of time.
+    return entry.restart ? entry.nextStartAt ?? 0 : entry.expires - RETIRE_LEAD_MS;
+  }
+
+  /** Times due before `refreshedAt` wait for the next snapshot, so a failing refresh can't spin. No snapshot yet: no wake (empty card). */
+  function scheduleWake(refreshedAt?: number, minDelay = 0) {
+    clearTimeout(wakeTimer);
+    if (shutdown.signal.aborted || !usage.latest()) return;
+    const now = Date.now();
+    const times = [...activities].filter(([id]) => !candidates.has(id)).map(([, entry]) => wakeAt(entry))
+      .filter((time): time is number => time !== undefined && (refreshedAt === undefined || time > refreshedAt));
+    if (!times.length) return;
+    wakeTimer = setTimeout(refresh, Math.max(minDelay, Math.min(...times) - now));
+    wakeTimer.unref();
+  }
 
   function checkAuthorization(entry: Entry) {
     shutdown.signal.throwIfAborted();
@@ -127,27 +152,44 @@ export function mobileActivityPush() {
     persist();
   }
 
-  /** iOS ended the activity (8 hours, or dismissed): owe a start push when the phone gave a start token, else forget it. */
-  function ended(id: string, entry: Entry, reason: string) {
+  /**
+   * The activity ended (`due`: iOS ended or the user dismissed it) or nears iOS's limit (`retire`).
+   * Owe a restart when the phone gave a start token, else forget it.
+   */
+  function ended(id: string, entry: Entry, reason: string, restart: 'retire' | 'due' = 'due') {
     if (!entry.registration.startToken) return remove(activities, id, entry, reason);
-    entry.restart = 'due';
+    entry.restart = restart;
     entry.last = undefined;
-    logLiveActivity('restart-due', id, reason);
+    logLiveActivity(restart === 'retire' ? 'retire-due' : 'restart-due', id, reason);
     persist();
   }
 
-  async function start(id: string, entry: Entry, snapshot: Snapshot) {
-    const { startToken, hidden, providerOrder, style, sandbox, origin } = entry.registration;
-    if ((entry.nextStartAt ?? 0) > Date.now()) return;
-    entry.nextStartAt = Date.now() + START_RETRY_MS;
-    const response = await fetch(resolveRelayEndpoint(), {
+  function post(id: string, entry: Entry, event: string, body: object) {
+    return fetch(resolveRelayEndpoint(), {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: startToken, sandbox: sandbox === true, start: true, origin, content: quotaActivityContent(snapshot, hidden, providerOrder, style) }),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }).catch((error: unknown) => {
-      logLiveActivity('start-failed', id, error instanceof Error ? error.name : 'error');
+      logLiveActivity(`${event}-failed`, id, error instanceof Error ? error.name : 'error');
       throw error;
     });
+  }
+
+  /** A retiring activity is ended and dismissed first, so the started one never sits beside it frozen. */
+  async function start(id: string, entry: Entry, snapshot: Snapshot) {
+    const { token, startToken, hidden, providerOrder, style, sandbox, origin } = entry.registration;
+    if ((entry.nextStartAt ?? 0) > Date.now()) return;
+    entry.nextStartAt = Date.now() + START_RETRY_MS;
+    const content = quotaActivityContent(snapshot, hidden, providerOrder, style);
+    if (entry.restart === 'retire') {
+      const ending = await post(id, entry, 'end', { token, sandbox: sandbox === true, end: true, content });
+      if (activities.get(id) !== entry) return;
+      // 410: iOS already ended it, so there is nothing left to dismiss.
+      if (!ending.ok && ending.status !== 410) return logLiveActivity('end-failed', id, String(ending.status));
+      entry.restart = 'due';
+      logLiveActivity('retired', id, String(ending.status));
+      persist();
+    }
+    const response = await post(id, entry, 'start', { token: startToken, sandbox: sandbox === true, start: true, origin, content });
     if (activities.get(id) !== entry) return;
     if (response.status === 410) return remove(activities, id, entry, 'start-rejected');
     if (!response.ok) return logLiveActivity('start-failed', id, String(response.status));
@@ -161,24 +203,35 @@ export function mobileActivityPush() {
   async function refreshEntry(id: string, entry: Entry, snapshot: Snapshot) {
     if (activities.get(id) !== entry || candidates.has(id)) return;
     if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
-    if (entry.restart === 'due') return start(id, entry, snapshot);
     // A start the phone never registered was refused (another desktop's, or ended); retrying would only alert it again.
-    if (entry.expires <= Date.now()) return entry.restart === 'sent' ? remove(activities, id, entry, 'start-unanswered') : ended(id, entry, 'expired');
-    if (entry.restart === 'sent') return;
-    entry.sending = deliver(entry, snapshot).finally(() => { entry.sending = undefined; });
-    return entry.sending;
+    if (entry.restart === 'sent') return entry.expires <= Date.now() ? remove(activities, id, entry, 'start-unanswered') : undefined;
+    if (!entry.restart && entry.expires - RETIRE_LEAD_MS <= Date.now()) ended(id, entry, 'expiring', 'retire');
+    if (activities.get(id) !== entry) return;
+    // Tracked so a same-ID registration waits for the end and start pushes too.
+    const sending = (entry.restart ? start(id, entry, snapshot) : deliver(entry, snapshot))
+      .finally(() => { if (entry.sending === sending) entry.sending = undefined; });
+    entry.sending = sending;
+    return sending;
   }
 
   function refresh() {
     if (!activities.size) return;
+    let refreshedAt = Date.now();
+    let readFailed = false;
     pending = pending.then(async () => {
+      refreshedAt = Date.now();
       const entries = [...activities];
       if (!entries.length) return;
       const snapshot = await mobileQuotaSnapshot();
       await Promise.allSettled(entries.map(([id, entry]) => refreshEntry(id, entry, snapshot)));
-    }).catch(() => undefined);
+    }).catch(() => { readFailed = true; })
+      // A failed quota read retries due work after START_RETRY_MS rather than waiting for the next poll.
+      .finally(() => readFailed ? scheduleWake(undefined, START_RETRY_MS) : scheduleWake(refreshedAt));
   }
   usage.on('snapshot', refresh);
+  // Timers pause while the computer sleeps; re-arm from the wall clock.
+  const rearm = () => scheduleWake();
+  powerMonitor.on('resume', rearm);
   return {
     async register(registration: Registration | { end: true }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
       // The phone's "End Live Activity": stop updates and restarts for that phone.
@@ -189,19 +242,22 @@ export function mobileActivityPush() {
         }
         return null;
       }
-      const { id, token, hidden, providerOrder, style, startToken, origin } = registration;
+      const { id, token, hidden, providerOrder, style, startToken, origin, startedAt } = registration;
       if (typeof id !== 'string' || !id.length || id.length > 128 || typeof token !== 'string' ||
         !HEX_TOKEN.test(token) || !Array.isArray(hidden) || !hidden.every((v) => typeof v === 'string') ||
         (providerOrder !== undefined && (!Array.isArray(providerOrder) || providerOrder.length > MAX_PROVIDER_ORDER || !providerOrder.every((v) => typeof v === 'string'))) ||
         (style !== undefined && style !== 'bars' && style !== 'bands') ||
         (startToken !== undefined && (typeof startToken !== 'string' || !HEX_TOKEN.test(startToken))) ||
-        (origin !== undefined && (typeof origin !== 'string' || !ACTIVITY_ORIGIN.test(origin)))) {
+        (origin !== undefined && (typeof origin !== 'string' || !ACTIVITY_ORIGIN.test(origin))) ||
+        (startedAt !== undefined && (typeof startedAt !== 'number' || !Number.isFinite(startedAt) || startedAt <= 0))) {
         throw new Error('Invalid Live Activity registration.');
       }
       if (candidates.has(id)) throw new Error('Live Activity registration already in progress.');
       const previous = activities.get(id);
-      // iOS counts the lifetime from the activity's start, so re-registering it keeps the original expiry.
-      const expires = previous && !previous.restart ? previous.expires : Date.now() + ACTIVITY_LIFETIME_MS;
+      // Push-started activities may register hours late, so count from `startedAt`, capped at now.
+      // Re-registering the same activity never extends its expiry (phone clocks can run ahead).
+      const started = startedAt !== undefined ? Math.floor(Math.min(startedAt * MS_PER_SECOND, Date.now())) : Date.now();
+      const expires = Math.min(started + ACTIVITY_LIFETIME_MS, previous && !previous.restart ? previous.expires : Infinity);
       const entry: Entry = { registration, phoneId, isAuthorized, controller: new AbortController(), expires };
       checkAuthorization(entry);
       signal?.throwIfAborted();
@@ -220,6 +276,9 @@ export function mobileActivityPush() {
         // An older refresh must finish before the new selection is sent.
         await wait(previous?.sending?.catch(() => undefined));
         registerSignal.throwIfAborted();
+        // Mid-restart, the same activity keeps its owed end or start push and their deadlines.
+        const latest = activities.get(id);
+        if (latest?.restart) Object.assign(entry, { restart: latest.restart, expires: latest.expires, nextStartAt: latest.nextStartAt });
         const snapshot = await wait(mobileQuotaSnapshot());
         attempted = true;
         const content = await wait(deliver(entry, snapshot, registerSignal));
@@ -244,6 +303,7 @@ export function mobileActivityPush() {
         clearTimeout(timer);
         registerSignal.removeEventListener('abort', onAbort);
         if (candidates.get(id) === entry) candidates.delete(id);
+        scheduleWake();
       }
     },
     revoke(phoneId: string | null) {
@@ -253,6 +313,6 @@ export function mobileActivityPush() {
         }
       }
     },
-    close() { usage.off('snapshot', refresh); shutdown.abort(); activities.clear(); candidates.clear(); minSendAtByToken.clear(); },
+    close() { usage.off('snapshot', refresh); powerMonitor.off('resume', rearm); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); minSendAtByToken.clear(); },
   };
 }

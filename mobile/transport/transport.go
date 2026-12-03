@@ -142,7 +142,8 @@ func (t *Tunnels) drop(address string, kept *tunnel) {
 	}
 }
 
-// Forget closes the tunnel to a desktop the phone no longer uses.
+// Forget closes the tunnel to a desktop the phone no longer uses. A request racing it may open a new
+// tunnel, which stays idle until the app exits.
 func (t *Tunnels) Forget(address string) {
 	t.mu.Lock()
 	kept := t.tunnels[address]
@@ -171,8 +172,8 @@ func (t *Tunnels) dial(ctx context.Context, address string) (net.Conn, error) {
 	}
 	conn, err := kept.client.DialTCPPort(ctx, tunnelPort)
 	if err != nil {
-		// A cancelled caller leaves the tunnel to concurrent callers still starting it.
-		if ctx.Err() == nil {
+		// A cancelled caller leaves the tunnel to concurrent callers still starting it; a timeout drops it.
+		if !errors.Is(ctx.Err(), context.Canceled) {
 			t.drop(address, kept)
 		}
 		return nil, err

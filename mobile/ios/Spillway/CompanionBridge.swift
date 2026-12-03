@@ -48,9 +48,6 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
     override init() {
         super.init()
-        if let cached = SnapshotCache.load(), (try? PairingStore.desktop(cached.desktopID)) != nil, ranges.contains(cached.range) {
-            lastSnapshot = cached
-        }
         warmActiveDesktop()
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.warmActiveDesktop() }
@@ -219,6 +216,10 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return (try await snapshot(range), nil)
             case "resume":
                 // No desktop answered yet on a cold launch, so the cached overview stands in until one does.
+                if lastSnapshot == nil, activeID == nil, let cached = SnapshotCache.load(),
+                   (try? PairingStore.desktop(cached.desktopID)) != nil, ranges.contains(cached.range) {
+                    lastSnapshot = cached
+                }
                 guard let lastSnapshot, activeID == nil || lastSnapshot.desktopID == activeID else { return ("null", nil) }
                 let tab = try json(lastTab)
                 let range = try json(lastRange)
@@ -285,7 +286,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         // Best effort: stops the removed desktop restarting Live Activities on this phone.
         Task { [weak self] in
             _ = try? await self?.request(desktop.pairing, operation: .registerActivity(QuotaActivityController.optOut))
-            if desktop.pairing.transport == "tailcat" { Tailcat.forget(desktop.pairing) }
+            // Re-pairing the same desktop meanwhile keeps its address, and so its tunnel.
+            let repaired = (try? PairingStore.load())?.contains { $0.pairing.address == desktop.pairing.address } ?? true
+            if desktop.pairing.transport == "tailcat", !repaired { Tailcat.forget(desktop.pairing) }
         }
         results[desktop.id] = nil
         if activeID == desktop.id { activeID = nil }

@@ -30,6 +30,7 @@ func TestTunnelsReuseAndRecoverFromHostRestart(t *testing.T) {
 	}))
 	defer backend.Close()
 	host := startTestHost(t, backend.URL, HostConfig{})
+	defer func() { host.Close() }()
 	var tunnels Tunnels
 	defer tunnels.Forget(host.Address)
 	ctx := context.Background()
@@ -53,7 +54,6 @@ func TestTunnelsReuseAndRecoverFromHostRestart(t *testing.T) {
 	// A restarted host keeps its address but has forgotten this client.
 	host.Close()
 	host = startTestHost(t, backend.URL, HostConfig{Identity: host.Identity})
-	defer host.Close()
 	reply, err = tunnels.Snapshot(ctx, host.Address, "token", "7d")
 	if err != nil || reply.Status != http.StatusOK {
 		t.Fatalf("request after host restart: %v %+v", err, reply)

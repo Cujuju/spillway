@@ -14,6 +14,7 @@ import { promptSecretsRecovery } from './secretsRecovery';
 import { confirmsSystemQuit, consumeProxyHandoffIntent, requestQuit } from './quit';
 import { watchQuitEvents } from './quitReason';
 import { activityStorage } from './paths';
+import { startCrashDumps } from './crashDumps';
 import {
   bindBootSplash, closeSplashWindow, createSplashWindow, finishSplashStep,
   isBootHandoffPending, keepHiddenAtBoot, markMainWindowReady, markMainWindowShown, requestShowAfterBoot, whenBootHandoffSettled,
@@ -23,6 +24,7 @@ if (hasTransferSwitch()) void runTransferMode();
 else startNormalApp();
 
 function startNormalApp(): void {
+  startCrashDumps();
   const isMac = process.platform === 'darwin';
   // Dev loads package.json, which has no version; packaged builds carry it (electron-builder.ts).
   if (!app.isPackaged) app.setVersion(__APP_VERSION__);

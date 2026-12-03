@@ -1,7 +1,9 @@
 /** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page, queries the agent API; fails on a crash, missing window or renderer error. */
 
 import { randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AGENT_API_FILE, SESSION_USAGE_PATH, type AgentApiDiscovery, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
 import type { MobilePairing, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
@@ -121,10 +123,24 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
   if (!(await fetch(url, { headers: other })).ok) throw new Error('revocation disconnected another phone');
 }
 
+/** Windows reports native crashes as NTSTATUS-style codes, which read as hex. */
+const exitText = ({ exitCode, signalCode }: DemoApp['child']) =>
+  exitCode === null ? String(signalCode) : `${exitCode}, 0x${(exitCode >>> 0).toString(16).toUpperCase()}`;
+
+/** Copies any native crash dumps out of the scratch folder before `close()` deletes it. */
+export function keepCrashDumps(dir: string): string {
+  const dumps = existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.dmp')) : [];
+  if (!dumps.length) return 'no crash dump was written';
+  const kept = mkdtempSync(path.join(tmpdir(), 'spillway-smoke-crash-'));
+  for (const dump of dumps) copyFileSync(path.join(dir, dump), path.join(kept, path.basename(dump)));
+  return `crash dumps kept in ${kept}`;
+}
+
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
   const app = await launchDemo({ debuggingPort: port, mobile: true, activityDays: SMOKE_ACTIVITY_DAYS });
-  const exited = () => (app.child.exitCode === null && app.child.signalCode === null ? null : `the app exited (${app.child.exitCode ?? app.child.signalCode})`);
+  const appExited = () => app.child.exitCode !== null || app.child.signalCode !== null;
+  const exited = () => (appExited() ? `the app exited (${exitText(app.child)})` : null);
   try {
     const cdp = await Cdp.mainWindow(port, exited);
     const errors: string[] = [];
@@ -147,6 +163,9 @@ export async function smoke(): Promise<string[]> {
     if (crash) throw new Error(crash);
     if (errors.length) throw new Error(`renderer failures:\n${errors.join('\n')}`);
     return pages;
+  } catch (error) {
+    if (!appExited()) throw error;
+    throw new Error(`${(error as Error).message}; ${keepCrashDumps(app.crashDumps)}`, { cause: error });
   } finally {
     await app.close();
   }

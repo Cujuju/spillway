@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import WebKit
 
@@ -45,12 +46,12 @@ final class CompanionController: UIViewController, UITabBarDelegate {
     private static let tabBarHeight: CGFloat = 49
     private static let desktopUIStartupTimeout = Duration.seconds(5)
     private let bridge: CompanionBridge
-    private let desktopUIRoot = FileManager.default.temporaryDirectory.appendingPathComponent("spillway-desktop-ui", isDirectory: true)
     private var startupCheck: Task<Void, Never>?
 
     private struct DesktopUI: Decodable {
-        let javascript: String
-        let stylesheet: String
+        let version: String?
+        let javascript: String?
+        let stylesheet: String?
     }
     private let tabs = UITabBar()
     private let refresh = UIRefreshControl()
@@ -108,48 +109,68 @@ final class CompanionController: UIViewController, UITabBarDelegate {
             return
         }
         bridge.bundledPage = page
-        try? FileManager.default.removeItem(at: desktopUIRoot)
+        let legacyDesktopUI = FileManager.default.temporaryDirectory.appendingPathComponent("spillway-desktop-ui", isDirectory: true)
+        try? FileManager.default.removeItem(at: legacyDesktopUI)
         config.userContentController.addUserScript(WKUserScript(
             source: "document.documentElement.style.setProperty('--native-tab-bar', '\(Self.tabBarHeight)px')",
             injectionTime: .atDocumentEnd, forMainFrameOnly: true
         ))
-        loadBundledUI()
+        if !bridge.holdsBundledUI,
+           let desktop = try? PairingStore.load().first,
+           let version = DesktopUICache.version(for: desktop.id),
+           let cached = DesktopUICache.page(for: desktop.id, version: version, shell: page) {
+            load(cached)
+            bridge.unverifiedPage = cached
+            checkDesktopUIStartup(cached)
+        } else {
+            loadBundledUI()
+        }
     }
 
     func loadBundledUI() {
         startupCheck?.cancel()
         guard let page = bridge.bundledPage, bridge.page != page else { return }
         load(page)
-        try? FileManager.default.removeItem(at: desktopUIRoot)
     }
 
     func loadDesktopUI(_ saved: PairedDesktop) {
         Task { [weak self] in
             guard let self, let shell = bridge.bundledPage,
                   bridge.canLoadDesktopUI(saved),
-                  let ready = try? await bridge.confirmIfNeeded(saved),
-                  let payload = try? await bridge.request(ready.pairing, operation: .ui),
+                  let ready = try? await bridge.confirmIfNeeded(saved) else { return }
+            let have = DesktopUICache.version(for: ready.id)
+            guard let payload = try? await bridge.request(ready.pairing, operation: .ui(have: have)),
                   bridge.canLoadDesktopUI(ready),
-                  let ui = try? JSONDecoder().decode(DesktopUI.self, from: Data(payload.utf8)),
-                  !ui.javascript.isEmpty, !ui.stylesheet.isEmpty else { return }
-            let folder = desktopUIRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            let page = folder.appendingPathComponent("index.html")
-            do {
-                let files = FileManager.default
-                try files.createDirectory(at: folder, withIntermediateDirectories: true)
-                try files.copyItem(at: shell, to: page)
-                try ui.javascript.write(to: folder.appendingPathComponent("app.js"), atomically: true, encoding: .utf8)
-                try ui.stylesheet.write(to: folder.appendingPathComponent("app.css"), atomically: true, encoding: .utf8)
-                load(page)
-                startupCheck?.cancel()
-                startupCheck = Task { [weak self] in
-                    do { try await Task.sleep(for: Self.desktopUIStartupTimeout) }
-                    catch { return }
-                    self?.loadBundledUI()
-                }
-            } catch {
-                try? FileManager.default.removeItem(at: folder)
+                  let ui = try? JSONDecoder().decode(DesktopUI.self, from: Data(payload.utf8)) else { return }
+            let page: URL
+            if let javascript = ui.javascript, let stylesheet = ui.stylesheet,
+               !javascript.isEmpty, !stylesheet.isEmpty {
+                let version = ui.version ?? SHA256.hash(data: Data("\(javascript)\0\(stylesheet)".utf8))
+                    .map { String(format: "%02x", $0) }.joined()
+                guard let stored = try? DesktopUICache.store(ready.id, version: version, javascript: javascript,
+                                                            stylesheet: stylesheet, shell: shell) else { return }
+                page = stored
+            } else {
+                guard ui.javascript == nil, ui.stylesheet == nil, let have, ui.version == have,
+                      let stored = DesktopUICache.page(for: ready.id, version: have, shell: shell) else { return }
+                page = stored
             }
+            if page == bridge.page {
+                bridge.unverifiedPage = nil
+                return
+            }
+            load(page)
+            checkDesktopUIStartup(page)
+        }
+    }
+
+    private func checkDesktopUIStartup(_ page: URL) {
+        startupCheck?.cancel()
+        startupCheck = Task { [weak self] in
+            do { try await Task.sleep(for: Self.desktopUIStartupTimeout) }
+            catch { return }
+            DesktopUICache.discard(page: page)
+            self?.loadBundledUI()
         }
     }
 
@@ -159,6 +180,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
     }
 
     private func load(_ page: URL) {
+        bridge.unverifiedPage = nil
         bridge.page = page
         web?.scrollView.panGestureRecognizer.isEnabled = true
         web?.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())

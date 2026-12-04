@@ -10,6 +10,7 @@
 		13C854AA6CDB0A9FE88F7E7A /* QuotaActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B53382AC59D19AE873F9AEFD /* QuotaActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		21FD8F98745B22ED04E2B4C6 /* QuotaAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D0543F743A76D4420F76AC /* QuotaAttributes.swift */; };
 		45B61CFD1D7B51C3288FDF8F /* CompanionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */; };
+		4896B21172364CA48391A5DA /* DesktopUICache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534B581F8C2049B9A6B446E5 /* DesktopUICache.swift */; };
 		5AB6A41B4756EBA5370E831A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */; };
 		5BD2A16CB9E9209A578A39DE /* QuotaWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4EF4D926910678E23DBF2A8 /* QuotaWidget.swift */; };
 		6790925BD54E5BB1E13B85B8 /* PairingScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AAFD49D768626BFCFBA2AA0 /* PairingScanner.swift */; };
@@ -53,6 +54,7 @@
 		24330A9B6ACE053A10718E82 /* Spillway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spillway.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4AAFD49D768626BFCFBA2AA0 /* PairingScanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PairingScanner.swift; sourceTree = "<group>"; };
 		4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanionBridge.swift; sourceTree = "<group>"; };
+		534B581F8C2049B9A6B446E5 /* DesktopUICache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DesktopUICache.swift; sourceTree = "<group>"; };
 		579967C049EBE0909B1938DA /* Tailcat.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = Tailcat.h; sourceTree = "<group>"; };
 		66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6732A1E602B9742B7AC541BF /* Tailcat.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Tailcat.swift; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */,
+				534B581F8C2049B9A6B446E5 /* DesktopUICache.swift */,
 				E435783205D0C80DE7957121 /* Pairing.swift */,
 				F956C649D5613A07D14C2F85 /* SpillwayApp.swift */,
 				66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */,
@@ -294,6 +297,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				45B61CFD1D7B51C3288FDF8F /* CompanionBridge.swift in Sources */,
+				4896B21172364CA48391A5DA /* DesktopUICache.swift in Sources */,
 				D68A3F20873E56BA6E7546E2 /* Pairing.swift in Sources */,
 				965DAF87BBBFFA251CB089D4 /* SpillwayApp.swift in Sources */,
 				8B4C87AA13F8A364D8BE99A8 /* Tailcat.swift in Sources */,

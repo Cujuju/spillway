@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -216,8 +217,17 @@ func (t *Tunnels) Snapshot(ctx context.Context, address, token, rangeID string) 
 	return t.request(ctx, address, token, http.MethodGet, overviewPath+"?range="+rangeID, "", nil)
 }
 
-func (t *Tunnels) UI(ctx context.Context, address, token string) (Reply, error) {
-	return t.request(ctx, address, token, http.MethodGet, uiPath, "", nil)
+var uiVersionPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (t *Tunnels) UI(ctx context.Context, address, token, have string) (Reply, error) {
+	path := uiPath
+	if have != "" {
+		if !uiVersionPattern.MatchString(have) {
+			return Reply{}, errors.New("invalid UI version")
+		}
+		path += "?have=" + have
+	}
+	return t.request(ctx, address, token, http.MethodGet, path, "", nil)
 }
 
 func (t *Tunnels) Confirm(ctx context.Context, address, token, invitation string) (Reply, error) {

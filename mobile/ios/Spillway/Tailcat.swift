@@ -27,7 +27,8 @@ enum Tailcat {
                 let raw = pairing.address.withCString { address in
                     pairing.token.withCString { token in
                         switch operation {
-                        case .ui: return SpillwayTailcatUI(handle, address, token)
+                        case .ui(let have):
+                            return (have ?? "").withCString { SpillwayTailcatUI(handle, address, token, $0) }
                         case .confirm:
                             return pairing.invitation?.withCString { invitation in SpillwayTailcatConfirm(handle, address, token, invitation) }
                         case .overview(let range):

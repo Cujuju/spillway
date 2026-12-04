@@ -21,7 +21,7 @@ enum CompanionError: LocalizedError {
 
 enum CompanionRequest: Sendable {
     case overview(String)
-    case ui
+    case ui(have: String?)
     case confirm
     case registerActivity(String)
 
@@ -131,6 +131,8 @@ struct Pairing: Codable, Sendable, Equatable {
         origin.path = operation.path
         if case .overview(let range) = operation {
             origin.queryItems = [URLQueryItem(name: "range", value: range)]
+        } else if case .ui(let have?) = operation {
+            origin.queryItems = [URLQueryItem(name: "have", value: have)]
         }
         guard let url = origin.url else { throw CompanionError.invalidCode }
         return url

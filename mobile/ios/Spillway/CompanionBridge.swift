@@ -15,10 +15,13 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     weak var controller: CompanionController?
     var page: URL?
     var bundledPage: URL?
+    /// A stored desktop page opened at launch before its desktop answered.
+    var unverifiedPage: URL?
     private var activeID: UUID?
     private enum DesktopResult { case success, rejected, unreachable }
     private var results: [UUID: DesktopResult] = [:]
     private var holdBundled = false
+    var holdsBundledUI: Bool { holdBundled }
     private var startPairing = false
     private var visitedConnection = false
     private struct PendingLink {
@@ -283,6 +286,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         guard let index = desktops.firstIndex(where: { $0.id == id }) else { throw CompanionError.listChanged }
         let desktop = desktops.remove(at: index)
         try PairingStore.save(desktops)
+        DesktopUICache.remove(desktop.id)
         // Best effort: stops the removed desktop restarting Live Activities on this phone.
         Task { [weak self] in
             _ = try? await self?.request(desktop.pairing, operation: .registerActivity(QuotaActivityController.optOut))
@@ -295,7 +299,12 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         if desktops.isEmpty || lastSnapshot?.desktopID == desktop.id { lastSnapshot = nil }
         if desktops.isEmpty { await quotaActivity.end() }
         else { await quotaActivity.clearDesktop(desktop.id) }
-        if rawID == nil || desktops.isEmpty { controller?.loadBundledUI() }
+        let removedDisplayedPage = page.map { DesktopUICache.contains($0, desktop: desktop.id) } ?? false
+        if rawID == nil || desktops.isEmpty || removedDisplayedPage {
+            controller?.loadBundledUI()
+            // A desktop that is already active gets no setActive call, so load its UI here.
+            if let activeID, let active = desktops.first(where: { $0.id == activeID }) { controller?.loadDesktopUI(active) }
+        }
     }
 
     private func reorder(_ rawIDs: String?) throws -> String {
@@ -508,7 +517,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     }
 
     func canLoadDesktopUI(_ desktop: PairedDesktop) -> Bool {
-        page == bundledPage && !holdBundled && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
+        (page == bundledPage || (page != nil && page == unverifiedPage))
+            && !holdBundled && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
     }
 
     func request(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {

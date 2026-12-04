@@ -40,7 +40,7 @@ func TestTunnelsReuseAndRecoverFromHostRestart(t *testing.T) {
 	}
 	warmed := tunnels.get(host.Address)
 	start := time.Now()
-	reply, err := tunnels.UI(ctx, host.Address, "token")
+	reply, err := tunnels.UI(ctx, host.Address, "token", "")
 	if err != nil || reply.Status != http.StatusOK {
 		t.Fatalf("request after warm: %v %+v", err, reply)
 	}

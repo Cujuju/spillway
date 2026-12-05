@@ -47,7 +47,8 @@ function fixture(sequence = 1, extra: Partial<CaptureRecord> = {}): CaptureRecor
 }
 function ingest(store: ArchiveStore, records: CaptureRecord[]) { store.ingest({ version: 1, epoch: 'epoch-a', dropped: 2, records }); }
 function observe(store: ArchiveStore, sequence = 1) {
-  store.observe(parseActivityEvent(JSON.stringify({ trace_id: `full-trace-${sequence}`, request_id: `attempt-${sequence}`, selection_id: `selection-${sequence}`, provider: 'claude', alias: 'requested-alias', model: 'effective-model', reasoning_effort: 'high', client: 'ignored-by-parser', user_agent: 'claude-cli/1', session_id: 'claude:conversation', parent_session_id: 'claude:parent', downstream_transport: 'http', upstream_transport: 'websocket+http', transport_fallback_reason: 'websocket_dial_failed', stream: true, latency_ms: 23, ttft_ms: 5 }))!);
+  store.observe(parseActivityEvent(JSON.stringify({ trace_id: `full-trace-${sequence}`, request_id: `attempt-${sequence}`, selection_id: `selection-${sequence}`, provider: 'claude', alias: 'requested-alias', model: 'effective-model', reasoning_effort: 'high', client: 'ignored-by-parser', user_agent: 'claude-cli/1', session_id: 'claude:conversation', parent_session_id: 'claude:parent', downstream_transport: 'http', upstream_transport: 'websocket+http', transport_fallback_reason: 'websocket_dial_failed', stream: true, latency_ms: 23, ttft_ms: 5,
+    output_timing: { version: 1, status: 'measured', first_output_ms: 7, last_output_ms: 21, interval_token_basis: 'cumulative_usage_delta', interval_tokens: 6 } }))!);
 }
 async function finish(exporter: ArchiveExporter, job: ArchiveExportJob, file: string) {
   exporter.start(job.id, file);
@@ -68,14 +69,16 @@ function snapshotCount(db: Db) { return (db.prepare('SELECT count(*) AS n FROM p
 
 it('exports metadata by default with explicit omission, full stable IDs and no raw prompts or arbitrary attempt fields', async () => {
   const { store, exporter, db, dir } = setup(); observe(store); ingest(store, [fixture()]);
-  db.prepare("UPDATE archive_attempts SET detail=json_set(detail,'$.credential','AUTH-SECRET','$.provenance.authIndex','ACCOUNT-SECRET')").run();
+  db.prepare(`UPDATE archive_attempts SET detail=json_set(detail,'$.credential','AUTH-SECRET','$.provenance.authIndex','ACCOUNT-SECRET',
+    '$.provenance.outputTiming.sampleTokens',999,'$.provenance.outputTiming.opaque','TIMING-SECRET')`).run();
   const job = exporter.prepare({}), file = path.join(dir, 'export.jsonl');
   expect(job.manifest.rawPayloads).toBe('omitted'); expect(await finish(exporter, job, file)).toMatchObject({ state: 'complete', writtenRecords: 1, path: file });
   const { captures } = read(file), r = captures[0]!;
   expect(r.entry).toMatchObject({ id: 'trace:full-trace-1', captureId: 'capture-1', captureEpoch: 'epoch-a', captureSequence: 1, state: 'complete' });
   expect(r.payload).toMatchObject({ state: 'omitted', data: null, sha256: null });
   expect(r.attempts[0]?.provenance).toMatchObject({ model: 'requested-alias', effectiveModel: 'effective-model', reasoningEffort: 'high', parentSessionId: 'claude:parent', upstreamTransport: 'websocket+http', stream: true });
-  expect(readFileSync(file, 'utf8')).not.toMatch(/AUTH-SECRET|ACCOUNT-SECRET|résumé|tool_result/);
+  expect(r.attempts[0]?.provenance?.outputTiming).toMatchObject({ status: 'measured', sampleTokens: 6, sampleMs: 14 });
+  expect(readFileSync(file, 'utf8')).not.toMatch(/AUTH-SECRET|ACCOUNT-SECRET|TIMING-SECRET|résumé|tool_result/);
   expect(snapshotCount(db)).toBe(0);
 });
 

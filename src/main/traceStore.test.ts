@@ -1,19 +1,24 @@
 import { expect, it, vi } from 'vitest';
 import { type TraceAttemptQuery } from '@shared/sessionTrace';
+import { parseOutputTiming } from '@shared/outputTiming';
 import { ActivityLog } from './activityStore';
 import { at, event, logs, query, sequence, setup } from './traceStore.fixture';
 
 it('preserves streaming flags and decode metrics across Activity expiry through a read-only WAL connection', () => {
   const { config, observe, edit } = setup();
   const e = observe(event({ stream: true, outputTokens: 12, latencyMs: 580, ttftMs: 500 }));
+  const outputTiming = parseOutputTiming({ version: 1, status: 'measured', interval_token_basis: 'cumulative_usage_delta',
+    first_output_ms: 550, last_output_ms: 570, interval_tokens: 8 });
+  const measured = observe(event({ stream: true, outputTokens: 12, latencyMs: 580, ttftMs: 500, outputTiming }));
   const nonStreamed = observe(event({ stream: false, outputTokens: 120, latencyMs: 750, ttftMs: 250 }));
   const reader = new ActivityLog({ ...config, readonly: true });
   logs.unshift(reader);
   const nodeId = `session:${e.sessionId}`;
-  const metrics = { decodeCount: 1, decodeMs: 80, decodeTokens: 12 };
+  const metrics = { decodeCount: 1, decodeMs: 80, decodeTokens: 12, measuredDecodeCount: 1, measuredDecodeMs: 20, measuredDecodeTokens: 8 };
   expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, metrics });
   expect(reader.traceAttempts({ ...query, nodeId }).attempts).toEqual(expect.arrayContaining([
     expect.objectContaining({ traceId: e.traceId, stream: true }),
+    expect.objectContaining({ traceId: measured.traceId, outputTiming }),
     expect.objectContaining({ traceId: nonStreamed.traceId, stream: false }),
   ]));
   const legacy = observe(event({ stream: true }));
@@ -23,9 +28,10 @@ it('preserves streaming flags and decode metrics across Activity expiry through 
   });
   const archived = reader.traceAttempts({ ...query, nodeId }).attempts;
   expect(archived.find((a) => a.traceId === e.traceId)?.stream).toBe(true);
+  expect(archived.find((a) => a.traceId === measured.traceId)?.outputTiming).toEqual(outputTiming);
   expect(archived.find((a) => a.traceId === nonStreamed.traceId)?.stream).toBe(false);
   expect(archived.find((a) => a.traceId === legacy.traceId)?.stream).toBeNull();
-  expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, archiveOnly: 3, metrics });
+  expect(reader.traceQuery(query).nodes[0]).toMatchObject({ id: nodeId, archiveOnly: 4, metrics });
 });
 
 it('expires retained archive bodies on maintenance without trace reads pruning them', () => {

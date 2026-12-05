@@ -1,6 +1,7 @@
 import type { SessionKind } from './types';
 import type { ArchiveDetail, ArchiveEntry, ArchivePolicy, ArchiveQuery, ArchiveStatus, CaptureState } from './archive';
 import type { TransportMetadata } from './activityTransport';
+import type { OutputTiming } from './outputTiming';
 
 export const PORTABLE_ARCHIVE_FORMAT = 'spillway.request-archive';
 export const PORTABLE_ARCHIVE_VERSION = 1;
@@ -21,6 +22,7 @@ export interface ArchiveAttemptProvenance extends Required<TransportMetadata> {
   source: 'proxy'; model: string | null; effectiveModel: string | null; reasoningEffort: string | null;
   provider: string | null; client: string | null; sessionId: string | null; parentSessionId: string | null; sessionKind: SessionKind | null;
   failed: boolean | null; stream?: boolean | null; statusCode: number | null; latencyMs: number | null; ttftMs: number | null;
+  outputTiming?: OutputTiming;
 }
 export type PortableAttempt = Omit<ArchiveDetail['attempts'][number], 'provenance'> & { provenance: ArchiveAttemptProvenance | null };
 export type PortablePayloadData = Pick<ArchiveDetail, 'requestCut' | 'responseCut' | 'request' | 'response' | 'requestType' | 'responseType' | 'requestEncoding' | 'responseEncoding' | 'requestDecoded' | 'responseDecoded' | 'format' | 'frames'>;

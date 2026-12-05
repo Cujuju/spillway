@@ -34,7 +34,7 @@ import type { CompareQuery } from '@shared/activityCompare';
 import type { WasteQuery } from '@shared/activityWaste';
 export { oldestKeptDay, lastDays } from './activityTransfer';
 import { clientLogKey, type ClientLogProvider } from './clientLogPaths';
-import { localDay } from '@shared/activityCounts';
+import { emptyDecodeCounts, localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST, type ActivityScope } from '@shared/activityScope';
 import type { ActivityBucket, ActivityBucketSnapshot, ActivityDaySummary, ActivityDayTotal, ActivityEvent, ActivityPage, ActivityPageQuery, ProxyCoverage, StoredActivityEvent } from '@shared/types';
 import { durableTransaction, importLegacyFiles, openActivityDb, openKeyed, type Db } from './activityDb';
@@ -153,7 +153,7 @@ export class ActivityLog {
             const e = toStored(r);
             // Old totals did not count timings; seeding identities must not manufacture subtraction samples.
             rememberUsage(this.conn!, { ...e, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0,
-              decodeCount: 0, decodeMs: 0, decodeTokens: 0 }, r.id, null, r.day);
+              ...emptyDecodeCounts() }, r.id, null, r.day);
           }
           this.conn!.prepare("INSERT INTO meta VALUES ('usage-ledger-seeded', '1')").run();
         })();

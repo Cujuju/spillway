@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addCounts, addEvent, emptyCounts, localDay, localNoon, scaleDetailCosts, withCountsFilled } from './activityCounts';
 import type { ActivityEvent } from './types';
+import { parseOutputTiming } from './outputTiming';
 
 const event = (patch: Partial<ActivityEvent>): ActivityEvent => ({
   at: '2026-10-26T12:00:00Z', requestId: 'r', selectionId: null, upstreamId: null, source: 'proxy', provider: 'claude', model: 'claude-opus-5-5', authIndex: 'a',
@@ -74,15 +75,24 @@ describe('activity counts', () => {
 
   it('merges decode samples and preserves the timings already accounted for', () => {
     const row = emptyCounts();
-    const measured = event({ outputTokens: 25, latencyMs: 900, ttftMs: 500 });
+    const legacy = event({ outputTokens: 25, latencyMs: 900, ttftMs: 500 });
+    const outputTiming = parseOutputTiming({ version: 1, status: 'measured', first_output_ms: 500, last_output_ms: 750,
+      interval_token_basis: 'cumulative_usage_delta', interval_tokens: 20 });
+    const measured = { ...legacy, outputTiming };
     addEvent(row, measured);
-    addEvent(row, { ...measured, latencyMs: 500 });
-    addEvent(row, { ...measured, decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
+    expect(row).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 1, measuredDecodeMs: 250, measuredDecodeTokens: 20 });
+    addEvent(row, legacy);
+    addEvent(row, { ...legacy, latencyMs: 500 });
+    addEvent(row, { ...legacy, decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
+    addEvent(row, { ...measured, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0 });
     const retained = emptyCounts();
     addEvent(retained, { ...event({ outputTokens: 100 }), decodeCount: 1, decodeMs: 1_600, decodeTokens: 75 });
+    addEvent(retained, { ...event({ outputTokens: 100 }), measuredDecodeCount: 1, measuredDecodeMs: 300, measuredDecodeTokens: 35 });
     addCounts(row, retained);
-    expect(row).toMatchObject({ requests: 4, decodeCount: 2, decodeMs: 2_000, decodeTokens: 100 });
-    expect(withCountsFilled({ provider: 'x', model: 'y' }, measured.at)).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
+    expect(row).toMatchObject({ requests: 7, decodeCount: 2, decodeMs: 2_000, decodeTokens: 100,
+      measuredDecodeCount: 2, measuredDecodeMs: 550, measuredDecodeTokens: 55 });
+    expect(withCountsFilled({ provider: 'x', model: 'y' }, measured.at))
+      .toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0 });
   });
 
   it('excludes non-streaming responses from stream throughput totals', () => {

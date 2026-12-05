@@ -10,6 +10,7 @@ import { DEFAULT_EXPORT_LIMITS, EXPORT_PREVIEW_TTL_MS, type ExportLimits, PORTAB
 import type { Db } from './activityDb';
 import type { ArchiveStore } from './archiveStore';
 import { normalizeTransport } from '@shared/activityTransport';
+import { normalizeOutputTiming } from '@shared/outputTiming';
 import { snapshotWire, wireDetail, wireSnapshot, WIRE_EXPORT_SCHEMA } from './archiveWireExport';
 
 const STATES: CaptureState[] = ['unknown', 'missing', 'pending', 'partial', 'complete', 'expired'];
@@ -80,6 +81,8 @@ function attempts(raw: string): PortableAttempt[] {
       for (const k of ['statusCode', 'latencyMs', 'ttftMs']) fields[k] = typeof p[k] === 'number' && Number.isFinite(p[k]) && p[k] >= 0 ? p[k] : null;
       fields.failed = typeof p.failed === 'boolean' ? p.failed : null;
       fields.stream = typeof p.stream === 'boolean' ? p.stream : null;
+      const outputTiming = normalizeOutputTiming(p.outputTiming);
+      if (outputTiming) fields.outputTiming = outputTiming;
       provenance = fields as unknown as NonNullable<PortableAttempt['provenance']>;
     }
     return { requestId: v.requestId, selectionId: v.selectionId, at: v.at, provenance } as PortableAttempt;

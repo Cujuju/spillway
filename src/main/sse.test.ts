@@ -25,6 +25,15 @@ describe('SseParser', () => {
 });
 
 describe('parseActivityEvent', () => {
+  it('reads present output timing and omits it on legacy events', () => {
+    const parse = (output_timing?: unknown) => parseActivityEvent(JSON.stringify({ request_id: 'r', output_timing }));
+    expect(parse({ version: 1, status: 'measured', interval_token_basis: 'cumulative_usage_delta',
+      first_output_ms: 15, last_output_ms: 25, interval_tokens: 4 })?.outputTiming)
+      .toMatchObject({ status: 'measured', sampleTokens: 4, sampleMs: 10 });
+    expect(parse({ version: 2 })?.outputTiming).toMatchObject({ status: 'unrecognized', sampleTokens: null, sampleMs: null });
+    expect(parse()).not.toHaveProperty('outputTiming');
+  });
+
   it('reads raw rate-limit values and tolerates missing or malformed headers', () => {
     const parse = (headers?: unknown) => parseActivityEvent(JSON.stringify({ request_id: 'r', rate_limit_headers: headers }));
     expect(parse({ 'retry-after': '020', 'x-ratelimit-empty': '', 'x-ratelimit-invalid': 1, 'x-ratelimit-control': 'x\ny' })?.rateLimitHeaders)

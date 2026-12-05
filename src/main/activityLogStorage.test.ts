@@ -34,6 +34,38 @@ describe('legacy file import', () => {
 describe('Antigravity migration, account backfill, covering indexes and WAL reader', () => {
   beforeEach(() => activityLog.clear());
 
+  it('reads ClickHouse session minima from the covering trace index for both passes', async () => {
+    const { openActivityDb } = await import('./activityDb');
+    const { clickhouseSessionsQuery } = await import('./activityStore');
+    const cutoff = daysAgo(1).getTime();
+    const first = daysAgo(2);
+    const firstActive = daysAgo(1, 9);
+    const beforeCutoff = daysAgo(3);
+    activityLog.append(event(daysAgo(0), { sessionId: 'spanning' }));
+    activityLog.append(event(first, { sessionId: 'spanning' }));
+    activityLog.append(event(firstActive, { sessionId: 'spanning' }));
+    activityLog.append(event(beforeCutoff, { sessionId: 'before' }));
+    activityLog.append(event(daysAgo(1)));
+
+    expect(activityLog.clickhouseSessions(cutoff)).toEqual([{ sessionId: 'spanning', at: firstActive.toISOString() }]);
+    expect(activityLog.clickhouseSessions(null)).toEqual([
+      { sessionId: 'before', at: beforeCutoff.toISOString() },
+      { sessionId: 'spanning', at: first.toISOString() },
+    ]);
+
+    activityLog.close();
+    const db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      for (const sinceMs of [cutoff, null]) {
+        const { sql, args } = clickhouseSessionsQuery(sinceMs);
+        const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map((r) => r.detail).join('\n');
+        expect(plan).toContain('USING COVERING INDEX requests_trace_session');
+        expect(plan).not.toMatch(/USING INDEX requests_trace_session|SCAN requests$/m);
+        if (sinceMs !== null) expect(plan).toContain('USING COVERING INDEX requests_by_day');
+      }
+    } finally { db.close(); }
+  });
+
   it('uses covering and source indexes for daySummaries and proxy page queries without full table scans', async () => {
     const { openActivityDb, SOURCE_KEY_SQL } = await import('./activityDb');
     activityLog.append(event(daysAgo(0), { requestId: 'p1' }));

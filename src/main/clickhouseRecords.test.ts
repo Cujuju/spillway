@@ -146,3 +146,21 @@ it('finds every queued record by an index, never a table scan', () => {
     expect(plan, spec.kind).toMatch(/SEARCH t USING (INTEGER PRIMARY KEY|(COVERING )?INDEX)/);
   }
 });
+
+it.each([
+  {
+    index: 'clickhouse_cdc_chunks_unsent',
+    sql: 'DELETE FROM clickhouse_cdc_chunks WHERE sent=0',
+    params: [],
+  },
+  {
+    index: 'clickhouse_mirror_at',
+    sql: 'DELETE FROM clickhouse_mirror WHERE kind IN (?,?,?) AND at<?',
+    params: ['usage-sample', 'usage-window', 'usage-span', AT],
+  },
+])('uses $index to prune ClickHouse rows', ({ index, sql, params }) => {
+  const { db } = setup();
+  const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail).join(' ');
+  expect(plan).toContain(`USING INDEX ${index}`);
+  expect(plan).not.toMatch(/\bSCAN\b/);
+});

@@ -44,6 +44,7 @@ const ALL_CURSORS = JSON.stringify(Object.fromEntries(RECORD_SPECS.map((s) => [s
 /** Adds record columns to v1 outbox state and (re)creates triggers; runs after every source table exists. */
 export function installClickHouseRecords(db: Db): void {
   db.exec(USAGE_TABLE);
+  db.exec('CREATE INDEX IF NOT EXISTS clickhouse_mirror_at ON clickhouse_mirror(kind, at)');
   const has = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
   if (!has('clickhouse_outbox', 'record_key')) db.exec("ALTER TABLE clickhouse_outbox ADD COLUMN record_key TEXT NOT NULL DEFAULT ''");
   // Installs exporting before records existed backfill them once.

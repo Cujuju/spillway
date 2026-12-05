@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS clickhouse_cdc_chunks(
  bytes BLOB,
  sent INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS clickhouse_cdc_chunks_unsent ON clickhouse_cdc_chunks(sent) WHERE sent=0;
 `;
 
 /** Streaming FastCDC chunker; holds at most CDC_MAX_BYTES regardless of body size. */

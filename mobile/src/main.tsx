@@ -7,6 +7,7 @@ import { paintTheme } from '@/lib/theme';
 import { ActivityToolbar, filterBuckets, FilterSheet, NO_FILTER, type ActivityFilter } from './ActivityFilters';
 import { Connection } from './Connection';
 import { Dashboard } from './Dashboard';
+import { Graphs } from './Graphs';
 import { createLiveActivity, LiveActivityEntry, LiveActivityScreen } from './LiveActivitySettings';
 import { DashboardSettingsEntry, DashboardSettingsScreen } from './OrderSettings';
 import { Overview } from './Overview';
@@ -74,6 +75,7 @@ function App() {
       accent: theme().palette.accentLight,
       background: theme().palette.background,
       tab: tab(),
+      graphs: 'true',
       // Settings renders its own large title; keep native UINavigationBar hidden on older iOS builds.
       subpage: tab() === 'connection' ? 'true' : 'false',
       editing: editing() || sheet() ? 'true' : 'false',
@@ -233,7 +235,7 @@ function App() {
     const current = () => { if (!document.hidden && !loading() && !busy()) void refresh(); };
     const switchTab = (event: Event) => {
       const value: unknown = event instanceof CustomEvent ? event.detail : null;
-      if (value === 'dashboard' || value === 'activity' || value === 'connection') open(value);
+      if (value === 'dashboard' || value === 'graphs' || value === 'activity' || value === 'connection') open(value);
       if (value === 'connection') void loadDesktops();
     };
     const reload = () => { if (!loading()) void refresh(); };
@@ -277,7 +279,7 @@ function App() {
 
   return (
     <div class="app-shell" classList={{ editing: editing() }}>
-      <main ref={mainRef} class="app-main" aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
+      <main ref={mainRef} class="app-main" aria-label={tab() === 'dashboard' ? 'Quota' : tab() === 'graphs' ? 'Graphs' : tab() === 'activity' ? 'Activity Overview' : 'Settings'}>
         <Show when={swiping()}>
           <div class="swipe-panel" data-panel-preview="" aria-hidden="true">{settingsIndex()}</div>
         </Show>
@@ -293,9 +295,13 @@ function App() {
                   </Show>
                   <Show when={snapshot()}
                     fallback={<Show when={loading()}><div class="card empty" role="status">Reading Spillway desktop…</div></Show>}>
-                    {(data) => <Show when={tab() === 'dashboard'} fallback={
-                      <div class="activity-body" classList={{ stale: stale() }} aria-busy={stale()}><Overview snapshot={activity()!} theme={theme()} /></div>
-                    }><Dashboard snapshot={data()} order={displayOrder()} /></Show>}
+                    {(data) => (
+                      <Show when={tab() === 'dashboard'} fallback={
+                        <Show when={tab() === 'graphs'} fallback={
+                          <div class="activity-body" classList={{ stale: stale() }} aria-busy={stale()}><Overview snapshot={activity()!} theme={theme()} /></div>
+                        }><Graphs snapshot={data()} order={displayOrder()} /></Show>
+                      }><Dashboard snapshot={data()} order={displayOrder()} onOrderChange={updateDisplayOrder} /></Show>
+                    )}
                   </Show>
                   <Show when={tab() === 'activity' && sheet() && snapshot()}>{(data) =>
                     <FilterSheet snapshot={data()} filter={filter()} onFilter={setFilter} onClose={() => setSheet(false)} />}</Show>

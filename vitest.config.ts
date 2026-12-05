@@ -11,7 +11,7 @@ export default defineConfig({
   // `cujuju-source`: toolkit packages run from src/, as typecheck reads them. `browser`: Solid's reactive build, not its server renderer.
   ssr: { resolve: { conditions: ['cujuju-source', 'browser'] } },
   test: {
-    include: ['src/**/*.test.ts', 'scripts/**/*.test.mts', 'appVersion.test.ts'], environment: 'node',
+    include: ['src/**/*.test.ts', 'mobile/src/**/*.test.ts', 'scripts/**/*.test.mts', 'appVersion.test.ts'], environment: 'node',
     ...(process.env.CI ? { testTimeout: CI_TEST_TIMEOUT_MS } : {}),
     ...(process.env.CI && process.platform === 'win32' ? { maxWorkers: WINDOWS_CI_WORKERS } : {}),
   },

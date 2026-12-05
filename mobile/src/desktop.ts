@@ -8,11 +8,12 @@ import {
 } from '@shared/mobileQuotaActivity';
 import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 
-export type MobileTab = 'dashboard' | 'activity' | 'connection';
+export type MobileTab = 'dashboard' | 'graphs' | 'activity' | 'connection';
 export interface MobileResume { tab: MobileTab; range: MobileRange; loadedRange: MobileRange; snapshot: MobileSnapshot }
 type Chrome = {
   scheme: 'dark' | 'light' | 'system';
   tab: MobileTab;
+  graphs?: 'true' | 'false';
   subpage?: 'true' | 'false';
   accent: string;
   background: string;

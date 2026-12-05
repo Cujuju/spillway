@@ -97,7 +97,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         do {
             switch action {
             case "chrome":
-                if let tab = body["tab"], tab == "dashboard" || tab == "activity" || tab == "connection" {
+                if let tab = body["tab"], tab == "dashboard" || tab == "graphs" || tab == "activity" || tab == "connection" {
                     lastTab = tab
                 }
                 self.controller?.applyChrome(body)
@@ -224,7 +224,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     lastSnapshot = cached
                 }
                 guard let lastSnapshot, activeID == nil || lastSnapshot.desktopID == activeID else { return ("null", nil) }
-                let tab = try json(lastTab)
+                let resumeTab = lastTab == "graphs" && page != bundledPage ? "dashboard" : lastTab
+                let tab = try json(resumeTab)
                 let range = try json(lastRange)
                 let loadedRange = try json(lastSnapshot.range)
                 return ("{\"tab\":\(tab),\"range\":\(range),\"loadedRange\":\(loadedRange),\"snapshot\":\(lastSnapshot.payload)}", nil)

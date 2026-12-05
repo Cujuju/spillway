@@ -60,16 +60,31 @@ export function parseForEdit(text: string): Document {
   return doc;
 }
 
-/** Every group under `api-keys`, in file order. Entries without a name are skipped: the editor cannot address them. */
+const duplicateName = (family: ApiKeyFamily, name: string) =>
+  `Fix config.user.yaml first: two api-keys.${family} groups are named "${name}". Rename or remove one.`;
+
+/** Index of the group named `name` in `family`, or -1; throws when the name is not unique, since edits address groups by name. */
+function groupIndex(doc: Document, family: ApiKeyFamily, name: string): number {
+  const seq = doc.getIn([ROOT, family]);
+  if (!isSeq(seq)) return -1;
+  const index = seq.items.findIndex((i) => isMap(i) && i.get('name') === name);
+  if (index >= 0 && seq.items.findLastIndex((i) => isMap(i) && i.get('name') === name) !== index) throw new Error(duplicateName(family, name));
+  return index;
+}
+
+/** Every group under `api-keys`, in file order. Entries without a name are skipped: the editor cannot address them. Throws on a duplicate name in a family. */
 export function readGroups(doc: Document): ApiProviderGroup[] {
   const groups: ApiProviderGroup[] = [];
   for (const family of API_KEY_FAMILIES) {
     const seq = doc.getIn([ROOT, family]);
     if (!isSeq(seq)) continue;
+    const seen = new Set<string>();
     for (const item of seq.items) {
       if (!isMap(item)) continue;
       const name = str(item.get('name'));
       if (!name) continue;
+      if (seen.has(name)) throw new Error(duplicateName(family, name));
+      seen.add(name);
       const keys = isSeq(item.get('keys')) ? (item.get('keys') as YAMLSeq).items.flatMap((node) => {
         const key = keyOf(node);
         return key ? [{ id: keyId(key), masked: maskKey(key), ...(isMap(node) && node.get('disabled') === true ? { disabled: true } : {}),
@@ -105,9 +120,8 @@ function familySeq(doc: Document, family: ApiKeyFamily): YAMLSeq {
 }
 
 function findGroup(doc: Document, family: ApiKeyFamily, name: string): YAMLMap | null {
-  const seq = doc.getIn([ROOT, family]);
-  if (!isSeq(seq)) return null;
-  return (seq.items.find((i) => isMap(i) && i.get('name') === name) as YAMLMap | undefined) ?? null;
+  const index = groupIndex(doc, family, name);
+  return index < 0 ? null : (doc.getIn([ROOT, family, index]) as YAMLMap);
 }
 
 /** Changes a key's routing state without removing its secret or per-key options. */
@@ -219,11 +233,11 @@ export function applyDraft(doc: Document, draft: ApiProviderDraft, target: ApiPr
 
 /** Removes a group; drops the family list and the `api-keys` section once empty. */
 export function removeGroup(doc: Document, family: ApiKeyFamily, name: string): void {
-  const seq = doc.getIn([ROOT, family]);
-  const index = isSeq(seq) ? seq.items.findIndex((i) => isMap(i) && i.get('name') === name) : -1;
+  const index = groupIndex(doc, family, name);
   if (index < 0) throw new Error(CHANGED_ON_DISK);
-  (seq as YAMLSeq).items.splice(index, 1);
-  if ((seq as YAMLSeq).items.length === 0) doc.deleteIn([ROOT, family]);
+  const seq = doc.getIn([ROOT, family]) as YAMLSeq;
+  seq.items.splice(index, 1);
+  if (seq.items.length === 0) doc.deleteIn([ROOT, family]);
   const root = doc.get(ROOT);
   if (isMap(root) && root.items.length === 0) doc.delete(ROOT);
 }

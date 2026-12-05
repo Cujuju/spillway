@@ -4,7 +4,7 @@ import { CAPTURE_BODY_LIMIT, DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
 import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_OUTBOX_BYTES, CLICKHOUSE_SOURCE_LABEL_MAX, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig, validateClickHouseCredentials } from '@shared/clickhouse';
 import { openActivityDb } from './activityDb';
 import { ArchiveStore } from './archiveStore';
-import { ClickHouseStore } from './clickhouseStore';
+import { CLICKHOUSE_SCHEMA, ClickHouseStore } from './clickhouseStore';
 import { encodeClickHouseLine, type OutboxRow } from './clickhouseLine';
 import { ActivityLog } from './activityStore';
 import { parseActivityEvent } from './sse';
@@ -40,7 +40,18 @@ it('retains unacknowledged rows above the old outbox budget and rejects invalid 
   db.prepare('UPDATE clickhouse_export SET queued_bytes=?').run(CLICKHOUSE_OUTBOX_BYTES);
   store.append(fact(1)); expect(store.status()).toMatchObject({ queued: 2, discarded: 0 });
   store.append({ ...fact(), record: { huge: 'x'.repeat(CLICKHOUSE_BATCH_BYTES) } }); store.append({ ...fact(), at: 'invalid' });
-  expect(store.status()).toMatchObject({ queued: 2, discarded: 2, oversized: 1 });
+  expect(store.status()).toMatchObject({ queued: 2, discarded: 2, discardedBy: { oversized: 1, invalidTime: 1 } });
+});
+it('keeps discarded the sum of its reasons and attributes legacy counts once', () => {
+  const { db, store } = setup();
+  db.exec('DROP TRIGGER clickhouse_discards_total; DROP TABLE clickhouse_discards; UPDATE clickhouse_export SET discarded=10,oversized=3');
+  db.exec(CLICKHOUSE_SCHEMA); db.exec(CLICKHOUSE_SCHEMA);
+  expect(store.status()).toMatchObject({ discarded: 10, discardedBy: { unattributed: 7, oversized: 3, sourceGone: 0 } });
+  enable(store); store.append({ ...fact(), at: 'invalid' });
+  const { discarded, discardedBy } = store.status();
+  expect(discardedBy.invalidTime).toBe(1); expect(discarded).toBe(Object.values(discardedBy).reduce((sum, n) => sum + n, 0));
+  // A downgraded build adds to the total only; the remainder stays unattributed.
+  db.exec('UPDATE clickhouse_export SET discarded=discarded+5'); expect(store.status().discardedBy.unattributed).toBe(12);
 });
 it('retries identical bytes, preserves new rows during upload, and binds acknowledgments to destination', () => {
   const { store } = setup(); enable(store); store.append(fact()); const b = store.prepare()!;
@@ -48,7 +59,7 @@ it('retries identical bytes, preserves new rows during upload, and binds acknowl
   store.append(fact(1)); store.acknowledge(b.token, 'wrong'); expect(store.status().queued).toBe(2);
   store.acknowledge(b.token, b.destination); expect(store.status()).toMatchObject({ queued: 1, acknowledged: 1, attempts: 0 });
   // A new destination discards the old queue instead of refusing; an old-destination acknowledgment no longer applies.
-  const late = store.prepare()!; store.configure({ ...config, tablePrefix: 'other' }); expect(store.status()).toMatchObject({ queued: 0, discarded: 1 });
+  const late = store.prepare()!; store.configure({ ...config, tablePrefix: 'other' }); expect(store.status()).toMatchObject({ queued: 0, discarded: 1, discardedBy: { destination: 1 } });
   store.acknowledge(late.token, late.destination); expect(store.status().acknowledged).toBe(1);
 });
 it('applies current label and content policy at prepare time without changing stored content', () => {
@@ -92,9 +103,9 @@ it('pages backfill within a batch budget and pauses at the outbox budget', () =>
   store.acknowledge(first.token, first.destination); expect(store.prepare()!.rows).toBe(1); expect(store.status().backfilling).toBe(false);
 });
 it('clears outbox on archive clear and Activity clear', () => {
-  const { archive, store, dir } = setup(); enable(store); observe(archive); archive.clear(); expect(store.status()).toMatchObject({ queued: 0, discarded: 1, backfilling: false });
+  const { archive, store, dir } = setup(); enable(store); observe(archive); archive.clear(); expect(store.status()).toMatchObject({ queued: 0, discarded: 1, discardedBy: { dataCleared: 1 }, backfilling: false });
   const log = new ActivityLog({ activityDb: path.join(dir, 'other.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 7 });
-  try { log.clickhouseConfigure(config); log.clickhousePrepare(); log.archiveObserve(parseActivityEvent('{"request_id":"clear","trace_id":"clear-trace"}')!); log.clear(); expect(log.clickhouseStatus()).toMatchObject({ queued: 0, discarded: 1 }); } finally { log.close(); }
+  try { log.clickhouseConfigure(config); log.clickhousePrepare(); log.archiveObserve(parseActivityEvent('{"request_id":"clear","trace_id":"clear-trace"}')!); log.clear(); expect(log.clickhouseStatus()).toMatchObject({ queued: 0, discarded: 1, discardedBy: { dataCleared: 1 } }); } finally { log.close(); }
 });
 it('maintains queue totals through every removal path and caps backfill snapshots per step', () => {
   const { db, archive, store } = setup(); enable(store);
@@ -106,12 +117,12 @@ it('maintains queue totals through every removal path and caps backfill snapshot
   const batch = store.prepare()!; store.acknowledge(batch.token, batch.destination); check();
   db.prepare("INSERT INTO clickhouse_outbox(kind,trace_id,at,capture_state,record,content,bytes) VALUES('attempt','budget',?,'','{}',NULL,?)").run(fact().at, CLICKHOUSE_OUTBOX_BYTES);
   check(); store.append(fact(1)); check(); expect(store.status()).toMatchObject({ queued: 2, discarded: 0 });
-  store.clear(); check();
+  store.clear(); check(); expect(store.status().discardedBy.queueCleared).toBe(2);
   const large = { ...fact(), record: { huge: '' } };
   const overhead = Buffer.byteLength(encodeClickHouseLine({ seq: Number.MAX_SAFE_INTEGER, kind: large.kind, trace_id: large.traceId, at: large.at, capture_state: large.captureState, record: JSON.stringify(large.record), content: null }, config, '0'.repeat(32), false));
   large.record.huge = 'x'.repeat(CLICKHOUSE_BATCH_BYTES - overhead);
   store.append(large); check(); store.configure({ ...config, sourceLabel: 'x'.repeat(CLICKHOUSE_SOURCE_LABEL_MAX) });
-  const oversizedBatch = store.prepare()!; expect(oversizedBatch.rows).toBe(1); store.acknowledge(oversizedBatch.token, oversizedBatch.destination); check(); expect(store.status().oversized).toBe(0);
+  const oversizedBatch = store.prepare()!; expect(oversizedBatch.rows).toBe(1); store.acknowledge(oversizedBatch.token, oversizedBatch.destination); check(); expect(store.status().discardedBy.oversized).toBe(0);
   store.append(fact()); archive.clear(); check(); expect(store.status().queuedBytes).toBe(0);
   store.configure({ ...config, enabled: false });
   db.transaction(() => { for (let n = 0; n <= CLICKHOUSE_BATCH_ROWS; n++) observe(archive, `bounded-${n}`); })();

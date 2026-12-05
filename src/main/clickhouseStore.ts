@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { zstdDecompressSync } from 'node:zlib';
-import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_OUTBOX_BYTES, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig, type ClickHouseBatch, type ClickHouseConfig, type ClickHouseStatus, type ClickHouseStoreName } from '@shared/clickhouse';
+import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_DISCARD_REASONS, CLICKHOUSE_OUTBOX_BYTES, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig, type ClickHouseBatch, type ClickHouseConfig, type ClickHouseDiscardReason, type ClickHouseStatus, type ClickHouseStoreName } from '@shared/clickhouse';
 import type { Db } from './activityDb';
 import type { ArchiveFact, ArchiveFactSink, ArchiveStore } from './archiveStore';
 import { pieceBytes, rebuild, type PieceDetail } from './archivePieces';
@@ -16,6 +16,9 @@ const RETRY_JITTER_FRACTION = 0.5;
 const RAW_DELIVERY_DESTINATION = 'clickhouseRawDeliveryDestination';
 const CDC_DELIVERY_DESTINATION = 'clickhouseCdcDeliveryDestination';
 const localPieceIds = (list = '') => list.split(',').map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+// A trigger adds each reason's count to clickhouse_export.discarded; `unattributed` is the remainder older builds wrote.
+// The legacy oversized column seeds its reason once.
+const STORED_DISCARD_REASONS = CLICKHOUSE_DISCARD_REASONS.filter((r) => r !== 'unattributed');
 export const CLICKHOUSE_SCHEMA = `
 DROP TABLE IF EXISTS clickhouse_batch; DROP TABLE IF EXISTS clickhouse_queue; DROP TABLE IF EXISTS clickhouse_state;
 CREATE TABLE IF NOT EXISTS clickhouse_export (
@@ -26,6 +29,12 @@ CREATE TABLE IF NOT EXISTS clickhouse_export (
  queued_rows INTEGER NOT NULL DEFAULT 0, queued_bytes INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO clickhouse_export(singleton) VALUES(1);
+CREATE TABLE IF NOT EXISTS clickhouse_discards (reason TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);
+INSERT OR IGNORE INTO clickhouse_discards(reason,n) SELECT 'oversized',oversized FROM clickhouse_export;
+INSERT OR IGNORE INTO clickhouse_discards(reason) VALUES ${STORED_DISCARD_REASONS.map((r) => `('${r}')`).join(',')};
+CREATE TRIGGER IF NOT EXISTS clickhouse_discards_total AFTER UPDATE OF n ON clickhouse_discards BEGIN
+ UPDATE clickhouse_export SET discarded=discarded+NEW.n-OLD.n;
+END;
 CREATE TABLE IF NOT EXISTS clickhouse_outbox (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, trace_id TEXT NOT NULL, at TEXT NOT NULL,
  thread_id TEXT NOT NULL DEFAULT '', expired INTEGER NOT NULL DEFAULT 0, capture_state TEXT NOT NULL, record TEXT NOT NULL, content TEXT, bytes INTEGER NOT NULL
@@ -40,7 +49,7 @@ CREATE TRIGGER IF NOT EXISTS clickhouse_outbox_delete AFTER DELETE ON clickhouse
 END;
 ` + CDC_SCHEMA;
 export const clickhouseDestination = (c: ClickHouseConfig): string => createHash('sha256').update(JSON.stringify([c.endpoint, c.database, c.tablePrefix])).digest('hex');
-type State = { source_id: string; config: string; record_cursors: string; acknowledged: number; discarded: number; oversized: number; content_expired: number; last_ack: string | null; error: string | null; attempts: number; next_attempt: number; backfill_cursor: string | null };
+type State = { source_id: string; config: string; record_cursors: string; acknowledged: number; discarded: number; content_expired: number; last_ack: string | null; error: string | null; attempts: number; next_attempt: number; backfill_cursor: string | null };
 
 export class ClickHouseStore implements ArchiveFactSink {
   constructor(private db: Db, private archive: ArchiveStore) {}
@@ -71,6 +80,7 @@ export class ClickHouseStore implements ArchiveFactSink {
     this.db.prepare('INSERT OR REPLACE INTO archive_meta(key,value) VALUES(?,?)').run(CDC_DELIVERY_DESTINATION, destination);
   }
   private totals(): { n: number; bytes: number } { return this.db.prepare('SELECT queued_rows AS n,queued_bytes AS bytes FROM clickhouse_export').get() as { n: number; bytes: number }; }
+  private discard(reason: ClickHouseDiscardReason, n: number): void { if (n) this.db.prepare('UPDATE clickhouse_discards SET n=n+? WHERE reason=?').run(n, reason); }
   configure(raw: ClickHouseConfig): void {
     const next = validateClickHouseConfig(raw), prev = this.config();
     this.db.transaction(() => {
@@ -78,7 +88,8 @@ export class ClickHouseStore implements ArchiveFactSink {
       const changed = destination !== clickhouseDestination(prev);
       if (changed) {
         // Queued rows belong to the old destination; backfill below re-sends everything still stored locally.
-        this.db.prepare('UPDATE clickhouse_export SET discarded=discarded+?,attempts=0,next_attempt=0').run(this.totals().n);
+        this.discard('destination', this.totals().n);
+        this.db.exec('UPDATE clickhouse_export SET attempts=0,next_attempt=0');
         this.db.exec('DELETE FROM clickhouse_outbox; UPDATE archive_pieces SET sent=0, sent_raw=0; DELETE FROM clickhouse_cdc_chunks');
         this.bindRawDelivery(destination);
         this.bindCdcDelivery(destination);
@@ -98,10 +109,8 @@ export class ClickHouseStore implements ArchiveFactSink {
       const record = JSON.stringify(fact.record), content = !config.includeBodies || fact.content === null ? null : JSON.stringify(fact.content);
       const thread = fact.content ? (fact.content as PieceDetail).thread : (this.db.prepare('SELECT thread_id FROM archive_entries WHERE trace_id=?').get(fact.traceId) as { thread_id: string | null } | undefined)?.thread_id;
       const row: OutboxRow = { thread_id: thread ?? '', seq: Number.MAX_SAFE_INTEGER, kind: fact.kind, trace_id: fact.traceId, at: fact.at, capture_state: fact.captureState, record, content: null };
-      if (!Number.isFinite(Date.parse(fact.at))) { this.db.exec('UPDATE clickhouse_export SET discarded=discarded+1'); return; }
-      if (Buffer.byteLength(encodeClickHouseLine(row, config, this.state().source_id, false)) > CLICKHOUSE_BATCH_BYTES) {
-        this.db.exec('UPDATE clickhouse_export SET discarded=discarded+1,oversized=oversized+1'); return;
-      }
+      if (!Number.isFinite(Date.parse(fact.at))) { this.discard('invalidTime', 1); return; }
+      if (Buffer.byteLength(encodeClickHouseLine(row, config, this.state().source_id, false)) > CLICKHOUSE_BATCH_BYTES) { this.discard('oversized', 1); return; }
       const bytes = outboxBytes({ ...row, content });
       this.db.prepare('INSERT INTO clickhouse_outbox(kind,trace_id,at,capture_state,record,content,bytes,thread_id) VALUES(?,?,?,?,?,?,?,?)').run(fact.kind, fact.traceId, fact.at, fact.captureState, record, content, bytes, thread ?? '');
 
@@ -238,7 +247,7 @@ export class ClickHouseStore implements ArchiveFactSink {
         if (bytes >= CLICKHOUSE_BATCH_BYTES) break;
       }
       for (const seq of gone) this.db.prepare('DELETE FROM clickhouse_outbox WHERE seq=?').run(seq);
-      if (gone.length) this.db.prepare('UPDATE clickhouse_export SET discarded=discarded+?').run(gone.length);
+      this.discard('sourceGone', gone.length);
       if (!rows) return null;
       const token = `${destination}:${last}:${[...sent].join(',')}:${[...sentRaw].join(',')}:${[...sentCdc].join(',')}`;
       return { token, destination, pieces, rawPieces: rawPieces.length ? Buffer.concat(rawPieces) : undefined, facts, rows, attempts: state.attempts, nextAttemptAt: state.next_attempt };
@@ -280,13 +289,18 @@ export class ClickHouseStore implements ArchiveFactSink {
   }
   clear(): void {
     this.db.transaction(() => {
-      this.db.prepare("UPDATE clickhouse_export SET discarded=discarded+?,error=NULL,backfill_cursor=NULL,record_cursors='{}'").run(this.totals().n);
+      this.discard('queueCleared', this.totals().n);
+      this.db.exec("UPDATE clickhouse_export SET error=NULL,backfill_cursor=NULL,record_cursors='{}'");
       this.db.exec('DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0');
     })();
   }
   status(): Omit<ClickHouseStatus, 'hasCredentials' | 'running' | 'paused'> {
     const r = this.state(), totals = this.totals();
     const oldest = this.db.prepare('SELECT at FROM clickhouse_outbox ORDER BY seq LIMIT 1').get() as { at: string } | undefined;
-    return { config: this.config(), queued: totals.n, queuedBytes: totals.bytes, oldestQueuedAt: oldest?.at ?? null, acknowledged: r.acknowledged, discarded: r.discarded, oversized: r.oversized, contentExpired: r.content_expired, attempts: r.attempts, nextAttemptAt: r.next_attempt, lastAcknowledgedAt: r.last_ack, error: r.error, backfilling: this.config().enabled && (r.backfill_cursor !== null || r.record_cursors !== '{}') };
+    const discardedBy = Object.fromEntries(CLICKHOUSE_DISCARD_REASONS.map((reason) => [reason, 0])) as Record<ClickHouseDiscardReason, number>;
+    let attributed = 0;
+    for (const { reason, n } of this.db.prepare('SELECT reason,n FROM clickhouse_discards').all() as { reason: ClickHouseDiscardReason; n: number }[]) { discardedBy[reason] = n; attributed += n; }
+    discardedBy.unattributed = r.discarded - attributed;
+    return { config: this.config(), queued: totals.n, queuedBytes: totals.bytes, oldestQueuedAt: oldest?.at ?? null, acknowledged: r.acknowledged, discarded: r.discarded, discardedBy, contentExpired: r.content_expired, attempts: r.attempts, nextAttemptAt: r.next_attempt, lastAcknowledgedAt: r.last_ack, error: r.error, backfilling: this.config().enabled && (r.backfill_cursor !== null || r.record_cursors !== '{}') };
   }
 }

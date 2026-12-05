@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_CONSOLE_LINES, MIN_CONSOLE_LINES } from '@cujuju/electron-notices';
 import { noticeDelivery, noticeView } from './notice';
 import { DEFAULT_SETTINGS, DEFAULT_TRAY_LOOK, DEFAULT_UPDATE_INSTALL_MINUTE, UPDATE_INSTALL_MODES, normalizeSettings, proxyConfigChanged } from './settings';
+import { THINKING_BOARD_VERSION } from './thinkingBoard';
 
 describe('normalizeSettings', () => {
   it('validates notification delivery, style and console lines', () => {
@@ -27,6 +28,27 @@ describe('normalizeSettings', () => {
     for (const zipCode of [12345, '1234', '123456', 'abcde']) {
       expect(normalizeSettings({ activity: { zipCode } }).activity.zipCode).toBe('');
     }
+  });
+
+  it('keeps a non-empty setting only on kinds and alternatives panels', () => {
+    const thinkingBoard = {
+      version: THINKING_BOARD_VERSION,
+      tiles: null,
+      panels: {
+        kinds: { kind: 'kinds', setting: 'high' },
+        alternatives: { kind: 'alternatives', setting: 'medium' },
+        verdict: { kind: 'verdict', rank: 0, setting: 'high' },
+        nonString: { kind: 'kinds', setting: 1 },
+        empty: { kind: 'alternatives', setting: '' },
+      },
+    };
+    expect(normalizeSettings({ activity: { thinkingBoard } }).activity.thinkingBoard.panels).toStrictEqual({
+      kinds: { kind: 'kinds', setting: 'high' },
+      alternatives: { kind: 'alternatives', setting: 'medium' },
+      verdict: { kind: 'verdict', rank: 0 },
+      nonString: { kind: 'kinds' },
+      empty: { kind: 'alternatives' },
+    });
   });
 
   it('keeps only non-empty string account overrides', () => {

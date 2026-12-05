@@ -113,6 +113,7 @@ export function RateLimitHealthPanel(props: {
                             <div class="muted">
                               vs {tokPerSec(m.baselineTokPerSec)}{speedDelta() ? ` (${speedDelta()})` : ''}
                             </div>
+                            <div class="muted">{m.recentDecodeCount.toLocaleString(appLocale())} matched {m.recentDecodeCount === 1 ? 'stream' : 'streams'}</div>
                           </Show>
                         </td>
                         <td class="tabular num">
@@ -130,7 +131,7 @@ export function RateLimitHealthPanel(props: {
                           {m.overloaded.toLocaleString(appLocale())}
                         </td>
                         <td class="tabular num">
-                          <HoverTip title={`${m.model || 'Model'} accounts (last 60m)`} rows={accountTipRows(m.accounts, props.account)}>
+                          <HoverTip title={`${m.model || 'Model'} accounts (last 60m) · speed across all recent streams`} rows={accountTipRows(m.accounts, props.account)}>
                             <span class="health-accounts">{m.accounts.length.toLocaleString(appLocale())}</span>
                           </HoverTip>
                         </td>

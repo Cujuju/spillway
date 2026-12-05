@@ -194,7 +194,7 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
   }
   for (const b of baselines) {
     const group = groups.get(keyFor(b));
-    if (!group) continue;
+    if (!group || b.authIndex === null) continue;
     if (b.oldestBaselineAt) {
       const expiryMs = Date.parse(b.oldestBaselineAt) + HEALTH_BASELINE_MS + HEALTH_WINDOW_MS;
       if (Number.isFinite(expiryMs)) baselineExpiryMs = Math.min(baselineExpiryMs, expiryMs);

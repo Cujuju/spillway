@@ -77,6 +77,16 @@ it('keeps matching account baselines when proxy traffic shifts to a steady slowe
   ]);
 });
 
+it('keeps unattributed streams and failures visible without comparing unknown accounts', () => {
+  add(prior, { authIndex: null }, 10);
+  add(recent, { authIndex: null, outputTokens: 20 }, 3);
+  add(recent, { authIndex: null, failed: true, statusCode: 503, error: 'rate limit' });
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models).toMatchObject([{
+    status: 'overloaded', overloaded: 1, recentAttempts: 4, recentDecodeCount: 3, recentTokPerSec: 20,
+    baselineTokPerSec: null, tpsRatio: null, ttftRatio: null, reasons: ['1 overload'],
+  }]);
+});
+
 it.each([
   { reasoningEffort: 'high' }, { tier: 'flex' }, { upstreamTransport: 'websocket' },
 ])('matches a change in workload or route %j within the same account', (cohort) => {

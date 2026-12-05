@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, Show } from 'solid-js';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
 import type { Theme } from '@shared/themes';
 import { appLocale, appTimeZone } from '@shared/timeFormat';
-import { pooledTokPerSec } from '@shared/decodeSpeed';
+import { pooledSpeed } from '@/lib/streamSpeed';
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { ActivityRhythm } from '@/components/ActivityRhythm';
 import { costText, countRows, formatMetric, hitRate, savings } from '@/components/activityFormat';
@@ -34,7 +34,7 @@ export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
         </div>
         <div class="stat-secondary">
           <Stat label="Requests" value={total().requests.toLocaleString(appLocale())} />
-          <Stat label="Est. speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))} />
+          <Stat label={pooledSpeed(total()).basis === 'estimated' ? 'Est. speed' : 'Speed'} value={tokPerSec(pooledSpeed(total()).value)} />
           <Stat label="Cache hit" value={hitRate(total())} />
           <Stat label="Cache saved" value={usd(savings(total()))} />
         </div>

@@ -123,7 +123,14 @@ export interface FakeEvent {
   at: string; request_id: string; upstream_id: string; selection_id: string; provider: string; model: string; auth_index: string;
   stream: boolean; failed: boolean; status_code: number; error?: string; latency_ms: number; ttft_ms: number;
   input_tokens: number; output_tokens: number; cached_tokens: number; cache_creation_tokens: number; session_id: string; session_kind: string; user_agent: string;
+  output_timing?: Record<string, unknown>;
 }
+/** Demo output timing: usage arrives this long after the last output chunk. */
+const DEMO_USAGE_TAIL_MS = 50;
+/** Share of a reply's tokens reported on its first output chunk. */
+const DEMO_FIRST_CHUNK_SHARE = 0.01;
+/** Tokens per streamed output event. */
+const DEMO_TOKENS_PER_EVENT = 8;
 interface WindowState { used: number; resetsAt: number | null }
 export interface DemoData {
   now: number;
@@ -218,6 +225,18 @@ export function generate(now: number, activityDays = ACTIVITY_DAYS): DemoData {
           cached_tokens: cached, cache_creation_tokens: failed || !apart ? 0 : Math.floor(rand() * 4000),
           ...(subagent ? { session_id: `${root}:agent:${session.agent}`, session_kind: 'subagent', parent_session_id: root } : { session_id: opusTurn ? `claude:demo-opus:${opusKey}` : root, session_kind: 'root' }), user_agent: account.userAgent.replace(/\/[^ ]+/, account.provider === 'claude' ? changedSettings ? '/2.1.317' : '/2.1.316' : changedSettings ? '/0.166.0' : '/0.165.0'),
         });
+        // After the settings change the demo proxy reports output timing; derived without rand() so other fixtures stay stable.
+        const latest = events.at(-1)!;
+        if (changedSettings && !failed && latest.latency_ms - DEMO_USAGE_TAIL_MS > latest.ttft_ms) {
+          const firstOutputTokens = Math.max(1, Math.round(latest.output_tokens * DEMO_FIRST_CHUNK_SHARE));
+          const usageReported = !(account.provider === 'codex' && i % 7 === 0);
+          latest.output_timing = { version: 1, status: 'measured', first_output_ms: latest.ttft_ms, last_output_ms: latest.latency_ms - DEMO_USAGE_TAIL_MS,
+            output_events: Math.max(2, Math.round(latest.output_tokens / DEMO_TOKENS_PER_EVENT)), first_event_ms: latest.ttft_ms, terminal_ms: latest.latency_ms, usage_ms: latest.latency_ms,
+            generated_tokens: latest.output_tokens, first_output_tokens: usageReported ? firstOutputTokens : null,
+            interval_tokens: usageReported ? latest.output_tokens - firstOutputTokens : null,
+            interval_token_basis: usageReported ? 'cumulative_usage_delta' : 'unavailable', ...(usageReported ? {} : { interval_tokens_reason: 'first_output_usage_unreported' }),
+            hidden_reasoning: thinking > 0 ? 'present' : 'absent' };
+        }
         if (failed) continue;
         lastUsed.set(account.authIndex, at);
         for (const spec of account.windows) {

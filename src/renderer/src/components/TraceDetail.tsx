@@ -1,6 +1,7 @@
 import { CornerLeftUp, FileArchive, FileDown, ListTree } from '@/lib/icons';
 import { For, Show, type JSX } from 'solid-js';
-import { pooledTokPerSec } from '@shared/decodeSpeed';
+import { pooledSpeed } from '../lib/streamSpeed';
+import { speedSamplesText } from './SpeedValue';
 import type { TraceAttempt, TraceNode } from '@shared/sessionTrace';
 import { DIAGNOSTIC_LIMITS } from '@shared/diagnosticBundle';
 import { shownText } from '../store';
@@ -19,6 +20,7 @@ const OWN_USAGE_NOTE = 'Totals cover this node only; parent and child costs are 
 
 function Stats(props: { n: TraceNode }) {
   const m = () => props.n.metrics;
+  const speed = () => pooledSpeed(m());
   return (
     <div class="stat-strip inset">
       <HoverTip layout="block" title="Cost" rows={[{ label: 'Priced', value: m().priced.toLocaleString(appLocale()) }, { label: 'Unpriced', value: m().unpriced.toLocaleString(appLocale()) }]}>
@@ -40,10 +42,10 @@ function Stats(props: { n: TraceNode }) {
       <HoverTip layout="block" title="Latency" rows={[
         { label: 'Samples', value: m().latencyCount.toLocaleString(appLocale()) },
         { label: 'TTFT samples', value: m().ttftCount.toLocaleString(appLocale()) },
-        { label: 'Est. stream speed', value: tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount)) },
-        { label: 'Speed samples', value: m().decodeCount.toLocaleString(appLocale()) },
+        { label: speed().basis === 'estimated' ? 'Est. stream speed' : 'Stream speed', value: tokPerSec(speed().value) },
+        { label: 'Speed samples', value: speedSamplesText(speed()) },
       ]}>
-        <div class="stat-cell"><div class="stat-label">Avg latency</div><div class="stat-value">{meanText(m().latencySumMs, m().latencyCount)}</div><div class="stat-sub">TTFT {meanText(m().ttftSumMs, m().ttftCount)}{m().decodeCount > 0 ? ` · ${tokPerSec(pooledTokPerSec(m().decodeTokens, m().decodeMs, m().decodeCount))}` : ''}</div></div>
+        <div class="stat-cell"><div class="stat-label">Avg latency</div><div class="stat-value">{meanText(m().latencySumMs, m().latencyCount)}</div><div class="stat-sub">TTFT {meanText(m().ttftSumMs, m().ttftCount)}{speed().value !== null ? ` · ${speed().basis === 'estimated' ? '≈' : ''}${tokPerSec(speed().value)}` : ''}</div></div>
       </HoverTip>
       <div class="stat-cell"><div class="stat-label">Active</div><div class="stat-value">{dateTime(props.n.lastAt)}</div><div class="stat-sub">since {dateTime(props.n.firstAt)}</div></div>
     </div>

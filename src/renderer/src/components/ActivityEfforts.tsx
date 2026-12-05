@@ -1,7 +1,9 @@
 import { For } from 'solid-js';
-import { pooledTokPerSec, STREAM_SPEED_HELP } from '@shared/decodeSpeed';
+import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
+import { pooledSpeed } from '../lib/streamSpeed';
+import { SpeedValue, speedSamplesText } from './SpeedValue';
 import { timingMean, type ModelEffortRow } from '../lib/activityStats';
-import { compactNumber, tokPerSec } from '../lib/format';
+import { compactNumber } from '../lib/format';
 import { costText } from './activityFormat';
 import { InfoTip } from './ChartTip';
 import { ProviderGlyph } from './ui';
@@ -27,7 +29,7 @@ export const EffortsInfo = () => <InfoTip title="Model and effort" rows={ABOUT_R
 export function EffortsTable(props: { rows: ModelEffortRow[] }) {
   return (
     <table class="table dense">
-      <thead><tr><th>Effective model</th><th>Effort</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Cache write</th><th class="num">API cost</th><th class="num">Mean first token</th><th class="num">Mean total time</th><th class="num" title={STREAM_SPEED_HELP}>Est. speed</th></tr></thead>
+      <thead><tr><th>Effective model</th><th>Effort</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Cache write</th><th class="num">API cost</th><th class="num">Mean first token</th><th class="num">Mean total time</th><th class="num" title={STREAM_SPEED_HELP}>Stream speed</th></tr></thead>
       <tbody>
         <For each={props.rows} fallback={<tr><td colSpan={11} class="muted">No requests match this range and filters.</td></tr>}>
           {(r) => <tr>
@@ -41,7 +43,7 @@ export function EffortsTable(props: { rows: ModelEffortRow[] }) {
             <td class="tabular num" title={`${r.summary.unpricedRequests} unpriced requests excluded`}>{costText(r.summary)}</td>
             <td class="tabular num">{mean(r.summary.ttftSumMs, r.summary.ttftCount)}<div class="muted">n={r.summary.ttftCount.toLocaleString(appLocale())}</div></td>
             <td class="tabular num">{mean(r.summary.latencySumMs, r.summary.latencyCount)}<div class="muted">n={r.summary.latencyCount.toLocaleString(appLocale())}</div></td>
-            <td class="tabular num">{tokPerSec(pooledTokPerSec(r.summary.decodeTokens, r.summary.decodeMs, r.summary.decodeCount))}<div class="muted">n={r.summary.decodeCount.toLocaleString(appLocale())}</div></td>
+            <td class="tabular num"><SpeedValue speed={pooledSpeed(r.summary)} /><div class="muted">{speedSamplesText(pooledSpeed(r.summary))}</div></td>
           </tr>}
         </For>
       </tbody>

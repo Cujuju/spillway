@@ -1,5 +1,7 @@
 import { createMemo, Show, type JSX } from 'solid-js';
-import { pooledTokPerSec, STREAM_SPEED_HELP } from '@shared/decodeSpeed';
+import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
+import { pooledSpeed } from '../lib/streamSpeed';
+import { speedSamplesText } from './SpeedValue';
 import { inScope, type ActivityScope } from '@shared/activityScope';
 import type { CompareReport } from '@shared/activityCompare';
 import {
@@ -91,8 +93,8 @@ export function ActivityOverview(props: {
         <Stat label="API cost" value={costText(total())} sub="at list prices" info={<ActivityInfo unpriced={unpriced()} />} />
         <Stat label="Tokens" value={compactNumber(total().totalTokens)} sub={`${compactNumber(total().outputTokens)} output`} />
         <Stat label="Requests" value={total().requests.toLocaleString(appLocale())} sub={`${total().failed.toLocaleString(appLocale())} failed`} />
-        <Stat label="Est. stream speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))}
-          sub={`${total().decodeCount.toLocaleString(appLocale())} streamed`}
+        <Stat label={pooledSpeed(total()).basis === 'estimated' ? 'Est. stream speed' : 'Stream speed'} value={tokPerSec(pooledSpeed(total()).value)}
+          sub={speedSamplesText(pooledSpeed(total()))}
           title={STREAM_SPEED_HELP} />
         <Stat label="Cache hit" value={hitRate(total())} sub={`${compactNumber(total().cachedTokens)} from cache`} title="Prompt tokens served from the prompt cache" />
         <Stat label="Cache savings" value={usd(savings(total()))} sub="vs. no caching" title="List-price cost with every prompt token uncached, minus the estimate" />

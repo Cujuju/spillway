@@ -1,12 +1,13 @@
 import { HoverTip } from './ChartTip';
 import { createSignal, Show } from 'solid-js';
 import { RequestInspector } from './RequestInspector';
-import { requestTokPerSec } from '@shared/decodeSpeed';
+import { requestSpeed } from '../lib/streamSpeed';
+import { SpeedValue } from './SpeedValue';
 import { tokenCost } from '@shared/modelPrices';
 import { transportRows } from '@shared/activityTransport';
 import type { ActivityEvent, StoredActivityEvent } from '@shared/types';
 import { conversationLabel, conversationName } from '../lib/conversationNames';
-import { msDuration, tokPerSec, usd } from '../lib/format';
+import { msDuration, usd } from '../lib/format';
 import { REQUEST_COLUMNS } from '../lib/requestSort';
 import { shownText } from '../store';
 import { MoveConversation } from './MoveConversation';
@@ -93,7 +94,7 @@ export function RequestRow(props: { e: StoredActivityEvent; account: (authIndex:
         <td class="tabular num">{requestCost(props.e)}</td>
         <td class="tabular num">{msDuration(props.e.ttftMs)}</td>
         <td class="tabular num">{msDuration(props.e.latencyMs)}</td>
-        <td class="tabular num">{tokPerSec(requestTokPerSec(props.e))}</td>
+        <td class="tabular num"><SpeedValue speed={requestSpeed(props.e)} /></td>
       </tr>
       <Show when={inspect()}><tr><td colSpan={REQUEST_COLUMN_COUNT}><RequestInspector traceId={props.e.traceId} /></td></tr></Show>
       <Show when={errorText()}>

@@ -1,4 +1,4 @@
-import { pooledTokPerSec } from '@shared/decodeSpeed';
+import { pooledSpeed } from '../lib/streamSpeed';
 import type { ActivityCounts } from '@shared/types';
 import type { Metric, Summary } from '../lib/activityStats';
 import { metricValue } from '../lib/activityStats';
@@ -20,7 +20,7 @@ export const savings = (s: Summary) => Math.max(0, s.uncachedCostUsd - s.costUsd
 
 /** Hover readout for one bucket or cell. */
 export const countRows = (s: Summary): TipRow[] => {
-  const speed = pooledTokPerSec(s.decodeTokens, s.decodeMs, s.decodeCount);
+  const speed = pooledSpeed(s);
   return [
     { label: 'API cost', value: costText(s) },
     { label: 'Requests', value: `${s.requests.toLocaleString(appLocale())}${s.failed ? ` (${s.failed} failed)` : ''}` },
@@ -29,6 +29,6 @@ export const countRows = (s: Summary): TipRow[] => {
     { label: 'Cache read', value: compactNumber(s.cachedTokens) },
     { label: 'Cache write', value: compactNumber(s.cacheWriteTokens) },
     { label: 'Cache hit', value: hitRate(s) },
-    ...(speed === null ? [] : [{ label: 'Estimated speed', value: tokPerSec(speed) }]),
+    ...(speed.value === null ? [] : [{ label: speed.basis === 'estimated' ? 'Estimated speed' : 'Stream speed', value: tokPerSec(speed.value) }]),
   ];
 };

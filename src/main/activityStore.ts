@@ -51,6 +51,19 @@ export { scopeClause } from './activityRequestReads';
  */
 export interface ActivityConfig { activityDb: string; legacyActivityDir: string; databaseKey: string; retentionDays: number; readonly?: boolean }
 
+const SESSION_ID_SQL = "json_extract(event,'$.sessionId')";
+
+export function clickhouseSessionsQuery(sinceMs: number | null) {
+  const active = sinceMs !== null;
+  // Aggregating the group key lets SQLite read it from the expression index.
+  const sql = `SELECT min(${SESSION_ID_SQL}) AS sessionId, min(json_extract(event,'$.at')) AS at
+    FROM requests INDEXED BY requests_trace_session
+    WHERE ${SESSION_ID_SQL} IS NOT NULL
+    ${active ? 'AND id IN (SELECT id FROM requests WHERE day >= ?)' : ''}
+    GROUP BY ${SESSION_ID_SQL}`;
+  return { sql, args: active ? [localDay(sinceMs)] : [] };
+}
+
 export class ActivityLog {
   private retainedTurns = new RetainedTurns();
   thinkingTestPrepare(req: TestPlanRequest) { return prepareTest(this.db, this.archive, req, this.retainedTurns); }
@@ -113,8 +126,8 @@ export class ActivityLog {
   clickhouseMirrorTitles(records: MirrorRecord[], complete: boolean): void { this.clickhouse.mirror('titles', records, complete ? { notPushed: true } : null); }
   /** Sessions in retained requests, optionally only those active since a time, with their first request time. */
   clickhouseSessions(sinceMs: number | null): { sessionId: string; at: string }[] {
-    return this.db.prepare(`SELECT json_extract(event,'$.sessionId') AS sessionId, min(json_extract(event,'$.at')) AS at FROM requests
-      WHERE day>=? AND json_extract(event,'$.sessionId') IS NOT NULL GROUP BY 1`).all(sinceMs === null ? '' : localDay(sinceMs)) as { sessionId: string; at: string }[];
+    const { sql, args } = clickhouseSessionsQuery(sinceMs);
+    return this.db.prepare(sql).all(...args) as { sessionId: string; at: string }[];
   }
   clickhouseExportsTitles(): boolean { const c = this.clickhouse.config(); return c.enabled && c.stores.titles; }
   diagnosticSnapshot(traceId: string, includeBodies: boolean) { return diagnosticSnapshot(this.db, this.archive, traceId, includeBodies === true); }

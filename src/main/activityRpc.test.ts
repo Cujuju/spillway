@@ -110,6 +110,33 @@ it('does not move an overflowing backlog into a stalled worker port', async () =
   await Promise.all(writes);
 });
 
+it('sends ClickHouse controls right after the in-flight call, in their own order', async () => {
+  const port = new Port();
+  const rpc = new ActivityRpc(() => port);
+  rpc.start();
+  const append = (id: string) => rpc.call('append', { requestId: id } as import('@shared/types').ActivityEvent);
+  const calls = [append('head'), append('a'), rpc.call('archiveStatus'), append('b'), rpc.call('clickhouseClear'), rpc.call('clickhouseStatus'), append('c')];
+  for (let i = 0; i < calls.length; i++) port.reply();
+  await Promise.all(calls);
+  expect(port.sent.map((r) => r.method === 'append' ? r.args[0].requestId : r.method))
+    .toEqual(['head', 'clickhouseClear', 'clickhouseStatus', 'a', 'archiveStatus', 'b', 'c']);
+});
+
+it('keeps a failed append at the head ahead of a ClickHouse control', async () => {
+  vi.useFakeTimers();
+  const port = new Port();
+  const rpc = new ActivityRpc(() => port);
+  rpc.start();
+  const write = rpc.call('append', {} as import('@shared/types').ActivityEvent);
+  port.reply(undefined, 'disk temporarily unavailable');
+  const clear = rpc.call('clickhouseClear');
+  await vi.advanceTimersByTimeAsync(ACTIVITY_RESTART_BACKOFF_MS);
+  port.reply({ id: 1 });
+  port.reply();
+  await Promise.all([write, clear]);
+  expect(port.sent.map((r) => r.method)).toEqual(['append', 'append', 'clickhouseClear']);
+});
+
 it('forwards migration progress while a worker request is waiting', async () => {
   const port = new Port();
   const rpc = new ActivityRpc(() => port);

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { ActivityMethods as BaseMethods, EvalMethods, Method, Request, WorkerMessage } from './activityProtocol';
+import { PRIORITY_ACTIVITY_METHODS, type ActivityMethods as BaseMethods, type EvalMethods, type Method, type Request, type WorkerMessage } from './activityProtocol';
 type ActivityMethods = BaseMethods & EvalMethods;
 /** One second avoids a hot crash loop while keeping queued proxy events close to real time. */
 export const ACTIVITY_RESTART_BACKOFF_MS = 1_000;
@@ -75,9 +75,17 @@ export class ActivityRpc extends EventEmitter {
         this.emit('failure', this.dropNotice());
         if (index === 0) { clearTimeout(this.retry); this.send(); }
       }
-      this.pending.push({ request: { id: ++this.nextId, method, args } as Request, resolve: resolve as (value: unknown) => void, reject });
+      this.enqueue({ request: { id: ++this.nextId, method, args } as Request, resolve: resolve as (value: unknown) => void, reject });
       if (this.pending.length === 1) this.send();
     });
+  }
+  /** FIFO, except priority calls go right behind the head (in flight or awaiting retry) and earlier priority calls. */
+  private enqueue(item: Pending): void {
+    const priority = (p: Pending) => PRIORITY_ACTIVITY_METHODS.has(p.request.method);
+    if (!priority(item)) { this.pending.push(item); return; }
+    let index = Math.min(1, this.pending.length);
+    while (index < this.pending.length && priority(this.pending[index]!)) index++;
+    this.pending.splice(index, 0, item);
   }
   private dropNotice(): string { return `Activity queue overflow: ${this.droppedEvents} unacknowledged events dropped (oldest first).`; }
   private send(): void {

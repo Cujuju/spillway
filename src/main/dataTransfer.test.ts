@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { tokenCost } from '@shared/modelPrices';
+import { parseOutputTiming } from '@shared/outputTiming';
 import type { ActivityEvent } from '@shared/types';
 import { ActivityLog } from './activityStore';
 import { openActivityDb } from './activityDb';
@@ -36,12 +37,20 @@ afterEach(() => {
 });
 it('round trips encrypted activity and history, and replays idempotently without checkpoints', async () => {
   const a = fixture(); const b = fixture();
-  a.log.append(event());
+  const outputTiming = parseOutputTiming({ version: 1, status: 'measured', interval_token_basis: 'cumulative_usage_delta',
+    first_output_ms: 20, last_output_ms: 60, interval_tokens: 3 });
+  const original = event({ outputTiming });
+  a.log.append(original);
+  a.log.close();
+  expect(a.log.day(a.log.days()[0]!)[0]).toMatchObject({ requestId: original.requestId, outputTiming });
   const records = { ...empty, samples: [{ at: new Date().toISOString(), used: { a: { weekly: 10 } } }] };
   expect(await exportData(a.file, key, a.log, records)).toBe(1);
   const before = vi.fn();
   importData(a.file, key, b.log, before);
   expect(before).toHaveBeenCalledWith(records, []);
+  expect(b.log.day(b.log.days()[0]!)[0]).toMatchObject({ requestId: original.requestId, outputTiming });
+  expect(b.log.totalsList()[0]).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0,
+    measuredDecodeCount: 1, measuredDecodeMs: 40, measuredDecodeTokens: 3 });
   expect(b.log.totalsList()).toEqual(a.log.totalsList());
   const totals = b.log.totalsList();
   importData(a.file, key, b.log, before);

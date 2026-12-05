@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { emptyDecodeCounts } from '@shared/activityCounts';
 import { driftValue, type DriftDay, type DriftSeries } from '@shared/drift';
 import { METRIC_META, recentChanges, RECENT_DAYS, signedPercent, sumDays, summarizeMetric, verdict, summarizeSeries } from './driftView';
 
@@ -7,7 +8,7 @@ const dayOf = (i: number) => `2026-10-${String(i + 1).padStart(2, '0')}`;
 const day = (i: number, thinkingPerReply: number, replies = 100): DriftDay => ({
   day: dayOf(i), replies, failed: 0, observedAttempts: replies, outputTokens: replies * (thinkingPerReply + 400), thinkingTokens: replies * thinkingPerReply,
   thinkingKnown: replies, noThinking: Math.round(replies * 0.3), ttftSumMs: replies * 1500, ttftCount: replies, latencySumMs: replies * 9000, latencyCount: replies,
-  decodeTokens: 0, decodeMs: 0, decodeCount: 0,
+  ...emptyDecodeCounts(),
 });
 // Gentle wobble so the baseline has a spread, as real days do.
 const wobble = (i: number) => (i % 3) * 6;
@@ -25,13 +26,17 @@ describe('sumDays', () => {
 
   it('pools throughput by total decode time and formats it in tokens per second', () => {
     const total = sumDays([
-      { ...day(0, 200), decodeTokens: 600, decodeMs: 6_000, decodeCount: 10 },
-      { ...day(1, 400), decodeTokens: 900, decodeMs: 24_000, decodeCount: 20 },
+      { ...day(0, 200), decodeTokens: 600, decodeMs: 6_000, decodeCount: 10,
+        measuredDecodeTokens: 300, measuredDecodeMs: 5_000, measuredDecodeCount: 10 },
+      { ...day(1, 400), decodeTokens: 900, decodeMs: 24_000, decodeCount: 20,
+        measuredDecodeTokens: 600, measuredDecodeMs: 25_000, measuredDecodeCount: 20 },
     ]);
     expect(total).toMatchObject({ decodeTokens: 1_500, decodeMs: 30_000, decodeCount: 30 });
     const value = driftValue(total, 'decodeTokPerSec');
     expect(value).toBe(50);
     expect(METRIC_META.decodeTokPerSec.format(value!)).toBe('50.0 tok/s');
+    expect(total).toMatchObject({ measuredDecodeTokens: 900, measuredDecodeMs: 30_000, measuredDecodeCount: 30 });
+    expect(driftValue(total, 'measuredTokPerSec')).toBe(30);
   });
 });
 

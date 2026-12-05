@@ -2,6 +2,7 @@ import { sessionKind } from '@shared/types';
 import type { Db } from './activityDb';
 import { normalizeTransport } from '@shared/activityTransport';
 import { tokenCost, type TokenCounts } from '@shared/modelPrices';
+import { normalizeOutputTiming } from '@shared/outputTiming';
 import { TRACE_ATTEMPT_PAGE_SIZE, TRACE_MAX_DAYS, TRACE_PAGE_SIZE, TRACE_SCAN_LIMIT, traceNodeId, type TraceAttempt, type TraceAttemptPage, type TraceAttemptQuery, type TraceCoverage, type TracePage, type TraceQuery, type TraceRange } from '@shared/sessionTrace';
 import { traceNodes } from './traceGraph';
 import { archiveTextMatch } from './archiveStore';
@@ -28,7 +29,7 @@ function metadata(column: string, origin: 'activity' | 'archive' | 'provenance')
     ...numbers(archive ? [] : ['statusCode', 'latencyMs', 'ttftMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'cacheWrite1hTokens', 'cacheWriteLongTokens'])];
   const boolean = (k: string) => `json(CASE json_type(${column},'$.${k}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`;
   if (archive) values.push("'provenance'", metadata(`${column} -> '$.provenance'`, 'provenance'));
-  else values.push("'failed'", boolean('failed'), "'stream'", boolean('stream'));
+  else values.push("'failed'", boolean('failed'), "'stream'", boolean('stream'), "'outputTiming'", `json_extract(${column},'$.outputTiming')`);
   return `json_object(${values.join(',')})`;
 }
 const text = (v: unknown): string | null => typeof v === 'string' && v.length > 0 && Array.from(v).length <= 512 ? v : null;
@@ -69,6 +70,7 @@ function observation(r: Raw): TraceAttempt | null {
   // The ledger also stores zero for unpriced models; that zero is not a known price.
   const priceKnown = price ?? tokenCost(provider ?? '', effectiveModel ?? model ?? '', r.at, { inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 });
   const costUsd = recordedCost !== null && (recordedCost > 0 || priceKnown) ? recordedCost : price?.usd ?? null;
+  const outputTiming = normalizeOutputTiming(p.outputTiming);
   return { id: r.id, at: new Date(r.at).toISOString(), requestId: text(e.requestId)!, selectionId: text(e.selectionId),
     traceId: text(r.trace_id), origin: r.origin, source, sessionId: text(p.sessionId), parentSessionId: text(p.parentSessionId),
     sessionKind: sessionKind(p.sessionKind),
@@ -76,6 +78,7 @@ function observation(r: Raw): TraceAttempt | null {
     authIndex, movedFrom: r.origin === 'activity' ? text(e.movedFrom) : null,
     stream: typeof p.stream === 'boolean' ? p.stream : null, failed: typeof p.failed === 'boolean' ? p.failed : null, statusCode: number(p.statusCode),
     latencyMs: source === 'proxy' ? number(p.latencyMs) : null, ttftMs: source === 'proxy' ? number(p.ttftMs) : null,
+    ...(outputTiming ? { outputTiming } : {}),
     tokens, costUsd, ...normalizeTransport(p), captureState: r.capture_state ?? 'unknown', captureReason: r.capture_reason ?? '',
     compactionEndpoint: /(?:^|\/)responses\/compact\/?$/.test(r.path ?? '') };
 }

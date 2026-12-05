@@ -1,4 +1,5 @@
-import { decodeSample } from '@shared/decodeSpeed';
+import { addDecodeSample, emptyDecodeCounts } from '@shared/activityCounts';
+import { decodeSample, type DecodeSample } from '@shared/decodeSpeed';
 import type { ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import { readTotalRows, storedTotalKey, type ActivityTotal } from './activityTotals';
@@ -128,7 +129,7 @@ export function backfillRetainedDecodeTotals(db: Db): void {
     AND r.failed = 0 AND json_type(r.event, '$.stream') = 'true'`).all() as DecodeBackfillRow[];
   if (!retained.length) return;
   const totals = new Map(readTotalRows(db).map((row) => [storedTotalKey(row.total), row]));
-  const eligible: { row: DecodeBackfillRow; sample: { tokens: number; ms: number }; uncertainEffort: string | null }[] = [];
+  const eligible: { row: DecodeBackfillRow; sample: DecodeSample; uncertainEffort: string | null }[] = [];
   const uncertain: { row: DecodeBackfillRow; effort: string }[] = [];
   for (const row of retained) {
     const request = JSON.parse(row.request_event) as ActivityEvent;
@@ -142,9 +143,9 @@ export function backfillRetainedDecodeTotals(db: Db): void {
   }
   const resolved = uncertain.length ? resolveUncertainOwners(db, totals, uncertain) : null;
   const dirty = new Map<string, ActivityTotal>();
-  const updateIdentity = db.prepare(`UPDATE usage_identities SET event = json_set(
+  const updateIdentity = db.prepare(`UPDATE usage_identities SET event = json_patch(
     CASE WHEN @effort IS NULL THEN event ELSE json_set(event, '$.reasoningEffort', @effort) END,
-    '$.decodeCount', 1, '$.decodeMs', @ms, '$.decodeTokens', @tokens) WHERE key = @key`);
+    @counts) WHERE key = @key`);
   for (const { row, sample, uncertainEffort } of eligible) {
     let effort: string | null = null;
     if (uncertainEffort) {
@@ -155,11 +156,11 @@ export function backfillRetainedDecodeTotals(db: Db): void {
     const entry = totals.get(removalKey(row, effort));
     if (!entry) continue;
     const { key: dbKey, total } = entry;
-    total.decodeCount++;
-    total.decodeMs += sample.ms;
-    total.decodeTokens += sample.tokens;
+    const counts = emptyDecodeCounts();
+    addDecodeSample(counts, sample);
+    addDecodeSample(total, sample);
     dirty.set(dbKey, total);
-    updateIdentity.run({ ...sample, effort, key: row.key });
+    updateIdentity.run({ counts: JSON.stringify(counts), effort, key: row.key });
   }
   const updateTotal = db.prepare('UPDATE activity_totals SET total = ? WHERE key = ?');
   for (const [dbKey, total] of dirty) updateTotal.run(JSON.stringify(total), dbKey);

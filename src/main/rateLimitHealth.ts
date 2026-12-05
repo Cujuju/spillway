@@ -1,4 +1,5 @@
 import { normalizeScope, type ActivityScope } from '@shared/activityScope';
+import { normalizeOutputTiming } from '@shared/outputTiming';
 import { buildRateLimitHealth, HEALTH_BASELINE_MS, HEALTH_WINDOW_MS, type HealthAttemptInput, type HealthBaselineInput, type RateLimitHealthReport } from '@shared/rateLimitHealth';
 import type { Db } from './activityDb';
 import { scopeClause } from './activityStore';
@@ -20,10 +21,13 @@ const failed = `CASE ${fieldType('failed')} WHEN 'true' THEN 1 WHEN 'false' THEN
 const cohort = `json_array(${['reasoningEffort', 'tier', 'upstreamTransport'].map(field).join(', ')})`;
 const observed = `coalesce(${field('source')}, 'proxy') != 'client-log'`;
 const positive = (name: string) => `${fieldType(name)} IN ('integer', 'real') AND ${field(name)} > 0 AND ${field(name)} <= ${Number.MAX_VALUE}`;
-const ttft = `NOT ${failed} AND ${stream} AND ${positive('ttftMs')}`;
-const decode = `${ttft} AND ${positive('outputTokens')} AND ${positive('latencyMs')} AND ${field('latencyMs')} > ${field('ttftMs')}`;
+const successfulStream = `NOT ${failed} AND ${stream}`;
+const ttft = `${successfulStream} AND ${positive('ttftMs')}`;
+const sampleTokens = 'outputTiming.sampleTokens';
+const sampleMs = 'outputTiming.sampleMs';
+const decode = `${successfulStream} AND ${positive(sampleTokens)} AND ${positive(sampleMs)}`;
 const sum = (value: string, where: string) => `total(${value}) FILTER (WHERE ${where})`;
-type AttemptRow = Omit<HealthAttemptInput, 'stream' | 'failed'> & { stream: number; failed: number | null };
+type AttemptRow = Omit<HealthAttemptInput, 'stream' | 'failed' | 'outputTiming'> & { stream: number; failed: number | null; outputTiming: string | null };
 
 export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.now()): RateLimitHealthReport {
   const recentFrom = nowMs - HEALTH_WINDOW_MS;
@@ -41,20 +45,24 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
     const recentFields = ['authIndex', 'statusCode', 'error'].map((name) => `${field(name)} AS ${name}`);
     const timings = ['outputTokens', 'latencyMs', 'ttftMs'].map((name) => `CASE WHEN ${positive(name)} THEN ${field(name)} END AS ${name}`);
     const recent = db.prepare(`SELECT ${at} AS at, ${dimensions}, ${[...recentFields, ...timings].join(', ')},
+      CASE WHEN ${fieldType('outputTiming')} IS 'object' THEN ${field('outputTiming')} END AS outputTiming,
       ${cohort} AS cohort, ${stream} AS stream, ${failed} AS failed
       FROM requests WHERE ${where} AND (${atKey}) BETWEEN ? AND ?`)
       .all(recentDays.from, recentDays.to, ...params, recentFromKey, nowKey) as AttemptRow[];
     const baseline = db.prepare(`SELECT ${dimensions}, ${field('authIndex')} AS authIndex, ${cohort} AS cohort,
-      ${sum(field('outputTokens'), decode)} AS decodeTokens,
-      ${sum(`${field('latencyMs')} - ${field('ttftMs')}`, decode)} AS decodeMs,
+      ${sum(field(sampleTokens), decode)} AS decodeTokens,
+      ${sum(field(sampleMs), decode)} AS decodeMs,
       count(*) FILTER (WHERE ${decode}) AS decodeCount,
       ${sum(field('ttftMs'), ttft)} AS ttftSumMs,
       count(*) FILTER (WHERE ${ttft}) AS ttftCount,
-      min(${atKey}) FILTER (WHERE ${ttft}) || 'Z' AS oldestBaselineAt
+      min(${atKey}) FILTER (WHERE (${ttft}) OR (${decode})) || 'Z' AS oldestBaselineAt
       FROM requests WHERE ${where} AND (${atKey}) >= ? AND (${atKey}) < ? GROUP BY provider, model, authIndex, cohort`)
       .all(baselineDays.from, baselineDays.to, ...params, baselineFromKey, recentFromKey) as HealthBaselineInput[];
     return [recent, baseline] as const;
   })();
-  const attempts = rows.map((row) => ({ ...row, stream: row.stream === 1, failed: row.failed === null ? null : row.failed === 1 }));
+  const attempts = rows.map(({ outputTiming, ...row }) => ({
+    ...row, stream: row.stream === 1, failed: row.failed === null ? null : row.failed === 1,
+    outputTiming: outputTiming === null ? null : normalizeOutputTiming(JSON.parse(outputTiming)),
+  }));
   return buildRateLimitHealth(nowMs, attempts, baselines);
 }

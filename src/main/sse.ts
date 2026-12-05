@@ -4,6 +4,7 @@ import { parseRateLimitHeaders } from './rateLimitHeaders';
 import { sessionKind, type ActivityEvent } from '@shared/types';
 import { clientName } from '@shared/activityScope';
 import { activityTransport, transportReason } from '@shared/activityTransport';
+import { parseOutputTiming } from '@shared/outputTiming';
 
 export interface SseMessage {
   id?: string;
@@ -63,11 +64,13 @@ export function parseActivityEvent(data: string): ActivityEvent | null {
   const userAgent = s(r.user_agent);
   const settings = parseRequestSettings(r.request_settings);
   const rateLimitHeaders = parseRateLimitHeaders(r.rate_limit_headers);
+  const thinkingTokens = typeof r.reasoning_tokens === 'number' && Number.isFinite(r.reasoning_tokens) && r.reasoning_tokens >= 0 ? r.reasoning_tokens : null;
+  const outputTiming = parseOutputTiming(r.output_timing, thinkingTokens);
   return {
     at: s(r.at) ?? new Date().toISOString(),
     requestId,
     turnKey: s(r.turn_key),
-    thinkingTokens: typeof r.reasoning_tokens === 'number' && Number.isFinite(r.reasoning_tokens) && r.reasoning_tokens >= 0 ? r.reasoning_tokens : null,
+    thinkingTokens,
     clientVersion: userAgent?.match(/^[^/\s]+\/([^\s]+)/)?.[1] ?? null,
     settingsHash: settings ? requestSettingsHash(settings) : null,
     ...(settings ? { requestSettings: settings } : {}),
@@ -90,6 +93,7 @@ export function parseActivityEvent(data: string): ActivityEvent | null {
     error: s(r.error),
     latencyMs: positive(r.latency_ms),
     ttftMs: positive(r.ttft_ms),
+    ...(outputTiming ? { outputTiming } : {}),
     inputTokens: n(r.input_tokens),
     outputTokens: n(r.output_tokens),
     cachedTokens: n(r.cached_tokens),

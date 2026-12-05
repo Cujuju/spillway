@@ -1,4 +1,4 @@
-import { decodeSample } from './decodeSpeed';
+import { decodeSample, type DecodeSample } from './decodeSpeed';
 import { tokenCost } from './modelPrices';
 import type { ActivityCounts, ActivityEvent } from './types';
 
@@ -30,7 +30,7 @@ export const emptyCounts = (): ActivityCounts => ({
   requests: 0, failed: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0,
   costUsd: 0, uncachedCostUsd: 0, unpricedRequests: 0,
   latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0,
-  decodeCount: 0, decodeMs: 0, decodeTokens: 0,
+  ...emptyDecodeCounts(),
   ...emptyDetail(),
 });
 /** Share fields (#155): kept in totals going forward, so older totals have zeros and coverage starts with them. */
@@ -43,9 +43,25 @@ export const DETAIL_KEYS = Object.keys(emptyDetail()) as (keyof ReturnType<typeo
 export const DETAIL_COST_KEYS = ['detailCostUsd', 'fastCostUsd', 'flexCostUsd', 'failedCostUsd'] as const;
 const COUNT_KEYS = Object.keys(emptyCounts()) as (keyof ActivityCounts)[];
 
+export function emptyDecodeCounts() {
+  return { decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0 };
+}
+export type DecodeCounts = ReturnType<typeof emptyDecodeCounts>;
+
+export function addDecodeSample(row: DecodeCounts, sample: DecodeSample | null, counted: Partial<DecodeCounts> = {}): void {
+  const measured = sample?.basis === 'measured' ? sample : null;
+  const estimated = sample?.basis === 'estimated' ? sample : null;
+  row.decodeCount += counted.decodeCount ?? (estimated ? 1 : 0);
+  row.decodeMs += counted.decodeMs ?? estimated?.ms ?? 0;
+  row.decodeTokens += counted.decodeTokens ?? estimated?.tokens ?? 0;
+  row.measuredDecodeCount += counted.measuredDecodeCount ?? (measured ? 1 : 0);
+  row.measuredDecodeMs += counted.measuredDecodeMs ?? measured?.ms ?? 0;
+  row.measuredDecodeTokens += counted.measuredDecodeTokens ?? measured?.tokens ?? 0;
+}
+
 /** Adds one request, priced on its own so long-prompt rates apply. */
-export function addEvent(row: ActivityCounts, e: ActivityEvent & Partial<Pick<ActivityCounts,
-  'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs' | 'decodeCount' | 'decodeMs' | 'decodeTokens'>>): void {
+export function addEvent(row: ActivityCounts, e: ActivityEvent & Partial<DecodeCounts & Pick<ActivityCounts,
+  'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs'>>): void {
   row.requests += 1;
   row.failed += e.failed ? 1 : 0;
   row.inputTokens += e.inputTokens;
@@ -59,10 +75,7 @@ export function addEvent(row: ActivityCounts, e: ActivityEvent & Partial<Pick<Ac
     row.latencySumMs += e.latencySumMs ?? (latency ? e.latencyMs! : 0);
     row.ttftCount += e.ttftCount ?? (ttft ? 1 : 0);
     row.ttftSumMs += e.ttftSumMs ?? (ttft ? e.ttftMs! : 0);
-    const decode = decodeSample(e);
-    row.decodeCount += e.decodeCount ?? (decode ? 1 : 0);
-    row.decodeMs += e.decodeMs ?? decode?.ms ?? 0;
-    row.decodeTokens += e.decodeTokens ?? decode?.tokens ?? 0;
+    addDecodeSample(row, decodeSample(e), e);
   }
   const cost = tokenCost(e.provider, e.effectiveModel ?? e.model, e.at, e);
   if (cost) {

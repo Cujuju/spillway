@@ -60,7 +60,8 @@ function rebuildDay(db: Db, day: string, existing: ActivityTotal[], requests: Re
   const insert = db.prepare('INSERT INTO activity_totals (key, total) VALUES (?, ?)');
   const moveIdentity = db.prepare(`UPDATE usage_identities SET event = json_set(event,
     '$.totalStart', ?, '$.totalDay', ?, '$.costUsd', ?, '$.uncachedCostUsd', ?, '$.latencyCount', ?, '$.latencySumMs', ?, '$.ttftCount', ?, '$.ttftSumMs', ?,
-    '$.decodeCount', ?, '$.decodeMs', ?, '$.decodeTokens', ?, '$.thinkingTokens', ?, '$.detail', json('true')) WHERE key = ?`);
+    '$.decodeCount', ?, '$.decodeMs', ?, '$.decodeTokens', ?, '$.measuredDecodeCount', ?, '$.measuredDecodeMs', ?, '$.measuredDecodeTokens', ?,
+    '$.thinkingTokens', ?, '$.detail', json('true')) WHERE key = ?`);
   for (const t of existing) remove.run(rawKeys.get(storedTotalKey(t))!);
   for (const t of hours.values()) insert.run(storedTotalKey(t), JSON.stringify(t));
   for (const { id, event: e } of requests) {
@@ -74,7 +75,8 @@ function rebuildDay(db: Db, day: string, existing: ActivityTotal[], requests: Re
       counts[k] = total === 0 ? 0 : counts[k] * (before.get(key)![k] / total);
     }
     moveIdentity.run(start, day, counts.costUsd, counts.uncachedCostUsd, counts.latencyCount, counts.latencySumMs, counts.ttftCount, counts.ttftSumMs,
-      counts.decodeCount, counts.decodeMs, counts.decodeTokens, e.thinkingTokens ?? null, identityKey(e));
+      counts.decodeCount, counts.decodeMs, counts.decodeTokens, counts.measuredDecodeCount, counts.measuredDecodeMs, counts.measuredDecodeTokens,
+      e.thinkingTokens ?? null, identityKey(e));
   }
 }
 

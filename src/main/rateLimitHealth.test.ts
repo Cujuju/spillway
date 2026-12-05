@@ -2,6 +2,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST } from '@shared/activityScope';
+import { normalizeOutputTiming, OUTPUT_TIMING_VERSION } from '@shared/outputTiming';
 import { HEALTH_BASELINE_DAYS, HEALTH_WINDOW_MS } from '@shared/rateLimitHealth';
 import { queryRateLimitHealth } from './rateLimitHealth';
 
@@ -17,14 +18,37 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
+const measured = (intervalTokens: number, firstOutputMs = 1_000, lastOutputMs = 2_000) => normalizeOutputTiming({
+  version: OUTPUT_TIMING_VERSION, status: 'measured', firstOutputMs, lastOutputMs,
+  intervalTokens, intervalTokenBasis: 'cumulative_usage_delta',
+});
+
 function add(at: string, fields: Record<string, unknown> = {}, count = 1, day = localDay(Date.parse(at))) {
   const event = {
     at, provider: 'claude', model: 'alias-a', effectiveModel: 'opus', authIndex: 'a', client: 'cli',
     stream: true, failed: false, ttftMs: 1_000, latencyMs: 2_000, outputTokens: 100, ...fields,
   };
+  const outputTiming = measured(event.outputTokens, event.ttftMs, event.latencyMs);
   const insert = db.prepare('INSERT INTO requests VALUES (?, ?)');
-  for (let i = 0; i < count; i++) insert.run(day, JSON.stringify(event));
+  for (let i = 0; i < count; i++) insert.run(day, JSON.stringify({ ...event, outputTiming, ...fields }));
 }
+
+it.each([false, true])('uses only measured streams on both sides (measured baseline: %s)', (hasMeasuredBaseline) => {
+  const DAY_MS = 24 * HEALTH_WINDOW_MS;
+  for (let day = 1; day <= HEALTH_BASELINE_DAYS; day++) {
+    add(iso(cutoff - day * DAY_MS), { outputTiming: undefined, outputTokens: 200 }, 2);
+  }
+  if (hasMeasuredBaseline) add(prior, { ttftMs: null, outputTiming: measured(100) }, 10);
+  add(recent, { ttftMs: null, outputTiming: measured(50) }, 3);
+  add(recent, { outputTiming: undefined, outputTokens: 200 });
+  add(recent, { outputTiming: normalizeOutputTiming({ version: OUTPUT_TIMING_VERSION, status: 'single_chunk' }) });
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models).toMatchObject([{
+    status: hasMeasuredBaseline ? 'slowdown' : 'ok', recentTokPerSec: 50, recentDecodeCount: 3,
+    baselineTokPerSec: hasMeasuredBaseline ? 100 : null, baselineDecodeCount: hasMeasuredBaseline ? 10 : 0,
+    tpsRatio: hasMeasuredBaseline ? 0.5 : null,
+    recentStreams: 5, recentEstimatedStreams: 1, recentUnmeasuredStreams: 1,
+  }]);
+});
 
 it('separates recent and baseline attempts at UTC fractional boundaries across local midnight', () => {
   const boundary = iso(cutoff).slice(0, -5);

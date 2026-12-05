@@ -2,6 +2,7 @@ import type { SessionKind } from './types';
 import type { CaptureState } from './archive';
 import type { TransportMetadata } from './activityTransport';
 import type { TokenCounts } from './modelPrices';
+import type { OutputTiming } from './outputTiming';
 
 export const TRACE_PAGE_SIZE = 25;
 export const TRACE_ATTEMPT_PAGE_SIZE = 50;
@@ -23,6 +24,7 @@ export interface TraceAttempt extends Required<TransportMetadata> {
   model: string | null; effectiveModel: string | null; reasoningEffort: string | null; provider: string | null; client: string | null;
   authIndex: string | null; movedFrom: string | null;
   stream: boolean | null; failed: boolean | null; statusCode: number | null; latencyMs: number | null; ttftMs: number | null;
+  outputTiming?: OutputTiming;
   tokens: TokenCounts | null; costUsd: number | null;
   captureState: CaptureState; captureReason: string; compactionEndpoint: boolean;
 }
@@ -33,6 +35,7 @@ export interface TraceMetrics {
   tokens: number | null; costUsd: number | null;
   accountMoves: number; latencyCount: number; latencySumMs: number; ttftCount: number; ttftSumMs: number;
   decodeCount: number; decodeMs: number; decodeTokens: number;
+  measuredDecodeCount: number; measuredDecodeMs: number; measuredDecodeTokens: number;
 }
 export interface TraceParent {
   sessionId: string; observed: boolean; cycle: boolean;

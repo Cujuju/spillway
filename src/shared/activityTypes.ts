@@ -1,6 +1,7 @@
 import type { RequestSettings } from './requestSettings';
 import type { ActivityScope } from './activityScope';
 import type { TransportMetadata } from './activityTransport';
+import type { OutputTiming } from './outputTiming';
 
 /** Requests per Activity page load; the list fetches the next page as it scrolls. */
 export const ACTIVITY_PAGE_SIZE = 500;
@@ -66,6 +67,7 @@ export interface ActivityEvent extends TransportMetadata {
   latencyMs: number | null;
   /** Time to first token; null when not measured (non-streaming or failed). */
   ttftMs: number | null;
+  outputTiming?: OutputTiming;
   inputTokens: number;
   outputTokens: number;
   /** Cache reads. Claude counts them apart from input; OpenAI includes them in input. */
@@ -140,9 +142,13 @@ export interface ActivityCounts {
   latencySumMs: number;
   ttftCount: number;
   ttftSumMs: number;
+  /** Legacy estimates. */
   decodeCount: number;
   decodeMs: number;
   decodeTokens: number;
+  measuredDecodeCount: number;
+  measuredDecodeMs: number;
+  measuredDecodeTokens: number;
   /** Requests counted with the share fields below; totals recorded before they existed have none. */
   detailRequests: number;
   /** Cost of the `detailRequests`: the denominator for failed and tier cost shares. */

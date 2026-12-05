@@ -9,7 +9,8 @@ const HEALTH_INFO_ROWS: TipRow[] = [
   { label: 'Window', value: 'Last 60 minutes vs. prior 7 days' },
   { label: 'Rate limits', value: 'HTTP 429 or explicit rate-limit errors' },
   { label: 'Overloads', value: 'HTTP 529 / 503 or upstream overload errors' },
-  { label: 'Slowdowns', value: 'Est. stream speed ≤ 65% of baseline, or first token ≥ 2× slower (+1 s)' },
+  { label: 'Slowdowns', value: 'Measured stream speed ≤ 65% of baseline, or first token ≥ 2× slower (+1 s)' },
+  { label: 'Speed basis', value: 'Proxy-measured first-to-last output only; legacy estimates never enter a baseline' },
   { label: 'Baseline', value: 'Matches model, account, effort, service tier, and upstream transport' },
   { label: 'Attribution', value: 'Compares accounts with ≥ 2 matched recent samples each' },
 ];
@@ -34,6 +35,13 @@ function deltaLabel(ratio: number | null): string | null {
   const sign = delta > 0 ? '+' : delta < 0 ? '−' : '';
   return `${sign}${pct(Math.abs(delta), 0)}`;
 }
+
+const measuredStreams = (m: ModelHealthRow) => m.recentStreams - m.recentEstimatedStreams - m.recentUnmeasuredStreams;
+const coverageTitle = (m: ModelHealthRow) => [
+  `${measuredStreams(m)} measured by the proxy`,
+  `${m.recentEstimatedStreams} legacy (no output timing; not compared)`,
+  `${m.recentUnmeasuredStreams} reported without a usable measurement`,
+].join('\n');
 
 function accountTipRows(accounts: AccountHealthRow[], accountName: (authIndex: string | null) => string): TipRow[] {
   return accounts.map((a) => {
@@ -76,7 +84,7 @@ export function RateLimitHealthPanel(props: {
                 <tr>
                   <th>Model</th>
                   <th>Status</th>
-                  <th class="num" title="Estimated stream throughput over the last 60 minutes vs. prior 7-day baseline">Est. speed</th>
+                  <th class="num" title="Measured stream throughput over the last 60 minutes vs. prior 7-day baseline">Speed</th>
                   <th class="num" title="Mean time to first token on streamed attempts vs. prior 7-day baseline">First token</th>
                   <th class="num" title="HTTP 429 or explicit rate-limit failures in the last 60 minutes">Rate limits</th>
                   <th class="num" title="HTTP 529 / 503 or upstream overload failures in the last 60 minutes">Overloads</th>
@@ -114,6 +122,9 @@ export function RateLimitHealthPanel(props: {
                               vs {tokPerSec(m.baselineTokPerSec)}{speedDelta() ? ` (${speedDelta()})` : ''}
                             </div>
                             <div class="muted">{m.recentDecodeCount.toLocaleString(appLocale())} matched {m.recentDecodeCount === 1 ? 'stream' : 'streams'}</div>
+                          </Show>
+                          <Show when={m.recentStreams > 0}>
+                            <div class="muted" title={coverageTitle(m)}>{measuredStreams(m).toLocaleString(appLocale())}/{m.recentStreams.toLocaleString(appLocale())} measured</div>
                           </Show>
                         </td>
                         <td class="tabular num">

@@ -7,6 +7,7 @@ import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
 import { CLICKHOUSE_CDC_WIRE_VERSION } from './clickhouseWire';
 import { normalizeTransport } from '@shared/activityTransport';
+import { normalizeOutputTiming } from '@shared/outputTiming';
 import { readArchiveMeta, writeArchiveMeta } from './archiveMeta';
 import { backfillArchiveOutcomes, readOutcomesBeforeDrop, writeOpenSocketOutcomes, writeOutcome } from './archiveOutcomes';
 
@@ -103,10 +104,12 @@ export class ArchiveStore {
       const identity = JSON.stringify([e.requestId, e.at, e.authIndex]);
       const text = (v: unknown) => typeof v === 'string' && v ? v.slice(0, 512) : null;
       const measured = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+      const outputTiming = normalizeOutputTiming(e.outputTiming);
       const provenance = { source: 'proxy', model: text(e.model), effectiveModel: text(e.effectiveModel), reasoningEffort: text(e.reasoningEffort),
         provider: text(e.provider), client: text(e.client), sessionId: text(e.sessionId), parentSessionId: text(e.parentSessionId), sessionKind: sessionKind(e.sessionKind),
         failed: typeof e.failed === 'boolean' ? e.failed : null, stream: typeof e.stream === 'boolean' ? e.stream : null,
-        statusCode: measured(e.statusCode), latencyMs: measured(e.latencyMs), ttftMs: measured(e.ttftMs), ...normalizeTransport(e) };
+        statusCode: measured(e.statusCode), latencyMs: measured(e.latencyMs), ttftMs: measured(e.ttftMs),
+        ...(outputTiming ? { outputTiming } : {}), ...normalizeTransport(e) };
       const attempt = { requestId: e.requestId, selectionId: e.selectionId, at: e.at, provenance };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO archive_attempts SELECT ?,?,? WHERE (SELECT count(*) FROM archive_attempts WHERE trace_id=?) < 200').run(identity, e.traceId, JSON.stringify(attempt), e.traceId);
       if (inserted.changes) this.sink?.append({ kind: 'attempt', traceId: e.traceId!, at: e.at, captureState: '', record: { ...attempt, sessionId: e.sessionId, model: e.model, provider: e.provider, client: e.client }, content: null });

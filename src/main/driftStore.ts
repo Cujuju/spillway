@@ -2,7 +2,7 @@ import type { Db } from './activityDb';
 import { DAY_KEY } from './activityDb';
 import { scopeClause } from './activityStore';
 import { normalizeScope } from '@shared/activityScope';
-import { localDay } from '@shared/activityCounts';
+import { emptyDecodeCounts, localDay } from '@shared/activityCounts';
 import { decodeSample } from '@shared/decodeSpeed';
 import { diffRequestSettings, type RequestSettings } from '@shared/requestSettings';
 import type { DriftQuery, DriftReport, DriftDay, DriftSeries } from '@shared/drift';
@@ -14,7 +14,8 @@ export const DRIFT_CHANGE_LOOKBACK_DAYS = 7;
 export const CANARY_RETENTION_DAYS = 365;
 const CHANGE_FIELDS = [['client-version', 'clientVersion'], ['settings', 'settingsHash']] as const;
 type ChangeField = typeof CHANGE_FIELDS[number][1];
-type SumField = 'outputTokens' | 'thinkingTokens' | 'ttftSumMs' | 'latencySumMs' | 'decodeTokens' | 'decodeMs';
+type SumField = 'outputTokens' | 'thinkingTokens' | 'ttftSumMs' | 'latencySumMs' | 'decodeTokens' | 'decodeMs'
+  | 'measuredDecodeTokens' | 'measuredDecodeMs';
 interface Dimensions { provider: string; model: string; effort: string | null }
 interface MetadataRow {
   id: number;
@@ -30,7 +31,7 @@ const seriesKey = ({ provider, model, effort }: Dimensions) => JSON.stringify([p
 const emptyDay = (day: string): DriftDay => ({
   day, replies: 0, failed: 0, observedAttempts: 0, outputTokens: 0, thinkingTokens: 0,
   thinkingKnown: 0, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0,
-  decodeTokens: 0, decodeMs: 0, decodeCount: 0,
+  ...emptyDecodeCounts(),
 });
 const sqliteTextOrder = (a: string | null, b: string | null): number =>
   a === b ? 0 : a === null ? -1 : b === null ? 1 : Buffer.compare(Buffer.from(a), Buffer.from(b));
@@ -98,7 +99,11 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     if (observed && e.stream === true && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
     if (observed && e.latencyMs != null) { add(stats, 'latencySumMs', e.latencyMs); stats.latencyCount++; }
     const decode = decodeSample(e);
-    if (decode) {
+    if (decode?.basis === 'measured') {
+      add(stats, 'measuredDecodeTokens', decode.tokens);
+      add(stats, 'measuredDecodeMs', decode.ms);
+      stats.measuredDecodeCount++;
+    } else if (decode) {
       add(stats, 'decodeTokens', decode.tokens);
       add(stats, 'decodeMs', decode.ms);
       stats.decodeCount++;

@@ -27,12 +27,13 @@ export function DriftMetric(props: { series: DriftSeries; summary: MetricSummary
     const p = props.summary.points[i]!;
     const d = props.series.days[i]!;
     const f = meta().format;
-    const isSpeed = props.summary.metric === 'decodeTokPerSec';
+    const measured = props.summary.metric === 'measuredTokPerSec';
+    const isSpeed = measured || props.summary.metric === 'decodeTokPerSec';
     const rows: TipRow[] = [{ label: meta().label, value: p.value === null ? (isSpeed ? 'Too few streamed replies' : 'Too few replies') : f(p.value) }];
     if (p.baseline !== null) rows.push({ label: 'Baseline', value: f(p.baseline) }, { label: 'Normal range', value: `${f(Math.max(0, p.low!))} – ${f(p.high!)}` });
     if (p.z !== null) rows.push({ label: 'Deviation', value: `${p.z > 0 ? '+' : ''}${p.z.toFixed(1)}σ${p.flagged ? ' · unusual' : ''}` });
     rows.push(isSpeed
-      ? { label: 'Streamed replies', value: d.decodeCount.toLocaleString(appLocale()) }
+      ? { label: measured ? 'Measured streams' : 'Estimated streams', value: (measured ? d.measuredDecodeCount : d.decodeCount).toLocaleString(appLocale()) }
       : { label: 'Replies', value: d.replies.toLocaleString(appLocale()) });
     for (const c of props.series.changes.filter((c) => c.day === d.day)) rows.push({ label: c.kind === 'settings' ? 'Settings' : 'Version', value: changeText(c) });
     return { title: dayLabel(d.day), rows };

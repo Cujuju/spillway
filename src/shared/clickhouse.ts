@@ -20,9 +20,16 @@ export const CLICKHOUSE_TABLES_OUTDATED = 'ClickHouse tables use schema v1';
 export const CLICKHOUSE_BATCH_BYTES = 8 * 1024 * 1024;
 // ClickHouse recommends at least 1,000 rows per insert to reduce part creation overhead.
 export const CLICKHOUSE_BATCH_ROWS = 1_000;
+/**
+ * Why a queued row left the outbox unsent. `destination` rows are re-sent by backfill; `sourceGone` rows were deleted
+ * locally before upload; `unattributed` holds counts from builds that kept no reason.
+ */
+export const CLICKHOUSE_DISCARD_REASONS = ['destination', 'queueCleared', 'dataCleared', 'sourceGone', 'invalidTime', 'oversized', 'unattributed'] as const;
+export type ClickHouseDiscardReason = typeof CLICKHOUSE_DISCARD_REASONS[number];
 export interface ClickHouseStatus {
   config: ClickHouseConfig; hasCredentials: boolean; queued: number; queuedBytes: number; oldestQueuedAt: string | null;
-  acknowledged: number; discarded: number; oversized: number; contentExpired: number; attempts: number; nextAttemptAt: number; lastAcknowledgedAt: string | null;
+  /** `discarded` is the sum of `discardedBy`. */
+  acknowledged: number; discarded: number; discardedBy: Record<ClickHouseDiscardReason, number>; contentExpired: number; attempts: number; nextAttemptAt: number; lastAcknowledgedAt: string | null;
   error: string | null; running: boolean; paused: boolean; backfilling: boolean;
 }
 export interface ClickHouseBatch { token: string; destination: string; pieces: string; rawPieces?: Uint8Array; facts: string; rows: number; attempts: number; nextAttemptAt: number }

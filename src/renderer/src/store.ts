@@ -254,7 +254,7 @@ async function runStartup(): Promise<void> {
   stopProxyLog?.();
   stopProxyLog = api.onProxyLog(enqueueProxyLog);
   api.onTaskbarDark(setTaskbarDark);
-  api.onSettings(setSettingsSignal);
+  api.onSettings((s) => { setSettingsSignal(s); });
   api.onActivity(() => { setLiveActivityVersion((version) => version + 1); });
 
   tickEachMinute();

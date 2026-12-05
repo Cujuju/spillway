@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
+import { emptyDecodeCounts } from './activityCounts';
 import { DRIFT_BASELINE_DAYS, DRIFT_MIN_DAY_SAMPLES, DRIFT_MIN_SPREAD, DRIFT_MIN_SPREAD_FRACTION, driftPoints, driftValue, type DriftDay } from './drift';
 import { normalizeCanary, CANARY_MAX_TARGETS } from './canary';
 import { normalizeSettings } from './settings';
 import { diffRequestSettings, parseRequestSettings } from './requestSettings';
-const day = (value: number, replies = 30): DriftDay => ({ day: '2026-11-08', replies, failed: 0, observedAttempts: replies, outputTokens: value * replies, thinkingTokens: value * replies, thinkingKnown: replies, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0, decodeTokens: 0, decodeMs: 0, decodeCount: 0 });
+const day = (value: number, replies = 30): DriftDay => ({ day: '2026-11-08', replies, failed: 0, observedAttempts: replies, outputTokens: value * replies, thinkingTokens: value * replies, thinkingKnown: replies, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0, ...emptyDecodeCounts() });
 it('requires samples and a prior baseline, flags shifts and handles zero spread', () => {
   expect(driftValue(day(10, 29), 'outputPerReply')).toBeNull();
   const p = driftPoints([...Array.from({ length: 5 }, () => day(10)), day(100)], 'outputPerReply');
@@ -21,6 +22,13 @@ it('flags consecutive throughput drops against the two-week baseline', () => {
   ]);
   expect(driftValue({ ...usual, decodeCount: DRIFT_MIN_DAY_SAMPLES - 1 }, 'decodeTokPerSec')).toBeNull();
   expect(driftValue({ ...usual, decodeMs: 0 }, 'decodeTokPerSec')).toBeNull();
+});
+it('gates each throughput metric by its own sample count', () => {
+  const mixed = { ...day(0), decodeTokens: 3_000, decodeMs: 30_000, decodeCount: DRIFT_MIN_DAY_SAMPLES,
+    measuredDecodeTokens: 1_500, measuredDecodeMs: 30_000, measuredDecodeCount: DRIFT_MIN_DAY_SAMPLES };
+  expect(driftValue(mixed, 'decodeTokPerSec')).toBe(100);
+  expect(driftValue(mixed, 'measuredTokPerSec')).toBe(50);
+  expect(driftValue({ ...mixed, measuredDecodeCount: DRIFT_MIN_DAY_SAMPLES - 1 }, 'measuredTokPerSec')).toBeNull();
 });
 it('canonicalizes settings and describes differences', () => {
   const s = parseRequestSettings({ thinking: { type: 'adaptive' }, max_tokens: 128000, betas: ['z', 'a', 'a'] })!;

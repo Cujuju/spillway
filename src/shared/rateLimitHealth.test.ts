@@ -1,10 +1,16 @@
 import { expect, it } from 'vitest';
+import { normalizeOutputTiming, OUTPUT_TIMING_VERSION } from './outputTiming';
 import { buildRateLimitHealth, classifyFailure, type HealthAttemptInput, type HealthBaselineInput } from './rateLimitHealth';
 
 const now = Date.parse('2026-11-29T00:30:00.000Z');
+const measured = (intervalTokens = 100, sampleMs = 1_000) => normalizeOutputTiming({
+  version: OUTPUT_TIMING_VERSION, status: 'measured', firstOutputMs: 0, lastOutputMs: sampleMs,
+  intervalTokens, intervalTokenBasis: 'cumulative_usage_delta',
+});
 const sample: HealthAttemptInput = {
   at: new Date(now).toISOString(), provider: 'claude', model: 'opus', authIndex: 'a',
   stream: true, failed: false, statusCode: null, error: null, outputTokens: 100, latencyMs: 2_000, ttftMs: 1_000,
+  outputTiming: measured(),
 };
 const history = (authIndex: string, count: number, tokPerSec = 100): HealthBaselineInput => ({
   provider: 'claude', model: 'opus', authIndex, decodeTokens: count * tokPerSec, decodeMs: count * 1_000,
@@ -14,8 +20,16 @@ const baseline = history('a', 10);
 const attempts = (count: number, patch: Partial<HealthAttemptInput> = {}) => Array.from({ length: count }, () => ({ ...sample, ...patch }));
 const row = (recent: HealthAttemptInput[], past = baseline) => buildRateLimitHealth(now, recent, [past]).models[0];
 
+it('counts legacy streams toward coverage without using their estimated speed', () => {
+  expect(row(attempts(3, { outputTiming: undefined, outputTokens: 20 }))).toMatchObject({
+    status: 'ok', reasons: [], recentTokPerSec: null, baselineTokPerSec: null, tpsRatio: null,
+    recentDecodeCount: 0, recentStreams: 3, recentEstimatedStreams: 3, recentUnmeasuredStreams: 0,
+    accounts: [{ decodeCount: 0, tokPerSec: null, tpsRatio: null }],
+  });
+});
+
 it.each([
-  [{ outputTokens: 20 }, '1 account speed down 80% vs 7d baseline'],
+  [{ outputTiming: measured(20) }, '1 account speed down 80% vs 7d baseline'],
   [{ ttftMs: 3_000, latencyMs: 4_000 }, '1 account first token 3.0× slower than 7d baseline'],
 ] as const)('detects an account slowdown hidden by a busier healthy peer (%j)', (patch, reason) => {
   const recent = [...attempts(3, patch), ...attempts(20, { authIndex: 'b' })];
@@ -25,7 +39,7 @@ it.each([
 
 it('does not flag a traffic mix shift between steady accounts', () => {
   const past = [history('b', 5, 20), history('a', 15)];
-  const recent = [...attempts(2), ...attempts(8, { authIndex: 'b', outputTokens: 20 })];
+  const recent = [...attempts(2), ...attempts(8, { authIndex: 'b', outputTiming: measured(20) })];
   expect(buildRateLimitHealth(now, recent, past).models[0])
     .toMatchObject({ status: 'ok', recentTokPerSec: 36, baselineTokPerSec: 36, tpsRatio: 1, attribution: null, accounts: [{ tpsRatio: 1 }, { tpsRatio: 1 }] });
 });
@@ -33,8 +47,8 @@ it('does not flag a traffic mix shift between steady accounts', () => {
 it('requires peers in the same metric when decode slows and TTFT spikes', () => {
   const past = [history('a', 25), { ...history('b', 5), ttftSumMs: 5 * 4_000 }];
   const recent = [
-    ...attempts(3, { outputTokens: 20 }),
-    ...attempts(6, { authIndex: 'b', ttftMs: 4_000, latencyMs: 5_000, outputTokens: 0 }),
+    ...attempts(3, { outputTiming: measured(20) }),
+    ...attempts(6, { authIndex: 'b', ttftMs: 4_000, latencyMs: 5_000, outputTiming: measured(0) }),
   ];
   expect(buildRateLimitHealth(now, recent, past).models[0]).toMatchObject({
     status: 'slowdown', tpsRatio: 0.2, ttftRatio: 1, attribution: 'unknown',
@@ -69,7 +83,7 @@ it.each([
 });
 
 it('flags both timing signals at their inclusive thresholds', () => {
-  const health = row(attempts(3, { outputTokens: 65, latencyMs: 3_000, ttftMs: 2_000 }));
+  const health = row(attempts(3, { outputTiming: measured(65), latencyMs: 3_000, ttftMs: 2_000 }));
   expect(health).toMatchObject({ status: 'slowdown', attribution: 'unknown', tpsRatio: 0.65, ttftRatio: 2 });
   expect(health?.reasons).toEqual(['Speed down 35% vs 7d baseline', 'First token 2.0× slower than 7d baseline']);
 });
@@ -82,7 +96,7 @@ it.each([
 });
 
 it('requires enough eligible samples on each side for comparison', () => {
-  const slow = { ttftMs: 3_000, latencyMs: 5_000 };
+  const slow = { ttftMs: 3_000, latencyMs: 5_000, outputTiming: measured(100, 2_000) };
   expect(row([...attempts(2, slow), ...attempts(1, { ...slow, stream: false })]))
     .toMatchObject({ status: 'ok', recentDecodeCount: 2, recentTokPerSec: 50, tpsRatio: null, recentTtftMs: 3_000, ttftRatio: null });
   expect(row(attempts(3, slow), { ...baseline, decodeCount: 9, ttftCount: 9 }))
@@ -92,7 +106,7 @@ it('requires enough eligible samples on each side for comparison', () => {
 it.each([
   [2, 5, 40, 100, 'account'], [2, 5, 50, 65, 'fleet'], [1, 5, 20, 100, 'unknown'], [2, 4, 40, 100, 'unknown'],
 ] as const)('attributes a speed drop with %s recent and %s baseline peer samples at %s and %s t/s to %s', (count, pastCount, slow, fast, attribution) => {
-  const recent = [...attempts(3, { outputTokens: slow }), ...attempts(count, { authIndex: 'b', outputTokens: fast })];
+  const recent = [...attempts(3, { outputTiming: measured(slow) }), ...attempts(count, { authIndex: 'b', outputTiming: measured(fast) })];
   expect(buildRateLimitHealth(now, recent, [baseline, history('b', pastCount)]).models[0])
     .toMatchObject({ status: 'slowdown', attribution });
 });
@@ -100,11 +114,11 @@ it.each([
 it('preserves concurrent signals and sorts models and accounts by severity and activity', () => {
   const models = buildRateLimitHealth(now, [
     ...attempts(2, { provider: 'z', model: 'ok' }), ...attempts(1, { model: 'z' }), ...attempts(1, { model: 'a' }),
-    ...attempts(1, { provider: 'z', model: 'a' }), ...attempts(3, { model: 'slow', outputTokens: 50 }),
+    ...attempts(1, { provider: 'z', model: 'a' }), ...attempts(3, { model: 'slow', outputTiming: measured(50) }),
     ...attempts(2, { model: 'over', failed: true, statusCode: 503 }),
     ...attempts(2, { authIndex: 'lim', failed: true, statusCode: 429 }),
     ...attempts(1, { authIndex: 'over', failed: true, statusCode: 529 }),
-    ...attempts(3, { outputTokens: 20 }), ...attempts(2, { authIndex: 'b' }),
+    ...attempts(3, { outputTiming: measured(20) }), ...attempts(2, { authIndex: 'b' }),
     ...attempts(5, { authIndex: null, failed: true, statusCode: 500 }),
   ], [baseline, history('b', 5), { ...baseline, model: 'slow' }]).models;
   expect(models.map((m) => [m.provider, m.model, m.status])).toEqual([

@@ -1,4 +1,5 @@
 import { decodeSample, pooledTokPerSec } from './decodeSpeed';
+import type { OutputTiming } from './outputTiming';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const HEALTH_WINDOW_MINUTES = 60;
@@ -51,6 +52,9 @@ export interface ModelHealthRow {
   recentTtftMs: number | null;
   baselineTtftMs: number | null;
   ttftRatio: number | null;
+  recentStreams: number;
+  recentEstimatedStreams: number;
+  recentUnmeasuredStreams: number;
   recentDecodeCount: number;
   baselineDecodeCount: number;
   lastEventAt: string;
@@ -78,6 +82,7 @@ export interface HealthAttemptInput {
   outputTokens: number | null;
   latencyMs: number | null;
   ttftMs: number | null;
+  outputTiming?: OutputTiming | null;
 }
 
 export interface HealthBaselineInput {
@@ -114,6 +119,7 @@ interface HealthGroup {
   model: string;
   lastEventAt: string;
   totals: Totals;
+  coverage: Pick<ModelHealthRow, 'recentStreams' | 'recentEstimatedStreams' | 'recentUnmeasuredStreams'>;
   accounts: Map<string | null, AccountTotals>;
   recentCohorts: Map<string, TimingTotals>;
   comparison: TimingComparison;
@@ -163,7 +169,8 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
     const key = keyFor(attempt);
     let group = groups.get(key);
     if (!group) {
-      group = { provider, model, lastEventAt: at, totals: emptyTotals(), accounts: new Map(), recentCohorts: new Map(), comparison: emptyComparison() };
+      group = { provider, model, lastEventAt: at, totals: emptyTotals(), accounts: new Map(), recentCohorts: new Map(), comparison: emptyComparison(),
+        coverage: { recentStreams: 0, recentEstimatedStreams: 0, recentUnmeasuredStreams: 0 } };
       groups.set(key, group);
     }
     if (utcKey(at) > utcKey(group.lastEventAt)) group.lastEventAt = at;
@@ -173,21 +180,27 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
       group.accounts.set(authIndex, account);
     }
     const failure = classifyFailure(failed === true, statusCode, error);
-    const decode = decodeSample(attempt);
-    const timings = stream && failed === false && ttftMs !== null && Number.isFinite(ttftMs) && ttftMs > 0;
+    const sample = decodeSample(attempt);
+    const decode = sample?.basis === 'measured' ? sample : null;
+    const successfulStream = stream && failed === false;
+    const timings = successfulStream && ttftMs !== null && Number.isFinite(ttftMs) && ttftMs > 0;
+    if (successfulStream) {
+      group.coverage.recentStreams++;
+      if (attempt.outputTiming == null) group.coverage.recentEstimatedStreams++;
+      else if (!decode) group.coverage.recentUnmeasuredStreams++;
+    }
     for (const totals of [group.totals, account]) {
       totals.attempts++;
       if (failed) totals.failed++;
       if (failure === 'rate-limit') totals.rateLimited++;
       if (failure === 'overload') totals.overloaded++;
     }
-    if (timings) {
+    if (timings || decode) {
       const key = cohortKey(attempt);
       const cohort = group.recentCohorts.get(key) ?? emptyTimings();
       group.recentCohorts.set(key, cohort);
       for (const totals of [group.totals, account, cohort]) {
-        totals.ttftCount++;
-        totals.ttftSumMs += ttftMs;
+        if (timings) { totals.ttftCount++; totals.ttftSumMs += ttftMs; }
         if (decode) { totals.decodeCount++; totals.decodeTokens += decode.tokens; totals.decodeMs += decode.ms; }
       }
     }
@@ -270,7 +283,7 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
     const ttftAttr = ttftSpike ? slowdownAttribution(ttft.eligible, ttft.degraded) : null;
     const attribution = speedAttr === 'account' || ttftAttr === 'account' ? 'account'
       : speedAttr === 'fleet' || ttftAttr === 'fleet' ? 'fleet' : speedAttr ?? ttftAttr;
-    return { provider, model, status, reasons, attribution,
+    return { provider, model, status, reasons, attribution, ...group.coverage,
       recentAttempts, rateLimited, overloaded, failed, recentTokPerSec, baselineTokPerSec, tpsRatio,
       recentTtftMs, baselineTtftMs, ttftRatio, recentDecodeCount: speedSamples.decodeCount, baselineDecodeCount, lastEventAt, accounts };
   });

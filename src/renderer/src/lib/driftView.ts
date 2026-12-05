@@ -1,5 +1,4 @@
 import { DRIFT_BASELINE_DAYS, DRIFT_FLAG_Z, DRIFT_METRICS, driftPoints, driftValue, type DriftChange, type DriftDay, type DriftMetric, type DriftPoint, type DriftSeries } from '@shared/drift';
-import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { compactNumber, pct, tokPerSec } from './format';
 
 /** The summary's "recent" window: one week evens out the weekday mix of work. */
@@ -8,20 +7,27 @@ export const RECENT_DAYS = 7;
 export interface MetricMeta { label: string; help: string; format: (v: number) => string }
 const rate = (v: number) => pct(v * 100, 1);
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+const speed = (v: number) => v === 0 ? '0 tok/s' : tokPerSec(v);
 export const METRIC_META: Record<DriftMetric, MetricMeta> = {
   thinkingPerReply: { label: 'Thinking per reply', help: 'Mean thinking tokens per reply, over replies that reported a count. A reasoning cut shows here first.', format: compactNumber },
   outputPerReply: { label: 'Output per reply', help: 'Mean output tokens per reply, thinking included.', format: compactNumber },
   noThinkingRate: { label: 'Replies without thinking', help: 'Share of replies that reported zero thinking tokens.', format: rate },
   meanTtftMs: { label: 'Mean first token', help: 'Mean time to first token over successful streamed proxy attempts.', format: seconds },
+  measuredTokPerSec: {
+    label: 'Stream speed (measured)',
+    help: 'Output tokens per second measured between the first and last output events.',
+    format: speed,
+  },
   decodeTokPerSec: {
-    label: 'Est. stream speed',
-    help: STREAM_SPEED_HELP,
-    format: (v: number) => v === 0 ? '0 tok/s' : tokPerSec(v),
+    label: 'Est. stream speed (legacy)',
+    help: 'Reported output tokens divided by the time from reported first token to request completion.',
+    format: speed,
   },
   failureRate: { label: 'Failure rate', help: 'Share of attempts that failed.', format: rate },
 };
 
-const SUM_FIELDS = ['replies', 'failed', 'observedAttempts', 'outputTokens', 'thinkingTokens', 'thinkingKnown', 'noThinking', 'ttftSumMs', 'ttftCount', 'latencySumMs', 'latencyCount', 'decodeTokens', 'decodeMs', 'decodeCount'] as const;
+const SUM_FIELDS = ['replies', 'failed', 'observedAttempts', 'outputTokens', 'thinkingTokens', 'thinkingKnown', 'noThinking', 'ttftSumMs', 'ttftCount', 'latencySumMs', 'latencyCount',
+  'decodeTokens', 'decodeMs', 'decodeCount', 'measuredDecodeTokens', 'measuredDecodeMs', 'measuredDecodeCount'] as const;
 /** One pooled day, so a window's value is a ratio of sums rather than a mean of daily ratios. */
 export function sumDays(days: DriftDay[]): DriftDay {
   const total = { day: '' } as DriftDay;

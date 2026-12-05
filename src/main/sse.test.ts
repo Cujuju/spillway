@@ -34,6 +34,14 @@ describe('parseActivityEvent', () => {
     expect(parse()).not.toHaveProperty('outputTiming');
   });
 
+  it('passes reasoning usage into output timing with negative offsets', () => {
+    const event = parseActivityEvent(JSON.stringify({ request_id: 'r', reasoning_tokens: 200,
+      output_timing: { version: 1, status: 'measured', first_output_ms: -25, last_output_ms: -15,
+        output_events: 10, generated_tokens: 300, hidden_reasoning: 'present', interval_token_basis: 'unavailable' } }));
+    expect(event).toMatchObject({ thinkingTokens: 200, outputTiming: { firstOutputMs: -25, lastOutputMs: -15,
+      hiddenReasoningTokens: 200, sampleTokens: 90, sampleTokenBasis: 'apportioned', sampleMs: 10 } });
+  });
+
   it('reads raw rate-limit values and tolerates missing or malformed headers', () => {
     const parse = (headers?: unknown) => parseActivityEvent(JSON.stringify({ request_id: 'r', rate_limit_headers: headers }));
     expect(parse({ 'retry-after': '020', 'x-ratelimit-empty': '', 'x-ratelimit-invalid': 1, 'x-ratelimit-control': 'x\ny' })?.rateLimitHeaders)

@@ -12,7 +12,12 @@ export function pooledSpeed(c: Pick<ActivityCounts, 'decodeCount' | 'decodeMs' |
   return { value: null, basis: null, measured, estimated };
 }
 
-export interface RequestSpeed { value: number | null; basis: 'measured' | 'estimated' | null; reason: string | null }
+export interface RequestSpeed {
+  value: number | null;
+  basis: 'measured' | 'estimated' | null;
+  tokenBasis: OutputTiming['sampleTokenBasis'];
+  reason: string | null;
+}
 
 const timingReasons: Record<OutputTiming['status'], string> = {
   measured: 'No usable output timing',
@@ -31,9 +36,17 @@ const tokenReasons: Record<string, string> = {
 
 export function requestSpeed(e: DecodeTimingInput): RequestSpeed {
   const sample = decodeSample(e);
-  if (sample) return { value: pooledTokPerSec(sample.tokens, sample.ms), basis: sample.basis, reason: null };
   const timing = e.outputTiming;
-  if (!timing) return { value: null, basis: null, reason: null };
+  if (sample) return {
+    value: pooledTokPerSec(sample.tokens, sample.ms), basis: sample.basis,
+    tokenBasis: timing?.sampleTokenBasis ?? null, reason: null,
+  };
+  const noSpeed = { value: null, basis: null, tokenBasis: null };
+  if (!timing) return { ...noSpeed, reason: null };
+  // Apportioning needs the hidden reasoning size; without it the interval's tokens are unknown.
+  if (timing.status === 'measured' && timing.intervalTokenBasis === 'unavailable' && timing.generatedTokens !== null && timing.hiddenReasoningTokens === null) {
+    return { ...noSpeed, reason: 'Token count unavailable: hidden reasoning size unknown' };
+  }
   const tokenReason = timing.status === 'measured' && timing.intervalTokensReason !== null ? tokenReasons[timing.intervalTokensReason] : null;
-  return { value: null, basis: null, reason: tokenReason ?? timingReasons[timing.status] };
+  return { ...noSpeed, reason: tokenReason ?? timingReasons[timing.status] };
 }

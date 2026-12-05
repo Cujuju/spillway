@@ -1,20 +1,35 @@
 import { expect, it } from 'vitest';
-import { parseOutputTiming } from './outputTiming';
+import { normalizeOutputTiming, parseOutputTiming } from './outputTiming';
 
 const measured = {
   version: 1, status: 'measured', first_output_ms: 0, last_output_ms: 38.5, output_events: 2,
   first_event_ms: 0, terminal_ms: 45, usage_ms: 42, generated_tokens: 19, first_output_tokens: 7,
   interval_tokens: 12, interval_token_basis: 'cumulative_usage_delta', hidden_reasoning: 'present',
 };
-const noSample = { sampleTokens: null, sampleMs: null };
+const noSample = { sampleTokens: null, sampleTokenBasis: null, sampleMs: null };
 
 it('normalizes the wire event and samples the observed output interval', () => {
   expect(parseOutputTiming(measured)).toEqual({
     version: 1, status: 'measured', firstOutputMs: 0, lastOutputMs: 38.5, outputEvents: 2,
     firstEventMs: 0, terminalMs: 45, usageMs: 42, generatedTokens: 19, firstOutputTokens: 7,
     intervalTokens: 12, intervalTokenBasis: 'cumulative_usage_delta', intervalTokensReason: null,
-    hiddenReasoning: 'present', sampleTokens: 12, sampleMs: 38.5,
+    hiddenReasoning: 'present', hiddenReasoningTokens: null, sampleTokens: 12, sampleTokenBasis: 'exact', sampleMs: 38.5,
   });
+});
+
+it.each([
+  { hidden: 'absent', generated: 100, reasoning: undefined, hiddenTokens: 0, tokens: 90 },
+  { hidden: 'present', generated: 300, reasoning: 200, hiddenTokens: 200, tokens: 90 },
+  { hidden: 'present', generated: 300, reasoning: undefined, hiddenTokens: null, tokens: null },
+  { hidden: 'unknown', generated: 100, reasoning: 0, hiddenTokens: null, tokens: null },
+])('apportions output tokens when hidden reasoning is accounted for (%j)', ({ hidden, generated, reasoning, hiddenTokens, tokens }) => {
+  const timing = parseOutputTiming({
+    ...measured, hidden_reasoning: hidden, generated_tokens: generated, output_events: 10,
+    interval_token_basis: 'unavailable', interval_tokens: null, interval_tokens_reason: 'first_output_usage_unreported',
+  }, reasoning);
+  expect(timing).toMatchObject({ hiddenReasoningTokens: hiddenTokens,
+    ...(tokens === null ? noSample : { sampleTokens: tokens, sampleTokenBasis: 'apportioned', sampleMs: 38.5 }) });
+  expect(normalizeOutputTiming(JSON.parse(JSON.stringify(timing)))).toEqual(timing);
 });
 
 it.each(['single_chunk', 'no_output', 'incomplete', 'unsupported'])('keeps %s timing without a sample', (status) => {
@@ -27,7 +42,7 @@ it.each([{ version: 2 }, { status: 'future' }, { version: undefined }])('keeps u
     version: 'version' in patch ? patch.version ?? 0 : 1, status: 'unrecognized',
     firstOutputMs: null, lastOutputMs: null, outputEvents: null, firstEventMs: null, terminalMs: null,
     usageMs: null, generatedTokens: null, firstOutputTokens: null, intervalTokens: null,
-    intervalTokenBasis: 'unavailable', intervalTokensReason: null, hiddenReasoning: 'unknown', ...noSample,
+    intervalTokenBasis: 'unavailable', intervalTokensReason: null, hiddenReasoning: 'unknown', hiddenReasoningTokens: null, ...noSample,
   });
 });
 
@@ -39,7 +54,7 @@ it.each([
   { interval_token_basis: 'unavailable' }, { interval_tokens: null }, { interval_tokens: 0 }, { interval_tokens: Infinity },
   { first_output_ms: null }, { first_output_ms: NaN }, { first_output_ms: 39 }, { first_output_ms: 38.5 },
   { last_output_ms: null }, { last_output_ms: Infinity },
-])('requires a positive reported delta over a positive finite interval (%j)', (patch) => {
+])('requires usable tokens over a positive interval (%j)', (patch) => {
   expect(parseOutputTiming({ ...measured, ...patch })).toMatchObject(noSample);
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyDecodeCounts } from '@shared/activityCounts';
-import { driftValue, type DriftDay, type DriftSeries } from '@shared/drift';
+import { DRIFT_MIN_DAY_SAMPLES, driftValue, type DriftDay, type DriftSeries } from '@shared/drift';
 import { METRIC_META, recentChanges, RECENT_DAYS, signedPercent, sumDays, summarizeMetric, verdict, summarizeSeries } from './driftView';
 
 const DAYS = 30;
@@ -46,6 +46,17 @@ describe('summarizeMetric', () => {
     expect(s.recent).toBeGreaterThan(s.before!);
     expect(s.change).toBeGreaterThan(0.15);
     expect(s.judged).toBe(true);
+  });
+
+  it('judges only measured stream speed after legacy samples stop', () => {
+    const s = series(() => 250);
+    s.days = s.days.map((d, i) => ({
+      ...d,
+      measuredDecodeTokens: 1_500, measuredDecodeMs: 30_000, measuredDecodeCount: DRIFT_MIN_DAY_SAMPLES,
+      ...(i < DAYS - RECENT_DAYS ? { decodeTokens: 1_500, decodeMs: 30_000, decodeCount: DRIFT_MIN_DAY_SAMPLES } : {}),
+    }));
+    expect(summarizeMetric(s, 'decodeTokPerSec').judged).toBe(false);
+    expect(summarizeMetric(s, 'measuredTokPerSec').judged).toBe(true);
   });
 
   it('flags a sustained drop and reports its direction', () => {

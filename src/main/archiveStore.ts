@@ -299,7 +299,7 @@ export function readArchiveStatus(db: Db): ArchiveStatus {
       diffFallbacks: meta('diffFallbacks', 0), epoch: meta<string | null>('epoch', null), sequence: meta('sequence', 0), dropped: meta('dropped', 0), gaps: meta('gaps', 0), restarts: meta('restarts', 0), rejected: meta('rejected', 0) };
   })();
 }
-export const ARCHIVE_CLEAR_SQL =`UPDATE clickhouse_export SET discarded=discarded+queued_rows,backfill_cursor=NULL; DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0;
+export const ARCHIVE_CLEAR_SQL =`UPDATE clickhouse_discards SET n=n+(SELECT queued_rows FROM clickhouse_export) WHERE reason='dataCleared'; UPDATE clickhouse_export SET backfill_cursor=NULL; DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0;
 DROP TABLE IF EXISTS archive_fts; DELETE FROM archive_search; DELETE FROM archive_search_keys; DELETE FROM archive_wire; DELETE FROM archive_entries; DELETE FROM archive_attempts; UPDATE archive_pieces SET thread_id=NULL; DELETE FROM archive_threads;
 DELETE FROM archive_pieces WHERE id NOT IN (SELECT piece_id FROM archive_pins);
 DELETE FROM archive_meta WHERE key='${METADATA_TRIMMED_THROUGH}';

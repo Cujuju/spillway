@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_OUTBOX_BYTES, CLICKHOUSE_SOURCE_LABEL_MAX, CLICKHOUSE_STORES, CLICKHOUSE_TABLES_MISSING, CLICKHOUSE_TABLES_OUTDATED, DEFAULT_CLICKHOUSE_CONFIG, type ClickHouseConfig, type ClickHouseStatus, type ClickHouseStoreName } from '@shared/clickhouse';
+import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_DISCARD_REASONS, CLICKHOUSE_OUTBOX_BYTES, CLICKHOUSE_SOURCE_LABEL_MAX, CLICKHOUSE_STORES, CLICKHOUSE_TABLES_MISSING, CLICKHOUSE_TABLES_OUTDATED, DEFAULT_CLICKHOUSE_CONFIG, type ClickHouseConfig, type ClickHouseDiscardReason, type ClickHouseStatus, type ClickHouseStoreName } from '@shared/clickhouse';
 import { shownText } from '../store';
 import { Dialog, SettingRow, SettingsGroup, Toggle } from './ui';
 import { appLocale } from '@shared/timeFormat';
@@ -22,6 +22,13 @@ const STORE_ROWS: Record<ClickHouseStoreName, { label: string; help: string }> =
   evals: { label: 'Evals and thinking tests', help: 'Eval case revisions and thinking test results.' },
 };
 const EXPIRED_TIP = 'Text removed locally (Keep bodies or Body budget) before upload; sent as metadata only.';
+const DISCARD_LABELS: Record<ClickHouseDiscardReason, string> = {
+  destination: 'destination changed (re-sent)', queueCleared: 'outbox cleared', dataCleared: 'local data cleared', sourceGone: 'deleted locally before upload',
+  invalidTime: 'invalid time', oversized: 'oversized', unattributed: 'before reasons were kept',
+};
+/** Nonzero reasons, largest first. */
+const discardReasons = (s: ClickHouseStatus | undefined) => CLICKHOUSE_DISCARD_REASONS.map((reason) => ({ reason, n: s?.discardedBy[reason] ?? 0 })).filter((r) => r.n > 0).sort((a, b) => b.n - a.n);
+const discardLine = (r: { reason: ClickHouseDiscardReason; n: number }) => `${r.n.toLocaleString(appLocale())} ${DISCARD_LABELS[r.reason]}`;
 
 export function ClickHouseSettings() {
   const [draft, setDraft] = createSignal<ClickHouseConfig>({ ...DEFAULT_CLICKHOUSE_CONFIG });
@@ -110,7 +117,7 @@ export function ClickHouseSettings() {
         <div class="stat-cell" title={SENT_TIP}><div class="stat-label">Sent</div><div class="stat-value">{(status()?.acknowledged ?? 0).toLocaleString(appLocale())}</div><div class="stat-sub">{status()?.lastAcknowledgedAt ? `last ${when(status()?.lastAcknowledgedAt)}` : 'rows'}</div></div>
         <div class="stat-cell" title={QUEUED_TIP}><div class="stat-label">Queued</div><div class="stat-value">{(status()?.queued ?? 0).toLocaleString(appLocale())}</div><div class="stat-sub">{mib(status()?.queuedBytes ?? 0)}{status()?.oldestQueuedAt ? ` · since ${when(status()?.oldestQueuedAt)}` : ''}</div></div>
         <div class="stat-cell"><div class="stat-label">Retries</div><div class="stat-value" classList={{ 'danger-text': !!status()?.attempts }}>{status()?.attempts ?? 0}</div><div class="stat-sub">{status()?.nextAttemptAt ? `next ${when(status()?.nextAttemptAt)}` : 'none pending'}</div></div>
-        <div class="stat-cell"><div class="stat-label">Discarded</div><div class="stat-value" classList={{ 'danger-text': !!status()?.discarded }}>{(status()?.discarded ?? 0).toLocaleString(appLocale())}</div><div class="stat-sub">{status()?.oversized ?? 0} oversized</div></div>
+        <div class="stat-cell" title={discardReasons(status()).map(discardLine).join('\n')}><div class="stat-label">Discarded</div><div class="stat-value" classList={{ 'danger-text': !!status()?.discarded }}>{(status()?.discarded ?? 0).toLocaleString(appLocale())}</div><div class="stat-sub"><Show when={discardReasons(status())[0]} fallback="none">{(top) => `most: ${DISCARD_LABELS[top().reason]}`}</Show></div></div>
         <Show when={status()?.contentExpired}>{(n) => (
           <div class="stat-cell" title={EXPIRED_TIP}><div class="stat-label">No content</div><div class="stat-value">{n().toLocaleString(appLocale())}</div><div class="stat-sub">text expired first</div></div>
         )}</Show>

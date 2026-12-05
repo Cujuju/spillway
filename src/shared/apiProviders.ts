@@ -56,7 +56,7 @@ export interface ApiModelAlias {
 }
 
 export interface ApiProviderGroup {
-  /** `<family>/<name>`, unique (validateDraft refuses duplicates); keys the UI's rows. */
+  /** `<family>/<name>`, unique (validateDraft refuses duplicates; main refuses a file that has them); keys the UI's rows. */
   id: string;
   family: ApiKeyFamily;
   name: string;

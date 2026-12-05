@@ -17,6 +17,11 @@ export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
   // Runs on the WAL reader; may briefly lag writes still queued on the writer worker.
   'traceQuery', 'traceAttempts', 'archiveStorage',
 ]);
+/**
+ * Writer calls that jump queued calls (a startup replay queues thousands of appends).
+ * They act on the ClickHouse outbox as it is when they run; queued calls only add rows.
+ */
+export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>(['clickhouseStatus', 'clickhouseRetry', 'clickhouseClear']);
 export type Request = { [K in Method]: { id: number; method: K; args: Parameters<(ActivityMethods & EvalMethods)[K]> } }[Method];
 export type Reply = { id: number; value?: unknown; error?: string };
 export type WorkerMessage = Reply | { event: 'progress'; value: ActivityImportState } | { event: 'migration'; value: ArchiveMigrationState } | { event: 'reset' } | { event: 'buckets'; value: ActivityBucketDelta };

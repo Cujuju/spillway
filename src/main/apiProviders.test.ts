@@ -124,6 +124,34 @@ describe('parseForEdit', () => {
   });
 });
 
+describe('duplicate group names', () => {
+  const DUPLICATE = `api-keys:
+  openai-compatibility:
+    - name: local
+      base-url: http://127.0.0.1:1
+    - name: local
+      base-url: http://127.0.0.1:2
+`;
+  const message = /two api-keys.openai-compatibility groups are named "local"/;
+  const target = { family: 'openai-compatibility', name: 'local' } as const;
+
+  it('refuses to list, edit, switch keys on, read keys from or remove either group', () => {
+    const doc = parseForEdit(DUPLICATE);
+    const before = doc.toString();
+    expect(() => readGroups(doc)).toThrow(message);
+    expect(() => applyDraft(doc, draft({ ...target, baseUrl: 'http://127.0.0.1:3' }), target)).toThrow(message);
+    expect(() => setKeyEnabled(doc, target.family, target.name, 'x', false)).toThrow(message);
+    expect(() => modelListKey(doc, target.family, target.name)).toThrow(message);
+    expect(() => removeGroup(doc, target.family, target.name)).toThrow(message);
+    expect(doc.toString()).toBe(before);
+  });
+
+  it('allows the same name in different families', () => {
+    const doc = parseForEdit(`${USER}  openai-compatibility:\n    - name: work\n`);
+    expect(readGroups(doc).map((g) => g.id)).toEqual(['claude/work', 'openai-compatibility/work']);
+  });
+});
+
 describe('Claude request identity', () => {
   it('defaults existing and new Claude keys to API identity on save', () => {
     const doc = parseForEdit(USER);

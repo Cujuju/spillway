@@ -1,7 +1,7 @@
 import { addCounts, addEvent, DETAIL_COST_KEYS, emptyCounts, localDay, localHourStart } from '@shared/activityCounts';
 import { priceTableSnapshot, repriceStart } from '@shared/modelPrices';
 import type { ActivityCounts, ActivityEvent } from '@shared/types';
-import type { Db } from './activityDb';
+import { IDENTITY_BY_ROW_INDEX, type Db } from './activityDb';
 import { readTotalRows, storedTotalKey } from './activityTotals';
 import { identityEvent, identityKey, type IdentityRow } from './usageLedger';
 import { sameUsage, USAGE_MATCH_TOLERANCE_MS } from './usageMerge';
@@ -22,8 +22,7 @@ const RETENTION_COUNTS = ['requests', 'failed', 'inputTokens', 'outputTokens', '
 const MODEL_DATE_SUFFIX = /-\d{8}$/;
 const REPRICE_PAGE_CACHE_KIB = 128 * 1024;
 const BYTES_PER_KIB = 1024;
-const IDENTITY_FIELDS = 'key, event, matched, source, at, provider, client, upstream_id';
-const IDENTITY_COLUMNS = `rowid AS identityId, row_id, ${IDENTITY_FIELDS}`;
+const IDENTITY_COLUMNS = 'rowid AS identityId, row_id, key, event, matched, source, at, provider, client, upstream_id';
 type StoredCosts = Partial<Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'>>;
 type Request = { id: number; day: string; event: string };
 const sameCosts = (a: StoredCosts, b: Pick<ActivityCounts, 'costUsd' | 'uncachedCostUsd'>): boolean => equalCost(a.costUsd, b.costUsd) && equalCost(a.uncachedCostUsd, b.uncachedCostUsd);
@@ -92,15 +91,9 @@ function repriceRetained(db: Db, changes: Map<string, string | null>, day: strin
   const totals = readTotalRows(db, day);
   const totalKeys = new Set(totals.map(({ total }) => storedTotalKey(total)));
   const identity = db.prepare(`SELECT ${IDENTITY_COLUMNS} FROM usage_identities WHERE key = ?`);
-  // Drive both branches from the covering day index, then merge in request order.
-  const linkedBranch = (matched: 0 | 1) => `SELECT identityId, r.id AS row_id, ${IDENTITY_FIELDS}
-    FROM day_requests AS r
-    CROSS JOIN (SELECT ${IDENTITY_COLUMNS} FROM usage_identities${matched ? ' INDEXED BY usage_identity_row' : ''} WHERE matched = ${matched}) AS i ON i.row_id = r.id`;
-  const linkedSql = `WITH day_requests AS NOT MATERIALIZED (SELECT id FROM requests INDEXED BY requests_by_day WHERE day = ?)
-    ${linkedBranch(1)}
-    UNION ALL
-    ${linkedBranch(0)}
-    ORDER BY row_id`;
+  const linkedSql = `SELECT i.* FROM requests AS r INDEXED BY requests_by_day
+    CROSS JOIN (SELECT ${IDENTITY_COLUMNS} FROM usage_identities INDEXED BY ${IDENTITY_BY_ROW_INDEX}) AS i ON i.row_id = r.id
+    WHERE r.day = ? ORDER BY r.id`;
   const linked = db.prepare(linkedSql).iterate(day) as IterableIterator<Identity>;
   let link = linked.next();
   const boundary = (db.prepare("SELECT value FROM meta WHERE key = 'first-matchable-proxy'").get() as { value: string } | undefined)?.value;

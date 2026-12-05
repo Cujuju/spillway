@@ -29,13 +29,16 @@ struct CompanionView: UIViewControllerRepresentable {
 }
 
 private enum CompanionTab: String, CaseIterable {
-    case dashboard, activity, connection
+    case dashboard, graphs, activity, connection
 
+    static let withoutGraphs: [Self] = [.dashboard, .activity, .connection]
+    var tag: Int { Self.allCases.firstIndex(of: self)! }
     var title: String { self == .connection ? "Settings" : rawValue.capitalized }
 
     var symbol: String {
         switch self {
         case .dashboard: "gauge.with.dots.needle.67percent"
+        case .graphs: "chart.xyaxis.line"
         case .activity: "waveform.path"
         case .connection: "gearshape"
         }
@@ -54,6 +57,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         let stylesheet: String?
     }
     private let tabs = UITabBar()
+    private var visibleTabs: [CompanionTab] = []
     private let refresh = UIRefreshControl()
     private weak var web: WKWebView?
 
@@ -85,10 +89,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
             host.addSubview($0)
         }
         tabs.delegate = self
-        tabs.items = CompanionTab.allCases.enumerated().map { index, tab in
-            UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: index)
-        }
-        tabs.selectedItem = tabs.items?.first
+        updateTabs(CompanionTab.withoutGraphs)
         tabs.isHidden = true
         refresh.addTarget(self, action: #selector(refreshData), for: .valueChanged)
 
@@ -182,6 +183,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
     private func load(_ page: URL) {
         bridge.unverifiedPage = nil
         bridge.page = page
+        updateTabs(CompanionTab.withoutGraphs)
         web?.scrollView.panGestureRecognizer.isEnabled = true
         web?.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
@@ -200,18 +202,27 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         view.backgroundColor = color(state["background"]) ?? .systemBackground
         tabs.tintColor = color(state["accent"])
 
-        if let name = state["tab"], let tab = CompanionTab(rawValue: name),
-           let index = CompanionTab.allCases.firstIndex(of: tab) {
-            if tabs.selectedItem !== tabs.items?[index] {
-                web?.scrollView.panGestureRecognizer.isEnabled = true
-            }
-            tabs.selectedItem = tabs.items?[index]
-        }
+        let desired = state["graphs"] == "true" ? CompanionTab.allCases : CompanionTab.withoutGraphs
+        updateTabs(desired, selecting: state["tab"].flatMap(CompanionTab.init(rawValue:)))
         tabs.isHidden = state["editing"] == "true"
         let mode = state["refresh"]
         if mode != "busy", refresh.isRefreshing { refresh.endRefreshing() }
         let control = mode == "hidden" ? nil : refresh
         if web?.scrollView.refreshControl !== control { web?.scrollView.refreshControl = control }
+    }
+
+    private func updateTabs(_ desired: [CompanionTab], selecting selected: CompanionTab? = nil) {
+        let previous = tabs.selectedItem?.tag
+        if desired != visibleTabs {
+            visibleTabs = desired
+            tabs.items = desired.map { tab in
+                UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: tab.tag)
+            }
+        }
+        let index = selected?.tag ?? previous
+        let item = tabs.items?.first(where: { $0.tag == index }) ?? tabs.items?.first
+        if previous != item?.tag { web?.scrollView.panGestureRecognizer.isEnabled = true }
+        tabs.selectedItem = item
     }
 
     private func color(_ value: String?) -> UIColor? {

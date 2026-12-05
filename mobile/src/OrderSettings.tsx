@@ -3,16 +3,24 @@ import { createReorderList } from '@cujuju/solid-reorder-list';
 import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
 import {
   accountOrderKey,
+  DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
+  DASHBOARD_POOLS_SECTION,
+  DASHBOARD_WEEKLY_GRAPH_SECTION,
+  defaultDashboardSections,
   orderAccounts,
+  orderDashboardSections,
   orderProviders,
+  providersFromSections,
+  sectionProviderId,
   type MobileDisplayOrder,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
-import { ChevronLeft, ChevronRight, Gauge, GripVertical } from '@/lib/icons';
+import { ChartLine, ChevronLeft, ChevronRight, Gauge, GripVertical } from '@/lib/icons';
 import { dashboardProviders } from '@/lib/poolWindows';
 import { desktop } from './desktop';
+import { durationLineId, FIVE_HOUR_MS, WEEK_MS } from './quotaGraphData';
 
 const ICON_SIZE = 18;
 const GRIP_SIZE = 18;
@@ -151,6 +159,22 @@ function AccountOrderGroup(props: {
   );
 }
 
+/** Moves one item inside a saved order relative to its visible neighbor so absent items never shift. */
+function moveWithinSavedOrder(saved: readonly string[], visible: readonly string[], from: number, to: number): string[] {
+  const item = visible[from];
+  if (!item) return [...saved];
+  const nextVisible = moved(visible, from, to);
+  if (!nextVisible) return [...saved];
+  const base = [...new Set([...saved, ...visible])].filter((id) => id !== item);
+  const after = nextVisible[to + 1];
+  const before = nextVisible[to - 1];
+  const insertAt = to > from
+    ? (before !== undefined ? base.indexOf(before) + 1 : 0)
+    : (after !== undefined ? base.indexOf(after) : base.length);
+  base.splice(insertAt < 0 ? base.length : insertAt, 0, item);
+  return base;
+}
+
 export function DashboardSettingsScreen(props: {
   snapshot: MobileSnapshot;
   order: MobileDisplayOrder;
@@ -163,22 +187,51 @@ export function DashboardSettingsScreen(props: {
     id,
     accounts: orderAccounts(props.snapshot.accounts.filter((account) => account.provider === id), props.order.accounts[id]),
   })));
+  const accountCounts = createMemo(() => new Map(groups().map((g) => [g.id, g.accounts.length])));
   const multiAccountGroups = createMemo(() => groups().filter((group) => group.accounts.length > 1));
   const poolStyle = () => props.order.poolStyle ?? 'bands';
   const accountStyle = () => props.order.accountStyle ?? 'bands';
 
-  const moveProvider = (from: number, to: number) => {
-    const next = moved(providers(), from, to);
-    if (next) props.onChange({ ...props.order, providers: next });
+  const hasPools = createMemo(() => (props.snapshot.providerQuotaPools?.length ?? 0) > 0);
+  const hasWeekly = createMemo(() => durationLineId(props.snapshot.quotaGraphs, WEEK_MS) !== null);
+  const hasFiveHour = createMemo(() => durationLineId(props.snapshot.quotaGraphs, FIVE_HOUR_MS) !== null);
+  const availableSections = createMemo(() => {
+    const base = defaultDashboardSections(providers(), hasWeekly(), hasFiveHour());
+    return hasPools() ? base : base.filter((id) => id !== DASHBOARD_POOLS_SECTION);
+  });
+  const sections = createMemo(() => orderDashboardSections(availableSections(), props.order.sections));
+
+  const moveSection = (from: number, to: number) => {
+    const visible = sections();
+    if (!moved(visible, from, to)) return;
+    const baseProviders = orderProviders([...props.order.providers, ...providers()], props.order.providers);
+    const savedSections = props.order.sections?.length
+      ? props.order.sections
+      : defaultDashboardSections(baseProviders, hasWeekly(), hasFiveHour());
+    const nextSections = moveWithinSavedOrder(savedSections, visible, from, to);
+    const nextProviders = providersFromSections(nextSections);
+    props.onChange({
+      ...props.order,
+      sections: nextSections,
+      providers: nextProviders,
+    });
   };
 
-  const providerReorder = createReorderList({
-    ids: providers,
+  const sectionReorder = createReorderList({
+    ids: sections,
     axis: 'y',
     touchHoldMs: TOUCH_HOLD_MS,
-    onReorder: moveProvider,
+    onReorder: moveSection,
   });
-  useTouchDragScrollLock(() => providerReorder.armedId() !== null || providerReorder.isDragging());
+  useTouchDragScrollLock(() => sectionReorder.armedId() !== null || sectionReorder.isDragging());
+
+  const sectionLabel = (id: string): string => {
+    if (id === DASHBOARD_POOLS_SECTION) return 'Quota pools';
+    if (id === DASHBOARD_WEEKLY_GRAPH_SECTION) return 'Weekly quota graph';
+    if (id === DASHBOARD_FIVE_HOUR_GRAPH_SECTION) return '5-hour quota graph';
+    const pid = sectionProviderId(id);
+    return pid ? providerLabel(pid) : id;
+  };
 
   return (
     <>
@@ -195,35 +248,55 @@ export function DashboardSettingsScreen(props: {
           </div>
         </section>
 
-        <section class="settings-group" aria-labelledby="order-providers">
+        <section class="settings-group" aria-labelledby="order-sections">
           <div class="section-head">
-            <h2 id="order-providers" class="section-label">Providers</h2>
+            <h2 id="order-sections" class="section-label">Dashboard sections</h2>
           </div>
           <div class="card settings-rows reorder-card">
             <ol class="reorder-list">
-              <For each={groups()} fallback={<li class="order-empty secondary">No active providers yet.</li>}>{(group) => (
-                <li {...(groups().length > 1 ? providerReorder.itemProps(group.id) : {})} class="reorder-row provider-order-row">
-                  <Show when={groups().length > 1}>
-                    <span
-                      class="reorder-grip"
-                      tabindex="0"
-                      aria-label={`Reorder ${providerLabel(group.id)}`}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-                        e.preventDefault();
-                        const from = providers().indexOf(group.id);
-                        moveProvider(from, from + (e.key === 'ArrowUp' ? -1 : 1));
-                      }}
-                    ><GripVertical size={GRIP_SIZE} /></span>
-                  </Show>
-                  <span class="provider-order-glyph" aria-hidden="true"><ProviderGlyph provider={group.id} size="lg" /></span>
-                  <strong class="reorder-title">{providerLabel(group.id)}</strong>
-                  <span class="secondary reorder-count">{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span>
-                </li>
-              )}</For>
+              <For each={sections()} fallback={<li class="order-empty secondary">No active sections yet.</li>}>{(sectionId) => {
+                const pid = () => sectionProviderId(sectionId);
+                const count = () => {
+                  const id = pid();
+                  return id ? (accountCounts().get(id) ?? 0) : null;
+                };
+                return (
+                  <li {...(sections().length > 1 ? sectionReorder.itemProps(sectionId) : {})} class="reorder-row provider-order-row">
+                    <Show when={sections().length > 1}>
+                      <span
+                        class="reorder-grip"
+                        tabindex="0"
+                        aria-label={`Reorder ${sectionLabel(sectionId)}`}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                          e.preventDefault();
+                          const from = sections().indexOf(sectionId);
+                          moveSection(from, from + (e.key === 'ArrowUp' ? -1 : 1));
+                        }}
+                      ><GripVertical size={GRIP_SIZE} /></span>
+                    </Show>
+                    <Show
+                      when={pid()}
+                      fallback={
+                        <span class="settings-icon section-order-icon" aria-hidden="true">
+                          <Show when={sectionId === DASHBOARD_POOLS_SECTION} fallback={<ChartLine size={16} />}>
+                            <Gauge size={16} />
+                          </Show>
+                        </span>
+                      }
+                    >
+                      {(id) => <span class="provider-order-glyph" aria-hidden="true"><ProviderGlyph provider={id()} size="lg" /></span>}
+                    </Show>
+                    <strong class="reorder-title">{sectionLabel(sectionId)}</strong>
+                    <Show when={count() !== null}>
+                      <span class="secondary reorder-count">{count()} {count() === 1 ? 'account' : 'accounts'}</span>
+                    </Show>
+                  </li>
+                );
+              }}</For>
             </ol>
           </div>
-          <p class="secondary settings-footnote">Hold any row to drag and reorder. Applies to Quota pools, accounts, and Live Activity.</p>
+          <p class="secondary settings-footnote">Hold any row to drag and reorder sections on the Dashboard. Provider order also applies to Quota pools, Graphs, and Live Activity.</p>
         </section>
 
         <For each={multiAccountGroups()}>{(group) => (

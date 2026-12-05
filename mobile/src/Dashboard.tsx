@@ -1,20 +1,43 @@
-import { createMemo, For, Show } from 'solid-js';
-import type { MobileAccount, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
+import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
+import type { MobileAccount, MobileAccountGraph, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
 import {
+  accountOrderKey,
+  DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
+  DASHBOARD_POOLS_SECTION,
+  DASHBOARD_WEEKLY_GRAPH_SECTION,
+  defaultDashboardSections,
   orderAccounts,
+  orderDashboardSections,
   orderProviderQuotaPools,
   orderProviders,
+  providerSectionId,
+  sectionProviderId,
   type MobileDisplayOrder,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { dateTime, quotaPercent } from '@/lib/format';
+import { ChartLine, ChevronUp } from '@/lib/icons';
 import { isExhausted, quotaColor } from '@/lib/quotaColor';
 import { providerVar } from '@/lib/providers';
 import { dashboardProviders } from '@/lib/poolWindows';
+import { MobilePastWindows } from './MobilePastWindows';
+import { MobileQuotaChart } from './MobileQuotaChart';
+import { QuotaGraphCard } from './QuotaGraphCard';
+import {
+  buildAccountChartSeries,
+  durationLineId,
+  earlyResetMarkersForAccount,
+  FIVE_HOUR_MS,
+  HOUR_MS,
+  POOL_FULL,
+  poolLinesFor,
+  WEEK_MS,
+} from './quotaGraphData';
 
 const FULL_QUOTA = 100;
+const INLINE_ACCOUNT_CHART_HEIGHT = 164;
 
 function MeterBand(props: {
   label: string;
@@ -144,9 +167,62 @@ function PoolReading(props: { label: string; pool: MobileQuotaPool | null | unde
   );
 }
 
-export function Dashboard(props: { snapshot: MobileSnapshot; order: MobileDisplayOrder }) {
+function InlineAccountGraph(props: {
+  account: MobileAccountGraph;
+  snapshot: MobileSnapshot;
+}) {
+  const [tab, setTab] = createSignal<'remaining' | 'past'>('remaining');
+  const graphs = () => props.snapshot.quotaGraphs!;
+  const series = createMemo(() => buildAccountChartSeries(props.account, providerVar(props.account.provider)));
+  const markers = createMemo(() => earlyResetMarkersForAccount(graphs(), props.account, providerVar(props.account.provider)));
+  const from = () => {
+    const longest = props.account.windows[0]?.durationMs;
+    return longest ? graphs().now - longest : graphs().now - graphs().drainLookbackHours * HOUR_MS;
+  };
+  return (
+    <div class="account-graph-drawer">
+      <div class="qg-controls">
+        <div class="qg-seg" role="group" aria-label={`${props.account.label} graph view`}>
+          <button type="button" aria-pressed={tab() === 'remaining'} onClick={() => setTab('remaining')}>Remaining</button>
+          <button type="button" aria-pressed={tab() === 'past'} onClick={() => setTab('past')}>Past windows</button>
+        </div>
+      </div>
+      <Show
+        when={tab() === 'remaining'}
+        fallback={
+          <MobilePastWindows
+            entries={props.account.windows[0]?.pastTimeline ?? []}
+            windowLabel={props.account.windows[0]?.label ?? 'quota'}
+            maxGapMs={graphs().maxGapMs}
+            color={providerVar(props.account.provider)}
+          />
+        }
+      >
+        <MobileQuotaChart
+          series={series()}
+          markers={markers()}
+          from={from()}
+          to={graphs().now}
+          now={graphs().now}
+          yMax={() => POOL_FULL}
+          yLabel={(v) => `${Math.round(v)}%`}
+          ariaLabel={`${props.account.label} remaining quota chart`}
+          height={INLINE_ACCOUNT_CHART_HEIGHT}
+        />
+      </Show>
+    </div>
+  );
+}
+
+export function Dashboard(props: {
+  snapshot: MobileSnapshot;
+  order: MobileDisplayOrder;
+  onOrderChange: (next: MobileDisplayOrder) => void;
+}) {
+  const [expandedAccount, setExpandedAccount] = createSignal<string | null>(null);
   const poolStyle = () => props.order.poolStyle ?? 'bands';
   const accountStyle = () => props.order.accountStyle ?? 'bands';
+  const graphs = () => props.snapshot.quotaGraphs;
   const defaultProviders = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
   const providers = createMemo(() => orderProviders(defaultProviders(), props.order.providers));
   const poolRows = createMemo(() => {
@@ -155,60 +231,157 @@ export function Dashboard(props: { snapshot: MobileSnapshot; order: MobileDispla
     const visible = rows.filter((row) => active.has(row.provider));
     return orderProviderQuotaPools(visible, providers());
   });
-  const groups = createMemo(() => providers().map((id) => ({
+  const weeklyLineId = createMemo(() => durationLineId(graphs(), WEEK_MS));
+  const fiveHourLineId = createMemo(() => durationLineId(graphs(), FIVE_HOUR_MS));
+  const weeklyLines = createMemo(() => poolLinesFor(graphs(), weeklyLineId(), null, providers()));
+  const fiveHourLines = createMemo(() => poolLinesFor(graphs(), fiveHourLineId(), null, providers()));
+  const accountGraphById = createMemo(() => new Map((graphs()?.accounts ?? []).map((a) => [a.id, a])));
+  const groupsByProvider = createMemo(() => new Map(providers().map((id) => [
     id,
-    accounts: orderAccounts(props.snapshot.accounts.filter((account) => account.provider === id), props.order.accounts[id]),
-  })));
+    orderAccounts(props.snapshot.accounts.filter((account) => account.provider === id), props.order.accounts[id]),
+  ])));
+  const availableSections = createMemo(() => {
+    const base = defaultDashboardSections(providers(), weeklyLines().length > 0, fiveHourLines().length > 0);
+    return poolRows().length > 0 ? base : base.filter((id) => id !== DASHBOARD_POOLS_SECTION);
+  });
+  const sections = createMemo(() => orderDashboardSections(availableSections(), props.order.sections));
+  const collapsed = createMemo(() => new Set(props.order.collapsedGraphs ?? []));
+
+  const toggleGraphCollapse = (sectionId: string) => {
+    const current = new Set(props.order.collapsedGraphs ?? []);
+    if (current.has(sectionId)) current.delete(sectionId);
+    else current.add(sectionId);
+    props.onOrderChange({ ...props.order, collapsedGraphs: [...current] });
+  };
 
   return (
     <>
-      <Show when={poolRows().length}>
-        <section class="card provider-pools" aria-label="Quota remaining by provider">
-          <div class="pool-card-head">
-            <strong>Quota pools</strong>
-            <Show when={props.snapshot.quotaAt}>{(at) => <span class="quota-as-of">Read {dateTime(at())}</span>}</Show>
-          </div>
-          <For each={poolRows()}>{(row) => (
-            <div class="provider-pool-row">
-              <span class="provider-pool-name">
-                <span aria-hidden="true"><ProviderGlyph provider={row.provider} size="sm" /></span>
-                <span class="provider-pool-text">{row.label ?? providerLabel(row.provider)}</span>
-              </span>
-              <div class="provider-pool-bands" classList={{ single: row.columns.length === 1, bars: poolStyle() === 'bars' }}>
-                <For each={row.columns}>{(column) => <PoolReading label={column.label} pool={column.pool} style={poolStyle()} />}</For>
-              </div>
-            </div>
-          )}</For>
-        </section>
-      </Show>
       <Show when={props.snapshot.proxyState !== 'running'}>
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>
       <Show when={!poolRows().length && props.snapshot.quotaAt}>
         {(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}
       </Show>
-      <For each={groups()} fallback={<div class="card empty">{props.snapshot.quotaAt ? 'No active subscription accounts.' : 'Waiting for the first quota reading from Spillway.'}</div>}>
-        {(group) => (
-          <section class="quota-group" style={{ '--group-color': providerVar(group.id) }}>
-            <h2 class="provider-title">
-              <span aria-hidden="true"><ProviderGlyph provider={group.id} /></span>
-              {providerLabel(group.id)}
-              <span>{group.accounts.length} {group.accounts.length === 1 ? 'account' : 'accounts'}</span>
-            </h2>
-            <div class="card provider-card">
-              <For each={group.accounts}>{(account) => (
-                <div class="account">
-                  <div class="line account-head">
-                    <h3>{account.label}</h3>
-                    <Show when={account.plan}><span class="plan">{account.plan}</span></Show>
-                  </div>
-                  <div class="limit-bands" classList={{ bars: accountStyle() === 'bars' }}>
-                    <For each={account.windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} style={accountStyle()} />}</For>
-                  </div>
+      <For
+        each={sections()}
+        fallback={<div class="card empty">{props.snapshot.quotaAt ? 'No active subscription accounts.' : 'Waiting for the first quota reading from Spillway.'}</div>}
+      >
+        {(sectionId) => (
+          <Switch>
+            <Match when={sectionId === DASHBOARD_POOLS_SECTION && poolRows().length > 0}>
+              <section class="card provider-pools" aria-label="Quota remaining by provider">
+                <div class="pool-card-head">
+                  <strong>Quota pools</strong>
+                  <Show when={props.snapshot.quotaAt}>{(at) => <span class="quota-as-of">Read {dateTime(at())}</span>}</Show>
                 </div>
-              )}</For>
-            </div>
-          </section>
+                <For each={poolRows()}>{(row) => (
+                  <div class="provider-pool-row">
+                    <span class="provider-pool-name">
+                      <span aria-hidden="true"><ProviderGlyph provider={row.provider} size="sm" /></span>
+                      <span class="provider-pool-text">{row.label ?? providerLabel(row.provider)}</span>
+                    </span>
+                    <div class="provider-pool-bands" classList={{ single: row.columns.length === 1, bars: poolStyle() === 'bars' }}>
+                      <For each={row.columns}>{(column) => <PoolReading label={column.label} pool={column.pool} style={poolStyle()} />}</For>
+                    </div>
+                  </div>
+                )}</For>
+              </section>
+            </Match>
+
+            <Match when={sectionId === DASHBOARD_WEEKLY_GRAPH_SECTION && graphs() && weeklyLines().length > 0}>
+              <QuotaGraphCard
+                title="Weekly quota"
+                graphs={graphs()!}
+                lines={weeklyLines()}
+                defaultForecastHours={graphs()!.forecastHours}
+                collapsed={collapsed().has(DASHBOARD_WEEKLY_GRAPH_SECTION)}
+                onToggleCollapse={() => toggleGraphCollapse(DASHBOARD_WEEKLY_GRAPH_SECTION)}
+              />
+            </Match>
+
+            <Match when={sectionId === DASHBOARD_FIVE_HOUR_GRAPH_SECTION && graphs() && fiveHourLines().length > 0}>
+              <QuotaGraphCard
+                title="5-hour quota"
+                graphs={graphs()!}
+                lines={fiveHourLines()}
+                defaultForecastHours={Math.min(graphs()!.forecastHours, 24)}
+                collapsed={collapsed().has(DASHBOARD_FIVE_HOUR_GRAPH_SECTION)}
+                onToggleCollapse={() => toggleGraphCollapse(DASHBOARD_FIVE_HOUR_GRAPH_SECTION)}
+              />
+            </Match>
+
+            <Match when={sectionProviderId(sectionId)}>
+              {(pid) => {
+                const accounts = () => groupsByProvider().get(pid()) ?? [];
+                const keyedAccounts = createMemo(() => {
+                  const counts = new Map<string, number>();
+                  return accounts().map((account) => {
+                    const base = accountOrderKey(account);
+                    const seen = counts.get(base) ?? 0;
+                    counts.set(base, seen + 1);
+                    return { key: seen ? `${base}\0${seen}` : base, account };
+                  });
+                });
+                const accountKeys = createMemo(() => keyedAccounts().map(({ key }) => key));
+                const accountByKey = createMemo(() => new Map(keyedAccounts().map(({ key, account }) => [key, account])));
+                return (
+                  <Show when={accountKeys().length > 0}>
+                    <section class="quota-group" style={{ '--group-color': providerVar(pid()) }} data-section={providerSectionId(pid())}>
+                      <h2 class="provider-title">
+                        <span aria-hidden="true"><ProviderGlyph provider={pid()} /></span>
+                        {providerLabel(pid())}
+                        <span>{accountKeys().length} {accountKeys().length === 1 ? 'account' : 'accounts'}</span>
+                      </h2>
+                      <div class="card provider-card">
+                        <For each={accountKeys()}>{(key) => {
+                          const account = () => accountByKey().get(key);
+                          const graph = () => {
+                            const id = account()?.id;
+                            return id ? accountGraphById().get(id) : undefined;
+                          };
+                          const open = () => {
+                            const id = account()?.id;
+                            return !!id && expandedAccount() === id;
+                          };
+                          return (
+                            <Show when={account()}>
+                              {(acc) => (
+                                <div class="account">
+                                  <div class="line account-head">
+                                    <h3>{acc().label}</h3>
+                                    <div class="account-head-tail">
+                                      <Show when={acc().plan}><span class="plan">{acc().plan}</span></Show>
+                                      <Show when={graph()}>
+                                        <button
+                                          type="button"
+                                          class="account-graph-toggle"
+                                          aria-expanded={open()}
+                                          aria-label={open() ? `Hide ${acc().label} graph` : `Show ${acc().label} graph`}
+                                          onClick={() => setExpandedAccount(open() ? null : (acc().id ?? null))}
+                                        >
+                                          <Show when={open()} fallback={<ChartLine size={14} />}><ChevronUp size={14} /></Show>
+                                        </button>
+                                      </Show>
+                                    </div>
+                                  </div>
+                                  <div class="limit-bands" classList={{ bars: accountStyle() === 'bars' }}>
+                                    <For each={acc().windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} style={accountStyle()} />}</For>
+                                  </div>
+                                  <Show when={open() && graph()}>
+                                    {(accGraph) => <InlineAccountGraph account={accGraph()} snapshot={props.snapshot} />}
+                                  </Show>
+                                </div>
+                              )}
+                            </Show>
+                          );
+                        }}</For>
+                      </div>
+                    </section>
+                  </Show>
+                );
+              }}
+            </Match>
+          </Switch>
         )}
       </For>
     </>

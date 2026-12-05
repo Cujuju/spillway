@@ -3,6 +3,12 @@ import { providerLabel } from './trayValues';
 
 export const DEFAULT_ACTIVITY_RELAY_URL = 'https://spillway.cujuju.foo/v1/activity';
 export const MAX_PROVIDER_ORDER = 64;
+export const DASHBOARD_POOLS_SECTION = 'pools';
+export const DASHBOARD_WEEKLY_GRAPH_SECTION = 'graph:weekly';
+export const DASHBOARD_FIVE_HOUR_GRAPH_SECTION = 'graph:5h';
+export const MAX_DASHBOARD_SECTIONS = 80;
+export const MAX_COLLAPSED_GRAPHS = 16;
+const PROVIDER_SECTION_PREFIX = 'provider:';
 
 export type QuotaActivityStyle = 'bars' | 'bands';
 export const DEFAULT_ACTIVITY_STYLE: QuotaActivityStyle = 'bars';
@@ -13,6 +19,8 @@ export interface MobileDisplayOrder {
   accounts: Record<string, string[]>;
   poolStyle?: QuotaActivityStyle;
   accountStyle?: QuotaActivityStyle;
+  sections?: string[];
+  collapsedGraphs?: string[];
 }
 
 export const EMPTY_DISPLAY_ORDER: MobileDisplayOrder = { providers: [], accounts: {} };
@@ -44,8 +52,10 @@ function uniqueStrings(value: unknown): string[] {
 
 export function normalizeDisplayOrder(value: unknown): MobileDisplayOrder {
   if (!value || typeof value !== 'object') return EMPTY_DISPLAY_ORDER;
-  const raw = value as { providers?: unknown; accounts?: unknown; poolStyle?: unknown; accountStyle?: unknown };
+  const raw = value as Partial<Record<keyof MobileDisplayOrder, unknown>>;
   const providers = uniqueStrings(raw.providers).slice(0, MAX_PROVIDER_ORDER);
+  const sections = uniqueStrings(raw.sections).slice(0, MAX_DASHBOARD_SECTIONS);
+  const collapsedGraphs = uniqueStrings(raw.collapsedGraphs).slice(0, MAX_COLLAPSED_GRAPHS);
   const accounts: Record<string, string[]> = {};
   if (raw.accounts && typeof raw.accounts === 'object' && !Array.isArray(raw.accounts)) {
     for (const [provider, ids] of Object.entries(raw.accounts as Record<string, unknown>)) {
@@ -61,7 +71,34 @@ export function normalizeDisplayOrder(value: unknown): MobileDisplayOrder {
     accounts,
     ...(poolStyle ? { poolStyle } : {}),
     ...(accountStyle ? { accountStyle } : {}),
+    ...(sections.length ? { sections } : {}),
+    ...(collapsedGraphs.length ? { collapsedGraphs } : {}),
   };
+}
+
+export function providerSectionId(provider: string): string {
+  return PROVIDER_SECTION_PREFIX + provider;
+}
+
+export function sectionProviderId(section: string): string | null {
+  return section.startsWith(PROVIDER_SECTION_PREFIX) ? section.slice(PROVIDER_SECTION_PREFIX.length) || null : null;
+}
+
+export function defaultDashboardSections(providers: readonly string[], hasWeeklyGraph: boolean, hasFiveHourGraph: boolean): string[] {
+  return [
+    DASHBOARD_POOLS_SECTION,
+    ...(hasWeeklyGraph ? [DASHBOARD_WEEKLY_GRAPH_SECTION] : []),
+    ...(hasFiveHourGraph ? [DASHBOARD_FIVE_HOUR_GRAPH_SECTION] : []),
+    ...providers.map(providerSectionId),
+  ];
+}
+
+export function orderDashboardSections(available: readonly string[], saved?: readonly string[]): string[] {
+  return orderProviders([...new Set(available)], saved);
+}
+
+export function providersFromSections(sections: readonly string[]): string[] {
+  return [...new Set(sections.map(sectionProviderId).filter((id) => id !== null))];
 }
 
 /** Saved providers first, then remaining providers in their default order. */

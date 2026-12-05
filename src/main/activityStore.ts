@@ -11,6 +11,7 @@ import { activityPriceSnapshot } from './activityReprice';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
 import { backfillLegacyUsage } from './legacyUsage';
 import { ARCHIVE_CLEAR_SQL, ArchiveStore, readArchiveStatus } from './archiveStore';
+import { pruneSentCdcChunks } from './clickhouseCdc';
 import { ClickHouseStore } from './clickhouseStore';
 import type { MirrorRecord } from './clickhouseRecords';
 import type { ClickHouseConfig } from '@shared/clickhouse';
@@ -52,6 +53,7 @@ export { scopeClause } from './activityRequestReads';
 export interface ActivityConfig { activityDb: string; legacyActivityDir: string; databaseKey: string; retentionDays: number; readonly?: boolean }
 
 const SESSION_ID_SQL = "json_extract(event,'$.sessionId')";
+const MS_PER_DAY = 86_400_000;
 
 export function clickhouseSessionsQuery(sinceMs: number | null) {
   const active = sinceMs !== null;
@@ -115,6 +117,11 @@ export class ActivityLog {
   archiveClear(): void { this.exporter?.cancelCurrent(); this.archive.clear(); }
   archiveClearAcknowledged(): void { this.archive.clearAcknowledged(); }
   private get clickhouse(): ClickHouseStore { return new ClickHouseStore(this.db, this.archive); }
+  clickhouseCdcPrune(): Generator<void> {
+    const { policy } = this.archive.captureWindow();
+    const cutoff = new Date(Date.now() - policy.retentionDays * MS_PER_DAY).toISOString();
+    return pruneSentCdcChunks(this.db, cutoff);
+  }
   clickhouseStatus() { return this.clickhouse.status(); }
   clickhouseConfigure(c: ClickHouseConfig): void { this.clickhouse.configure(c); }
   clickhousePrepare() { return this.clickhouse.prepare(); }

@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
@@ -17,9 +18,27 @@ const startSync = () => startClientLogSync(log, reset,
 let stop = startSync();
 const titles = startTitleExport(log);
 const ARCHIVE_PRUNE_INTERVAL_MS = 60 * 60_000;
+let closing = false;
+let cdcPruning = false;
+async function pruneCdcChunks(): Promise<void> {
+  if (cdcPruning) return;
+  cdcPruning = true;
+  try {
+    // Checked after each yield: close() may have run while queued calls were served.
+    for (const _ of log.clickhouseCdcPrune()) {
+      await setImmediate();
+      if (closing) break;
+    }
+  } catch (error) {
+    console.error('[clickhouse] CDC maintenance failed:', error);
+  } finally {
+    cdcPruning = false;
+  }
+}
 const archiveMaintenance = setInterval(() => {
   try { log.archivePrune(); }
   catch (error) { console.error('[archive] maintenance failed:', error); }
+  void pruneCdcChunks();
 }, ARCHIVE_PRUNE_INTERVAL_MS).unref();
 const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(): Promise<void> } = {
   thinkingTestPrepare: (req) => log.thinkingTestPrepare(req), thinkingTestSave: (test) => log.thinkingTestSave(test), thinkingTests: () => log.thinkingTests(),
@@ -64,7 +83,14 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   clickhouseFail: (t, n, e) => log.clickhouseFail(t, n, e), clickhouseRetry: () => log.clickhouseRetry(), clickhouseClear: () => log.clickhouseClear(), clickhouseMirrorUsage: (r, o) => log.clickhouseMirrorUsage(r, o),
   diagnosticSnapshot: (id, bodies) => log.diagnosticSnapshot(id, bodies),
   traceQuery: (q) => log.traceQuery(q), traceAttempts: (q) => log.traceAttempts(q),
-  close: async () => { clearInterval(archiveMaintenance); await titles.stop(); await stop(); await log.archiveExportDispose(); log.close(); },
+  close: async () => {
+    closing = true;
+    clearInterval(archiveMaintenance);
+    await titles.stop();
+    await stop();
+    await log.archiveExportDispose();
+    log.close();
+  },
 };
 let queue = Promise.resolve();
 port.on('message', (request: Request) => {

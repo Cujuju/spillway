@@ -176,15 +176,17 @@ it('preserves the grouped object on unrelated writes and after a rolled-back req
   expect(changed).not.toHaveBeenCalled();
 });
 
-it('keeps uncommitted rows out of the retained cache', () => {
+it('reads a caller-owned transaction without changing the retained cache', () => {
   insert(noon, 'root');
-  const before = retained.get(db, q.from, q.to);
+  const { before, window, changed } = warm();
   db.exec('BEGIN');
   try {
     insert(noon + minute, 'pending');
-    expect(retained.get(db, q.from, q.to).turns).toHaveLength(2);
+    expect(retained.snapshot(db, (turns) => turns(q.from, q.to)).turns).toHaveLength(2);
   } finally { db.exec('ROLLBACK'); }
   expect(expectFresh()).toBe(before);
+  expect(window).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
 });
 
 it('reloads the window after a second connection commits', () => {

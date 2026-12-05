@@ -29,6 +29,7 @@ interface Row { id: number; day: string; event: string; time: number | null; cos
 export interface WindowRequest { id: number; day: string; request: Request; recordedCost: number | undefined }
 interface LoadedRow extends WindowRequest { time: number | null; inWindow: boolean }
 type InspectWindow = (rows: readonly WindowRequest[]) => void;
+export type RetainedTurnsGetter = (from: number, to: number, inspectWindow?: InspectWindow) => Grouped;
 // A request's identity has its key and its row. `->` keeps the cost's JSON text, so JavaScript parses the digits itself.
 const ROWS_SQL = `SELECT requests.id, requests.day, requests.event, julianday(json_extract(requests.event, '$.at')) AS time, i.event -> '$.costUsd' AS cost
   FROM requests LEFT JOIN usage_identities AS i INDEXED BY ${IDENTITY_BY_ROW_INDEX} ON i.row_id = requests.id AND i.key = ${identityKeySql('requests.event')}`;
@@ -238,33 +239,44 @@ export class RetainedTurns {
 
   /** Every turn and excluded request that can count for a query over [from, to]; callers still filter by time. */
   get(db: Db, from: number, to: number, inspectWindow?: InspectWindow): Grouped {
+    return this.snapshot(db, (turns) => turns(from, to, inspectWindow));
+  }
+
+  snapshot<T>(db: Db, fn: (turns: RetainedTurnsGetter) => T): T {
     // A rollback can restore rows and the TEMP log together, but cannot roll back the JavaScript cache.
-    if (db.inTransaction) return loadRetainedTurns(db, from, to, inspectWindow);
-    const window = dayWindow(from, to);
+    if (db.inTransaction) return fn((from, to, inspectWindow) => loadRetainedTurns(db, from, to, inspectWindow));
     if (this.held && this.held.db !== db) this.clear();
+    // A rollback also removes TEMP objects created by this transaction.
+    let next: NonNullable<RetainedTurns['held']> | undefined;
     try {
-      this.held = db.transaction(() => {
+      const result = db.transaction(() => fn((from, to, inspectWindow) => {
+        const window = dayWindow(from, to);
         const version = Number(db.pragma('data_version', { simple: true }));
-        const held = this.held;
+        const held = next ?? this.held;
         const changed = held?.changes.take() ?? [];
         if (held && held.version === version && changed.length <= MAX_INCREMENTAL_ROWS &&
           held.loaded.window.from === window.from && held.loaded.window.to === window.to) {
           if (changed.length && held.loaded.apply(changed)) held.grouped = group(held.loaded.requests());
-          return held;
+          next = held;
+        } else {
+          const loaded = new LoadedRequests(db, window);
+          const grouped = group(loaded.requests());
+          next = { db, version, loaded, grouped, changes: held?.changes ?? new ChangedRequests(db) };
         }
-        const loaded = new LoadedRequests(db, window);
-        const grouped = group(loaded.requests());
-        return { db, version, loaded, grouped, changes: held?.changes ?? new ChangedRequests(db) };
-      })();
+        inspectWindow?.(next.loaded.windowRequests());
+        return next.grouped;
+      }))();
+      if (next) {
+        this.held = next;
+        clearTimeout(this.release);
+        this.release = setTimeout(() => this.clear(), IDLE_RELEASE_MS);
+        this.release.unref();
+      }
+      return result;
     } catch (error) {
       this.clear();
       throw error;
     }
-    clearTimeout(this.release);
-    this.release = setTimeout(() => this.clear(), IDLE_RELEASE_MS);
-    this.release.unref();
-    inspectWindow?.(this.held!.loaded.windowRequests());
-    return this.held!.grouped;
   }
 
   clear(): void {

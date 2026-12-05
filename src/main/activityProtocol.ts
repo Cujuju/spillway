@@ -13,7 +13,7 @@ export type Method = keyof (ActivityMethods & EvalMethods);
 /** Pure SELECT-only SQLite methods safe to run concurrently in the WAL reader worker. */
 export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
   'page', 'day', 'days', 'daySummaries', 'totalsList', 'buckets', 'bucketSnapshot',
-  'compare', 'waste', 'driftQuery', 'health', 'coverage', 'thinkingTests',
+  'waste', 'driftQuery', 'health', 'coverage', 'thinkingTests',
   // Runs on the WAL reader; may briefly lag writes still queued on the writer worker.
   'traceQuery', 'traceAttempts', 'archiveStorage',
 ]);

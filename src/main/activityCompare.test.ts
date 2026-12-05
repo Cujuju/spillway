@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import Database from 'better-sqlite3-multiple-ciphers';
 import { comboKey, quantile, type CompareReport } from '@shared/activityCompare';
 import { tokenCost } from '@shared/modelPrices';
 import { FIVE_HOUR_MS, MONTH_FROM_WEEK, WEEK_MS } from '@shared/quotaValue';
 import type { ActivityEvent } from '@shared/types';
 import { ActivityLog } from './activityStore';
+import { RETAINED_TURNS_SQL } from './retainedTurns';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-compare-'));
 const localMidday = new Date(2026, 10, 24, 12);
@@ -18,7 +20,7 @@ beforeEach(() => {
   log = new ActivityLog({ activityDb: path.join(dir, `${sequence++}.db`), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
 });
 afterEach(() => vi.useRealTimers());
-afterEach(() => log.close());
+afterEach(() => { log.close(); vi.restoreAllMocks(); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -36,6 +38,21 @@ const sonnet = { model: 'claude-sonnet-5-5', effectiveModel: 'claude-sonnet-5-5'
 const report = (): CompareReport => log.compare({ scope: { accounts: null, clients: null }, from: now - 2 * HOUR_MS, to: now })!;
 
 describe('compareActivity', () => {
+  it('applies an append to retained comparison results without reloading the window', () => {
+    const prepare = vi.spyOn(Database.prototype, 'prepare');
+    const session = { sessionId: 'claude:s1' };
+    log.append(event(30, session));
+    expect(report().combos[0]!.tasks?.medianRequests).toBe(1);
+    const watch = (sql: string) => vi.spyOn(prepare.mock.results[prepare.mock.calls.findIndex(([query]) => query === sql)]!.value, 'all');
+    const window = watch(RETAINED_TURNS_SQL.inWindow);
+    const changed = watch(RETAINED_TURNS_SQL.changedRows);
+
+    const appended = log.append(event(20, session))!;
+    expect(report().combos[0]!.tasks?.medianRequests).toBe(2);
+    expect(window).not.toHaveBeenCalled();
+    expect(changed.mock.calls).toStrictEqual([[JSON.stringify([appended.id])]]);
+  });
+
   it('interpolates percentiles between closest ranks', () => {
     expect(quantile([1, 2, 3, 4], 0.5)).toBe(2.5);
     expect(quantile([1, 2, 3, 4], 0.9)).toBeCloseTo(3.7);

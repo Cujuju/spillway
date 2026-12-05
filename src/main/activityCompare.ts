@@ -7,7 +7,7 @@ import { clipDaySpan, daySpan, localMidnight } from './activityDaySpan';
 import type { ActivityTotal } from './activityTotals';
 import { scopeClause } from './activityStore';
 import { estimateQuotaWindows, planReachForCombo, type QuotaContext } from './quotaValue';
-import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type Request, type RetainedTurns, type Turn, type WindowRequest } from './retainedTurns';
+import { measureTurnSteps, scopedTurnRequests, type Request, type RetainedTurnsGetter, type Turn, type WindowRequest } from './retainedTurns';
 
 /** Longest parent chain followed to a root; deeper or cyclic chains stop at the last session reached. */
 const MAX_PARENT_DEPTH = 64;
@@ -25,8 +25,8 @@ export function compareActivity(
   totals: Iterable<ActivityTotal>,
   raw: Partial<CompareQuery> | undefined,
   now: number,
-  quota?: QuotaContext,
-  retainedTurns: Pick<RetainedTurns, 'get'> = { get: loadRetainedTurns },
+  quota: QuotaContext | undefined,
+  getTurns: RetainedTurnsGetter,
 ): CompareReport | null {
   const q = normalizeQuery(raw);
   if (!q) return null;
@@ -72,7 +72,7 @@ export function compareActivity(
   if (retained) {
     const clause = scopeClause(q.scope);
     let requests: readonly WindowRequest[] | undefined;
-    const { turns } = retainedTurns.get(db, q.from, to, clause ? undefined : (window) => { requests = window; });
+    const { turns } = getTurns(q.from, to, clause ? undefined : (window) => { requests = window; });
     const taskRequests = requests
       ? requests.filter(({ day }) => day >= retained.from && day <= retained.to)
       : taskRows(db, retained, clause);

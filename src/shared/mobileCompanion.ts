@@ -70,12 +70,69 @@ export interface MobileProviderQuota {
   columns: { label: string; pool: MobileQuotaPool | null }[];
 }
 
+export type MobileSeriesTuple = readonly [number, number];
+
+export interface MobileQuotaMarker {
+  t: number;
+  provider: string;
+  accountId: string;
+  windowKey: string;
+  label: string;
+  aheadByMs: number;
+  newResetAt: number;
+}
+
+export interface MobilePoolLineGraph {
+  id: string;
+  provider: string;
+  scoped: boolean;
+  label: string;
+  durationMs: number | null;
+  windowKeys: string[];
+  remaining: number;
+  past: MobileSeriesTuple[];
+  future: MobileSeriesTuple[];
+  drain: MobileSeriesTuple[];
+}
+
+export type MobilePastTimelineEntry =
+  | { kind: 'window'; from: number; to: number; peak: number; exhaustedAt: number | null; endedAt: number | null; firstSampleAt: number; lastSampleAt: number }
+  | { kind: 'idle'; from: number; to: number; trackedMs: number };
+
+export interface MobileAccountWindowGraph {
+  key: string;
+  label: string;
+  durationMs: number | null;
+  past: MobileSeriesTuple[];
+  pastTimeline?: MobilePastTimelineEntry[];
+}
+
+export interface MobileAccountGraph {
+  id: string;
+  provider: string;
+  label: string;
+  plan: string | null;
+  windows: MobileAccountWindowGraph[];
+}
+
+export interface MobileQuotaGraphs {
+  now: number;
+  drainLookbackHours: number;
+  forecastHours: number;
+  maxGapMs: number;
+  durations: { value: string; label: string; durationMs: number }[];
+  pools: MobilePoolLineGraph[];
+  accounts: MobileAccountGraph[];
+  earlyResets: MobileQuotaMarker[];
+}
+
 export interface MobileSnapshot {
   fetchedAt: number;
   quotaAt: string | null;
   proxyState: ProxyState;
   accounts: MobileAccount[];
   providerQuotaPools?: MobileProviderQuota[];
+  quotaGraphs?: MobileQuotaGraphs;
   theme: string;
   zipCode: string;
   timeZone: string;

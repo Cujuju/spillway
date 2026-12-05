@@ -1,4 +1,5 @@
 import { mobileProviderQuotaPools } from './mobileProviderQuotaPools';
+import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { rollPastResets } from '@shared/usageWindows';
 import { appTimeZone } from '@shared/timeFormat';
@@ -63,13 +64,19 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   const snapshot = usage.latest();
   const current = snapshot && rollPastResets(snapshot, fetchedAt);
   const settings = getSettings();
-  const { showEmails } = settings.dashboard;
+  const { showEmails, drainLookbackHours, forecastHours, refreshIntervalSeconds } = settings.dashboard;
+  const samples = history.all();
+  const quotaGraphs = buildMobileQuotaGraphs({
+    snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast,
+    strategy: snapshot?.strategy ?? settings.proxy.strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now: fetchedAt, showEmails,
+  });
   return {
     fetchedAt, span,
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
     accounts: mobileAccounts(current, showEmails),
-    providerQuotaPools: mobileProviderQuotaPools(current, history.all(), forecast),
+    providerQuotaPools: mobileProviderQuotaPools(current, samples, forecast),
+    ...(quotaGraphs ? { quotaGraphs } : {}),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,
     timeZone: appTimeZone(),

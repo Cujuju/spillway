@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import { createSignal, For, Show, type JSX } from 'solid-js';
 import { settingKey, type SettingReport, type ThinkingQuery, type ThinkingReport } from '@shared/thinking';
 import type { ThinkingTest } from '@shared/thinkingTest';
 import { createThinkingTests } from '../lib/thinkingTests';
@@ -28,7 +28,7 @@ const METHOD_MIN = { width: 320, height: 170 };
 const MIX_SETTINGS = VERDICT_RANKS.length;
 
 export type PendingThinkingTile = PendingTile<ThinkingPanelSpec>;
-const sameSpec = (a: ThinkingPanelSpec | undefined, b: ThinkingPanelSpec | undefined) => a?.kind === b?.kind && a?.rank === b?.rank;
+const sameSpec = (a: ThinkingPanelSpec | undefined, b: ThinkingPanelSpec | undefined) => a?.kind === b?.kind && a?.rank === b?.rank && a?.setting === b?.setting;
 const series = (rank: number) => `series-${rank + 1}`;
 
 /** Panels a user can add back once removed. */
@@ -56,9 +56,9 @@ export function ThinkingCoverage(props: { report: ThinkingReport | null | undefi
   );
 }
 
-/** The setting picker in a tile title: By kind of turn and Alternatives follow the same choice. */
-function SettingTitle(props: { report: ThinkingReport | null | undefined; prefix: string }) {
-  const current = () => (props.report ? chosenSetting(props.report, settings().activity.thinkingSetting) : undefined);
+/** The setting picker in a By kind of turn or Alternatives title; each panel keeps its own choice. */
+function SettingTitle(props: { report: ThinkingReport | null | undefined; prefix: string; chosen: string | undefined; onPick: (key: string) => void }) {
+  const current = () => (props.report ? chosenSetting(props.report, props.chosen ?? null) : undefined);
   const rank = () => props.report?.settings.findIndex((s) => s === current()) ?? -1;
   return (
     <Show when={current()} fallback={<div class="section-label">{props.prefix}</div>}>
@@ -67,7 +67,7 @@ function SettingTitle(props: { report: ThinkingReport | null | undefined; prefix
           <Show when={rank() >= 0 && rank() < MIX_SETTINGS}><span class="swatch" /></Show>
           <Select class="section-label title-switch" label="Setting" title="Change setting" value={settingKey(s().setting)}
             options={props.report!.settings.map((x) => ({ value: settingKey(x.setting), label: `${props.prefix} · ${settingName(x.setting)}` }))}
-            onChange={(key) => void updateSettings((d) => { d.activity.thinkingSetting = key; })} />
+            onChange={props.onPick} />
         </span>
       )}
     </Show>
@@ -83,14 +83,16 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
   const finished = (s: SettingReport) => { const t = tests.of(s.setting); return t?.state === 'complete' ? t : undefined; };
   const state = createTileBoard<ThinkingPanelSpec>(() => settings().activity.thinkingBoard,
     (b) => updateSettings((d) => { d.activity.thinkingBoard = { version: THINKING_BOARD_VERSION, ...b }; }));
-  const chosen = createMemo(() => (props.report ? chosenSetting(props.report, settings().activity.thinkingSetting) : undefined));
+  const chosen = (spec: () => ThinkingPanelSpec) => (props.report ? chosenSetting(props.report, spec().setting ?? null) : undefined);
+  const pick = (id: string, spec: () => ThinkingPanelSpec) => (key: string) => void state.save(state.layout(), { id, spec: { ...spec(), setting: key } });
+  const settingTitle = (prefix: string, spec: () => ThinkingPanelSpec, id: string) => <SettingTitle report={props.report} prefix={prefix} chosen={spec().setting} onPick={pick(id, spec)} />;
   const ready = (body: (r: ThinkingReport) => JSX.Element) => (
     // Keyed: `body` reads plain values, so a new report or setting rebuilds it.
     <Show when={props.report && props.report.settings.length > 0 ? props.report : undefined} keyed fallback={<div class="muted">{props.report === undefined ? 'Loading…' : 'No turns in this range yet.'}</div>}>
       {(r) => body(r)}
     </Show>
   );
-  const withSetting = (body: (r: ThinkingReport, s: SettingReport) => JSX.Element) => ready((r) => <Show when={chosen()} keyed>{(s) => body(r, s)}</Show>);
+  const withSetting = (spec: () => ThinkingPanelSpec, body: (r: ThinkingReport, s: SettingReport) => JSX.Element) => ready((r) => <Show when={chosen(spec)} keyed>{(s) => body(r, s)}</Show>);
   const rankOf = (spec: () => ThinkingPanelSpec) => spec().rank ?? 0;
   const at = (spec: () => ThinkingPanelSpec) => props.report?.settings[rankOf(spec)];
 
@@ -118,13 +120,13 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
     },
     kinds: {
       minSize: KINDS_MIN,
-      createHead: () => <><SettingTitle report={props.report} prefix="By kind of turn" /><span class="chart-head-note">Sorted by what a turn looks like, not by what you asked.</span></>,
-      createBody: () => withSetting((r, s) => <KindsTable report={r} s={s} test={finished(s)} />),
+      createHead: (spec, id) => <>{settingTitle('By kind of turn', spec, id)}<span class="chart-head-note">Sorted by what a turn looks like, not by what you asked.</span></>,
+      createBody: (spec) => withSetting(spec, (r, s) => <KindsTable report={r} s={s} test={finished(s)} />),
     },
     alternatives: {
       minSize: ALTS_MIN, bleed: true,
-      createHead: () => <><SettingTitle report={props.report} prefix="Alternatives" /><span class="chart-head-note">Every cost and saving here is an estimate.</span></>,
-      createBody: () => withSetting((_r, s) => <AlternativesTable s={s} test={finished(s)} />),
+      createHead: (spec, id) => <>{settingTitle('Alternatives', spec, id)}<span class="chart-head-note">Every cost and saving here is an estimate.</span></>,
+      createBody: (spec) => withSetting(spec, (_r, s) => <AlternativesTable s={s} test={finished(s)} />),
     },
     method: {
       minSize: METHOD_MIN,

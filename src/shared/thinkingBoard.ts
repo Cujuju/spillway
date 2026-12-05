@@ -7,6 +7,8 @@ export interface ThinkingPanelSpec {
   kind: ThinkingPanelKind;
   /** A verdict's setting by spend: 0 is the costliest. */
   rank?: number;
+  /** By kind of turn and Alternatives: the shown setting's settingKey; missing, or not in range, shows the costliest. */
+  setting?: string;
 }
 
 /** Bumped when a release adds a panel every saved board should gain once. */
@@ -49,10 +51,14 @@ const isKind = (v: unknown): v is ThinkingPanelKind => typeof v === 'string' && 
 /** Keeps valid panels and a tree object (null when every panel was removed); anything else, or another version, is the default board. */
 export function normalizeThinkingBoard(raw: unknown): ThinkingBoard {
   if (!isObj(raw) || raw.version !== THINKING_BOARD_VERSION || !isObj(raw.panels) || !(raw.tiles === null || isObj(raw.tiles))) return DEFAULT_THINKING_BOARD;
-  const panels = Object.fromEntries(Object.entries(raw.panels).flatMap(([id, v]): [string, ThinkingPanelSpec][] =>
-    id && isObj(v) && isKind(v.kind)
-      ? [[id, { kind: v.kind, ...(v.kind === 'verdict' && Number.isSafeInteger(v.rank) && (v.rank as number) >= 0 ? { rank: v.rank as number } : {}) }]]
-      : []));
+  const panels = Object.fromEntries(Object.entries(raw.panels).flatMap(([id, v]): [string, ThinkingPanelSpec][] => {
+    if (!id || !isObj(v) || !isKind(v.kind)) return [];
+    return [[id, {
+      kind: v.kind,
+      ...(v.kind === 'verdict' && Number.isSafeInteger(v.rank) && (v.rank as number) >= 0 ? { rank: v.rank as number } : {}),
+      ...((v.kind === 'kinds' || v.kind === 'alternatives') && typeof v.setting === 'string' && v.setting.length > 0 ? { setting: v.setting } : {}),
+    }]];
+  }));
   const heightPx = typeof raw.heightPx === 'number' && Number.isFinite(raw.heightPx) && raw.heightPx > 0 ? raw.heightPx : null;
   return { version: THINKING_BOARD_VERSION, tiles: raw.tiles, panels, heightPx };
 }

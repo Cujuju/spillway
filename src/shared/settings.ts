@@ -146,7 +146,6 @@ export function normalizeSettings(raw: unknown): AppSettings {
       board: normalizeActivityBoard(a.board),
       compareBaseline: typeof a.compareBaseline === 'string' ? a.compareBaseline : null,
       thinkingBoard: normalizeThinkingBoard(a.thinkingBoard),
-      thinkingSetting: typeof a.thinkingSetting === 'string' ? a.thinkingSetting : null,
     },
     mobile: {
       activityRelayUrl: normalizeActivityRelayUrl(m.activityRelayUrl) ?? d.mobile.activityRelayUrl,

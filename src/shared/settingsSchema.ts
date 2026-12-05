@@ -136,8 +136,6 @@ export interface AppSettings {
     compareBaseline: string | null;
     /** Activity → Thinking's tiles. */
     thinkingBoard: ThinkingBoard;
-    /** The setting By kind of turn and Alternatives show (settingKey); null, or one not in range, uses the costliest. */
-    thinkingSetting: string | null;
   };
   mobile: {
     /** HTTPS relay endpoint that signs Apple Push updates for iPhone Live Activities. */
@@ -232,7 +230,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     board: DEFAULT_ACTIVITY_BOARD,
     compareBaseline: null,
     thinkingBoard: DEFAULT_THINKING_BOARD,
-    thinkingSetting: null,
   },
   mobile: {
     activityRelayUrl: DEFAULT_ACTIVITY_RELAY_URL,

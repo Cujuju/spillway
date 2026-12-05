@@ -41,7 +41,7 @@ export interface MetricSummary {
   /** (recent − before) / before; null without both. */
   change: number | null;
   flaggedDays: number; direction: 'up' | 'down' | null;
-  /** Some recent day had a baseline to compare with. */
+  /** At least one of the last RECENT_DAYS points has a non-null z-score. */
   judged: boolean;
 }
 
@@ -59,7 +59,7 @@ export function summarizeMetric(series: DriftSeries, metric: DriftMetric): Metri
     change: recent !== null && before ? (recent - before) / before : null,
     flaggedDays: flagged.length,
     direction: flagged.length ? (up * 2 >= flagged.length ? 'up' : 'down') : null,
-    judged: recentPoints.some((p) => p.baseline !== null),
+    judged: recentPoints.some((p) => p.z !== null),
   };
 }
 

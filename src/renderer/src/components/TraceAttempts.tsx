@@ -1,6 +1,6 @@
 import { createEffect, createMemo, For, Show, type JSX } from 'solid-js';
 import { transportRows } from '@shared/activityTransport';
-import { requestTokPerSec } from '@shared/decodeSpeed';
+import { requestTokPerSec, STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { promptTokens } from '@shared/modelPrices';
 import type { TraceAttempt } from '@shared/sessionTrace';
 import { DIAGNOSTIC_LIMITS } from '@shared/diagnosticBundle';
@@ -119,7 +119,7 @@ export function TraceAttempts(props: {
         <thead>
           <tr>
             <th class="col-check" /><th>Time</th><th>Model</th><th>Effort</th><th>Account</th><th>Status</th><Show when={capture()}><th>Capture</th></Show>
-            <th class="num" title="Prompt / output tokens">Tokens</th><th class="num">Cost</th><th class="num">TTFT</th><th class="num">Total</th><th class="num" title="Estimated stream throughput: output tokens / (total − first token). Includes pre-token wait where TTFT marks the first byte.">Speed</th>
+            <th class="num" title="Prompt / output tokens">Tokens</th><th class="num">Cost</th><th class="num">TTFT</th><th class="num">Total</th><th class="num" title={STREAM_SPEED_HELP}>Est. speed</th>
           </tr>
         </thead>
         <tbody aria-busy={props.busy}>

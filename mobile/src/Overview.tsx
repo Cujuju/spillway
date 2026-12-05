@@ -34,7 +34,7 @@ export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
         </div>
         <div class="stat-secondary">
           <Stat label="Requests" value={total().requests.toLocaleString(appLocale())} />
-          <Stat label="Speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))} />
+          <Stat label="Est. speed" value={tokPerSec(pooledTokPerSec(total().decodeTokens, total().decodeMs, total().decodeCount))} />
           <Stat label="Cache hit" value={hitRate(total())} />
           <Stat label="Cache saved" value={usd(savings(total()))} />
         </div>

@@ -73,8 +73,44 @@ it('keeps matching account baselines when proxy traffic shifts to a steady slowe
   add(recent, {}, 2);
   add(recent, { authIndex: 'b', outputTokens: 20 }, 8);
   expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models).toMatchObject([
-    { status: 'slowdown', baselineTokPerSec: 80, attribution: 'unknown' },
+    { status: 'ok', baselineTokPerSec: 36, tpsRatio: 1, attribution: null },
   ]);
+});
+
+it('keeps unattributed streams and failures visible without comparing unknown accounts', () => {
+  add(prior, { authIndex: null }, 10);
+  add(recent, { authIndex: null, outputTokens: 20 }, 3);
+  add(recent, { authIndex: null, failed: true, statusCode: 503, error: 'rate limit' });
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models).toMatchObject([{
+    status: 'overloaded', overloaded: 1, recentAttempts: 4, recentDecodeCount: 3, recentTokPerSec: 20,
+    baselineTokPerSec: null, tpsRatio: null, ttftRatio: null, reasons: ['1 overload'],
+  }]);
+});
+
+it.each([
+  { reasoningEffort: 'high' }, { tier: 'flex' }, { upstreamTransport: 'websocket' },
+])('matches a change in workload or route %j within the same account', (cohort) => {
+  const slower = { ...cohort, outputTokens: 20, ttftMs: 4_000, latencyMs: 6_000 };
+  add(prior, {}, 15);
+  add(prior, slower, 5);
+  add(recent, {}, 2);
+  add(recent, slower, 8);
+  add(recent, { ...cohort, tier: 'fast', upstreamTransport: 'http', reasoningEffort: 'medium', outputTokens: 1 }, 20);
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models).toMatchObject([{
+    status: 'ok', recentAttempts: 30, recentDecodeCount: 10, baselineDecodeCount: 20,
+    recentTokPerSec: 20, baselineTokPerSec: 20, tpsRatio: 1, ttftRatio: 1, accounts: [{ tpsRatio: 1 }],
+  }]);
+});
+
+it('requires explicit success and numeric timings on both sides of the comparison', () => {
+  for (const at of [prior, recent]) {
+    add(at, { failed: undefined }, 10);
+    add(at, { failed: null }, 10);
+    add(at, { outputTokens: true }, 10);
+  }
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models).toMatchObject([{
+    status: 'ok', recentDecodeCount: 0, baselineDecodeCount: 0, recentTokPerSec: null, baselineTokPerSec: null,
+  }]);
 });
 
 it.each([[1_000, 'account'], [3_000, 'fleet']] as const)('uses per-account TTFT baselines when peer TTFT is %s ms', (peerTtft, attribution) => {

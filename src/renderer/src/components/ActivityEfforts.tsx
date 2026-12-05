@@ -1,5 +1,5 @@
 import { For } from 'solid-js';
-import { pooledTokPerSec } from '@shared/decodeSpeed';
+import { pooledTokPerSec, STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { timingMean, type ModelEffortRow } from '../lib/activityStats';
 import { compactNumber, tokPerSec } from '../lib/format';
 import { costText } from './activityFormat';
@@ -27,7 +27,7 @@ export const EffortsInfo = () => <InfoTip title="Model and effort" rows={ABOUT_R
 export function EffortsTable(props: { rows: ModelEffortRow[] }) {
   return (
     <table class="table dense">
-      <thead><tr><th>Effective model</th><th>Effort</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Cache write</th><th class="num">API cost</th><th class="num">Mean first token</th><th class="num">Mean total time</th><th class="num" title="Estimated stream throughput: output tokens / (total − first token). Includes pre-token wait where TTFT marks the first byte.">Avg speed</th></tr></thead>
+      <thead><tr><th>Effective model</th><th>Effort</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Cache write</th><th class="num">API cost</th><th class="num">Mean first token</th><th class="num">Mean total time</th><th class="num" title={STREAM_SPEED_HELP}>Est. speed</th></tr></thead>
       <tbody>
         <For each={props.rows} fallback={<tr><td colSpan={11} class="muted">No requests match this range and filters.</td></tr>}>
           {(r) => <tr>

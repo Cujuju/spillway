@@ -1,4 +1,5 @@
 export const MS_PER_SECOND = 1000;
+export const STREAM_SPEED_HELP = 'Provider-reported output tokens divided by (total latency − reported TTFT) in seconds. Timing boundaries and token counts vary by provider.';
 
 export interface DecodeTimingInput {
   source?: 'proxy' | 'client-log';
@@ -14,8 +15,7 @@ export interface DecodeSample { tokens: number; ms: number }
 const positiveFinite = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
-/** Estimates stream throughput as output tokens divided by seconds after reported TTFT.
- * If TTFT marks the first byte, the interval can include pre-token wait. */
+/** Estimates stream throughput from provider usage and proxy timing. */
 export function decodeSample(e: DecodeTimingInput): DecodeSample | null {
   const { source, stream, failed, outputTokens, latencyMs, ttftMs } = e;
   if (source === 'client-log' || stream !== true || failed !== false) return null;

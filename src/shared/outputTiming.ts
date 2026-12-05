@@ -24,7 +24,6 @@ export interface OutputTiming {
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const offset = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
-const ms = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 const count = (v: unknown): number | null => typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null;
 
 export function parseOutputTiming(raw: unknown, reasoningTokens?: number | null): OutputTiming | undefined {
@@ -68,7 +67,7 @@ export function normalizeOutputTiming(raw: unknown): OutputTiming | undefined {
     if (intervalTokenBasis === 'cumulative_usage_delta' && intervalTokens !== null && intervalTokens > 0) {
       sampleTokens = intervalTokens;
       sampleTokenBasis = 'exact';
-    } else if (generatedTokens !== null && outputEvents !== null && outputEvents >= 2 &&
+    } else if (reason === 'first_output_usage_unreported' && generatedTokens !== null && outputEvents !== null && outputEvents >= 2 &&
       hiddenReasoningTokens !== null && generatedTokens > hiddenReasoningTokens) {
       sampleTokens = (generatedTokens - hiddenReasoningTokens) * (outputEvents - 1) / outputEvents;
       sampleTokenBasis = 'apportioned';
@@ -76,7 +75,7 @@ export function normalizeOutputTiming(raw: unknown): OutputTiming | undefined {
   }
   return {
     version, status, firstOutputMs, lastOutputMs, outputEvents,
-    firstEventMs: ms(raw.firstEventMs), terminalMs: ms(raw.terminalMs), usageMs: ms(raw.usageMs),
+    firstEventMs: offset(raw.firstEventMs), terminalMs: offset(raw.terminalMs), usageMs: offset(raw.usageMs),
     generatedTokens, firstOutputTokens: count(raw.firstOutputTokens), intervalTokens, intervalTokenBasis,
     intervalTokensReason: reason === 'not_measured' || reason === 'first_output_usage_unreported' ||
       reason === 'final_usage_unreported' || reason === 'ambiguous_usage' ? reason : null,

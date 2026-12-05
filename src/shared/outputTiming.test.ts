@@ -60,11 +60,24 @@ it.each([
 
 it('discards invalid numeric fields and enums', () => {
   expect(parseOutputTiming({
-    ...measured, first_event_ms: -1, terminal_ms: '45', output_events: 2.5, usage_ms: NaN,
+    ...measured, first_event_ms: Infinity, terminal_ms: '45', output_events: 2.5, usage_ms: NaN,
     generated_tokens: Infinity, first_output_tokens: -2, interval_token_basis: 'future',
     interval_tokens_reason: 'future', hidden_reasoning: 'future',
   })).toMatchObject({
     firstEventMs: null, terminalMs: null, outputEvents: null, usageMs: null, generatedTokens: null, firstOutputTokens: null,
     intervalTokenBasis: 'unavailable', intervalTokensReason: null, hiddenReasoning: 'unknown', ...noSample,
   });
+});
+
+it.each([
+  { reason: 'ambiguous_usage', basis: 'unavailable', interval: null },
+  { reason: undefined, basis: 'cumulative_usage_delta', interval: 0 },
+])('never apportions a reported zero or ambiguous usage delta (%j)', ({ reason, basis, interval }) => {
+  expect(parseOutputTiming({ ...measured, hidden_reasoning: 'absent', generated_tokens: 100, output_events: 10,
+    interval_token_basis: basis, interval_tokens: interval, ...(reason ? { interval_tokens_reason: reason } : {}) })).toMatchObject(noSample);
+});
+
+it('keeps signed offsets for every frame timestamp', () => {
+  expect(parseOutputTiming({ ...measured, first_output_ms: -20, last_output_ms: 18.5, first_event_ms: -25, terminal_ms: -1, usage_ms: -2 }))
+    .toMatchObject({ firstOutputMs: -20, lastOutputMs: 18.5, firstEventMs: -25, terminalMs: -1, usageMs: -2, sampleMs: 38.5 });
 });

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { comboKey, quantile, type CompareReport } from '@shared/activityCompare';
 import { tokenCost } from '@shared/modelPrices';
 import { FIVE_HOUR_MS, MONTH_FROM_WEEK, WEEK_MS } from '@shared/quotaValue';
@@ -9,14 +9,20 @@ import type { ActivityEvent } from '@shared/types';
 import { ActivityLog } from './activityStore';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-compare-'));
+const localMidday = new Date(2026, 10, 24, 12);
 let log: ActivityLog;
 let sequence = 0;
-beforeEach(() => { log = new ActivityLog({ activityDb: path.join(dir, `${sequence++}.db`), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 }); });
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(localMidday);
+  log = new ActivityLog({ activityDb: path.join(dir, `${sequence++}.db`), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
+});
+afterEach(() => vi.useRealTimers());
 afterEach(() => log.close());
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const HOUR_MS = 60 * 60 * 1000;
-const now = Date.now();
+const now = localMidday.getTime();
 const event = (minutesAgo: number, patch: Partial<ActivityEvent>): ActivityEvent => ({
   at: new Date(now - minutesAgo * 60_000).toISOString(), requestId: `r${sequence++}`, selectionId: null, upstreamId: null, source: 'proxy',
   provider: 'claude', model: 'claude-opus-5-5', effectiveModel: 'claude-opus-5-5', reasoningEffort: 'high', authIndex: 'a', stream: true, failed: false,

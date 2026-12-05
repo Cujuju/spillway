@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ActivityBucket } from '@shared/types';
-const state = vi.hoisted(() => ({ postMessage: vi.fn(), prune: vi.fn(), start: vi.fn<typeof import('./clientLogSync').startClientLogSync>(() => () => Promise.resolve()), exportReset: vi.fn(), exportError: vi.fn(), archivePrune: vi.fn(), append: vi.fn(), revision: 0, buckets: [] as ActivityBucket[], watermark: 0 }));
+const state = vi.hoisted(() => ({ postMessage: vi.fn(), prune: vi.fn(), start: vi.fn<typeof import('./clientLogSync').startClientLogSync>(() => () => Promise.resolve()), exportReset: vi.fn(), exportError: vi.fn(), archivePrune: vi.fn(), clickhouseCdcPrune: vi.fn(function* () {}), append: vi.fn(), revision: 0, buckets: [] as ActivityBucket[], watermark: 0 }));
 vi.mock('node:worker_threads', () => ({ parentPort: Object.assign(new EventEmitter(), { postMessage: state.postMessage, close: vi.fn() }), workerData: { catalogPrices: {} } }));
 vi.mock('./activityStore', () => ({ ActivityLog: class {
   prune = state.prune; archiveExportReset = state.exportReset; archiveExportStartupError = state.exportError;
   archivePrune = state.archivePrune; append = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
+  clickhouseCdcPrune = state.clickhouseCdcPrune;
   get revision() { return state.revision; }
   get lastAppendBuckets() { return state.buckets; }
   get lastAppendWatermark() { return state.watermark; }
@@ -61,6 +62,7 @@ it('runs periodic archive retention and stops it on close', async () => {
     const hour = 60 * 60_000;
     await vi.advanceTimersByTimeAsync(hour);
     expect(state.archivePrune).toHaveBeenCalledTimes(1);
+    expect(state.clickhouseCdcPrune).toHaveBeenCalledTimes(1);
     parentPort!.emit('message', { id: 1, method: 'close', args: [] });
     await vi.advanceTimersByTimeAsync(hour);
     expect(state.archivePrune).toHaveBeenCalledTimes(1);

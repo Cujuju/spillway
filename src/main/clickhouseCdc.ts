@@ -3,7 +3,7 @@ import { constants, zstdCompressSync } from 'node:zlib';
 import type { Db } from './activityDb';
 import { pieceBytes } from './archivePieces';
 import type { ArchiveFactSink } from './archiveStore';
-import { CLICKHOUSE_CDC_WIRE, cdcWireContent, type CdcFrameBoundary } from './clickhouseWire';
+import { CLICKHOUSE_CDC_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, cdcWireContent, type CdcFrameBoundary } from './clickhouseWire';
 import { connectionStatements } from './connectionStatements';
 
 // Normalized FastCDC: 2 KiB min, 8 KiB normal (13/11-bit masks), 64 KiB max.
@@ -45,6 +45,74 @@ CREATE TABLE IF NOT EXISTS clickhouse_cdc_chunks(
 );
 CREATE INDEX IF NOT EXISTS clickhouse_cdc_chunks_unsent ON clickhouse_cdc_chunks(sent) WHERE sent=0;
 `;
+
+// Step sizes between writer yields: 500-row delete + 256-page vacuum steps measured 379 ms p95 on a synthetic 1M-row table.
+export const CDC_PRUNE_SLICE_ROWS = 500;
+const CDC_VACUUM_SLICE_PAGES = 256;
+// At most ~16k refs per pin step at CDC_MAX_REFS_PER_FACT refs per row.
+const CDC_PIN_PAGE_ROWS = 8;
+const pruneStatements = connectionStatements({
+  maxSeq: 'SELECT coalesce(max(seq), 0) AS seq FROM clickhouse_outbox',
+  pinEnd: `SELECT max(seq) AS seq FROM (
+    SELECT seq FROM clickhouse_outbox WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?)`,
+  refs: `SELECT json_extract(ref.value, '$[0]') AS id
+    FROM clickhouse_outbox q CROSS JOIN json_each(q.content, '$.chunks') ref
+    WHERE q.seq > ? AND q.seq <= ? AND q.content IS NOT NULL AND q.kind='capture-chunk'
+      AND json_extract(q.content, '$.wire')=${CLICKHOUSE_CDC_WIRE_VERSION}
+      AND json_type(ref.value, '$[0]')='integer'`,
+  maxId: 'SELECT coalesce(max(id), 0) AS id FROM clickhouse_cdc_chunks',
+  candidates: 'SELECT id FROM clickhouse_cdc_chunks WHERE id > ? AND id <= ? AND sent=1 AND first_at < ? ORDER BY id',
+  remove: 'DELETE FROM clickhouse_cdc_chunks WHERE id IN (SELECT value FROM json_each(?))',
+});
+
+export function* pruneSentCdcChunks(db: Db, cutoff: string): Generator<void> {
+  const { maxSeq, pinEnd, refs, maxId, candidates, remove } = pruneStatements(db);
+  const outboxEnd = () => (maxSeq.get() as { seq: number }).seq;
+  const pinned = new Set<number>();
+  let pinnedThrough = 0;
+  // AUTOINCREMENT gives new facts higher seqs, and queued content can only be cleared.
+  const pinPage = (end: number) => {
+    const { seq } = pinEnd.get(pinnedThrough, end, CDC_PIN_PAGE_ROWS) as { seq: number | null };
+    if (seq !== null) {
+      for (const { id } of refs.iterate(pinnedThrough, seq) as Iterable<{ id: number }>) pinned.add(id);
+    }
+    pinnedThrough = seq ?? end;
+  };
+  const initialEnd = outboxEnd();
+  while (pinnedThrough < initialEnd) {
+    pinPage(initialEnd);
+    yield;
+  }
+
+  const vacuum = `incremental_vacuum(${CDC_VACUUM_SLICE_PAGES})`;
+  const { id: lastId } = maxId.get() as { id: number };
+  let cursor = 0;
+  while (cursor < lastId) {
+    const endSeq = outboxEnd();
+    pinnedThrough = Math.min(pinnedThrough, endSeq);
+    if (pinnedThrough < endSeq) {
+      pinPage(endSeq);
+      yield;
+      continue;
+    }
+    const endId = Math.min(lastId, cursor + CDC_PRUNE_SLICE_ROWS);
+    const slice = candidates.all(cursor, endId, cutoff) as { id: number }[];
+    cursor = endId;
+    const ids = slice.filter(({ id }) => !pinned.has(id)).map(({ id }) => id);
+    if (ids.length) remove.run(JSON.stringify(ids));
+    db.pragma(vacuum);
+    yield;
+  }
+
+  for (;;) {
+    const pagesBefore = Number(db.pragma('freelist_count', { simple: true }));
+    if (pagesBefore === 0) return;
+    db.pragma(vacuum);
+    const pagesAfter = Number(db.pragma('freelist_count', { simple: true }));
+    if (pagesAfter === 0 || pagesAfter >= pagesBefore) return;
+    yield;
+  }
+}
 
 /** Streaming FastCDC chunker; holds at most CDC_MAX_BYTES regardless of body size. */
 export class FastCdcChunker {

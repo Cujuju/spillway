@@ -3,9 +3,134 @@ import { expect, it } from 'vitest';
 import { CAPTURE_CHUNK_BYTES } from '@shared/archive';
 import { CLICKHOUSE_BATCH_BYTES, DEFAULT_CLICKHOUSE_CONFIG } from '@shared/clickhouse';
 import { startDemoClickHouse } from '../../scripts/demo/clickhouse.mts';
-import { chunkBytes } from './clickhouseCdc';
-import { CDC_PIECE_THREAD, CLICKHOUSE_CDC_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, type CdcFrameBoundary } from './clickhouseWire';
+import type { Db } from './activityDb';
+import { CDC_PRUNE_SLICE_ROWS, chunkBytes, internCdcChunk, pruneSentCdcChunks } from './clickhouseCdc';
+import { CDC_PIECE_THREAD, CLICKHOUSE_CDC_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, cdcWireContent, type CdcFrameBoundary } from './clickhouseWire';
 import { servers, setup, wireStream, capturePages, ingest, makeUploader } from './clickhouseCdc.fixture';
+
+const OLD_CDC_AT = '2025-01-01T00:00:00.000Z';
+const CDC_CUTOFF = '2025-01-02T00:00:00.000Z';
+
+it('evicts old sent chunks and re-interns recurring bytes under a new id', () => {
+  const { db } = setup();
+  const raw = Buffer.from('recurring bytes');
+  const [oldId] = internCdcChunk(db, raw, OLD_CDC_AT);
+  const [unsentId] = internCdcChunk(db, Buffer.from('unsent bytes'), OLD_CDC_AT);
+  const [recentId] = internCdcChunk(db, Buffer.from('recent bytes'), CDC_CUTOFF);
+  db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id IN (?,?)').run(oldId, recentId);
+  const chunk = db.prepare('SELECT sent, bytes IS NOT NULL AS hasBytes FROM clickhouse_cdc_chunks WHERE id=?');
+
+  Array.from(pruneSentCdcChunks(db, CDC_CUTOFF));
+
+  expect(chunk.get(oldId)).toBeUndefined();
+  expect(chunk.get(unsentId)).toEqual({ sent: 0, hasBytes: 1 });
+  expect(chunk.get(recentId)).toEqual({ sent: 1, hasBytes: 0 });
+  const [newId] = internCdcChunk(db, raw, CDC_CUTOFF);
+  expect(newId).toBeGreaterThan(oldId);
+  expect(chunk.get(newId)).toEqual({ sent: 0, hasBytes: 1 });
+});
+
+it('preserves old sent chunks still referenced by queued capture facts', () => {
+  const { db, archive, exporter } = setup();
+  exporter.configure({ ...DEFAULT_CLICKHOUSE_CONFIG, enabled: true, includeBodies: true, endpoint: 'http://127.0.0.1:8123' });
+  exporter.prepare();
+
+  const raw = Buffer.from('queued CDC bytes');
+  const [id] = internCdcChunk(db, raw, OLD_CDC_AT);
+  ingest(archive, wireStream('cap-queued', 'trace-cdc-queued', 1, raw, Buffer.alloc(0)));
+  // A pieces-only acknowledgment leaves the fact queued.
+  db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id=?').run(id);
+
+  Array.from(pruneSentCdcChunks(db, CDC_CUTOFF));
+
+  expect(db.prepare('SELECT sent FROM clickhouse_cdc_chunks WHERE id=?').get(id)).toEqual({ sent: 1 });
+  expect(exporter.prepare()?.facts).toContain('"kind":"capture-chunk"');
+});
+
+it('evicts an unreferenced chunk with 600 capture facts queued', () => {
+  const { db, exporter } = setup();
+  exporter.configure({ ...DEFAULT_CLICKHOUSE_CONFIG, enabled: true, includeBodies: true, endpoint: 'http://127.0.0.1:8123' });
+  const [id] = internCdcChunk(db, Buffer.from('unreferenced old bytes'), OLD_CDC_AT);
+  db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id=?').run(id);
+  const queuedBytes = Buffer.from('queued bytes');
+  const [queuedId] = internCdcChunk(db, queuedBytes, CDC_CUTOFF);
+  const content = cdcWireContent(CDC_PIECE_THREAD, [[queuedId, queuedBytes.length]]);
+  const queuedFactCount = 600;
+  for (let index = 0; index < queuedFactCount; index++) {
+    exporter.append({ kind: 'capture-chunk', traceId: 'trace-cdc-backlog', at: CDC_CUTOFF, captureState: 'complete', record: {}, content });
+  }
+
+  Array.from(pruneSentCdcChunks(db, CDC_CUTOFF));
+  expect(db.prepare('SELECT sent FROM clickhouse_cdc_chunks WHERE id=?').get(id)).toBeUndefined();
+});
+
+function seedPruneSlice(db: Db, leadingAt = OLD_CDC_AT, leadingRows = CDC_PRUNE_SLICE_ROWS) {
+  return db.transaction(() => {
+    for (let index = 0; index < leadingRows; index++) {
+      internCdcChunk(db, Buffer.from(`leading bytes ${index}`), leadingAt);
+    }
+    const last = internCdcChunk(db, Buffer.from('last old bytes'), OLD_CDC_AT);
+    db.exec('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL');
+    return last;
+  })();
+}
+
+it('prunes at most one slice of eligible chunks in id order per step', () => {
+  const { db } = setup();
+  const [lastId] = seedPruneSlice(db);
+  const chunks = db.prepare('SELECT id FROM clickhouse_cdc_chunks');
+
+  const prune = pruneSentCdcChunks(db, CDC_CUTOFF);
+  expect(prune.next().done).toBe(false);
+  expect(chunks.all()).toEqual([{ id: lastId }]);
+  Array.from(prune);
+  expect(chunks.all()).toEqual([]);
+});
+
+it('yields after scanning an id window containing only recent sent chunks', () => {
+  const { db } = setup();
+  const [expiredId] = seedPruneSlice(db, CDC_CUTOFF, CDC_PRUNE_SLICE_ROWS + 1);
+  const chunk = db.prepare('SELECT id FROM clickhouse_cdc_chunks WHERE id=?');
+  const prune = pruneSentCdcChunks(db, CDC_CUTOFF);
+
+  expect(prune.next().done).toBe(false);
+  expect(chunk.get(expiredId)).toEqual({ id: expiredId });
+  Array.from(prune);
+  expect(chunk.get(expiredId)).toBeUndefined();
+});
+
+it('yields while pinning queued facts across pages before deleting more chunks', () => {
+  const { db, exporter } = setup();
+  exporter.configure({ ...DEFAULT_CLICKHOUSE_CONFIG, enabled: true, includeBodies: true, endpoint: 'http://127.0.0.1:8123' });
+  const last = seedPruneSlice(db);
+  const [unreferencedId] = internCdcChunk(db, Buffer.from('unreferenced old bytes'), OLD_CDC_AT);
+  db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id=?').run(unreferencedId);
+  const chunks = db.prepare('SELECT id FROM clickhouse_cdc_chunks');
+  const prune = pruneSentCdcChunks(db, CDC_CUTOFF);
+
+  expect(prune.next().done).toBe(false);
+  const queuedFactCount = 9;
+  for (let index = 0; index < queuedFactCount; index++) {
+    const content = cdcWireContent(CDC_PIECE_THREAD, index === queuedFactCount - 1 ? [last] : []);
+    exporter.append({ kind: 'capture-chunk', traceId: 'trace-cdc-between-slices', at: CDC_CUTOFF, captureState: 'complete', record: {}, content });
+  }
+  prune.next();
+  prune.next();
+  expect(chunks.all()).toEqual([{ id: last[0] }, { id: unreferencedId }]);
+  Array.from(prune);
+
+  expect(chunks.all()).toEqual([{ id: last[0] }]);
+});
+
+it('stops pruning when incremental vacuum cannot free any pages', () => {
+  const { db } = setup();
+  db.pragma('auto_vacuum = NONE');
+  db.exec('VACUUM');
+  db.exec('CREATE TABLE vacuum_probe (id INTEGER PRIMARY KEY); DROP TABLE vacuum_probe');
+
+  expect(db.pragma('freelist_count', { simple: true })).toBeGreaterThan(0);
+  expect(pruneSentCdcChunks(db, CDC_CUTOFF).next().done).toBe(true);
+});
 
 it('deduplicates shared request context across captures, frees local chunk bytes on ack, and reconstructs byte-exact', async () => {
   const { db, archive, exporter } = setup();

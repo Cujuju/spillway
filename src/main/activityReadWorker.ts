@@ -16,7 +16,6 @@ const methods = {
   totalsList: () => log.totalsList(),
   buckets: (days: Parameters<ActivityLog['buckets']>[0]) => log.buckets(days),
   bucketSnapshot: (...args: Parameters<ActivityLog['bucketSnapshot']>) => log.bucketSnapshot(...args),
-  compare: (...args: Parameters<ActivityLog['compare']>) => log.compare(...args),
   waste: (q: Parameters<ActivityLog['waste']>[0]) => log.waste(q),
   driftQuery: (q: Parameters<ActivityLog['driftQuery']>[0]) => log.driftQuery(q),
   health: (scope: Parameters<ActivityLog['health']>[0]) => log.health(scope),

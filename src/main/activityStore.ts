@@ -130,7 +130,7 @@ export class ActivityLog {
   clickhouseRetry(): void { this.clickhouse.retry(); }
   clickhouseClear(): void { this.clickhouse.clear(); }
   clickhouseMirrorUsage(records: MirrorRecord[], oldestAt: string): void { this.clickhouse.mirror('usage', records, { before: oldestAt }); }
-  clickhouseMirrorTitles(records: MirrorRecord[], complete: boolean): void { this.clickhouse.mirror('titles', records, complete ? { notPushed: true } : null); }
+  clickhouseMirrorTitles(records: MirrorRecord[], complete: boolean): void { this.clickhouse.mirror('titles', records, complete ? {} : null); }
   /** Sessions in retained requests, optionally only those active since a time, with their first request time. */
   clickhouseSessions(sinceMs: number | null): { sessionId: string; at: string }[] {
     const { sql, args } = clickhouseSessionsQuery(sinceMs);

@@ -4,7 +4,7 @@ import { systemHourCycle } from './hourCycle';
 import { spillwayNotice } from '@shared/notice';
 import { app, dialog, nativeTheme, session } from 'electron';
 import { hasTransferSwitch, runTransferMode } from './dataTransfer';
-import { APP_ID, APP_NAME } from '@shared/app';
+import { APP_ID, APP_NAME, IS_DEV_BUILD } from '@shared/app';
 import { EVENTS } from '@shared/ipcChannels';
 import { minuteToClock } from '@shared/windowStartSettings';
 import { history } from './historyStore';
@@ -15,6 +15,7 @@ import { confirmsSystemQuit, consumeProxyHandoffIntent, requestQuit } from './qu
 import { watchQuitEvents } from './quitReason';
 import { activityStorage } from './paths';
 import { startCrashDumps } from './crashDumps';
+import { configureDevCdp } from './devCdp';
 import {
   bindBootSplash, closeSplashWindow, createSplashWindow, finishSplashStep,
   isBootHandoffPending, keepHiddenAtBoot, markMainWindowReady, markMainWindowShown, requestShowAfterBoot, whenBootHandoffSettled,
@@ -33,6 +34,7 @@ function startNormalApp(): void {
     app.quit();
     return;
   }
+  configureDevCdp({ isPackaged: app.isPackaged, isDevBuild: IS_DEV_BUILD, commandLine: app.commandLine });
   // Windows groups notifications and taskbar entries by this id.
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 

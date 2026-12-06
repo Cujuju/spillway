@@ -17,7 +17,7 @@ function windowsShortcut() {
   const file = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${name}.lnk`);
   // conhost --headless runs PowerShell without a console window.
   const target = path.join(process.env.SystemRoot, 'System32', 'conhost.exe');
-  const args = `--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.join(root, 'scripts', 'dev-launch.ps1')}" -Name SpillwayDev -TaskName ${WINDOWS_TASK_NAME} -MutexName Local\\SpillwayDevLauncher -LogName spillway-dev-shortcut.log -SingleInstance -HideElectronShortcut -DefaultEnv REMOTE_DEBUGGING_PORT=9333`;
+  const args = `--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.join(root, 'scripts', 'dev-launch.ps1')}" -Name SpillwayDev -TaskName ${WINDOWS_TASK_NAME} -MutexName Local\\SpillwayDevLauncher -LogName spillway-dev-shortcut.log -SingleInstance -HideElectronShortcut`;
   // Windows PowerShell 5 ships with Windows, so no extra runtime is needed.
   execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'dev-shortcut.ps1'),
     '-Path', file, '-Target', target, '-Arguments', args, '-WorkingDirectory', root, '-Icon', path.join(root, 'resources', 'icon.ico'),
@@ -84,7 +84,6 @@ done
 [[ -f $pidfile ]] && kill -0 "$(<$pidfile)" 2>/dev/null && exit 0
 cd "$repo" || exit 1
 unset ELECTRON_RUN_AS_NODE
-export REMOTE_DEBUGGING_PORT="\${REMOTE_DEBUGGING_PORT:-9333}"
 nohup pnpm dev >"\${TMPDIR:-/tmp}/spillway-dev.log" 2>&1 &
 echo $! >"$pidfile"
 `;

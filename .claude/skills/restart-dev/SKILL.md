@@ -5,7 +5,7 @@ description: Start or restart the Spillway dev app through its Start Menu link. 
 
 # Restart the dev app
 
-The Start Menu link `Spillway Dev` is the dev app's launcher: it runs `pnpm dev` in the main checkout with no console window, one instance at a time, with remote debugging on port 9333. Always start and restart through it. Never run `pnpm dev` from an agent shell.
+The Start Menu link `Spillway Dev` is the dev app's launcher: it runs `pnpm dev` in the main checkout with no console window, one instance at a time. Dev Electron enables loopback-only CDP on an ephemeral port (`--remote-debugging-port=0`, overridable via `SPILLWAY_CDP_PORT`) and writes `<userData>/DevToolsActivePort`. Always start and restart through it. Never run `pnpm dev` from an agent shell.
 
 ## Restart (or start)
 
@@ -18,7 +18,7 @@ node .claude/skills/restart-dev/quit.mjs
 
 Run them in this order. The script detaches first, so the app comes back even if your turn or shell ends right after the quit. Never quit first and relaunch in a later step: a session that dies in between leaves the app down.
 
-`quit.mjs` asks the app to quit through `window.api.quit()`, which stops the proxy cleanly. A quit took about 10 s when measured; `-GraceSeconds 30` leaves room for that. When the app isn't running, or its debugging port doesn't answer, skip `quit.mjs` or let it fail; the script then force-stops what is left.
+`quit.mjs` discovers the live CDP port from `<userData>/DevToolsActivePort` (verifying liveness against `/json/version`, with `SPILLWAY_CDP_PORT` / `REMOTE_DEBUGGING_PORT` fallback) and asks the app to quit through `window.api.quit()`, which stops the proxy cleanly. A quit took about 10 s when measured; `-GraceSeconds 30` leaves room for that. When the app isn't running, or `DevToolsActivePort` is missing/stale, skip `quit.mjs` or let it fail; the script then force-stops what is left.
 
 The detached script:
 1. Waits up to `-GraceSeconds` for the app to exit on its own.

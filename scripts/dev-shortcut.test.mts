@@ -28,8 +28,40 @@ it.runIf(process.platform === 'darwin')('generates a launcher zsh parses', () =>
   for (const root of ROOTS) expect(spawnSync('/bin/zsh', ['-n'], { input: macLauncherScript(root) }).status).toBe(0);
 });
 
-it('sets a default dev CDP port in the launcher script', () => {
-  expect(macLauncherScript('/tmp/spillway')).toContain('export REMOTE_DEBUGGING_PORT="${REMOTE_DEBUGGING_PORT:-9333}"');
+it('leaves dev CDP port selection to Electron instead of hardcoding REMOTE_DEBUGGING_PORT', () => {
+  const shortcutMts = readFileSync(path.join(SCRIPTS_DIR, 'dev-shortcut.mts'), 'utf8');
+  const quitTs = readFileSync(path.join(SCRIPTS_DIR, '..', 'src', 'main', 'quit.ts'), 'utf8');
+  const launchScript = readFileSync(DEV_LAUNCH_PS1, 'utf8');
+  expect(macLauncherScript('/tmp/spillway')).not.toContain('REMOTE_DEBUGGING_PORT');
+  expect(shortcutMts).not.toContain('REMOTE_DEBUGGING_PORT');
+  expect(quitTs).not.toContain('REMOTE_DEBUGGING_PORT');
+  expect(launchScript).toContain("$retiredDefaultEnvKeys = @('REMOTE_DEBUGGING_PORT')");
+});
+
+it.runIf(process.platform === 'win32')('ignores retired -DefaultEnv REMOTE_DEBUGGING_PORT while keeping explicit env and other defaults', () => {
+  const launchScript = readFileSync(DEV_LAUNCH_PS1, 'utf8');
+  const blockMatch = launchScript.match(/(\$retiredDefaultEnvKeys[\s\S]*?^\s{4}\})/m);
+  expect(blockMatch?.[1]).toBeTruthy();
+  const block = blockMatch![1]!;
+  const ps = `
+    $DefaultEnv = @('REMOTE_DEBUGGING_PORT=9333', 'SPILLWAY_TEST_DEFAULT_ENV=applied')
+    [Environment]::SetEnvironmentVariable('REMOTE_DEBUGGING_PORT', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('SPILLWAY_TEST_DEFAULT_ENV', $null, 'Process')
+    ${block}
+    if (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('REMOTE_DEBUGGING_PORT'))) {
+      [Console]::Error.WriteLine('expected REMOTE_DEBUGGING_PORT to stay unset'); exit 1
+    }
+    if ([Environment]::GetEnvironmentVariable('SPILLWAY_TEST_DEFAULT_ENV') -ne 'applied') {
+      [Console]::Error.WriteLine('expected other -DefaultEnv entry to apply'); exit 1
+    }
+    [Environment]::SetEnvironmentVariable('REMOTE_DEBUGGING_PORT', '9444', 'Process')
+    ${block}
+    if ([Environment]::GetEnvironmentVariable('REMOTE_DEBUGGING_PORT') -ne '9444') {
+      [Console]::Error.WriteLine('expected explicit REMOTE_DEBUGGING_PORT to be preserved'); exit 1
+    }
+  `;
+  const out = spawnSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8' });
+  expect({ status: out.status, stderr: out.stderr }).toEqual({ status: 0, stderr: '' });
 });
 
 it('guards Windows dev-launch against non-Default desktops and registers a matching interactive task', () => {

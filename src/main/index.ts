@@ -16,6 +16,7 @@ import { watchQuitEvents } from './quitReason';
 import { activityStorage } from './paths';
 import { startCrashDumps } from './crashDumps';
 import { configureDevCdp } from './devCdp';
+import { watchChildProcesses } from './childProcesses';
 import {
   bindBootSplash, closeSplashWindow, createSplashWindow, finishSplashStep,
   isBootHandoffPending, keepHiddenAtBoot, markMainWindowReady, markMainWindowShown, requestShowAfterBoot, whenBootHandoffSettled,
@@ -49,6 +50,7 @@ function startNormalApp(): void {
   app.on('activate', reveal);
   // Closing the last window keeps running only when close-to-tray is on; window.ts handles the quit.
   app.on('window-all-closed', () => undefined);
+  watchChildProcesses();
   // Before full shutdown hooks register, a quit ends boot immediately and closes the splash.
   const onEarlyQuit = () => {
     earlyQuit = true;

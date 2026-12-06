@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ACTIVITY_QUIT_DEADLINE_MS, ACTIVITY_WORKER_CLOSE_GRACE_MS } from '../src/main/activityShutdown.ts';
 import { Cdp, freePort, sleep, until } from './demo/cdp.mts';
+import { reportFailure } from './packagedDiagnostics.mts';
 
 // Service stops before the activity drain and Electron's teardown after it; native quits take under 3s in total.
 const QUIT_TEARDOWN_ALLOWANCE_MS = 10_000;
@@ -51,9 +52,11 @@ writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
 }));
 
 const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
-for (const name of ['ELECTRON_RUN_AS_NODE', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[name];
-// The throwaway home has no login keychain; Chromium's mock keychain stands in for it.
-const args = [`--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, '--use-mock-keychain'];
+// Client log locations the app reads (clientLogPaths.ts) would point past the throwaway home.
+for (const name of ['ELECTRON_RUN_AS_NODE', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_HOME', 'T3_USERDATA_DIR', 'T3CODE_HOME']) delete env[name];
+// The throwaway home has no login keychain; the mock keychain stands in. A prior crash makes AppKit's modal restore
+// prompt block launch; HOME doesn't isolate it.
+const args = [`--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, '--use-mock-keychain', '-ApplePersistenceIgnoreState', 'YES'];
 // Rosetta translates x64 code on first run: 33s to over 180s on CI. Electron as Node loads the same framework, so the
 // timed launch measures the app, not translation.
 if (rosetta) {
@@ -61,6 +64,7 @@ if (rosetta) {
   execFileSync('/usr/bin/arch', ['-x86_64', exe, '-e', ''], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit' });
   console.log(`packaged: Rosetta warm-up run took ${Math.round((Date.now() - warmUpStarted) / 1000)}s`);
 }
+const launchedAt = Date.now();
 const child = rosetta ? spawn('/usr/bin/arch', ['-x86_64', exe, ...args], { env, stdio: 'inherit' }) : spawn(exe, args, { env, stdio: 'inherit' });
 const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
 const gone = () => (child.exitCode === null && child.signalCode === null ? null : `the app exited (${child.exitCode ?? child.signalCode})`);
@@ -69,11 +73,16 @@ const gone = () => (child.exitCode === null && child.signalCode === null ? null 
 const readyTimeoutMs = rosetta ? ROSETTA_READY_TIMEOUT_MS : undefined;
 // Printed on failure: says whether the proxy was still starting, crashed, or never launched.
 let lastProxyStatus: unknown = null;
+let cdp: Cdp | undefined;
 
 try {
-  const cdp = await Cdp.mainWindow(debugPort, gone, readyTimeoutMs);
-  await until('the page navigation', () => cdp.eval<number>(`document.querySelectorAll('button.nav-btn').length`).then((n) => n || null), gone, readyTimeoutMs);
-  const days = await until('the activity database', () => cdp.eval<unknown[]>('window.api.activityDaySummaries("all")'), gone, readyTimeoutMs);
+  const page = await Cdp.mainWindow(debugPort, gone, readyTimeoutMs);
+  cdp = page;
+  const elapsed = () => `${((Date.now() - launchedAt) / 1000).toFixed(1)}s`;
+  console.log(`packaged: window target after ${elapsed()}`);
+  await until('the page navigation', () => page.eval<number>(`document.querySelectorAll('button.nav-btn').length`).then((n) => n || null), gone, readyTimeoutMs);
+  console.log(`packaged: page navigation after ${elapsed()}`);
+  const days = await until('the activity database', () => page.eval<unknown[]>('window.api.activityDaySummaries("all")'), gone, readyTimeoutMs);
   const db = path.join(profile, 'activity.db');
   if (!existsSync(db)) throw new Error('activity.db was not created');
   const header = Buffer.alloc(16);
@@ -81,15 +90,16 @@ try {
   readSync(fd, header, 0, 16, 0);
   closeSync(fd);
   if (header.toString('latin1') === SQLITE_PLAIN_HEADER) throw new Error('activity.db is not encrypted');
-  const status = await until('the bundled proxy', () => cdp.eval<{ state: string; pid: number | null; executablePath: string | null; build: unknown }>('window.api.proxyStatus()')
+  const status = await until('the bundled proxy', () => page.eval<{ state: string; pid: number | null; executablePath: string | null; build: unknown }>('window.api.proxyStatus()')
     .then((s) => { lastProxyStatus = s; return s.state === 'running' ? s : null; }), gone, readyTimeoutMs);
   if (status.executablePath !== bundledProxy) throw new Error(`proxy ran from ${status.executablePath}, not the bundle`);
   const reply = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
-  cdp.close();
+  page.close();
   // Under arch(1) the child is the app itself: arch execs it.
   console.log(`packaged: app pid ${child.pid} ${codeType(child.pid!)}; proxy pid ${status.pid} ${codeType(status.pid!)}`);
   console.log(`packaged: window ok; encrypted activity.db opened (${days.length} days); bundled proxy running, HTTP ${reply.status} on port ${proxyPort}`);
 
+  const quitStarted = Date.now();
   child.kill('SIGTERM');
   const quit = await Promise.race([exited.then(() => true), sleep(QUIT_TIMEOUT_MS).then(() => false)]);
   if (!quit) {
@@ -98,12 +108,17 @@ try {
     if (log) console.error(`packaged: ${SUPERVISOR_LOG}\n${readFileSync(path.join(profile, log), 'utf8')}`);
     throw new Error(`the app did not quit within ${QUIT_TIMEOUT_MS / 1000}s`);
   }
+  // A crash during teardown still ends the process; only exit 0 is a clean quit.
+  if (child.exitCode !== 0) throw new Error(`the app quit with ${child.exitCode ?? child.signalCode}, not 0`);
   let proxyAlive = true;
   try { process.kill(status.pid!, 0); } catch { proxyAlive = false; }
   if (proxyAlive) throw new Error(`the proxy (pid ${status.pid}) outlived the app`);
-  console.log(`packaged: ok, ${path.basename(path.dirname(app))}${rosetta ? ' under Rosetta' : ''} quit and stopped its proxy`);
+  console.log(`packaged: ok, ${path.basename(path.dirname(app))}${rosetta ? ' under Rosetta' : ''} quit in ${((Date.now() - quitStarted) / 1000).toFixed(1)}s and stopped its proxy`);
 } catch (err) {
   if (lastProxyStatus) console.error(`packaged: last proxy status ${JSON.stringify(lastProxyStatus)}`);
+  // Outside the scratch folder, which the finally block deletes. CI uploads PACKAGED_DIAGNOSTICS_DIR.
+  const out = process.env.PACKAGED_DIAGNOSTICS_DIR ?? mkdtempSync(path.join(tmpdir(), 'spillway-packaged-diagnostics-'));
+  await reportFailure({ cdp, pid: child.pid, alive: gone() === null, since: launchedAt, out: path.join(out, path.basename(path.dirname(app))) });
   if (child.exitCode === null) child.kill('SIGKILL');
   throw err;
 } finally {

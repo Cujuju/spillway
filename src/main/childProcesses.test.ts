@@ -1,59 +1,83 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class FakeContents extends EventEmitter {
   loadURL = vi.fn(async () => {});
-  isDestroyed = () => false;
 }
-const app = new EventEmitter();
-const all: FakeContents[] = [];
-vi.mock('electron', () => ({ app, webContents: { getAllWebContents: () => all } }));
+let servicePid: number | null = 100;
+const app = Object.assign(new EventEmitter(), {
+  getAppMetrics: () => (servicePid === null ? [] : [{ pid: servicePid, type: 'Utility', serviceName: 'network.mojom.NetworkService' }]),
+});
+vi.mock('electron', () => ({ app }));
 
-const { NETWORK_SERVICE, watchChildProcesses } = await import('./childProcesses.ts');
+const { NETWORK_SERVICE_CHECK_MS, watchChildProcesses } = await import('./childProcesses.ts');
 watchChildProcesses();
 
 const PAGE = 'file:///app/out/renderer/index.html';
 function contents(): FakeContents {
   const c = new FakeContents();
-  all.push(c);
   app.emit('web-contents-created', {}, c);
   return c;
 }
 const navigate = (c: FakeContents, url: string, frame: { isMainFrame?: boolean; isSameDocument?: boolean } = {}) =>
   c.emit('did-start-navigation', { url, isMainFrame: frame.isMainFrame ?? true, isSameDocument: frame.isSameDocument ?? false });
-const serviceGone = (serviceName: string, reason = 'clean-exit') =>
-  app.emit('child-process-gone', {}, { type: 'Utility', reason, exitCode: 0, serviceName, name: 'Network Service' });
+const tick = () => vi.advanceTimersByTime(NETWORK_SERVICE_CHECK_MS);
+const created: FakeContents[] = [];
+const track = (c: FakeContents) => { created.push(c); return c; };
 
 describe('watchChildProcesses', () => {
-  // CI: Chromium's 15 s no-connection exit is a clean exit, and the pending load never reports failure.
-  it('restarts a load the network service took down, whatever the exit reason', () => {
-    const pending = contents();
+  beforeEach(() => { vi.useFakeTimers(); servicePid = 100; });
+  afterEach(() => { for (const c of created.splice(0)) c.emit('destroyed'); vi.useRealTimers(); });
+
+  // CI: the service exits on Chromium's no-connection timeout (no child-process-gone) and a new one replaces it.
+  it('restarts a load once the network service it waited on is replaced', () => {
+    const pending = track(contents());
     navigate(pending, PAGE);
-    serviceGone(NETWORK_SERVICE);
-    expect(pending.loadURL).toHaveBeenCalledWith(PAGE);
+    tick();
+    expect(pending.loadURL).not.toHaveBeenCalled();
+    servicePid = 200;
+    tick();
+    expect(pending.loadURL).toHaveBeenCalledExactlyOnceWith(PAGE);
+    tick();
+    expect(pending.loadURL).toHaveBeenCalledOnce();
+  });
+
+  it('waits on the first service when none ran at the start, and through a gap with none', () => {
+    servicePid = null;
+    const early = track(contents());
+    navigate(early, PAGE);
+    servicePid = 100;
+    tick();
+    servicePid = null;
+    tick();
+    servicePid = 100;
+    tick();
+    expect(early.loadURL).not.toHaveBeenCalled();
   });
 
   it('keeps a superseded load pending until loading stops', () => {
-    const c = contents();
+    const c = track(contents());
     navigate(c, 'file:///old.html');
     navigate(c, PAGE);
-    serviceGone(NETWORK_SERVICE, 'crashed');
-    expect(c.loadURL).toHaveBeenCalledWith(PAGE);
+    servicePid = 200;
+    tick();
+    expect(c.loadURL).toHaveBeenCalledExactlyOnceWith(PAGE);
   });
 
-  it('leaves finished loads, subframe and same-document navigations, and other services alone', () => {
-    const finished = contents();
+  it('leaves finished and destroyed loads, subframes and same-document navigations alone', () => {
+    const finished = track(contents());
     navigate(finished, PAGE);
     finished.emit('did-stop-loading');
-    const subframe = contents();
+    const destroyed = contents();
+    navigate(destroyed, PAGE);
+    destroyed.emit('destroyed');
+    const subframe = track(contents());
     navigate(subframe, 'file:///frame.html', { isMainFrame: false });
-    const sameDocument = contents();
+    const sameDocument = track(contents());
     navigate(sameDocument, `${PAGE}#settings`, { isSameDocument: true });
-    const gpuPending = contents();
-    navigate(gpuPending, PAGE);
-    serviceGone('viz.mojom.VizMain', 'crashed');
-    expect(gpuPending.loadURL).not.toHaveBeenCalled();
-    serviceGone(NETWORK_SERVICE);
-    for (const c of [finished, subframe, sameDocument]) expect(c.loadURL).not.toHaveBeenCalled();
+    servicePid = 200;
+    tick();
+    for (const c of [finished, destroyed, subframe, sameDocument]) expect(c.loadURL).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

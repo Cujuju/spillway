@@ -72,6 +72,9 @@ export function openSplashWindow(options: SplashWindowOptions): SplashWindow {
   });
 
   let loaded = false;
+  // isDestroyed() stays false while the WebContents is being torn down; showing then crashes Electron (#511).
+  let closing = false;
+  window.once('close', () => { closing = true; });
   let latest: SplashTimeline = {};
   const send = (): void => {
     if (loaded && !window.isDestroyed()) window.webContents.send('splash:progress', { done: { ...latest } });
@@ -88,11 +91,10 @@ export function openSplashWindow(options: SplashWindowOptions): SplashWindow {
     });
     loaded = true;
     send();
-    void window.webContents
-      .executeJavaScript(PAINTED)
-      .catch(() => undefined)
-      .then(() => {
-        if (window.isDestroyed()) return;
+    // A rejected paint means the page is gone (often mid-teardown): never show it.
+    window.webContents.executeJavaScript(PAINTED).then(
+      () => {
+        if (closing || window.isDestroyed()) return;
         const replaces = options.replaces?.();
         if (replaces) {
           try {
@@ -104,7 +106,9 @@ export function openSplashWindow(options: SplashWindowOptions): SplashWindow {
         // Not always-on-top and never focused: any window the user clicks covers it.
         window.showInactive();
         options.onShown?.();
-      });
+      },
+      () => undefined,
+    );
   });
 
   return {
@@ -115,6 +119,7 @@ export function openSplashWindow(options: SplashWindowOptions): SplashWindow {
     },
     close() {
       loaded = false;
+      closing = true;
       if (!window.isDestroyed()) window.close();
     },
   };

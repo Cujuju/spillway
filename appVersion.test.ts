@@ -8,19 +8,14 @@ import { MODIFIED_SUFFIX } from './src/shared/buildInfo.ts';
 
 let root: string;
 let repo: string;
-let isolatedEnv: NodeJS.ProcessEnv;
-// An empty global config and no system config: the user's hooks and settings would otherwise run on every commit.
-const git = (...args: string[]): string =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8', env: isolatedEnv });
+// vitest.config.ts isolates git from the machine's config and sets the commit identity.
+const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
 const commit = (subject: string): string => git('commit', '-q', '--allow-empty', '-m', subject);
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'spillway-version-'));
   repo = join(root, 'repo');
   mkdirSync(repo);
-  const globalConfig = join(root, 'gitconfig');
-  writeFileSync(globalConfig, '');
-  isolatedEnv = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1' };
   git('init', '-q', '-b', 'main');
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));

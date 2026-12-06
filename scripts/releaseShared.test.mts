@@ -9,7 +9,6 @@ import config from '../electron-builder.ts';
 import { assertReleaseSiblings, ensureNightlyRelease, installerFiles, nightlyTarget, RELEASE_ARCHS, releaseDetails, updateSource, type ReleaseView } from './releaseShared.mts';
 
 vi.mock('node:child_process', { spy: true });
-const GIT_TEST_TIMEOUT_MS = 30_000;
 afterEach(() => { vi.mocked(execFileSync).mockReset(); vi.restoreAllMocks(); });
 const complete: ReleaseView = { tagName: 'v0.1.0', isPrerelease: true,
   assets: Object.keys(RELEASE_ARCHS).map((p) => ({ name: `update-${p}.json` })) };
@@ -103,9 +102,7 @@ it('keeps Chromium sandboxing in the AppImage desktop entry', async () => {
 
 it('restores missing origin/HEAD for clean CI siblings and still rejects dirty or stale siblings', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'spillway-release-'));
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig') };
-  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
   const desktop = path.join(root, 'spillway');
   mkdirSync(desktop);
   try {
@@ -130,4 +127,4 @@ it('restores missing origin/HEAD for clean CI siblings and still rejects dirty o
     git(toolkit, 'commit', '-qm', 'fix: unpushed', '--allow-empty');
     expect(() => assertReleaseSiblings(desktop)).toThrow('not clean');
   } finally { rmSync(root, { recursive: true, force: true }); }
-}, GIT_TEST_TIMEOUT_MS);
+});

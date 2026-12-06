@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isUpToDate, sourceState, writeStamp } from './proxyBuildStamp.mts';
 
 let dir: string;
-// Empty hooksPath: a machine-wide hook would run on every fixture commit.
-const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, stdio: 'ignore' });
+const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
 const write = (file: string, text: string) => {
   mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
   writeFileSync(path.join(dir, file), text);

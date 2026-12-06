@@ -38,19 +38,21 @@ describe('project: edges', () => {
 });
 
 describe('project: account forecasts and stuck', () => {
-  it.each(['fill-first', 'soonest-reset', 'round-robin', 'weighted-round-robin'])('one account agrees with stuck under %s', (strategy) => {
+  // With one account, ordered strategies share one pick path and rotating ones share the split path.
+  const ONE_ACCOUNT_PATHS = ['fill-first', 'round-robin'];
+  it.each(ONE_ACCOUNT_PATHS)('one account agrees with stuck under %s', (strategy) => {
     const p = run([account('a', [win('five_hour', 60, 4 * H, FIVE_H)])], 'five_hour', 40, strategy);
     expect(p.accounts.get('a')).toEqual({ runsOutAt: NOW + H, endsAtPercent: 100 });
     expect(p.stuck?.blockers[0]?.until).toBe(p.stuck?.until);
     expect(p.stuck).toEqual({ at: NOW + H, until: NOW + 4 * H, blockers: [{ credentialId: 'a', windowKey: 'five_hour', until: NOW + 4 * H }] });
   });
-  it.each(['fill-first', 'soonest-reset', 'round-robin', 'weighted-round-robin'])('keeps exhaustion before an intra-step reset under %s', (strategy) => {
+  it.each(ONE_ACCOUNT_PATHS)('keeps exhaustion before an intra-step reset under %s', (strategy) => {
     const p = run([account('a', [win('five_hour', 99, H / 6, FIVE_H)])], 'five_hour', 12, strategy);
     expect(p.accounts.get('a')).toEqual({ runsOutAt: NOW + H / 12, endsAtPercent: 100 });
     expect(p.stuck).toEqual({ at: NOW + H / 12, until: NOW + H / 6, blockers: [{ credentialId: 'a', windowKey: 'five_hour', until: NOW + H / 6 }] });
     expect(p.points[1]).toEqual({ t: NOW + STEP, remaining: 99 });
   });
-  it.each(['fill-first', 'soonest-reset', 'round-robin', 'weighted-round-robin'])('keeps forecast scope independent of chart hours under %s', (strategy) => {
+  it.each(ONE_ACCOUNT_PATHS)('keeps forecast scope independent of chart hours under %s', (strategy) => {
     const creds = [account('a', [win('seven_day', 0, H, WEEK), win('five_hour', 0, null, FIVE_H, { resetCadence: 'on_use' })])];
     const shares = new Map([['a', { share: 1, cost: { seven_day: 1, five_hour: 1 } }]]);
     const short = project(creds, 'seven_day', 40, NOW, 1, strategy, shares);
@@ -72,7 +74,8 @@ describe('project: account forecasts and stuck', () => {
       { credentialId: 'b', windowKey: 'five_hour', until: NOW + H / 3 },
     ] });
   });
-  it.each(['fill-first', 'soonest-reset', 'round-robin', 'weighted-round-robin'])('keeps multiple account scopes independent of chart hours under %s', (strategy) => {
+  // Equal default weights make weighted round-robin take the round-robin split.
+  it.each(['fill-first', 'soonest-reset', 'round-robin'])('keeps multiple account scopes independent of chart hours under %s', (strategy) => {
     const creds = ['a', 'b'].map((id, i) => account(id, [win('seven_day', 0, (i + 1) * H, WEEK), win('five_hour', 0, null, FIVE_H, { resetCadence: 'on_use' })]));
     const shares = new Map(creds.map((c) => [c.id, { share: 0.5, cost: { seven_day: 2, five_hour: 2 } }]));
     const short = project(creds, 'seven_day', 40, NOW, 1, strategy, shares);

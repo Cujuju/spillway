@@ -12,7 +12,8 @@ const row = (start: number, patch: Partial<ActivityBucket> = {}): ActivityBucket
 });
 
 describe('series / summarize', () => {
-  it.each<BucketUnit>(['hour', '3h', 'day', 'week', 'month'])('matches every %s boundary, including week and month rollovers', (unit) => {
+  // series() bins by start regardless of unit; week and month exercise the irregular rollovers.
+  it.each<BucketUnit>(['day', 'week', 'month'])('matches every %s boundary, including week and month rollovers', (unit) => {
     const end = new Date(2027, 1, 2, 14).getTime();
     const starts = bucketStarts({ from: new Date(2026, 11, 28).getTime(), to: end }, unit);
     const rows = starts.flatMap((start) => [row(start), row(start + 1)]);

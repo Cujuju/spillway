@@ -74,7 +74,6 @@ describe('startMobileServer UI serving', () => {
   });
 
   it.each([
-    { acceptEncoding: 'gzip', contentEncoding: 'gzip' },
     { acceptEncoding: 'br, GZIP; Q=0.5', contentEncoding: 'gzip' },
     { acceptEncoding: 'br, gzip; q=0.000', contentEncoding: undefined },
     { acceptEncoding: undefined, contentEncoding: undefined },

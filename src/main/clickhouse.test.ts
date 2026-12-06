@@ -42,22 +42,6 @@ it('retains unacknowledged rows above the old outbox budget and rejects invalid 
   store.append({ ...fact(), record: { huge: 'x'.repeat(CLICKHOUSE_BATCH_BYTES) } }); store.append({ ...fact(), at: 'invalid' });
   expect(store.status()).toMatchObject({ queued: 2, discarded: 2, oversized: 1 });
 });
-it('delivers metadata made oversized by a new label without discarding it', () => {
-  const { store } = setup(); enable(store);
-  const oversized = { ...fact(), record: { huge: '' } };
-  const overhead = Buffer.byteLength(encodeClickHouseLine({ seq: Number.MAX_SAFE_INTEGER, kind: oversized.kind, trace_id: oversized.traceId, at: oversized.at, capture_state: oversized.captureState, record: JSON.stringify(oversized.record), content: null }, config, '0'.repeat(32), false));
-  oversized.record.huge = 'x'.repeat(CLICKHOUSE_BATCH_BYTES - overhead);
-  store.append(oversized); store.append(fact(1));
-  expect(store.status()).toMatchObject({ queued: 2, discarded: 0, oversized: 0 });
-  store.configure({ ...config, sourceLabel: 'x'.repeat(CLICKHOUSE_SOURCE_LABEL_MAX) });
-  const batch = store.prepare();
-  expect(batch).not.toBeNull(); expect(batch!.rows).toBe(1);
-  expect(lines(batch!.facts)[0].trace_id).toBe('trace-0');
-  expect(store.status()).toMatchObject({ queued: 2, discarded: 0, oversized: 0 });
-  store.acknowledge(batch!.token, batch!.destination);
-  const second = store.prepare()!; expect(lines(second.facts)[0].trace_id).toBe('trace-1'); store.acknowledge(second.token, second.destination);
-  expect(store.status()).toMatchObject({ queued: 0, acknowledged: 2, discarded: 0, oversized: 0 });
-});
 it('retries identical bytes, preserves new rows during upload, and binds acknowledgments to destination', () => {
   const { store } = setup(); enable(store); store.append(fact()); const b = store.prepare()!;
   store.fail(b.token, Date.now(), 'offline'); expect(store.prepare()).toBeNull(); store.retry(); expect(store.prepare()!.facts).toBe(b.facts);

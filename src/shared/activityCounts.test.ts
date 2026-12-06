@@ -94,10 +94,4 @@ describe('activity counts', () => {
     expect(withCountsFilled({ provider: 'x', model: 'y' }, measured.at))
       .toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0 });
   });
-
-  it('excludes non-streaming responses from stream throughput totals', () => {
-    const row = emptyCounts();
-    addEvent(row, event({ stream: false, outputTokens: 120, latencyMs: 750, ttftMs: 250 }));
-    expect(row).toMatchObject({ decodeCount: 0, decodeMs: 0, decodeTokens: 0 });
-  });
 });

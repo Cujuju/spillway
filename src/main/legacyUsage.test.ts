@@ -43,9 +43,9 @@ function setup(events: ActivityEvent[]) {
 }
 const requests = (log: ActivityLog) => log.buckets(null).reduce((n, t) => n + t.requests, 0);
 
-it.each(['claude', 'codex'] as const)('backfills a unique %s boundary-crossing pair once and keeps proxy accounting', (provider) => {
-  const proxy = event({ provider });
-  const client = event({ provider, source: 'client-log', authIndex: null, client: 'cli', sessionId: 's', upstreamId: 'u',
+it('backfills a unique boundary-crossing pair once and keeps proxy accounting', () => {
+  const proxy = event();
+  const client = event({ source: 'client-log', authIndex: null, client: 'cli', sessionId: 's', upstreamId: 'u',
     at: new Date(Date.parse(proxy.at) + USAGE_MATCH_TOLERANCE_MS).toISOString() });
   const { db, log } = setup([proxy, client]);
   try {

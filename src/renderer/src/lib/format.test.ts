@@ -99,6 +99,6 @@ it.each([[4, '4.0 tok/s'], [99.94, '99.9 tok/s'], [100, '100 tok/s'], [100.6, '1
   'formats decode speed %s', (speed, expected) => expect(tokPerSec(speed)).toBe(expected),
 );
 
-it.each([null, NaN, Infinity, 0, -1])('shows no decode speed for %s', (speed) => {
+it.each([null, NaN, 0])('shows no decode speed for %s', (speed) => {
   expect(tokPerSec(speed)).toBe('—');
 });

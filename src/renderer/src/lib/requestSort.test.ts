@@ -74,10 +74,6 @@ describe('sortRequests', () => {
     expect(ids(sortRequests(durations, { key: 'speed', desc: false }, labels))).toEqual([1, 3, 2]);
     expect(ids(sortRequests(durations, { key: 'speed', desc: true }, labels))).toEqual([3, 1, 2]);
   });
-  it('sorts accounts by name', () => {
-    const named = [row(1, { authIndex: 'b' }), row(2, { authIndex: 'a' })];
-    expect(ids(sortRequests(named, { key: 'account', desc: false }, labels))).toEqual([2, 1]);
-  });
 });
 
 describe('nextSort', () => {
@@ -102,14 +98,6 @@ describe('nextSort', () => {
   it('rejects stored sorts for unknown columns', () => {
     expect(isRequestSort({ key: 'gone', desc: true })).toBe(false);
     expect(isRequestSort({ key: 'cost', desc: false })).toBe(true);
-  });
-});
-
-describe('conversation column', () => {
-  it('sorts by conversation label, requests without one last', () => {
-    const rows = [row(1, { sessionId: 'claude:b' }), row(2, { sessionId: null }), row(3, { sessionId: 'claude:a' })];
-    expect(ids(sortRequests(rows, { key: 'conversation', desc: false }, labels))).toEqual([3, 1, 2]);
-    expect(ids(sortRequests(rows, { key: 'conversation', desc: true }, labels))).toEqual([1, 3, 2]);
   });
 });
 

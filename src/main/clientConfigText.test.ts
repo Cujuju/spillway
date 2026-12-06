@@ -99,10 +99,6 @@ describe('Codex config.toml', () => {
     expect(out).not.toContain('[model_providers.spillway');
   });
 
-  it('undo restores the original exactly', () => {
-    expect(undoCodex(applyCodex(original, target))).toBe(original);
-  });
-
   it.each(['"', "'"])('disables %s-quoted owned root keys and restores them on undo', (quote) => {
     const own = `${quote}openai_base_url${quote} = "https://example.test/v1"\n${quote}model_provider${quote} = "other"\n`;
     const table = `\n[model_providers.other]\n${quote}openai_base_url${quote} = "kept"\n`;

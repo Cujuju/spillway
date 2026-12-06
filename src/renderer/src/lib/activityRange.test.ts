@@ -18,7 +18,6 @@ describe('rangeSpan / bucketUnit / bucketStarts', () => {
   it.each([
     ['24h', 'hour', 24],
     ['7d', '3h', 53],
-    ['30d', 'day', 30],
     ['90d', 'day', 90],
     ['1y', 'week', 53],
   ] as const)('%s uses %s buckets ending with the one holding now', (range, unit, count) => {

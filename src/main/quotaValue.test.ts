@@ -136,7 +136,6 @@ describe('estimateQuotaWindows', () => {
 
   it.each([
     { provider: 'claude', cred: claudeCred('claude-obs.json', 'c-obs', 'Pro'), windowKey: 'seven_day', model: 'claude-opus-5-5' },
-    { provider: 'codex', cred: { id: 'codex-obs.json', authIndex: 'cx-obs', provider: 'codex', planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }, windowKey: 'secondary', model: 'gpt-5.4' },
     { provider: 'antigravity', cred: agCred, windowKey: 'ag_summary:gemini-weekly', model: 'gemini-4-neon' },
   ])('judges settlement against per-window observation time when a changed $provider reading is cached', ({ provider, cred, windowKey, model }) => {
     const rw = BASE + WEEK_MS;

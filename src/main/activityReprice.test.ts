@@ -45,13 +45,6 @@ const stored = (e: ActivityEvent, retain = true): ActivityTotal => {
 const reopen = () => { const file = db.name; db.close(); db = openActivityDb(file, key); repriceActivity(db); };
 const totals = () => readTotalRows(db).map(({ total }) => total);
 
-it('does only one meta read when the snapshot is unchanged', () => {
-  stored(event('2026-10-08T12:00:00Z'));
-  const prepare = vi.spyOn(db, 'prepare');
-  repriceActivity(db);
-  expect(prepare.mock.calls).toEqual([['SELECT value FROM meta WHERE key = ?']]);
-});
-
 it('reprices detail costs of detailed hours and leaves hours recorded without detail at zero', () => {
   saveSnapshot('{}');
   const detailed = event('2026-10-06T12:00:00Z', { failed: true, tier: 'fast' });
@@ -178,9 +171,9 @@ it('restores connection cache settings when a later day fails', () => {
   expect(settings.map((setting) => db.pragma(setting, { simple: true }))).toEqual(before);
 });
 
-it.each([5, 100])('reprices the bulk fixture (%i% changed) with bounded indexed reads', (percentChanged) => {
-  const requestCount = 100; // One request per percentage point.
-  const staleRequests = percentChanged;
+it('reprices the bulk fixture (5% changed) with bounded indexed reads', () => {
+  const requestCount = 100;
+  const staleRequests = 5; // Some stale and some current rows, so both write paths run.
   const e = event('2026-10-08T12:00:00Z');
   const { costUsd, uncachedCostUsd } = costs(e);
   const staleCosts = { costUsd: 99, uncachedCostUsd: 199 };

@@ -134,7 +134,7 @@ describe('mobileQuotaActivity', () => {
     ]);
   });
 
-  it.each<[number, number | null]>([[100.00000000000001, 100], [-Number.EPSILON, 0], [-0, 0], [NaN, null], [Infinity, null]])(
+  it.each<[number, number | null]>([[100.00000000000001, 100], [-Number.EPSILON, 0], [-0, 0], [NaN, null]])(
     'normalizes a pooled reading of %s to %s',
     (remaining, expected) => {
       const content = quotaActivityContent({

@@ -80,7 +80,7 @@ it('sends eval cases without captured content unless content export is on', () =
 it('counts a queued record whose row left local storage as discarded instead of sending it', () => {
   const { db, store } = setup(); store.configure(config); store.prepare();
   const id = addRequest(db); db.prepare('DELETE FROM requests WHERE id=?').run(id);
-  expect(store.prepare()).toBeNull(); expect(store.status()).toMatchObject({ queued: 0, discarded: 1 });
+  expect(store.prepare()).toBeNull(); expect(store.status()).toMatchObject({ queued: 0, discarded: 1, discardedBy: { sourceGone: 1 } });
 });
 
 it('mirrors usage only while exported and skips unchanged rows', () => {

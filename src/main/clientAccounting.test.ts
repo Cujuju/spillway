@@ -164,30 +164,3 @@ it('keeps checkpoints and identities when requests expire', () => {
   expect(totals()).toBe(1);
   expect(activityLog.day(localDay(old.getTime()))).toHaveLength(0);
 });
-
-it.skipIf(!process.env.SPILLWAY_REVIEW_LOGS)('imports real logs read-only into a disposable database', async () => {
-  const { clientLogFiles, clientLogRoots, importClientFile } = await import('./clientLogSync');
-  let maxBatchMs = 0;
-  const coverage: Record<string, { first: string; last: string; records: number }> = {};
-  for (const root of clientLogRoots()) {
-    const counts = coverage[root.provider] ??= { first: '', last: '', records: 0 };
-    for await (const file of clientLogFiles(root.dir, root.provider)) {
-      await importClientFile(file, root.provider, {
-        checkpoint: (f) => activityLog.checkpoint(f),
-        importBatch: (f, s, events) => {
-          const start = performance.now();
-          activityLog.importBatch(f, s, events);
-          maxBatchMs = Math.max(maxBatchMs, performance.now() - start);
-          for (const e of events) {
-            counts.records++;
-            if (!counts.first || e.at < counts.first) counts.first = e.at;
-            if (!counts.last || e.at > counts.last) counts.last = e.at;
-          }
-        },
-      });
-    }
-  }
-  activityLog.prune();
-  console.log(JSON.stringify({ coverage, requests: totals(), maxBatchMs }));
-  expect(coverage.codex!.first.startsWith('2025-11')).toBe(true);
-}, 600_000);

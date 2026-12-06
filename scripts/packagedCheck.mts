@@ -4,12 +4,17 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, openSync, readSync, closeSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, closeSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { ACTIVITY_QUIT_DEADLINE_MS, ACTIVITY_WORKER_CLOSE_GRACE_MS } from '../src/main/activityShutdown.ts';
 import { Cdp, freePort, sleep, until } from './demo/cdp.mts';
 
-const QUIT_TIMEOUT_MS = 30_000;
+// Service stops before the activity drain and Electron's teardown after it; native quits take under 3s in total.
+const QUIT_TEARDOWN_ALLOWANCE_MS = 10_000;
+// The app's own quit bound. A flat 30s left 2s beyond the drain, and healthy Rosetta quits already took 17–22s.
+const QUIT_TIMEOUT_MS = ACTIVITY_QUIT_DEADLINE_MS + ACTIVITY_WORKER_CLOSE_GRACE_MS + QUIT_TEARDOWN_ALLOWANCE_MS;
+const SUPERVISOR_LOG = 'supervisor.log';
 // Cleanup retries ride out writes still landing from processes that are exiting.
 const CLEANUP_RETRIES = 5;
 const CLEANUP_RETRY_DELAY_MS = 200;
@@ -87,7 +92,12 @@ try {
 
   child.kill('SIGTERM');
   const quit = await Promise.race([exited.then(() => true), sleep(QUIT_TIMEOUT_MS).then(() => false)]);
-  if (!quit) throw new Error(`the app did not quit within ${QUIT_TIMEOUT_MS / 1000}s`);
+  if (!quit) {
+    // Timestamped proxy stop steps: names the slow part of the quit.
+    const log = readdirSync(profile, { recursive: true, encoding: 'utf8' }).find((f) => path.basename(f) === SUPERVISOR_LOG);
+    if (log) console.error(`packaged: ${SUPERVISOR_LOG}\n${readFileSync(path.join(profile, log), 'utf8')}`);
+    throw new Error(`the app did not quit within ${QUIT_TIMEOUT_MS / 1000}s`);
+  }
   let proxyAlive = true;
   try { process.kill(status.pid!, 0); } catch { proxyAlive = false; }
   if (proxyAlive) throw new Error(`the proxy (pid ${status.pid}) outlived the app`);

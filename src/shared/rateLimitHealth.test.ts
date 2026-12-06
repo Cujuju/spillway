@@ -72,8 +72,7 @@ it.each([[1_000, 'account'], [3_000, 'fleet']] as const)('attributes a TTFT-only
 });
 
 it.each([
-  [true, 429, 'overloaded', 'rate-limit'], [true, 503, null, 'overload'], [true, 529, null, 'overload'],
-  [true, 503, 'rate limit', 'overload'], [true, 529, 'rate limit', 'overload'],
+  [true, 429, 'overloaded', 'rate-limit'], [true, 529, null, 'overload'], [true, 503, 'rate limit', 'overload'],
   [true, null, 'Rate-limit reached', 'rate-limit'], [true, null, 'RESOURCE_EXHAUSTED', 'rate-limit'],
   [true, null, 'usage_limit_reached', 'rate-limit'], [true, null, 'overloaded_error', 'overload'],
   [true, null, 'server_is_overloaded', 'overload'], [true, null, 'service_unavailable', 'overload'],

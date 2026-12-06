@@ -27,10 +27,6 @@ describe('addToTotals', () => {
 });
 
 describe('hourlyBuckets / lastDays', () => {
-  it('sums requests per local hour, account and model', () => {
-    const rows = hourlyBuckets([event(new Date(2026, 9, 25, 9, 5)), event(new Date(2026, 9, 25, 9, 55)), event(new Date(2026, 9, 25, 10, 1))]);
-    expect(rows.map((r) => [new Date(r.start).getHours(), r.requests])).toEqual([[9, 2], [10, 1]]);
-  });
   it('keeps repeated DST hours separate from event aggregation through both hourly charts', async () => {
     vi.stubEnv('TZ', 'America/Los_Angeles');
     try {

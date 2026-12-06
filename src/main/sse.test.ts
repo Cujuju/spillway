@@ -71,10 +71,6 @@ describe('parseActivityEvent', () => {
     expect(parseActivityEvent(JSON.stringify({ request_id: 'bad', downstream_transport: 'sse', upstream_transport: 1, transport_fallback_reason: 'raw error body' })))
       .toMatchObject({ downstreamTransport: null, upstreamTransport: null, transportFallbackReason: null });
   });
-  it('preserves full inbound trace identity independently of execution ID', () => {
-    expect(parseActivityEvent('{"request_id":"execution","trace_id":"inbound-full-id"}')).toMatchObject({ requestId: 'execution', traceId: 'inbound-full-id' });
-    expect(parseActivityEvent('{"request_id":"historical"}')?.traceId).toBeNull();
-  });
   it('maps the proxy fields and prefers the client alias for the model', () => {
     const e = parseActivityEvent(JSON.stringify({
       at: '2026-10-25T12:00:00Z', request_id: 'r1', selection_id: 's1', provider: 'Claude', model: 'claude-x', alias: 'fable',
@@ -82,10 +78,9 @@ describe('parseActivityEvent', () => {
       output_tokens: 0, cached_tokens: 0, cache_creation_tokens: 40,
     }));
     expect(e).toMatchObject({ requestId: 'r1', cacheWriteTokens: 40, provider: 'claude', model: 'fable', failed: true, statusCode: 529, ttftMs: null, sessionId: null });
-  });
-
-  it('keeps the conversation the proxy keyed the request by', () => {
-    expect(parseActivityEvent(JSON.stringify({ request_id: 'r1', session_id: 'claude:abc' }))).toMatchObject({ sessionId: 'claude:abc', movedFrom: null });
+    expect(parseActivityEvent(JSON.stringify({ request_id: 'r1', session_id: 'claude:abc', user_agent: 'codex_cli_rs/0.164.0', trace_id: 'inbound-full-id', upstream_id: 'msg_response' })))
+      .toMatchObject({ sessionId: 'claude:abc', movedFrom: null, userAgent: 'codex_cli_rs/0.164.0', traceId: 'inbound-full-id', upstreamId: 'msg_response', source: 'proxy' });
+    expect(parseActivityEvent(JSON.stringify({ request_id: 'historical' }))).toMatchObject({ userAgent: null, traceId: null, upstreamId: null });
   });
 
   it('keeps effective model and effort separate from the requested alias and unknown metadata', () => {
@@ -95,26 +90,15 @@ describe('parseActivityEvent', () => {
       .toMatchObject({ reasoningEffort: null, parentSessionId: null, latencyMs: null });
   });
 
-  it('keeps the client that sent the request', () => {
-    expect(parseActivityEvent(JSON.stringify({ request_id: 'r1', user_agent: 'codex_cli_rs/0.164.0' }))?.userAgent).toBe('codex_cli_rs/0.164.0');
-    expect(parseActivityEvent(JSON.stringify({ request_id: 'r1' }))?.userAgent).toBeNull();
-  });
-
   it('rejects malformed events', () => {
     expect(parseActivityEvent('not json')).toBeNull();
     expect(parseActivityEvent('{"provider":"claude"}')).toBeNull();
   });
 
-  it("drops the app's own window-start requests", () => {
+  it("drops the app's own window-start and thinking-test requests", () => {
     expect(parseActivityEvent(JSON.stringify({ request_id: 'r2', provider: 'claude', purpose: 'window-start' }))).toBeNull();
+    expect(parseActivityEvent(JSON.stringify({ request_id: 'test', provider: 'claude', purpose: 'thinking-test' }))).toBeNull();
   });
-});
-
-
-it('preserves the upstream response ID and tags live events as proxy usage', () => {
-  expect(parseActivityEvent(JSON.stringify({ request_id: 'proxy_request', upstream_id: 'msg_response' })))
-    .toMatchObject({ upstreamId: 'msg_response', source: 'proxy' });
-  expect(parseActivityEvent(JSON.stringify({ request_id: 'older_proxy' }))?.upstreamId).toBeNull();
 });
 
 it('parses observed success status and only supported session kinds', () => {
@@ -140,8 +124,4 @@ it('parses cache lifetime subsets and known billed tiers, preserving zero and un
       .toMatchObject({ cacheWrite1hTokens: null, cacheWriteLongTokens: null, tier: null });
   }
   expect(parseActivityEvent('{"request_id":"unknown","tier":"priority"}')?.tier).toBeNull();
-});
-
-it('excludes thinking quality calls from activity and accounting', () => {
-  expect(parseActivityEvent(JSON.stringify({ request_id: 'test', provider: 'claude', purpose: 'thinking-test' }))).toBeNull();
 });

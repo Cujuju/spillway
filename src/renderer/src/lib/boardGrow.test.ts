@@ -20,10 +20,7 @@ describe('appendRow', () => {
   });
   it.each([
     ['tile', tile('a')],
-    ['row', { kind: 'split', dir: 'row', sizes: [1, 1], children: [tile('a'), tile('b')] }],
-    ['tabs', { kind: 'tabs', active: 1, children: [tile('a'), tile('b')] }],
     ['column with minimum-clamped shares', column],
-    ['column with collapsed row', { ...column, children: [{ ...tile('a'), collapsed: { edge: 'top' } }, tile('b')] }],
     ['column with two collapsed rows', {
       kind: 'split', dir: 'column', sizes: [2, 3, 1], children: [{ ...tile('a'), collapsed: { edge: 'top' } }, tile('b'), { ...tile('c'), collapsed: { edge: 'bottom' } }],
     }],

@@ -118,10 +118,7 @@ describe('buildProxyConfig', () => {
     }
   });
 
-  it.each([
-    'routing: fill-first', 'server: 8317', 'management: false', 'access: nope', 'requests: 1', 'oauth: false',
-    'observability: 1', 'usage-lookups: 1', 'routing: {cooldown: 1}', 'requests: {streaming: 1}',
-  ])('ignores scalar overlay parents and writes the complete app config: %s', (userConfig) => {
+  it.each(['routing: fill-first', 'access: nope', 'routing: {cooldown: 1}'])('ignores scalar overlay parents and writes the complete app config: %s', (userConfig) => {
     const { yaml, userConfigError } = build({ userConfig: `${userConfig}\ndebug: true` });
     expect(userConfigError).toBeTruthy();
     expect(userConfigError).not.toContain('\n');

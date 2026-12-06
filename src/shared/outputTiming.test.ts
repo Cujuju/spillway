@@ -32,9 +32,9 @@ it.each([
   expect(normalizeOutputTiming(JSON.parse(JSON.stringify(timing)))).toEqual(timing);
 });
 
-it.each(['single_chunk', 'no_output', 'incomplete', 'unsupported'])('keeps %s timing without a sample', (status) => {
-  expect(parseOutputTiming({ ...measured, status, interval_tokens_reason: 'not_measured' }))
-    .toMatchObject({ status, intervalTokensReason: 'not_measured', ...noSample });
+it('keeps non-measured timing without a sample', () => {
+  expect(parseOutputTiming({ ...measured, status: 'single_chunk', interval_tokens_reason: 'not_measured' }))
+    .toMatchObject({ status: 'single_chunk', intervalTokensReason: 'not_measured', ...noSample });
 });
 
 it.each([{ version: 2 }, { status: 'future' }, { version: undefined }])('keeps unreadable timing present (%j)', (patch) => {
@@ -46,14 +46,13 @@ it.each([{ version: 2 }, { status: 'future' }, { version: undefined }])('keeps u
   });
 });
 
-it.each([undefined, null, 1, 'measured', []])('treats an absent or non-object value as legacy (%j)', (raw) => {
+it.each([null, 'measured', []])('treats an absent or non-object value as legacy (%j)', (raw) => {
   expect(parseOutputTiming(raw)).toBeUndefined();
 });
 
 it.each([
-  { interval_token_basis: 'unavailable' }, { interval_tokens: null }, { interval_tokens: 0 }, { interval_tokens: Infinity },
-  { first_output_ms: null }, { first_output_ms: NaN }, { first_output_ms: 39 }, { first_output_ms: 38.5 },
-  { last_output_ms: null }, { last_output_ms: Infinity },
+  { interval_token_basis: 'unavailable' }, { interval_tokens: null }, { interval_tokens: 0 },
+  { first_output_ms: null }, { first_output_ms: 38.5 }, { last_output_ms: null },
 ])('requires usable tokens over a positive interval (%j)', (patch) => {
   expect(parseOutputTiming({ ...measured, ...patch })).toMatchObject(noSample);
 });

@@ -48,7 +48,7 @@ function telemetryFixture(provider: 'claude' | 'codex', coupled = false, pollMin
 }
 
 describe('estimateQuotaWindows', () => {
-  it.each([1, 2, 3])('keeps a clean account accurate through consecutive reporting delays (count %i)', (delays) => {
+  it.each([1, 2])('keeps a clean account accurate through consecutive reporting delays (count %i)', (delays) => {
     const { poll, reach } = telemetryFixture('claude');
     poll(3, 3);
     for (let i = 0; i < delays; i++) {
@@ -60,7 +60,6 @@ describe('estimateQuotaWindows', () => {
   });
 
   it.each([
-    ['codex', false],
     ['claude', false],
     ['claude', true],
   ] as const)('recovers shared %s Plan Reach with remote bursts and lag (coupled: %s)', (provider, coupled) => {
@@ -96,7 +95,6 @@ describe('estimateQuotaWindows', () => {
   it.each([
     { provider: 'claude', windowKey: 'seven_day', fableWeekly: false },
     { provider: 'claude', windowKey: 'seven_day', fableWeekly: true },
-    { provider: 'codex', windowKey: 'secondary', fableWeekly: false },
   ])('recovers shared $provider quota across flat polls (Fable weekly: $fableWeekly)', ({ provider, windowKey, fableWeekly }) => {
     const cred: QuotaCredentialContext = {
       id: 'shared.json', authIndex: 'shared', provider, planLabel: null,

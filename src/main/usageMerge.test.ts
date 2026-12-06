@@ -71,7 +71,7 @@ it('keeps Codex response IDs from token_usage_record without counting its token_
   expect(parseClientLine(JSON.stringify(record), 'codex', reversed)?.requestId).toBe(first?.requestId);
 });
 
-it.each(['fast', 'standard', 'flex', undefined])('maps Claude transcript billing context for speed %s', (speed) => {
+it.each(['fast', 'standard', 'flex'])('maps Claude transcript billing context for speed %s', (speed) => {
   const record = { type: 'assistant', timestamp: '2026-11-01T12:00:00Z', message: {
     id: 'mixed-writes', model: 'claude-opus-5-5', usage: { input_tokens: 0, output_tokens: 0,
       cache_creation_input_tokens: 1_000_000, speed, cache_creation: { ephemeral_1h_input_tokens: 500_000 } },

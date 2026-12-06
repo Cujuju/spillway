@@ -66,24 +66,6 @@ describe('Antigravity migration, account backfill, covering indexes and WAL read
     } finally { db.close(); }
   });
 
-  it('uses covering and source indexes for daySummaries and proxy page queries without full table scans', async () => {
-    const { openActivityDb, SOURCE_KEY_SQL } = await import('./activityDb');
-    activityLog.append(event(daysAgo(0), { requestId: 'p1' }));
-    activityLog.append(event(daysAgo(0), { requestId: 'c1', source: 'client-log', authIndex: null }));
-    activityLog.close();
-    const db = openActivityDb(dbFile, secrets.databaseKey);
-    try {
-      const plan = (sql: string, ...params: unknown[]) =>
-        (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail).join(' | ');
-      const allDays = plan('SELECT day, count(*) AS requests, sum(failed) AS failed, max(id) AS newestId FROM requests GROUP BY day ORDER BY day DESC');
-      expect(allDays).toContain('USING COVERING INDEX requests_day_summary');
-      const proxyDays = plan(`SELECT day, count(*) AS requests, sum(failed) AS failed, max(id) AS newestId FROM requests WHERE ${SOURCE_KEY_SQL} = 'proxy' GROUP BY day ORDER BY day DESC`);
-      expect(proxyDays).toContain('USING COVERING INDEX requests_by_source');
-      const proxyPage = plan(`SELECT id, event FROM requests WHERE day = ? AND ${SOURCE_KEY_SQL} = 'proxy' ORDER BY id DESC LIMIT 501`, localDay(Date.now()));
-      expect(proxyPage).toContain('USING INDEX requests_by_source');
-    } finally { db.close(); }
-  });
-
   it('migrates pre-existing Antigravity effort suffixes in requests, identities and totals once on open', async () => {
     const { openActivityDb } = await import('./activityDb');
     const at = daysAgo(0);

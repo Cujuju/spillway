@@ -19,19 +19,18 @@ it('uses native events for appends and stays idle beyond the old reconciliation 
   expect(nativeHandles.every((h) => h.stop.mock.calls.length === 1)).toBe(true);
 });
 
-it.each(['MustScanSubDirs', 'UserDropped', 'KernelDropped', 'EventIdsWrapped', 'RootChanged', 'Mount', 'Unmount'] as const)(
-  'recovers missed native events on %s, including flags outside the client subtree', async (flag) => {
-    vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
-    await start(); await writeFile(file(), line('missed'));
-    const old = nativeRoot();
-    const done = waitIdle(); old.emit(old.dir, native.constants[flag]); await done;
-    expect(log.totalsList()).toHaveLength(1);
-    expect(old.stop).toHaveBeenCalledTimes(1);
-    vi.mocked(readdir).mockClear();
-    old.emit(old.dir, native.constants[flag]);
-    await poll(); expect(readdir).not.toHaveBeenCalled();
-  },
-);
+// Every rescan flag shares one mask; UserDropped is also covered by the recovery-retry test below.
+it('recovers missed native events on MustScanSubDirs, including flags outside the client subtree', async () => {
+  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  await start(); await writeFile(file(), line('missed'));
+  const old = nativeRoot();
+  const done = waitIdle(); old.emit(old.dir, native.constants.MustScanSubDirs); await done;
+  expect(log.totalsList()).toHaveLength(1);
+  expect(old.stop).toHaveBeenCalledTimes(1);
+  vi.mocked(readdir).mockClear();
+  old.emit(old.dir, native.constants.MustScanSubDirs);
+  await poll(); expect(readdir).not.toHaveBeenCalled();
+});
 
 it('finds populated native directory moves without descendant notifications', async () => {
   vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);

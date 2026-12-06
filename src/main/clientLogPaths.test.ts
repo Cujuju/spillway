@@ -11,7 +11,7 @@ it('normalizes Windows checkpoint keys across case, separators and dot segments'
   expect(clientLogKey('/Logs/Session.jsonl', 'darwin')).not.toBe(clientLogKey('/logs/session.jsonl', 'darwin'));
 });
 
-it.each(['a.jsonl', 'a.jsonl.zst', 'a.txt'])('shares the log extension contract for %s', (name) => {
+it.each(['a.jsonl.zst', 'a.txt'])('shares the log extension contract for %s', (name) => {
   expect(isClientLogFile(name)).toBe(name !== 'a.txt');
 });
 

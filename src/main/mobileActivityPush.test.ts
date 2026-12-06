@@ -610,10 +610,13 @@ it('lets an end push in flight finish before the same activity re-registers', as
   expect(relay).toHaveBeenCalledTimes(4);
 });
 
-it('rejects a registration whose startedAt is not a positive number', async () => {
+it('rejects a malformed startedAt, a non-UUID origin or a malformed providerOrder without relaying', async () => {
   for (const startedAt of [0, -1, Number.NaN, '1']) {
     await expect(sender.register({ ...registration, startedAt } as never, phone, authorized)).rejects.toThrow('Invalid');
   }
+  await expect(sender.register({ ...registration, startToken, origin: 'desktop' }, phone, authorized)).rejects.toThrow('Invalid');
+  await expect(sender.register({ ...registration, providerOrder: [123 as unknown as string] }, phone, authorized))
+    .rejects.toThrow('Invalid');
   expect(relay).not.toHaveBeenCalled();
 });
 
@@ -627,11 +630,6 @@ it('stops restarting when the phone never registers the started activity', async
   await refresh();
   expect(relay).toHaveBeenCalledTimes(3);
   expect(stored.secrets.mobileActivities).toEqual([]);
-});
-
-it('rejects a registration whose origin is not a UUID', async () => {
-  await expect(sender.register({ ...registration, startToken, origin: 'desktop' }, phone, authorized)).rejects.toThrow('Invalid');
-  expect(relay).not.toHaveBeenCalled();
 });
 
 it('keeps the original lifetime when the phone re-registers the same activity', async () => {
@@ -681,12 +679,6 @@ it('applies and persists providerOrder across Live Activity updates and restarts
   });
   await refresh();
   expect(contentAt(1).providers.map((p) => p.provider)).toEqual(['codex', 'claude']);
-});
-
-it('rejects a registration whose providerOrder is malformed', async () => {
-  await expect(sender.register({ ...registration, providerOrder: [123 as unknown as string] }, phone, authorized))
-    .rejects.toThrow('Invalid');
-  expect(relay).not.toHaveBeenCalled();
 });
 
 it('applies and persists style across Live Activity updates and restarts', async () => {

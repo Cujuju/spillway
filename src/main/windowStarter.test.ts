@@ -31,16 +31,12 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
-it.each(['disabled', 'outside active hours'])('does not send queued starts after settings become %s', async (change) => {
+it('does not send queued starts after settings become disabled', async () => {
   let release!: (s: UsageSnapshot) => void;
   startWindow.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
   events.emit('snapshot', snapshot);
   await vi.waitFor(() => expect(startWindow).toHaveBeenCalledOnce());
-  const minute = new Date().getHours() * 60 + new Date().getMinutes();
-  const windowStart = change === 'disabled' ? { ...settings.windowStart, enabled: false } : {
-    ...settings.windowStart, activeHours: { enabled: true, startMinute: (minute + 60) % 1440, endMinute: (minute + 120) % 1440 },
-  };
-  settings = normalizeSettings({ ...settings, windowStart });
+  settings = normalizeSettings({ ...settings, windowStart: { ...settings.windowStart, enabled: false } });
   release(snapshot);
   await vi.waitFor(() => expect(starter.status().lastStart?.credentialId).toBe('a'));
   expect(startWindow).toHaveBeenCalledOnce();

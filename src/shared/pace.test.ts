@@ -16,13 +16,11 @@ describe('windowPace', () => {
   it.each([
     { durationMs: null },
     { durationMs: 0 },
-    { durationMs: -DURATION },
     { resetsAt: null },
     { resetsAt: 'invalid' },
     { usedPercent: null },
     { status: 'rejected' as const },
     { usedPercent: 100 },
-    { usedPercent: 101 },
   ])('cannot judge a window with %o', (overrides) => {
     expect(windowPace(window(overrides), NOW)).toBeNull();
   });

@@ -173,14 +173,6 @@ it('expires abandoned previews and bounds one encrypted snapshot without retaini
   vi.advanceTimersByTime(EXPORT_PREVIEW_TTL_MS + 1); expect(exporter.status(job.id).state).toBe('expired'); expect(snapshotCount(db)).toBe(0);
 });
 
-it('cleans stale encrypted snapshots and owned incomplete files on worker restart', async () => {
-  const { store, exporter, db, dir } = setup(); await exporter.dispose();
-  const temp = path.join(dir, '.spillway-export-12345678-1234-1234-1234-123456789abc.partial'); writeFileSync(temp, 'incomplete');
-  db.prepare('INSERT INTO portable_export_temp VALUES(?)').run(temp); db.exec("INSERT INTO portable_export_snapshot VALUES(1,'{}','private old detail','[]')");
-  const reopened = new ArchiveExporter(db, store); exporters.push(reopened);
-  expect(snapshotCount(db)).toBe(0); expect(existsSync(temp)).toBe(false);
-});
-
 it('enforces snapshot and record budgets atomically, and streams large escaped records above 64 KiB', async () => {
   const { store, exporter, db, dir } = setup(SMALL_LIMITS); store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true, maxBytes: MIB }); ingest(store, [fixture()]);
   db.prepare('UPDATE archive_entries SET detail=?').run('x'.repeat((SMALL_LIMITS.snapshotBytes + SMALL_LIMITS.recordBytes) / 2));

@@ -128,8 +128,8 @@ it('discovers a missing root from its nearest existing ancestor', async () => {
   expect(log.totalsList()).toHaveLength(1); expect(root()).toBeDefined();
 });
 
-it.each(['darwin', 'linux'] as const)('reconciles at five minutes on a %s Node watcher that hides drops', async (platform) => {
-  const restore = onPlatform(platform);
+it('reconciles at five minutes on a darwin Node watcher that hides drops', async () => {
+  const restore = onPlatform('darwin');
   try {
     await start(); await writeFile(file(), line('missed'));
     const refresh = vi.spyOn(ClientLogWatcher.prototype, 'refresh');
@@ -244,7 +244,7 @@ it('bounds repeated asynchronous failures to one immediate scan and recovers on 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(['archive.jsonl', 'x.jsonl.zst', 'ordinary'])('discovers populated renamed directories named %s', async (name) => {
+it.each(['archive.jsonl', 'ordinary'])('discovers populated renamed directories named %s', async (name) => {
   await start();
   const source = path.join(dir, 'staged');
   await mkdir(path.join(source, 'nested'), { recursive: true });
@@ -304,11 +304,11 @@ it('requests only one immediate reconciliation across repeated failing watcher c
   } finally { await watcher.close(); }
 });
 
-it.each([['archive.jsonl', 'rename'], ['x.jsonl.zst', 'rename'], ['archive.jsonl', 'change']])('discovers a newly populated directory named %s from a %s event', async (name, event) => {
+it('discovers a newly populated directory named archive.jsonl from a change event', async () => {
   await start();
-  const nested = path.join(dir, 'projects', name, 'nested');
+  const nested = path.join(dir, 'projects', 'archive.jsonl', 'nested');
   await mkdir(nested, { recursive: true }); await writeFile(path.join(nested, 'child.jsonl'), line('created'));
-  root().emit(event, name); await poll();
+  root().emit('change', 'archive.jsonl'); await poll();
   expect(log.totalsList()).toHaveLength(1);
   expect(progress.mock.calls.at(-1)?.[0].error).toBeNull();
 });

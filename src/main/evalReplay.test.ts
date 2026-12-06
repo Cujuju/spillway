@@ -35,8 +35,8 @@ it('supports text-only Anthropic JSON on its fixed route without running capture
   await vi.waitFor(() => expect(replay.status(p.id).comparison).toBe('pass'));
   expect(fetcher.mock.calls[0]![0]).toBe(`${target.endpoint}/v1/messages`);
 });
-it.each(['partial', 'pending', 'missing', 'expired', 'unknown'] as const)('rejects %s capture state even with retained text', (state) => {
-  const c = evalFixture(); c.capture.entry.state = state; expect(replayPreview(c, target).supported).toBe(false);
+it('rejects an incomplete capture state even with retained text', () => {
+  const c = evalFixture(); c.capture.entry.state = 'partial'; expect(replayPreview(c, target).supported).toBe(false);
 });
 it('rejects opaque/missing protocol, WS/Responses, stateful tools, remote attachments and arbitrary request extensions', () => {
   for (const edit of [

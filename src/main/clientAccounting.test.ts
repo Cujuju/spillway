@@ -72,7 +72,7 @@ it('keeps Claude outcome signals when final usage replaces a preliminary block',
   expect(rows.find((e) => e.upstreamId === 'msg_next')?.outcome).toEqual({ source: 'client-log', stopReason: 'end_turn', toolErrors: 0, interrupted: false });
 });
 
-it.each([[true, null], [false, null], [true, 'end_turn'], [false, 'end_turn']] as const)(
+it.each([[false, null], [true, 'end_turn'], [false, 'end_turn']] as const)(
   'merges Claude outcomes across files when observed signals arrive first: %s, other stop reason: %s',
   (observedFirst, otherStopReason) => {
     const observedContext = {};

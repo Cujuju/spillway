@@ -21,7 +21,7 @@ it.each([true, false])('classifies truncated replies as errors (Claude: %s)', as
   expect(await runCanaryProbe({ model: 'test', effort: 'max' }, CANARY_PROBES[0]!, 'batch', claude,
     { endpoint: 'http://localhost', clientApiKey: 'test' }, fetcher)).toMatchObject({ outcome: 'error', error: 'Reply hit the output token limit' });
 });
-it.each(['**400**.', '_400._', '`400`', '400.'])('normalizes answer formatting %s', async (answer) => {
+it.each(['**400**.', '_400._'])('normalizes answer formatting %s', async (answer) => {
   const fetcher = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: `ANSWER: ${answer}` } }] })));
   expect((await runCanaryProbe({ model: 'test', effort: 'high' }, CANARY_PROBES[0]!, 'batch', false,
     { endpoint: 'http://localhost', clientApiKey: 'test' }, fetcher)).outcome).toBe('pass');

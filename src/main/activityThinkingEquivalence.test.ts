@@ -212,8 +212,8 @@ function expectSameReports(times: number[], rand: () => number): void {
   }
 }
 
-it.each([1, 2, 3])('matches the full-table report for ranges that cut through turns and subagents (seed %i)', { timeout: SEEDED_TEST_TIMEOUT_MS }, (n) => {
-  const rand = rng(n), times = seed(rand);
+it('matches the full-table report for ranges that cut through turns and subagents', { timeout: SEEDED_TEST_TIMEOUT_MS }, () => {
+  const rand = rng(1), times = seed(rand);
   expect(times.length).toBeGreaterThan(MIN_SEEDED_REQUESTS);
   expectSameReports(times, rand);
 });

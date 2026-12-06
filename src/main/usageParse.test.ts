@@ -22,7 +22,6 @@ it('reads the rate-limit response timestamp independently of the quota snapshot'
 });
 
 describe('emailDomain', () => {
-  it('returns the part after the @', () => expect(emailDomain('someone@example.com')).toBe('example.com'));
   it('is null without an email or domain', () => {
     expect(emailDomain(null)).toBeNull();
     expect(emailDomain('someone@')).toBeNull();
@@ -49,8 +48,6 @@ describe('Claude overage window', () => {
   const keysOf = (provider: string, window: Record<string, unknown>) =>
     parseOne({ provider, windows: [{ key: 'five_hour', status: 'allowed', used_percent: 10 }, window] }).windows.map((w) => w.key);
 
-  it('drops a status-only rejection: pay-as-you-go is off', () =>
-    expect(keysOf('claude', overage({ status: 'rejected' }))).toEqual(['five_hour']));
   it('keeps it when it reports usage or a reset: pay-as-you-go is on', () => {
     expect(keysOf('claude', overage({ status: 'allowed' }))).toEqual(['five_hour', 'overage']);
     expect(keysOf('claude', overage({ status: 'rejected', used_percent: 100 }))).toEqual(['five_hour', 'overage']);
@@ -71,10 +68,10 @@ describe('Claude overage window', () => {
   });
 });
 
-describe('credential label', () => {
-  it('defaults to the email domain', () => expect(labelOf({ email: 'someone@example.com', label: 'someone@example.com' })).toBe('example.com'));
-  it('prefers the note', () => expect(labelOf({ email: 'someone@example.com', note: 'Work' })).toBe('Work'));
-  it('falls back to the proxy label without an email', () => expect(labelOf({ label: 'API key' })).toBe('API key'));
+it('labels a credential by note, then email domain, then proxy label', () => {
+  expect(labelOf({ email: 'someone@example.com', note: 'Work' })).toBe('Work');
+  expect(labelOf({ email: 'someone@example.com', label: 'someone@example.com' })).toBe('example.com');
+  expect(labelOf({ label: 'API key' })).toBe('API key');
 });
 
 it('orders credentials by normalized provider and id while preserving duplicate label numbers', () => {

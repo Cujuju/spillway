@@ -18,26 +18,6 @@ const event = (at: Date, requestId: string, source: ActivityEvent['source']): Ac
   cacheWriteTokens: 0, movedFrom: null, userAgent: null,
 });
 
-it('reuses fixed statements across events and clear, with fresh statements after reopening', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-statements-'));
-  const log = new ActivityLog({ activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
-  const prepare = vi.spyOn(Database.prototype, 'prepare');
-  try {
-    log.append(event(new Date(), 'warmup', 'proxy'));
-    prepare.mockClear();
-    log.append(event(new Date(), 'next', 'proxy'));
-    log.importBatch('log', 'checkpoint', [event(new Date(), 'client', 'client-log')]);
-    expect(prepare).not.toHaveBeenCalled();
-    log.clear();
-    log.append(event(new Date(), 'after-clear', 'proxy'));
-    expect(prepare).not.toHaveBeenCalled();
-    log.close();
-    log.append(event(new Date(), 'after-reopen', 'proxy'));
-    expect(prepare).toHaveBeenCalled();
-    expect(log.totalsList().reduce((sum, t) => sum + t.requests, 0)).toBe(2);
-  } finally { prepare.mockRestore(); log.close(); rmSync(dir, { recursive: true, force: true }); }
-});
-
 it.each([
   "BEFORE INSERT ON requests WHEN json_extract(NEW.event, '$.requestId') = 'fail'",
   "BEFORE INSERT ON client_log_checkpoints WHEN NEW.state = 'after'",

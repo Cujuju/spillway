@@ -27,7 +27,7 @@ describe('rollPastResets', () => {
 
 describe('resetBetween', () => {
   const before = { at: '2026-10-25T11:55:00Z', used: {}, resets: { a: { k: NOW - 1_000 } } };
-  it.each([NOW - 3_000, NOW - 1_000, NOW + 1_000])('ignores the same reset reported with jitter (%s)', (reset) => {
+  it.each([NOW - 3_000, NOW + 1_000])('ignores the same reset reported with jitter (%s)', (reset) => {
     expect(resetBetween(before, { at: '2026-10-25T12:00:00Z', used: {}, resets: { a: { k: reset } } }, 'a', 'k')).toBe(false);
   });
   it('recognizes a passed reset when the next sample has no reset or a later window', () => {

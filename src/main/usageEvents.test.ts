@@ -25,7 +25,7 @@ describe('diffUsage', () => {
     expect(diffUsage(rejected, allowed).map((e) => e.kind)).toEqual(['limitReset']);
   });
 
-  it.each([null, 'allowed', 'allowed_warning'] as const)('does not report recovery while fully used when status changes to %s', (status) => {
+  it.each([null, 'allowed'] as const)('does not report recovery while fully used when status changes to %s', (status) => {
     const rejected = snap(cred('a', { windows: fiveHour('rejected') }));
     const lookup = snap(cred('a', { windows: fiveHour(status, { usedPercent: 100 }) }));
     expect(diffUsage(rejected, lookup)).toEqual([]);

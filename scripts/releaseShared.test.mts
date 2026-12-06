@@ -9,6 +9,8 @@ import config from '../electron-builder.ts';
 import { assertReleaseSiblings, ensureNightlyRelease, installerFiles, nightlyTarget, RELEASE_ARCHS, releaseDetails, updateSource, type ReleaseView } from './releaseShared.mts';
 
 vi.mock('node:child_process', { spy: true });
+// About 40 real git processes (each fetch also starts upload-pack): 3-5 s on Windows under a parallel full suite.
+const SIBLING_CHECK_TIMEOUT_MS = 30_000;
 afterEach(() => { vi.mocked(execFileSync).mockReset(); vi.restoreAllMocks(); });
 const complete: ReleaseView = { tagName: 'v0.1.0', isPrerelease: true,
   assets: Object.keys(RELEASE_ARCHS).map((p) => ({ name: `update-${p}.json` })) };
@@ -127,4 +129,4 @@ it('restores missing origin/HEAD for clean CI siblings and still rejects dirty o
     git(toolkit, 'commit', '-qm', 'fix: unpushed', '--allow-empty');
     expect(() => assertReleaseSiblings(desktop)).toThrow('not clean');
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
+}, SIBLING_CHECK_TIMEOUT_MS);

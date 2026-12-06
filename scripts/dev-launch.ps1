@@ -155,10 +155,13 @@ try {
     }
     # Inherited from an Electron-hosted parent, it makes electron.exe run as plain Node.
     Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+    # Retired: older Start Menu shortcuts and scheduled tasks still pass -DefaultEnv REMOTE_DEBUGGING_PORT=9333.
+    $retiredDefaultEnvKeys = @('REMOTE_DEBUGGING_PORT')
     foreach ($entry in $DefaultEnv) {
         $eq = $entry.IndexOf('=')
         if ($eq -le 0) { continue }
         $key = $entry.Substring(0, $eq)
+        if ($retiredDefaultEnvKeys -contains $key) { continue }
         $val = $entry.Substring($eq + 1)
         if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($key))) {
             [Environment]::SetEnvironmentVariable($key, $val, 'Process')

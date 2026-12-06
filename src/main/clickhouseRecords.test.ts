@@ -94,14 +94,28 @@ it('mirrors usage only while exported and skips unchanged rows', () => {
   expect(JSON.parse(lines(store.prepare()!.facts)[0]!.record_json as string)).toEqual({ peak: 40 });
 });
 
+it('keeps and sends records a push still holds past its cutoff, retiring only old rows it left out (#509)', () => {
+  const { db, store } = setup(); store.configure(config); store.prepare();
+  const cutoff = { before: '2026-11-01T00:00:00.000Z' }, OLD = '2026-10-26T00:00:00.000Z';
+  const window = { kind: 'usage-window' as const, key: 'acct|5h|old', at: OLD, record: '{"peak":10}' };
+  const span = { kind: 'usage-span' as const, key: 'acct|5h|gone', at: OLD, record: '{"from":1}' };
+  store.mirror('usage', [window, span], cutoff);
+  let batch = store.prepare()!; expect(lines(batch.facts).map((l) => l.record_key)).toEqual([window.key, span.key]); store.acknowledge(batch.token, batch.destination);
+  for (let i = 0; i < 3; i++) store.mirror('usage', [window], cutoff);
+  expect(store.status()).toMatchObject({ queued: 0, discarded: 0 });
+  expect(db.prepare("SELECT key FROM clickhouse_mirror WHERE kind LIKE 'usage-%'").all()).toEqual([{ key: window.key }]);
+  store.mirror('usage', [{ ...window, record: '{"peak":40}' }], cutoff);
+  batch = store.prepare()!; expect(JSON.parse(lines(batch.facts)[0]!.record_json as string)).toEqual({ peak: 40 });
+});
+
 it('re-sends a renamed conversation title and retires titles a complete pass no longer finds', () => {
   const { db, store } = setup(); store.configure(config); store.prepare();
   const title = (key: string, text: string) => ({ kind: 'conversation-title' as const, key, at: AT, record: JSON.stringify({ sessionId: key, title: text }) });
-  store.mirror('titles', [title('claude:a', 'Draft'), title('codex:b', 'Other')], { notPushed: true });
+  store.mirror('titles', [title('claude:a', 'Draft'), title('codex:b', 'Other')], {});
   let batch = store.prepare()!; expect(lines(batch.facts)).toHaveLength(2); store.acknowledge(batch.token, batch.destination);
   store.mirror('titles', [title('claude:a', 'Renamed')], null);
   batch = store.prepare()!; expect(lines(batch.facts).map((l) => [l.record_key, JSON.parse(l.record_json as string).title])).toEqual([['claude:a', 'Renamed']]); store.acknowledge(batch.token, batch.destination);
-  store.mirror('titles', [title('claude:a', 'Renamed')], { notPushed: true });
+  store.mirror('titles', [title('claude:a', 'Renamed')], {});
   expect(db.prepare("SELECT key FROM clickhouse_mirror WHERE kind='conversation-title'").all()).toEqual([{ key: 'claude:a' }]);
   expect(store.status().queued).toBe(0);
 });

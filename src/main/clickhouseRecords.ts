@@ -111,8 +111,8 @@ export function resolveRecord(db: Db, kind: string, key: string, includeContent:
 
 export type MirrorKind = 'usage-sample' | 'usage-window' | 'usage-span' | 'conversation-title';
 export interface MirrorRecord { kind: MirrorKind; key: string; at: string; record: string }
-/** Which mirror rows a push retires: those older than a time, every row not in the push, or none (a partial push). */
-export type MirrorPrune = { before: string } | { notPushed: true } | null;
+/** Which mirror rows a push retires: rows it left out (older than `before`, when given), or none. A pushed record is never retired (#509). */
+export type MirrorPrune = { before?: string } | null;
 /** Mirrors records of one store's kinds; unchanged rows skip the update, so their triggers stay quiet. */
 export function mirrorRecords(db: Db, config: ClickHouseConfig, store: ClickHouseStoreName, records: MirrorRecord[], prune: MirrorPrune): void {
   const kinds = RECORD_SPECS.filter((s) => s.store === store && s.table === 'clickhouse_mirror').map((s) => s.kind);
@@ -123,13 +123,12 @@ export function mirrorRecords(db: Db, config: ClickHouseConfig, store: ClickHous
   db.transaction(() => {
     for (const r of records) if (kinds.includes(r.kind)) upsert.run(r.kind, r.key, r.at, r.record);
     if (!prune) return;
-    if ('before' in prune) db.prepare(`DELETE FROM clickhouse_mirror WHERE ${ofKinds} AND at<?`).run(...kinds, prune.before);
-    else {
-      const pushed = new Set(records.map((r) => `${r.kind}
-${r.key}`));
-      const remove = db.prepare('DELETE FROM clickhouse_mirror WHERE kind=? AND key=?');
-      for (const row of db.prepare(`SELECT kind,key FROM clickhouse_mirror WHERE ${ofKinds}`).all(...kinds) as { kind: string; key: string }[]) if (!pushed.has(`${row.kind}
-${row.key}`)) remove.run(row.kind, row.key);
-    }
+    const id = (kind: string, key: string) => `${kind}\n${key}`;
+    const pushed = new Set(records.map((r) => id(r.kind, r.key)));
+    const candidates = prune.before === undefined
+      ? db.prepare(`SELECT kind,key FROM clickhouse_mirror WHERE ${ofKinds}`).all(...kinds)
+      : db.prepare(`SELECT kind,key FROM clickhouse_mirror WHERE ${ofKinds} AND at<?`).all(...kinds, prune.before);
+    const remove = db.prepare('DELETE FROM clickhouse_mirror WHERE kind=? AND key=?');
+    for (const row of candidates as { kind: string; key: string }[]) if (!pushed.has(id(row.kind, row.key))) remove.run(row.kind, row.key);
   })();
 }

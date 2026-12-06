@@ -36,11 +36,10 @@ it('stores zoneless capture times as UTC across a month boundary', () => {
 });
 
 const scratchEndpoint = process.env.SPILLWAY_TEST_CLICKHOUSE;
-it.runIf(Boolean(scratchEndpoint))('reconstructs documented mixed history byte-for-byte after ClickHouse merges', async () => {
+it.runIf(Boolean(scratchEndpoint))('reconstructs documented mixed history byte-for-byte after ClickHouse merges', async ({ signal }) => {
   const endpoint = new URL(scratchEndpoint!);
   expect(endpoint.hostname).toBe('127.0.0.1');
   const config = { ...DEFAULT_CLICKHOUSE_CONFIG, endpoint: endpoint.origin, tablePrefix: 'spillway_test_' + randomUUID().replaceAll('-', '') };
-  const signal = AbortSignal.timeout(60_000);
   const query = (sql: string) => clickhouseRequest(config, undefined, sql, signal);
   const pieces = clickhouseTable(config, 'pieces'), facts = clickhouseTable(config, 'facts');
   const created: string[] = [];
@@ -150,4 +149,4 @@ it.runIf(Boolean(scratchEndpoint))('reconstructs documented mixed history byte-f
   } finally {
     for (const table of created.reverse()) await query('DROP TABLE ' + table + ' SYNC');
   }
-}, 60_000);
+});

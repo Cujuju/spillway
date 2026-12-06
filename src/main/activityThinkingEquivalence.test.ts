@@ -26,8 +26,23 @@ beforeEach(() => {
 afterEach(() => { other.close(); log.close(); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** The report as it was before #158: every request read, one identity lookup each, every estimate recomputed. The report must equal it exactly. */
-function oracle(db: Db, raw: ThinkingQuery, models: OfferedModel[]): ThinkingReport {
+type FullTable = ReturnType<typeof group>;
+
+/** Every request read, one identity lookup each, grouped into turns: the pre-#158 input. Read once per unchanged database. */
+function fullTable(db: Db): FullTable {
+  const identity = db.prepare('SELECT event FROM usage_identities WHERE key = ? AND row_id = ?');
+  const requests = (db.prepare("SELECT id, event FROM requests ORDER BY julianday(json_extract(event, '$.at')), id").all() as { id: number; event: string }[])
+    .map((r) => {
+      const event = JSON.parse(r.event) as Request;
+      const ledger = identity.get(identityKey(event), r.id) as { event: string } | undefined;
+      const stored = ledger ? JSON.parse(ledger.event) as Request : null;
+      return { ...event, ...(stored?.costUsd !== undefined ? { costUsd: stored.costUsd } : {}) };
+    });
+  return group(requests);
+}
+
+/** The report as it was before #158: built from the full table, every estimate recomputed. The report must equal it exactly. */
+function oracle(table: FullTable, raw: ThinkingQuery, models: OfferedModel[]): ThinkingReport {
   const EFFORTS = ['ultra', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'none'];
   const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((n, x) => n + f(x), 0);
   const mean = (xs: number[]) => (xs.length ? sum(xs, (x) => x) / xs.length : 0);
@@ -49,15 +64,7 @@ function oracle(db: Db, raw: ThinkingQuery, models: OfferedModel[]): ThinkingRep
   const turnCost = (t: Turn) => sum(t.requests, cost);
   const bucket = (t: Turn) => thinking(t) <= LIGHT_THINKING_MAX ? 'light' : thinking(t) <= TYPICAL_THINKING_MAX ? 'typical' : 'heavy';
   const q = { from: raw.from, to: raw.to, scope: normalizeScope(raw.scope) };
-  const identity = db.prepare('SELECT event FROM usage_identities WHERE key = ? AND row_id = ?');
-  const requests = (db.prepare("SELECT id, event FROM requests ORDER BY julianday(json_extract(event, '$.at')), id").all() as { id: number; event: string }[])
-    .map((r) => {
-      const event = JSON.parse(r.event) as Request;
-      const ledger = identity.get(identityKey(event), r.id) as { event: string } | undefined;
-      const stored = ledger ? JSON.parse(ledger.event) as Request : null;
-      return { ...event, ...(stored?.costUsd !== undefined ? { costUsd: stored.costUsd } : {}) };
-    });
-  const { turns: all, excluded } = group(requests);
+  const { turns: all, excluded } = table;
   const inTime = (e: Request) => Date.parse(e.at) >= q.from && Date.parse(e.at) <= q.to;
   const untracked = { requests: 0, costUsd: 0 };
   const omit = (e: Request) => { untracked.requests++; untracked.costUsd += cost(e); };
@@ -146,8 +153,6 @@ const MINUTE_MS = 60_000, HOUR_MS = 60 * MINUTE_MS, DAY_MS = 24 * HOUR_MS;
 // Enough trees that every random range cuts through several turns and subagents.
 const SEEDED_SESSIONS = 30;
 const MIN_SEEDED_REQUESTS = 300;
-// Each test compares about fifty reports against the full-table oracle; allow for a contended runner, as vitest.config.ts does.
-const SEEDED_TEST_TIMEOUT_MS = 30_000;
 const now = Date.now();
 /** mulberry32, so a failure reproduces. */
 function rng(seed: number): () => number {
@@ -207,12 +212,13 @@ function ranges(times: number[], rand: () => number): [number, number][] {
   return [[now - HOUR_MS, now], [0, now], [now - 6 * DAY_MS, now - 5 * DAY_MS], [-1e15, 8e15], [now - 30 * DAY_MS, now - 20 * DAY_MS], ...random];
 }
 function expectSameReports(times: number[], rand: () => number): void {
+  const table = fullTable(other);
   for (const [from, to] of ranges(times, rand)) {
-    for (const scope of SCOPES) expect(log.thinking({ scope, from, to }, MODELS), `${from}..${to} ${JSON.stringify(scope)}`).toStrictEqual(oracle(other, { scope, from, to }, MODELS));
+    for (const scope of SCOPES) expect(log.thinking({ scope, from, to }, MODELS), `${from}..${to} ${JSON.stringify(scope)}`).toStrictEqual(oracle(table, { scope, from, to }, MODELS));
   }
 }
 
-it('matches the full-table report for ranges that cut through turns and subagents', { timeout: SEEDED_TEST_TIMEOUT_MS }, () => {
+it('matches the full-table report for ranges that cut through turns and subagents', () => {
   const rand = rng(1), times = seed(rand);
   expect(times.length).toBeGreaterThan(MIN_SEEDED_REQUESTS);
   expectSameReports(times, rand);
@@ -233,14 +239,14 @@ it('keeps a turn whole when its start, its end and its subagents lie days outsid
   ]);
   const q = { scope: SCOPES[0]!, from: now - 5 * DAY_MS - HOUR_MS, to: now - 5 * DAY_MS + HOUR_MS };
   const report = log.thinking(q, MODELS)!;
-  expect(report).toStrictEqual(oracle(other, q, MODELS));
+  expect(report).toStrictEqual(oracle(fullTable(other), q, MODELS));
   expect(report.settings).toHaveLength(1);
   expect(report.settings[0]).toMatchObject({ turns: 1, kinds: [{ kind: 'question', turns: 0 }, { kind: 'change', turns: 0 }, { kind: 'long', turns: 1 }] });
   expect(report.settings[0]!.costUsd).toBeCloseTo(tokenCost('claude', 'claude-opus-5-5', now, event(now, {}))!.usd * 4);
   expect(report.untracked.requests).toBe(0);
 });
 
-it('finds requests whose day was stored in another time zone', { timeout: SEEDED_TEST_TIMEOUT_MS }, () => {
+it('finds requests whose day was stored in another time zone', () => {
   const rand = rng(4), times = seed(rand);
   // The same instants as recorded in UTC+14 and UTC-12, the widest zone offsets.
   const shift = other.prepare('UPDATE requests SET day = ? WHERE id = ?');
@@ -251,15 +257,15 @@ it('finds requests whose day was stored in another time zone', { timeout: SEEDED
   expectSameReports(times, rand);
 });
 
-it('reuses loaded turns only until the database changes', { timeout: SEEDED_TEST_TIMEOUT_MS }, () => {
+it('reuses loaded turns only until the database changes', () => {
   const rand = rng(5), times = seed(rand);
   const wide = { scope: SCOPES[0]!, from: now - 6 * DAY_MS, to: now }, narrow = { ...wide, from: now - HOUR_MS };
   const before = log.thinking(wide, MODELS)!;
-  expect(log.thinking(narrow, MODELS)).toStrictEqual(oracle(other, narrow, MODELS));
+  expect(log.thinking(narrow, MODELS)).toStrictEqual(oracle(fullTable(other), narrow, MODELS));
   // This connection's write.
   log.append(event(now - MINUTE_MS, { sessionId: 'late', sessionKind: 'root', turnKey: 'late', thinkingTokens: 5 }));
   const appended = log.thinking(wide, MODELS)!;
-  expect(appended).toStrictEqual(oracle(other, wide, MODELS));
+  expect(appended).toStrictEqual(oracle(fullTable(other), wide, MODELS));
   expect(appended.settings.reduce((turns, s) => turns + s.turns, 0)).toBe(before.settings.reduce((turns, s) => turns + s.turns, 0) + 1);
   // Another connection's write.
   other.prepare("DELETE FROM requests WHERE json_extract(event, '$.sessionId') = 'late'").run();

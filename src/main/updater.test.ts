@@ -10,7 +10,7 @@ import { buildManifest } from '@cujuju/electron-updates/node';
 import { expect, it } from 'vitest';
 
 // Electron's Node mode keeps ASAR filesystem behavior without opening a desktop session.
-it.skipIf(process.platform === 'linux')('downloads and stages ASAR bundle bytes in Electron', async () => {
+it.skipIf(process.platform === 'linux')('downloads and stages ASAR bundle bytes in Electron', async ({ signal }) => {
   const dir = await mkdtemp(join(tmpdir(), 'spillway-updater-test-'));
   try {
     const source = join(dir, 'Spillway.app');
@@ -64,10 +64,11 @@ const fs=require('original-fs');
 }catch(error){console.error(error);process.exitCode=1}})();
 `);
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-    const { stdout } = await promisify(execFile)(require('electron') as string, [script], { env, timeout: 20_000, windowsHide: true });
+    // The test's signal ends Electron when the test fails or times out.
+    const { stdout } = await promisify(execFile)(require('electron') as string, [script], { env, signal, windowsHide: true });
     expect(stdout).toContain('update ready');
     const rebuilt = join(dir, 'updates', 'staged', 'Spillway.app', 'Contents', 'Resources');
     expect(await readFile(join(rebuilt, 'app.asar'))).toEqual(asar);
     expect(await readFile(join(rebuilt, 'app.asar.unpacked', 'native.node'), 'utf8')).toBe('native bytes');
   } finally { await rm(dir, { recursive: true, force: true }); }
-}, 30_000);
+});

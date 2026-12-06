@@ -165,6 +165,18 @@ jobs:
       - name: Install Rosetta
         run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license
       - name: Launch the arm64 package natively
+        env:
+          PACKAGED_DIAGNOSTICS_DIR: ${{ runner.temp }}/packaged-diagnostics
         run: node scripts/packagedCheck.mts dist/mac-arm64/Spillway.app
       - name: Launch the x64 package under Rosetta
+        env:
+          PACKAGED_DIAGNOSTICS_DIR: ${{ runner.temp }}/packaged-diagnostics
         run: node scripts/packagedCheck.mts dist/mac/Spillway.app --rosetta
+      # Crash reports and main-process samples from a failed packaged launch.
+      - name: Keep launch diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-launch-diagnostics
+          path: ${{ runner.temp }}/packaged-diagnostics
+          if-no-files-found: ignore

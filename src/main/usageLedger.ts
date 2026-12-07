@@ -5,6 +5,7 @@ import type { ActivityCounts, ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import { fallbackKey, sameUsage } from './usageMerge';
 import { connectionStatements } from './connectionStatements';
+import { mergeHasThinking, mergeOutcome, resolvesPlaceholder } from './usageMetadataMerge';
 
 const statementsFor = connectionStatements({
   insert: 'INSERT OR IGNORE INTO usage_identities (key, event, row_id, fallback_key, upstream_id, source, at, provider, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -15,6 +16,7 @@ const statementsFor = connectionStatements({
   upstream: 'SELECT * FROM usage_identities WHERE upstream_id = ? AND source = ? AND matched = 0',
   session: 'SELECT * FROM usage_identities WHERE fallback_key = ? AND source = ? AND matched = 0',
   matched: 'UPDATE usage_identities SET matched = 1 WHERE key = ?',
+  updateIdentity: 'UPDATE usage_identities SET event = ? WHERE key = ?',
 });
 
 const metadataStatementsFor = connectionStatements({
@@ -82,26 +84,6 @@ function ownedRequest(db: Db, identity: IdentityRow): ActivityEvent | undefined 
   return undefined;
 }
 
-function mergeHasThinking(a: boolean | null | undefined, b: boolean | null | undefined): boolean | null {
-  if (a === true || b === true) return true;
-  if (a === false || b === false) return false;
-  return null;
-}
-
-function mergeOutcome(first: ActivityEvent | undefined, second: ActivityEvent): ActivityEvent['outcome'] {
-  const a = first?.outcome;
-  const b = second.outcome;
-  if (!a || !b) return a ?? b;
-  if (a.source !== 'client-log') return a;
-  if (b.source !== 'client-log') return b;
-  return {
-    source: 'client-log',
-    stopReason: a.stopReason ?? b.stopReason,
-    toolErrors: a.toolErrors === null || b.toolErrors === null ? a.toolErrors ?? b.toolErrors : Math.max(a.toolErrors, b.toolErrors),
-    interrupted: a.interrupted === true || b.interrupted === true ? true : a.interrupted ?? b.interrupted,
-  };
-}
-
 function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, secondary: ActivityEvent): void {
   const old = ownedRequest(db, identity);
   if (!old) return;
@@ -114,7 +96,13 @@ function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, sec
     : primary.sessionId ?? secondary.sessionId ?? null;
   const hasThinking = mergeHasThinking(primary.hasThinking, secondary.hasThinking);
   const outcome = mergeOutcome(primary, secondary);
+  // Timing belongs to the counted row; a client log's measured timing fills only another client-log row.
+  const bothLocal = primary.source === 'client-log' && secondary.source === 'client-log';
+  const workspace = primary.workspace ?? secondary.workspace ?? null;
   const fields = {
+    ...(bothLocal ? { latencyMs: primary.latencyMs ?? secondary.latencyMs ?? null, ttftMs: primary.ttftMs ?? secondary.ttftMs ?? null } : {}),
+    ...(bothLocal && resolvesPlaceholder(primary, secondary) ? { model: secondary.model } : {}),
+    ...(workspace !== null || old.workspace !== undefined ? { workspace } : {}),
     turnKey: primary.turnKey ?? secondary.turnKey ?? null,
     thinkingTokens: primary.thinkingTokens ?? secondary.thinkingTokens ?? null,
     ...(hasThinking !== null || old.hasThinking !== undefined ? { hasThinking } : {}),
@@ -134,8 +122,47 @@ function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, sec
   Object.assign(primary, fields);
 }
 
+export interface UsageMerge {
+  skip: boolean;
+  removeCounts?: ActivityCounts;
+  removeKey?: string;
+  /** Counts the identity adds back after an in-place fill; `addTotal` seeds its bucket when none is loaded. */
+  addCounts?: ActivityCounts;
+  addTotal?: Omit<ActivityTotal, keyof ActivityCounts>;
+  relinkKey?: string;
+  id?: number;
+}
+
+/**
+ * Fills what a re-read client log adds to an unmatched identity (thinking, timing, a resolved Antigravity model) by UPDATE.
+ * Returns the counts to move; the caller owns the totals.
+ */
+function fillAccounting(db: Db, existing: IdentityRow, e: ActivityEvent): Pick<UsageMerge, 'removeCounts' | 'removeKey' | 'addCounts' | 'addTotal'> | undefined {
+  const parsed = JSON.parse(existing.event) as Record<string, unknown>;
+  const old = identityEvent(existing);
+  const fresh = accountedUsage(e);
+  const patch: Record<string, unknown> = {};
+  if (typeof parsed.thinkingTokens !== 'number' && typeof e.thinkingTokens === 'number') patch.thinkingTokens = e.thinkingTokens;
+  if (!parsed.latencyCount && !parsed.ttftCount && (fresh.latencyCount || fresh.ttftCount)) {
+    Object.assign(patch, { latencyCount: fresh.latencyCount, latencySumMs: fresh.latencySumMs, ttftCount: fresh.ttftCount, ttftSumMs: fresh.ttftSumMs });
+  }
+  const model = resolvesPlaceholder(old, e);
+  if (model) Object.assign(patch, { model: e.model, ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}) });
+  if (!Object.keys(patch).length) return undefined;
+  const next: Record<string, unknown> = { ...parsed, ...patch };
+  if (model) {
+    // The placeholder had no price; the named model is priced as a new request would be.
+    delete next.costUsd; delete next.uncachedCostUsd;
+    const priced = accountedUsage(identityEvent({ ...existing, event: JSON.stringify(next) }));
+    Object.assign(next, { costUsd: priced.costUsd, uncachedCostUsd: priced.uncachedCostUsd });
+  }
+  const nextRow: IdentityRow = { ...existing, event: JSON.stringify(next) };
+  statementsFor(db).updateIdentity.run(nextRow.event, existing.key);
+  return { removeCounts: countedUsage(existing), removeKey: removalKey(existing), addCounts: countedUsage(nextRow), addTotal: totalBase(nextRow) };
+}
+
 /** Called inside the same transaction as totals, requests and checkpoints. */
-export function reconcileUsage(db: Db, e: ActivityEvent): { skip: boolean; removeCounts?: ActivityCounts; removeKey?: string; relinkKey?: string; id?: number } {
+export function reconcileUsage(db: Db, e: ActivityEvent): UsageMerge {
   const statements = statementsFor(db);
   const existing = statements.identity.get(identityKey(e)) as IdentityRow | undefined;
   if (existing) {
@@ -153,7 +180,8 @@ export function reconcileUsage(db: Db, e: ActivityEvent): { skip: boolean; remov
       return { ...reconcileUsage(db, e), removeCounts: countedUsage(existing), removeKey: removalKey(existing) };
     }
     if (retained) fillMetadata(db, existing, retained, e);
-    return { skip: true, id: existing.row_id };
+    const filled = e.source === 'client-log' && !existing.matched ? fillAccounting(db, existing, e) : undefined;
+    return { skip: true, id: existing.row_id, ...filled };
   }
   const opposite = e.source === 'proxy' ? 'client-log' : 'proxy';
   const matches = (row: IdentityRow) => sameUsage(identityEvent(row), e);
@@ -168,6 +196,16 @@ export function reconcileUsage(db: Db, e: ActivityEvent): { skip: boolean; remov
   if (e.source === 'client-log') { fillMetadata(db, match, other, e); return { skip: true, id: match.row_id }; }
   statements.removeRequest.run(match.row_id, identityEvent(match).requestId);
   return { skip: false, removeCounts: countedUsage(match), removeKey: removalKey(match), relinkKey: match.key };
+}
+
+/** The totals bucket an identity counts in: its recorded hour (or legacy day) and dimensions. */
+export function totalBase(row: IdentityRow): Omit<ActivityTotal, keyof ActivityCounts> {
+  const e = identityEvent(row) as ActivityEvent & { totalStart?: number | null; totalDay?: string };
+  return {
+    day: e.totalDay ?? localDay(Date.parse(e.at)), ...(e.totalStart == null ? {} : { start: e.totalStart }),
+    provider: e.provider, authIndex: e.authIndex, model: e.model, client: e.client ?? null, source: e.source ?? 'proxy',
+    ...(e.effectiveModel ? { effectiveModel: e.effectiveModel } : {}), ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}),
+  };
 }
 
 /** A legacy identity belongs to the daily baseline even if newer usage shares its hour. */
@@ -222,18 +260,9 @@ export function relabelIdentities(
     // Matched client-log rows are not counted in activity_totals; their proxy twin is.
     if (row.source === 'client-log' && row.matched === 1) continue;
     const nextRow: IdentityRow = { ...row, event: nextJson };
-    const nextEvent = identityEvent(nextRow);
     const nextCounts = reprice ? countedUsage(nextRow) : oldCounts;
     const oldKey = removalKey(row);
-    const day = (parsed.totalDay as string | undefined) ?? localDay(Date.parse(row.at));
-    const start = (parsed.totalStart as number | null | undefined) ?? undefined;
-    const newBase = {
-      day, ...(start === undefined ? {} : { start }),
-      provider: nextEvent.provider, authIndex: nextEvent.authIndex, model: nextEvent.model,
-      client: nextEvent.client ?? null, source: nextEvent.source ?? 'proxy',
-      ...(nextEvent.effectiveModel ? { effectiveModel: nextEvent.effectiveModel } : {}),
-      ...(nextEvent.reasoningEffort ? { reasoningEffort: nextEvent.reasoningEffort } : {}),
-    };
+    const newBase = totalBase(nextRow);
     const newKey = storedTotalKey(newBase);
     if (oldKey === newKey && !reprice) continue;
     const oldEntry = byStoredKey.get(oldKey);

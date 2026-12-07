@@ -68,6 +68,10 @@
 .table td.fill.conversation-cell {
   --fill-col-share: 25%;
 }
+/* Folder names; the full workspace URI is in the tooltip. */
+.table td.fill.project-cell {
+  --fill-col-share: 12%;
+}
 /* Client names are one short word; the full User-Agent is in the tooltip. */
 .table td.fill.client-cell {
   --fill-col-share: 10%;

@@ -17,7 +17,8 @@ const HAS_PARENTS_TABLE_SQL = `SELECT 1 FROM sqlite_master WHERE type = 'table' 
 interface CachedParents { stamp: string; parents: Map<string, string> }
 const parentDbCache = new Map<string, CachedParents>();
 
-async function fileStamp(file: string): Promise<string | null> {
+/** A SQLite file's identity for caching: main file plus WAL mtime and size; null when the file is missing. */
+export async function fileStamp(file: string): Promise<string | null> {
   try {
     const main = await stat(file);
     const wal = await stat(`${file}-wal`).catch(() => null);

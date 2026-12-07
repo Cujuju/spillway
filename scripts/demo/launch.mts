@@ -11,6 +11,7 @@ import { startDemoProxy, type DemoProxy } from './server.mts';
 import { startDemoClickHouse, type DemoClickHouseRow } from './clickhouse.mts';
 import { OLDER_DAYS_WINDOW } from '../../src/shared/activityOlder.ts';
 import type { ActivityEvent } from '../../src/shared/types.ts';
+import { CONVERSATION_STEPS, TRANSCRIPT_LINES, writeConversationDb } from '../../src/main/antigravityConversation.fixture.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** The maintainer's own theme and window size: the demo shows the app as it is used. */
@@ -85,8 +86,24 @@ function writeProfile(dir: string, theme: string, data: DemoData): void {
   writeFileSync(path.join(dir, 'proxy', 'config.user.yaml'), userConfigYaml());
 }
 
-/** The client-home variables the app honours (clientHomes.ts); unset so the fake home applies. */
-const CLIENT_HOME_VARS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'];
+/** The client-home variables the app honours (clientHomes.ts, clientLogRoots); unset so the fake home applies. */
+const CLIENT_HOME_VARS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_HOME', 'T3CODE_HOME', 'T3_USERDATA_DIR'];
+const DEMO_AGY_CONVERSATION = 'demo-antigravity-conversation';
+/** Spacing between the demo Antigravity transcript's steps, ending at launch. */
+const DEMO_AGY_STEP_MS = 60_000;
+
+/** An Antigravity CLI conversation in the fake home: its transcript plus agy's step database, which adds thinking, timing and the project. */
+function writeAntigravityDemo(home: string, now: number): void {
+  const root = path.join(home, '.gemini', 'antigravity-cli');
+  const logs = path.join(root, 'brain', DEMO_AGY_CONVERSATION, '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  mkdirSync(path.join(root, 'conversations'), { recursive: true });
+  // Recent times keep the rows inside the demo's retention; the database's own timestamps still give their durations.
+  const at = (i: number) => new Date(Math.floor((now - (TRANSCRIPT_LINES.length - i) * DEMO_AGY_STEP_MS) / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+  writeFileSync(path.join(logs, 'transcript.jsonl'), TRANSCRIPT_LINES.map((line, i) => JSON.stringify({ ...line, created_at: at(i) }) + '\n').join(''));
+  // A database-only step keeps its recorded date, not one near launch, so the demo leaves the canceled step out.
+  writeConversationDb(path.join(root, 'conversations', `${DEMO_AGY_CONVERSATION}.db`), CONVERSATION_STEPS.filter((s) => s.blob !== 'canceled'));
+}
 /** Electron's appData folder relative to the home folder, per platform. */
 const APP_DATA_UNDER_HOME: Partial<Record<NodeJS.Platform, string[]>> = { win32: ['AppData', 'Roaming'], darwin: ['Library', 'Application Support'], linux: ['.config'] };
 
@@ -132,6 +149,7 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, ac
   // Electron resolves appData under the home folder; without it a dev build fails at load. It also keeps production's config unreachable.
   mkdirSync(path.join(home, ...APP_DATA_UNDER_HOME[process.platform] ?? []), { recursive: true });
   writeProfile(profile, theme, data);
+  writeAntigravityDemo(home, data.now);
   const proxy = await startDemoProxy(data, path.join(profile, 'proxy', 'config.user.yaml'));
   const clickhouse = withClickHouse ? await startDemoClickHouse() : undefined;
   clickhouse?.addRows(olderFacts(data));

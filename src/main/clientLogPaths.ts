@@ -61,6 +61,13 @@ export function antigravitySummaryDbPath(file: string): string | null {
   return parent ? path.join(parent, 'conversation_summaries.db') : null;
 }
 
+/** Returns `<parent-of-brain>/conversations/<id>.db`, agy's per-conversation step database, for an Antigravity transcript path, or null. */
+export function antigravityConversationDbPath(file: string): string | null {
+  const parent = antigravityBrainParent(file);
+  const { session } = antigravityLogContext(file);
+  return parent && session ? path.join(parent, 'conversations', `${session}.db`) : null;
+}
+
 /** Existing Antigravity conversation summary SQLite databases across T3 ACP, CLI, and IDE roots. */
 export function antigravitySummaryDbs(): string[] {
   const geminiHome = process.env.GEMINI_HOME || path.join(homedir(), '.gemini');

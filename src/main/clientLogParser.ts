@@ -5,6 +5,8 @@ import { clientName } from '@shared/activityScope';
 import type { ActivityEvent, RequestOutcome, SessionKind } from '@shared/types';
 import type { ClientLogProvider } from './clientLogPaths';
 import { hasInterrupt } from './requestOutcome';
+import type { AgyConversation } from './antigravityConversation';
+import { readAntigravityRecord, type AntigravityRecord } from './clientLogAntigravity';
 
 export interface LogContext {
   version?: string;
@@ -27,14 +29,7 @@ export interface LogContext {
   outcome?: { message: string } & RequestOutcome;
 }
 type Json = Record<string, any>;
-const ANTIGRAVITY_EFFORT_SUFFIX = /^(.+)-(minimal|low|medium|high|xhigh|max)$/i;
-
-/** Splits Antigravity's encoded effort suffix ("gemini-4-neon-high" → model + "high"). */
-export function splitAntigravityModelEffort(raw: string): { model: string; effort: string | null } {
-  const trimmed = raw.trim();
-  const match = ANTIGRAVITY_EFFORT_SUFFIX.exec(trimmed);
-  return match ? { model: match[1]!, effort: match[2]!.toLowerCase() } : { model: trimmed, effort: null };
-}
+export { splitAntigravityModelEffort } from './clientLogAntigravity';
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0;
 const usageTotal = (u: Json | undefined): string | undefined => u ? JSON.stringify([u.input_tokens, u.cached_input_tokens, u.cache_write_input_tokens ?? 0, u.output_tokens, u.reasoning_output_tokens ?? 0]) : undefined;
 const text = (v: unknown): string | null => typeof v === 'string' && v.length > 0 ? v : null;
@@ -59,15 +54,20 @@ function claudeOutcome(context: LogContext, message: string, rawStopReason: unkn
 }
 
 /** Stateful per-file parser; context is checkpointed alongside the byte offset. No prompt or response text is retained. */
-export function parseClientLine(line: string, provider: ClientLogProvider, context: LogContext): ActivityEvent | null {
+export function parseClientLine(line: string, provider: ClientLogProvider, context: LogContext, conversation: AgyConversation | null = null): ActivityEvent | null {
   let r: Json;
   try { r = JSON.parse(line); } catch { return null; }
-  if (!r || typeof r !== 'object') return null;
+  return r && typeof r === 'object' ? parseClientRecord(r, provider, context, conversation) : null;
+}
+
+/** parseClientLine for a parsed record; `conversation` is agy's database for Antigravity transcripts, when readable. */
+export function parseClientRecord(r: Json, provider: ClientLogProvider, context: LogContext, conversation: AgyConversation | null = null): ActivityEvent | null {
   let usage: Json | undefined;
   let upstreamId: string | null = null;
   let identity: string;
   let at: string | null = text(r.timestamp);
   let explicitHasThinking: boolean | null = null;
+  let agy: AntigravityRecord | null = null;
   if (provider === 'claude') {
     if (r.type === 'api-request') {
       const value = parseRequestSettings(r.params);
@@ -112,35 +112,9 @@ export function parseClientLine(line: string, provider: ClientLogProvider, conte
     if (hasClaudeThinkingBlock(r.message.content)) explicitHasThinking = true;
     identity = `${upstreamId}:${text(r.requestId) ?? ''}`;
   } else if (provider === 'antigravity') {
-    if (r.type === 'USER_INPUT') {
-      if (r.source !== 'SYSTEM') {
-        const idx = typeof r.step_index === 'number' && Number.isFinite(r.step_index) ? String(r.step_index) : text(r.created_at) ?? text(r.timestamp);
-        if (idx) context.turn = idx;
-      }
-      return null;
-    }
-    if (r.type !== 'PLANNER_RESPONSE' || r.status !== 'DONE') return null;
-    if (typeof r.input_tokens !== 'number' && typeof r.output_tokens !== 'number') return null;
-    const rawModel = text(r.model);
-    at = text(r.created_at) ?? at;
-    if (!rawModel || !at) return null;
-    const { model, effort } = splitAntigravityModelEffort(rawModel);
-    const cached = tokens(r.cache_read_tokens);
-    // Antigravity logs uncached input apart from cache_read_tokens; normalize to total prompt tokens to match proxy/Gemini accounting.
-    usage = {
-      input_tokens: tokens(r.input_tokens) + cached,
-      cached_input_tokens: cached,
-      cache_write_input_tokens: 0,
-      output_tokens: tokens(r.output_tokens),
-      reasoning_output_tokens: r.thinking_tokens,
-    };
-    explicitHasThinking = typeof r.thinking === 'string' && r.thinking.trim().length > 0;
-    upstreamId = text(r.response_id) ?? text(r.request_id);
-    context.model = model;
-    context.effort = effort ?? undefined;
-    context.client = context.client ?? 'antigravity';
-    const step = typeof r.step_index === 'number' && Number.isFinite(r.step_index) ? String(r.step_index) : '';
-    identity = upstreamId ?? `${context.session ?? ''}:${step}:${at}`;
+    agy = readAntigravityRecord(r, context, conversation, at);
+    if (!agy) return null;
+    ({ usage, upstreamId, identity, at, explicitHasThinking } = agy);
   } else {
     const p = r.payload;
     if (!p || typeof p !== 'object') return null;
@@ -214,8 +188,10 @@ export function parseClientLine(line: string, provider: ClientLogProvider, conte
   const hasThinking = thinkingTokens !== null ? thinkingTokens > 0 || explicitHasThinking === true : explicitHasThinking;
   const write1h = provider === 'claude' ? usage.cache_creation?.ephemeral_1h_input_tokens : undefined;
   const sessionPrefix = provider === 'antigravity' ? 'agy' : provider;
-  const parentSessionId = context.parentSession && context.parentSession !== context.session ? `${sessionPrefix}:${context.parentSession}` : null;
-  const resolvedKind: SessionKind | null = context.sessionKind ?? (parentSessionId ? 'subagent' : context.session ? 'root' : null);
+  const session = agy?.session?.id ?? context.session;
+  const parentSession = agy?.session?.parent ?? context.parentSession;
+  const parentSessionId = parentSession && parentSession !== session ? `${sessionPrefix}:${parentSession}` : null;
+  const resolvedKind: SessionKind | null = agy?.session?.kind ?? context.sessionKind ?? (parentSessionId ? 'subagent' : session ? 'root' : null);
   return {
     thinkingTokens, hasThinking,
     clientVersion: provider === 'claude' ? text(r.version) : context.version ?? null, settingsHash: settings ? requestSettingsHash(settings) : null,
@@ -230,7 +206,8 @@ export function parseClientLine(line: string, provider: ClientLogProvider, conte
     cacheWriteTokens: tokens(provider === 'claude' ? usage.cache_creation_input_tokens : usage.cache_write_input_tokens),
     cacheWrite1hTokens: typeof write1h === 'number' && Number.isFinite(write1h) && write1h >= 0 ? write1h : null,
     tier: provider === 'claude' && (usage.speed === 'fast' || usage.speed === 'standard') ? usage.speed : null,
-    sessionId: context.session ? `${sessionPrefix}:${context.session}` : null,
+    sessionId: session ? `${sessionPrefix}:${session}` : null,
     movedFrom: null, userAgent: null, client: context.client ?? null,
+    ...agy?.extras,
   };
 }

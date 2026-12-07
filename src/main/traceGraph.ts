@@ -77,7 +77,8 @@ export function traceNodes(observations: TraceAttempt[]): TraceNode[] {
     else m.missingUsage++;
     if (a.costUsd !== null) { m.priced++; m.costUsd = (m.costUsd ?? 0) + a.costUsd; }
     else if (a.tokens) m.unpriced++;
-    if (a.source === 'proxy' && a.failed === false) {
+    // Client-log attempts carry timing only when the client measured it.
+    if (a.failed === false) {
       if (a.latencyMs !== null && a.latencyMs > 0) { m.latencyCount++; m.latencySumMs += a.latencyMs; }
       if (a.ttftMs !== null && a.ttftMs > 0) { m.ttftCount++; m.ttftSumMs += a.ttftMs; }
     }

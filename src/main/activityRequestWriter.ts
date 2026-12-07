@@ -1,4 +1,4 @@
-import { localDay } from '@shared/activityCounts';
+import { addCounts, emptyCounts, localDay } from '@shared/activityCounts';
 import { normalizeTransport } from '@shared/activityTransport';
 import type { ActivityBucket, ActivityEvent, StoredActivityEvent } from '@shared/types';
 import { CONVERSATION_KEY_SQL, type Db } from './activityDb';
@@ -159,8 +159,9 @@ export class ActivityRequestWriter {
     if (event.settingsHash && requestSettings) this.statements.saveSettings.run(event.settingsHash, JSON.stringify(requestSettings), event.at);
     const knownParent = !event.parentSessionId && event.sessionId ? this.knownParents.get(event.sessionId) ?? null : null;
     const e = { ...details, ...normalizeTransport(event), effectiveModel: event.effectiveModel ?? null, reasoningEffort: event.reasoningEffort ?? null,
-      parentSessionId: event.parentSessionId ?? knownParent, sessionKind: knownParent ? 'subagent' : event.sessionKind ?? null, latencyMs: event.source === 'client-log' ? null : event.latencyMs ?? null,
-      ttftMs: event.source === 'client-log' ? null : event.ttftMs ?? null,
+      parentSessionId: event.parentSessionId ?? knownParent, sessionKind: knownParent ? 'subagent' : event.sessionKind ?? null,
+      // Client logs carry timing only when the client measured it (Antigravity's step timestamps).
+      latencyMs: event.latencyMs ?? null, ttftMs: event.ttftMs ?? null,
       source: event.source ?? 'proxy', upstreamId: event.upstreamId ?? null, movedFrom: this.movedFrom(event) };
     const accounted = { ...e, costUsd, uncachedCostUsd };
     const day = localDay(Date.parse(e.at));
@@ -180,6 +181,14 @@ export class ActivityRequestWriter {
           if (total) {
             for (const k of Object.keys(counts) as (keyof typeof counts)[]) total[k] -= counts[k];
             this.saveAppendTotal(key, total, batch);
+            // An in-place fill re-adds the identity's counts, to a new bucket only when its model changed.
+            if (merge.addCounts && merge.addTotal) {
+              const addKey = storedTotalKey(merge.addTotal);
+              const target = totals.get(addKey) ?? { ...merge.addTotal, ...emptyCounts() };
+              addCounts(target, merge.addCounts);
+              totals.set(addKey, target);
+              this.saveAppendTotal(addKey, target, batch);
+            }
           }
         }
         if (merge.skip) return merge.id ?? 0;

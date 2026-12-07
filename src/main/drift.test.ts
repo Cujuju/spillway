@@ -154,7 +154,10 @@ it('replays imported transcripts after migration without duplicating rows or tot
     log = new ActivityLog(config);
     expect(log.checkpoint(file)).toBeUndefined();
     await importClientFile(file, 'claude', log);
-    expect(log.totalsList()).toEqual(totals);
+    // The replay fills thinking the first import lacked into the same request's totals, once.
+    expect(log.totalsList()).toEqual(totals.map((t) => ({ ...t, thinkingTokens: 5, thinkingOutputTokens: 10 })));
+    await importClientFile(file, 'claude', log);
+    expect(log.totalsList()).toEqual(totals.map((t) => ({ ...t, thinkingTokens: 5, thinkingOutputTokens: 10 })));
     const rows = log.day(localDay(Date.parse(e.at)));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject(metadata);

@@ -77,7 +77,7 @@ function observation(r: Raw): TraceAttempt | null {
     model, effectiveModel, reasoningEffort: text(p.reasoningEffort), provider, client: text(p.client),
     authIndex, movedFrom: r.origin === 'activity' ? text(e.movedFrom) : null,
     stream: typeof p.stream === 'boolean' ? p.stream : null, failed: typeof p.failed === 'boolean' ? p.failed : null, statusCode: number(p.statusCode),
-    latencyMs: source === 'proxy' ? number(p.latencyMs) : null, ttftMs: source === 'proxy' ? number(p.ttftMs) : null,
+    latencyMs: number(p.latencyMs), ttftMs: number(p.ttftMs),
     ...(outputTiming ? { outputTiming } : {}),
     tokens, costUsd, ...normalizeTransport(p), captureState: r.capture_state ?? 'unknown', captureReason: r.capture_reason ?? '',
     compactionEndpoint: /(?:^|\/)responses\/compact\/?$/.test(r.path ?? '') };

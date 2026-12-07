@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemo, createRoot, createSignal } from 'solid-js';
 import type { StoredActivityEvent } from '@shared/types';
-import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, nextSort, sortRequests, type RequestSort } from './requestSort';
+import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, nextSort, sortRequests, workspaceLabel, type RequestSort } from './requestSort';
 
 const row = (id: number, patch: Partial<StoredActivityEvent> = {}): StoredActivityEvent => ({
   id, at: new Date(2026, 9, 27, 12, 0, id).toISOString(), requestId: `r${id}`, selectionId: null, upstreamId: null, source: 'proxy', provider: 'claude', model: 'claude-opus-5-5', authIndex: 'a1',
@@ -101,3 +101,13 @@ describe('nextSort', () => {
   });
 });
 
+
+describe('project column', () => {
+  it('labels a workspace URI by its decoded folder and groups rows by it, unknown last', () => {
+    expect(workspaceLabel('file:///E:/work/my%20repo')).toBe('my repo');
+    expect(workspaceLabel('file:///home/me/api/')).toBe('api');
+    expect(workspaceLabel(null)).toBeNull();
+    const rows = [row(1, { workspace: 'file:///w/zeta' }), row(2), row(3, { workspace: 'file:///w/alpha' }), row(4, { workspace: 'file:///w/zeta' })];
+    expect(ids(sortRequests(rows, { key: 'project', desc: false }, labels))).toEqual([3, 4, 1, 2]);
+  });
+});

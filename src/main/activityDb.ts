@@ -1,6 +1,6 @@
 import { relabelIdentities, repairMatchedIdentities, type IdentityRow } from './usageLedger';
 import { splitAntigravityModelEffort } from './clientLogParser';
-import { clientLogKey } from './clientLogPaths';
+import { clientLogKey, isClientLogFile } from './clientLogPaths';
 import { ARCHIVE_SCHEMA } from './archiveStore';
 import { CLICKHOUSE_SCHEMA } from './clickhouseStore';
 import { installClickHouseRecords } from './clickhouseRecords';
@@ -50,6 +50,8 @@ const COMPACT_IDENTITIES = 'compact-usage-identities';
 const DRIFT_METADATA_BACKFILL = 'client-log-drift-metadata-backfilled';
 const TURN_METADATA_BACKFILL = 'client-log-turn-parent-backfilled-v1';
 const ANTIGRAVITY_EFFORT_NORMALIZED = 'antigravity-effort-normalized-v1';
+/** Antigravity transcripts re-read once from the start, so existing rows gain agy's conversation-database fields in place. */
+const ANTIGRAVITY_CONVERSATION_BACKFILL = 'antigravity-conversation-db-backfill-v1';
 const INCREMENTAL_VACUUM = 'incremental-vacuum-enabled';
 
 /** A conversation's requests on one model (the proxy binds each model separately); queries must use this exact text to use its index. */
@@ -190,6 +192,13 @@ export function openActivityDb(file: string, hexKey: string): Db {
         }, true)) normalized = true;
         if (normalized) invalidateActivityPrices(db);
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(ANTIGRAVITY_EFFORT_NORMALIZED, '1');
+      }
+      if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(ANTIGRAVITY_CONVERSATION_BACKFILL)) {
+        const forget = db.prepare('DELETE FROM client_log_checkpoints WHERE path = ?');
+        for (const { path: file } of db.prepare('SELECT path FROM client_log_checkpoints').all() as { path: string }[]) {
+          if (isClientLogFile(file, 'antigravity')) forget.run(file);
+        }
+        db.prepare('INSERT INTO meta VALUES (?, ?)').run(ANTIGRAVITY_CONVERSATION_BACKFILL, '1');
       }
       // Group-first avoids sorting every identity; time-first also supports bounded range scans.
       db.exec(`CREATE INDEX IF NOT EXISTS usage_coverage ON usage_identities (source, at, provider, client, matched);

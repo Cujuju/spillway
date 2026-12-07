@@ -27,8 +27,10 @@ export interface RequestOutcome {
   stopReason: string | null;
   /** Tool results flagged is_error since the last assistant message; null when the route has no error flag. */
   toolErrors: number | null;
-  /** The new user input carries Claude Code's "[Request interrupted by user" marker; null outside /v1/messages. */
+  /** The new user input carries Claude Code's "[Request interrupted by user" marker, or (Antigravity) a response since the last one was canceled; null outside /v1/messages. */
   interrupted: boolean | null;
+  /** Wall time tools ran since the last completed response, parallel tools counted once; set only by Antigravity client logs. */
+  toolWaitMs?: number | null;
 }
 
 /** One upstream attempt from the proxy's live event stream (GET /usage/events). */
@@ -87,6 +89,8 @@ export interface ActivityEvent extends TransportMetadata {
   userAgent: string | null;
   /** clientName(userAgent), set when received; null for requests recorded before clients were. */
   client: string | null;
+  /** Workspace folder URI the client recorded for the conversation (Antigravity client logs); absent when unknown. */
+  workspace?: string | null;
 }
 
 /** An attempt as stored. `id` follows the order Spillway recorded attempts and pages the list. */

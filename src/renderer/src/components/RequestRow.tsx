@@ -8,7 +8,7 @@ import { transportRows } from '@shared/activityTransport';
 import type { ActivityEvent, StoredActivityEvent } from '@shared/types';
 import { conversationLabel, conversationName } from '../lib/conversationNames';
 import { msDuration, usd } from '../lib/format';
-import { REQUEST_COLUMNS } from '../lib/requestSort';
+import { REQUEST_COLUMNS, workspaceLabel } from '../lib/requestSort';
 import { shownText } from '../store';
 import { MoveConversation } from './MoveConversation';
 import { TokenCell } from './TokenCell';
@@ -72,6 +72,11 @@ export function RequestRow(props: { e: StoredActivityEvent; account: (authIndex:
               </Show>
               <MoveConversation e={props.e} account={props.account} />
             </div>
+          </Show>
+        </td>
+        <td class="fill project-cell">
+          <Show when={props.e.workspace} fallback={<span class="muted">—</span>}>
+            {(uri) => <HoverTip title="Project" class="conversation-name-tip" rows={[{ label: 'Workspace', value: uri() }]}><span class="conversation-name">{workspaceLabel(uri())}</span></HoverTip>}
           </Show>
         </td>
         <td class="fill client-cell">

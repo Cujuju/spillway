@@ -68,7 +68,8 @@ export function addEvent(row: ActivityCounts, e: ActivityEvent & Partial<DecodeC
   row.outputTokens += e.outputTokens;
   row.cachedTokens += e.cachedTokens;
   row.cacheWriteTokens += e.cacheWriteTokens;
-  if (!e.failed && e.source !== 'client-log') {
+  // Client logs count timing only when they measured it (Antigravity's step timestamps); decodeSample still skips them.
+  if (!e.failed) {
     const latency = Number.isFinite(e.latencyMs) && e.latencyMs! > 0;
     const ttft = Number.isFinite(e.ttftMs) && e.ttftMs! > 0;
     row.latencyCount += e.latencyCount ?? (latency ? 1 : 0);

@@ -3,7 +3,7 @@
  * listing the differences. Run daily by .github/workflows/prices.yml; `--dry-run` prints the report only.
  */
 import { execFileSync } from 'node:child_process';
-import { latestPrices, reportsCacheWrites, type TierPrice, type Rates } from '../src/shared/modelPrices.ts';
+import { listedPrices, PRICE_TIERS, reportsCacheWrites, type ModelPrice, type PriceTier, type Rates } from '../src/shared/modelPrices.ts';
 
 const ANTHROPIC_URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md';
 const OPENAI_URL = 'https://developers.openai.com/api/docs/pricing.md';
@@ -20,15 +20,28 @@ const isTransientStatus = (status: number) => status === 403 || status === 408 |
 
 /** Page rates; null where the page lists none ("-"). */
 export interface PageRates { input: number; output: number; cacheRead: number | null; cacheWrite: number | null; cacheWriteLong: number | null }
-export interface PagePrice { rates: PageRates; long?: PageRates; tiers?: { fast?: PagePrice; flex?: PagePrice } }
+type PageTiers = Partial<Record<PriceTier, PagePrice>>;
+/** `next`: tier rates the page lists as starting on a later Pacific day (YYYY-MM-DD). */
+export interface PagePrice { rates: PageRates; long?: PageRates; tiers?: PageTiers; next?: { from: string; tiers: PageTiers } }
 type Page = Map<string, PagePrice>;
+/** Our rates in effect now, and the next dated change (modelPrices `listedPrices`). */
+type Tracked = Pick<ModelPrice, 'rates' | 'long' | 'tiers'> & { next?: Pick<ModelPrice, 'from' | 'tiers'> };
+/** OpenAI states when a promotion ends in Pacific time. */
+const OPENAI_TIME_ZONE = 'America/Los_Angeles';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 interface Source { name: string; url: string; provider: string; owns: (id: string) => boolean; parse: (md: string) => Page }
 
 /** Text between a heading line and the next heading of the same or higher level. */
 function section(md: string, heading: string): string {
+  const text = optionalSection(md, heading);
+  if (text === null) throw new Error(`heading not found: ${heading}`);
+  return text;
+}
+
+function optionalSection(md: string, heading: string): string | null {
   const start = md.indexOf(`\n${heading}\n`);
-  if (start < 0) throw new Error(`heading not found: ${heading}`);
+  if (start < 0) return null;
   const level = heading.match(/^#+/)![0];
   const rest = md.slice(start + heading.length + 2);
   const end = rest.search(new RegExp(`\\n#{1,${level.length}} `));
@@ -99,14 +112,39 @@ export function parseAnthropic(md: string): Page {
   return page;
 }
 
+const ULTRAFAST = '### Ultrafast pricing data';
+const ULTRAFAST_PROMOTION = '### Ultrafast promotion pricing data';
+const ULTRAFAST_LIST = '### Ultrafast list pricing data';
+
+/** The ISO day in "starting <Month D, YYYY> (Pacific time)". */
+function pacificStartDay(text: string): string {
+  const m = text.match(new RegExp(`starting (${MONTHS.join('|')}) (\\d{1,2}), (\\d{4}) \\(Pacific time\\)`));
+  if (!m) throw new Error('Ultrafast list start day not found');
+  return `${m[3]}-${String(MONTHS.indexOf(m[1]!) + 1).padStart(2, '0')}-${m[2]!.padStart(2, '0')}`;
+}
+
 export function parseOpenAI(md: string): Page {
   const page = parseOpenAITables(section(md, '### Standard pricing data'));
-  for (const [tier, heading] of [['flex', '### Flex pricing data'], ['fast', '### Fast pricing data']] as const) {
+  const listed = (id: string, tier: string) => {
+    const entry = page.get(id);
+    if (!entry) throw new Error(`OpenAI ${tier} model absent from standard table: ${id}`);
+    return entry;
+  };
+  for (const [tier, heading] of [['flex', '### Flex pricing data'], ['fast', '### Fast pricing data'], ['ultrafast', ULTRAFAST]] as const) {
     for (const [id, price] of parseOpenAITables(section(md, heading))) {
-      const entry = page.get(id);
-      if (!entry) throw new Error(`OpenAI ${tier} model absent from standard table: ${id}`);
+      const entry = listed(id, tier);
       entry.tiers = { ...entry.tiers, [tier]: price };
     }
+  }
+  // A promotion is the Ultrafast price in effect; its list table starts on the day the Ultrafast section names.
+  const promotion = optionalSection(md, ULTRAFAST_PROMOTION);
+  if (promotion !== null) {
+    const from = pacificStartDay(section(md, ULTRAFAST));
+    for (const [id, price] of parseOpenAITables(promotion)) {
+      const entry = listed(id, 'ultrafast promotion');
+      entry.tiers = { ...entry.tiers, ultrafast: price };
+    }
+    for (const [id, price] of parseOpenAITables(section(md, ULTRAFAST_LIST))) listed(id, 'ultrafast list').next = { from, tiers: { ultrafast: price } };
   }
   return page;
 }
@@ -142,8 +180,45 @@ function rateDiffs(provider: string, ours: Rates, page: PageRates, label: string
     .map((f) => `${label}${f}: ${fmt(ours[f])} → ${fmt(page[f])}`);
 }
 
+/** Differences in each tier the page or the table lists. */
+function tierDiffs(provider: string, ours: Tracked['tiers'], page: PageTiers | undefined, label: string): string[] {
+  const diffs: string[] = [];
+  for (const tier of PRICE_TIERS) {
+    const listed = page?.[tier];
+    const tracked = ours?.[tier];
+    const name = `${label}${tier}`;
+    if (listed && !tracked) diffs.push(`${name} rates listed but not tracked`);
+    if (tracked && !listed) diffs.push(`${name} rates tracked but not listed`);
+    if (listed && tracked) {
+      diffs.push(...rateDiffs(provider, tracked.rates, listed.rates, `${name} `));
+      if (listed.long && tracked.long) diffs.push(...rateDiffs(provider, tracked.long, listed.long, `${name} long-context `));
+      if (listed.long && !tracked.long) diffs.push(`${name} long-context rates listed but not tracked`);
+      if (tracked.long && !listed.long) diffs.push(`${name} long-context rates tracked but not listed`);
+    }
+  }
+  return diffs;
+}
+
+const pacificDay = (time: number) => new Intl.DateTimeFormat('en-CA', { timeZone: OPENAI_TIME_ZONE }).format(time);
+/** The Pacific day an instant starts, or null when it is not that day's midnight. */
+function pacificStart(from: string): string | null {
+  const time = Date.parse(from);
+  const day = pacificDay(time);
+  return pacificDay(time - 1) === day ? null : day;
+}
+
+/** Differences between the page's scheduled rates and our next dated change, in the tiers the page schedules. */
+function scheduledDiffs(provider: string, ours: Tracked['next'], page: PagePrice['next']): string[] {
+  const start = ours?.from ? pacificStart(ours.from) ?? ours.from : null;
+  if (!page) return start ? [`scheduled rates from ${start} tracked but not listed`] : [];
+  if (!start) return [`scheduled rates from ${page.from} listed but not tracked`];
+  const tiers = Object.fromEntries(Object.keys(page.tiers).map((tier) => [tier, ours?.tiers?.[tier as PriceTier]]));
+  return [...(start === page.from ? [] : [`scheduled rates start ${start} → ${page.from} (Pacific)`]),
+    ...tierDiffs(provider, tiers, page.tiers, 'scheduled ')];
+}
+
 /** Markdown lines describing how one source's page differs from the table; empty when it matches. */
-export function compare(source: Pick<Source, 'name' | 'url' | 'provider' | 'owns'>, page: Page, ours: Map<string, { rates: Rates; long?: Rates; tiers?: { fast?: TierPrice; flex?: TierPrice } }>): string[] {
+export function compare(source: Pick<Source, 'name' | 'url' | 'provider' | 'owns'>, page: Page, ours: Map<string, Tracked>): string[] {
   const tracked = [...ours.keys()].filter(source.owns);
   if (!tracked.some((id) => page.has(id))) throw new Error(`${source.name}: no tracked model found on the page; its layout may have changed`);
   const lines: string[] = [];
@@ -152,19 +227,9 @@ export function compare(source: Pick<Source, 'name' | 'url' | 'provider' | 'owns
     if (!mine) { lines.push(`- **New:** \`${id}\` input ${fmt(p.rates.input)}, output ${fmt(p.rates.output)}, cache read ${fmt(p.rates.cacheRead)}`); continue; }
     const diffs = [...rateDiffs(source.provider, mine.rates, p.rates, ''),
       ...(p.long && mine.long ? rateDiffs(source.provider, mine.long, p.long, 'long-context ') : []),
-      ...(p.long && !mine.long ? ['long-context rates listed but not tracked'] : [])];
-    for (const tier of ['fast', 'flex'] as const) {
-      const listed = p.tiers?.[tier];
-      const tracked = mine.tiers?.[tier];
-      if (listed && !tracked) diffs.push(`${tier} rates listed but not tracked`);
-      if (tracked && !listed) diffs.push(`${tier} rates tracked but not listed`);
-      if (listed && tracked) {
-        diffs.push(...rateDiffs(source.provider, tracked.rates, listed.rates, `${tier} `));
-        if (listed.long && tracked.long) diffs.push(...rateDiffs(source.provider, tracked.long, listed.long, `${tier} long-context `));
-        if (listed.long && !tracked.long) diffs.push(`${tier} long-context rates listed but not tracked`);
-        if (tracked.long && !listed.long) diffs.push(`${tier} long-context rates tracked but not listed`);
-      }
-    }
+      ...(p.long && !mine.long ? ['long-context rates listed but not tracked'] : []),
+      ...tierDiffs(source.provider, mine.tiers, p.tiers, ''),
+      ...scheduledDiffs(source.provider, mine.next, p.next)];
     if (diffs.length) lines.push(`- **Changed:** \`${id}\` ${diffs.join('; ')}`);
   }
   // Models dropped from the page stay priced for past requests, so they need no action.
@@ -207,7 +272,7 @@ export function checkSource(source: Pick<Source, 'name' | 'url' | 'provider' | '
 }
 
 async function main(): Promise<void> {
-  const ours = latestPrices();
+  const ours = listedPrices(Date.now());
   const report: string[] = [];
   let complete = true;
   for (const source of SOURCES) {

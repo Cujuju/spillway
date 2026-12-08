@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ClientLogWatcher } from './clientLogWatcher';
 import { clientLogKey, isClientLogFile, shouldSkipClientLogPath, t3UserdataDir, type ClientLogProvider } from './clientLogPaths';
 import { readAllAntigravityParents } from './antigravityParents';
-import { clientFileWork, clientLogFiles, importClientFile, isDirectory, type ImportSink } from './clientLogImport';
+import { awaitingConversation, clientFileWork, clientLogFiles, importClientFile, isDirectory, type ImportSink } from './clientLogImport';
 export { clientLogFiles, importClientFile, readAntigravityOAuthEmail, type Checkpoint, type ImportSink } from './clientLogImport';
 
 /** Batch streaming appends at the existing cadence. */
@@ -34,7 +34,7 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
   let active = false;
   let debouncing = false;
   const roots = clientLogRoots().map((root) => {
-    const state = { ...root, dirty: new Map<string, string>(), watched: false, reconcile: true, refreshWatch: false, lastReconcile: 0 };
+    const state = { ...root, dirty: new Map<string, string>(), awaiting: new Map<string, string>(), watched: false, reconcile: true, refreshWatch: false, lastReconcile: 0 };
     const watcher = new ClientLogWatcher(root.dir, (file) => state.dirty.set(clientLogKey(file), file),
       () => requestReconcile(state), (file) => isClientLogFile(file, root.provider), (file) => shouldSkipClientLogPath(file, root.provider));
     return Object.assign(state, { watcher });
@@ -68,12 +68,16 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
     const queue = async (file: string, root: (typeof roots)[number]) => {
       // A failed check falls through to the import, which records the error for this file.
       const work = await clientFileWork(file, sink).catch(() => 'import' as const);
+      if (work === 'skip') await trackAwaiting(file, root);
       if (work === 'directory') await walk(file, root);
       else if (work === 'import' && !queued.has(path.resolve(file))) {
         queued.add(path.resolve(file));
         pending.push({ file, root });
         state.filesTotal++;
       }
+    };
+    const trackAwaiting = async (file: string, root: (typeof roots)[number]) => {
+      if (root.provider === 'antigravity' && await awaitingConversation(file, sink).catch(() => false)) root.awaiting.set(clientLogKey(file), file);
     };
     let lastProgress = 0;
     const reportProgress = (force = false) => {
@@ -102,8 +106,10 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
       });
       for (const { root, reconcile, refreshWatch } of work) {
         if (stopped) return;
-        const dirtyFiles = [...root.dirty.values()];
+        // Logs awaiting agy's database are checked each poll: the watcher sees only the logs, not the database.
+        const dirtyFiles = [...root.dirty.values(), ...root.awaiting.values()];
         root.dirty.clear();
+        root.awaiting.clear();
         const polling = root.watcher.fallback;
         const periodic = root.watcher.needsPeriodicReconcile && now - root.lastReconcile >= CLIENT_LOG_RECONCILE_MS;
         try {
@@ -135,7 +141,7 @@ export function startClientLogSync(sink: ImportSink, changed: () => void, progre
         try {
           const result = await importClientFile(file, root.provider, counted, () => stopped);
           if (result === 'directory') await walk(file, root);
-          else dirty = result || dirty;
+          else { dirty = result || dirty; await trackAwaiting(file, root); }
         }
         catch (e) { root.dirty.set(clientLogKey(file), file); state.error = `Local usage import failed: ${String(e)}`; console.error('[activity]', file, e); }
         state.filesDone++;

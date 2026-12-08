@@ -1,11 +1,17 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { dbFile, secrets, localDay, activityLog, event, storedCount, daysAgo } from './activityLog.fixture';
+import { dbFile, secrets, localDay, activityLog, event, storedCount, daysAgo, retention } from './activityLog.fixture';
+import { CONVERSATION_STEPS, TRANSCRIPT_LINES, writeConversationDb } from './antigravityConversation.fixture';
+import { importClientFile, type ImportSink } from './clientLogImport';
 
 /** A transcript row as imported before agy's database was read: no thinking, no timing. */
 const agy = (at: Date, patch: Parameters<typeof event>[1] = {}) => event(at, {
   requestId: 'client-log:antigravity:step', source: 'client-log', provider: 'antigravity', model: 'gemini-4-neon', reasoningEffort: 'high',
   authIndex: null, sessionId: 'agy:conv', latencyMs: null, ttftMs: null, thinkingTokens: null, outputTokens: 50, ...patch,
 });
+const CENTURY_DAYS = 36_525;
 const enriched = { thinkingTokens: 20, latencyMs: 3000, ttftMs: 1000, workspace: 'file:///E:/work/repo' };
 const sums = () => activityLog.totalsList().reduce((n, t) => ({
   requests: n.requests + t.requests, thinking: n.thinking + t.thinkingTokens, thinkingOutput: n.thinkingOutput + t.thinkingOutputTokens,
@@ -33,6 +39,46 @@ describe('Antigravity conversation-database backfill', () => {
     activityLog.append(agy(at, enriched));
     activityLog.append(agy(at, enriched));
     expect(sums()).toMatchObject({ requests: 1, thinking: 20, latencyCount: 0 });
+  });
+
+  it('re-reads lines imported while the database was unreadable into the same rows, counted once (#533)', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'spillway-agy-store-'));
+    const sink: ImportSink = { checkpoint: (f) => activityLog.checkpoint(f), importBatch: (f, s, events) => activityLog.importBatch(f, s, events) };
+    const keptDays = retention.days;
+    // The fixture conversation is dated; keep it inside retention for a century of test runs.
+    retention.days = CENTURY_DAYS;
+    const conversation = async (id: string, readable: boolean) => {
+      const logs = path.join(root, 'antigravity-acp', 'brain', id, '.system_generated', 'logs');
+      const db = path.join(root, 'antigravity-acp', 'conversations', `${id}.db`);
+      await mkdir(logs, { recursive: true });
+      await mkdir(path.dirname(db), { recursive: true });
+      const transcript = path.join(logs, 'transcript.jsonl');
+      await writeFile(transcript, TRANSCRIPT_LINES.map((l) => JSON.stringify(l) + '\n').join(''));
+      if (readable) writeConversationDb(db, CONVERSATION_STEPS); else await writeFile(db, 'not a database');
+      return { transcript, db };
+    };
+    const lineTimes = new Set(TRANSCRIPT_LINES.map((l) => l.created_at));
+    const rows = () => [...new Set([...lineTimes].map((at) => localDay(Date.parse(at))))]
+      .flatMap((day) => activityLog.day(day, false)).filter((r) => lineTimes.has(r.at));
+    try {
+      await importClientFile((await conversation('clean', true)).transcript, 'antigravity', sink);
+      const clean = sums();
+      activityLog.clear();
+      const late = await conversation('late', false);
+      await importClientFile(late.transcript, 'antigravity', sink);
+      expect(sums()).toMatchObject({ requests: 3, thinking: 0, latencyCount: 0 });
+      const ids = rows().map((r) => r.id).sort();
+      expect(ids).toHaveLength(3);
+      await rm(late.db);
+      writeConversationDb(late.db, CONVERSATION_STEPS);
+      await importClientFile(late.transcript, 'antigravity', sink);
+      expect(sums()).toEqual(clean);
+      expect(rows().map((r) => r.id).sort()).toEqual(ids);
+      await rm(late.db);
+      writeConversationDb(late.db, CONVERSATION_STEPS);
+      await importClientFile(late.transcript, 'antigravity', sink);
+      expect(sums()).toEqual(clean);
+    } finally { retention.days = keptDays; await rm(root, { recursive: true, force: true }); }
   });
 
   it('moves a placeholder model row to the model its code names, with its price', () => {
@@ -101,7 +147,7 @@ describe('Antigravity conversation-database backfill', () => {
     const { openActivityDb } = await import('./activityDb');
     let db = openActivityDb(dbFile, secrets.databaseKey);
     try {
-      db.exec("DELETE FROM meta WHERE key = 'antigravity-conversation-db-backfill-v1'");
+      db.exec("DELETE FROM meta WHERE key = 'antigravity-conversation-db-backfill-v2'");
       db.exec(`INSERT OR REPLACE INTO client_log_checkpoints VALUES ('/agy/brain/c/.system_generated/logs/transcript.jsonl', '{}'), ('/claude/projects/p/s.jsonl', '{}')`);
     } finally { db.close(); }
     db = openActivityDb(dbFile, secrets.databaseKey);

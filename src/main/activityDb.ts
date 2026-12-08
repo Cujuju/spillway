@@ -51,8 +51,8 @@ const COMPACT_IDENTITIES = 'compact-usage-identities';
 const DRIFT_METADATA_BACKFILL = 'client-log-drift-metadata-backfilled';
 const TURN_METADATA_BACKFILL = 'client-log-turn-parent-backfilled-v1';
 const ANTIGRAVITY_EFFORT_NORMALIZED = 'antigravity-effort-normalized-v1';
-/** Antigravity transcripts re-read once from the start, so existing rows gain agy's conversation-database fields in place. */
-const ANTIGRAVITY_CONVERSATION_BACKFILL = 'antigravity-conversation-db-backfill-v1';
+/** Antigravity transcripts re-read once from the start, so existing rows gain agy's conversation-database fields in place (v2: #533). */
+const ANTIGRAVITY_CONVERSATION_BACKFILL = 'antigravity-conversation-db-backfill-v2';
 const ANTIGRAVITY_CHECKPOINT_SESSIONS = 'antigravity-checkpoint-agent-sessions-v1';
 /** Aggregated timing is proxy-only (aggregatesTiming); clears the client-log timing totals and identities gained before that. */
 const CLIENT_LOG_TIMING_CLEARED = 'client-log-timing-cleared-v1';

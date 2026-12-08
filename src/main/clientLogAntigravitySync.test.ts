@@ -168,3 +168,38 @@ it('reads Antigravity parent_conversation_id from conversation_summaries.db and 
     expect(updated.find((e) => e.sessionId === 'agy:conv-late')).toMatchObject({ parentSessionId: 'agy:conv-root', sessionKind: 'subagent' });
   } finally { log.close(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
 });
+
+it('re-imports a log awaiting its database on the next poll, which no watcher event announces (#533)', async () => {
+  const { CONVERSATION_STEPS, TRANSCRIPT_LINES, writeConversationDb } = await import('./antigravityConversation.fixture');
+  const { CLIENT_LOG_POLL_MS } = await import('./clientLogSync');
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-ag-awaiting-'));
+  for (const [name, sub] of [['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'], ['T3_USERDATA_DIR', 't3'], ['GEMINI_HOME', 'gemini']] as const) vi.stubEnv(name, path.join(dir, sub));
+  const cli = path.join(dir, 'gemini', 'antigravity-cli');
+  const logs = path.join(cli, 'brain', 'conv', '.system_generated', 'logs');
+  const db = path.join(cli, 'conversations', 'conv.db');
+  const records = new Map<string, ActivityEvent>();
+  const states = new Map<string, string>();
+  const sink: ImportSink = { checkpoint: (f) => states.get(f), importBatch: (f, s, events) => { states.set(f, s); for (const e of events) records.set(e.requestId, e); } };
+  const thinking = () => [...records.values()].filter((e) => e.sessionKind !== 'compaction').map((e) => e.thinkingTokens).sort();
+  let idle!: Promise<void>, done!: () => void;
+  const nextIdle = () => { idle = new Promise<void>((resolve) => { done = resolve; }); };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let stop: (() => Promise<void>) | undefined;
+  try {
+    await mkdir(logs, { recursive: true });
+    await mkdir(path.dirname(db));
+    await writeFile(path.join(logs, 'transcript.jsonl'), TRANSCRIPT_LINES.map((l) => JSON.stringify(l) + '\n').join(''));
+    // agy appended step 7's line before writing the step's usage.
+    writeConversationDb(db, [...CONVERSATION_STEPS.filter((s) => s.idx < 7), { idx: 7, blob: 'planner2', status: 8, metadata: null }]);
+    nextIdle();
+    stop = startClientLogSync(sink, vi.fn(), (p) => { if (p.state === 'idle') done(); });
+    await idle;
+    expect(thinking()).toEqual([215, 667, null]);
+    await rm(db);
+    writeConversationDb(db, CONVERSATION_STEPS);
+    nextIdle();
+    await vi.advanceTimersByTimeAsync(CLIENT_LOG_POLL_MS);
+    await idle;
+    expect(thinking()).toEqual([215, 323, 667]);
+  } finally { vi.useRealTimers(); await stop?.(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
+});

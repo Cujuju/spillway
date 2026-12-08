@@ -25,8 +25,8 @@ export const isAntigravityPlaceholderModel = (model: string): boolean => model.s
 const STEP_TYPES: Record<string, number> = { PLANNER_RESPONSE: CORTEX_STEP_TYPE.PLANNER_RESPONSE, CHECKPOINT: CORTEX_STEP_TYPE.CHECKPOINT };
 const STATUS_NAMES = new Map<number, string>(Object.entries(CORTEX_STEP_STATUS).map(([name, value]) => [value, name]));
 const TYPE_NAMES = new Map<number, string>(Object.entries(STEP_TYPES).map(([name, value]) => [value, name]));
-/** Compaction requests get their own session under the conversation, like Claude Code's compaction agents. */
-const CHECKPOINT_SESSION_SUFFIX = ':checkpoint';
+/** Compaction requests get the `:agent:` child session form under the conversation, like Claude Code's compaction agents. */
+export const CHECKPOINT_SESSION_SUFFIX = ':agent:checkpoint';
 const SECOND_MS = 1000;
 
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0;

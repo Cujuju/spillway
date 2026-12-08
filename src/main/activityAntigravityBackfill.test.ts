@@ -52,6 +52,24 @@ describe('Antigravity conversation-database backfill', () => {
     expect(sums()).toMatchObject({ requests: 1, thinking: 0 });
   });
 
+  it('moves legacy checkpoint sessions to the :agent: child form on requests and identities', async () => {
+    const at = daysAgo(0);
+    activityLog.append(agy(at, { requestId: 'client-log:antigravity:cp', sessionId: 'agy:conv:checkpoint', parentSessionId: 'agy:conv', sessionKind: 'compaction' }));
+    activityLog.append(agy(at, { requestId: 'client-log:antigravity:main' }));
+    activityLog.close();
+    const { openActivityDb } = await import('./activityDb');
+    let db = openActivityDb(dbFile, secrets.databaseKey);
+    try { db.exec("DELETE FROM meta WHERE key = 'antigravity-checkpoint-agent-sessions-v1'"); } finally { db.close(); }
+    db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      const sessions = (sql: string) => (db.prepare(sql).all() as { s: string }[]).map((r) => r.s).sort();
+      expect(sessions("SELECT json_extract(event, '$.sessionId') AS s FROM requests")).toEqual(['agy:conv', 'agy:conv:agent:checkpoint']);
+      expect(sessions("SELECT json_extract(event, '$.sessionId') AS s FROM usage_identities")).toEqual(['agy:conv', 'agy:conv:agent:checkpoint']);
+      // Both share the conversation's fallback session once the child form normalizes.
+      expect(sessions("SELECT json_extract(fallback_key, '$[0]') AS s FROM usage_identities")).toEqual(['agy:conv', 'agy:conv']);
+    } finally { db.close(); }
+  });
+
   it('re-reads Antigravity transcripts once from the start after upgrading', async () => {
     activityLog.close();
     const { openActivityDb } = await import('./activityDb');

@@ -95,15 +95,16 @@ describe('Antigravity migration, account backfill, covering indexes and WAL read
       const transcript = path.join(logDir, 'transcript.jsonl');
       writeFileSync(path.join(agDir, 'antigravity-acp', 'antigravity-oauth-token'), JSON.stringify({ id_token_email: 'owner@example.com' }));
       const at = daysAgo(0);
-      activityLog.importBatch(transcript, 'done', [event(at, {
-        requestId: 'ag-unattributed', source: 'client-log', provider: 'antigravity', client: 'antigravity-acp',
-        sessionId: 'agy:sess-1', model: 'gemini-4-neon', reasoningEffort: 'high', authIndex: null,
-        inputTokens: 100_000, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 10_000,
-      })]);
-      expect(activityLog.day(localDay(at.getTime()))[0]?.authIndex).toBeNull();
+      const unattributed = { source: 'client-log', provider: 'antigravity', client: 'antigravity-acp', model: 'gemini-4-neon', reasoningEffort: 'high', authIndex: null } as const;
+      activityLog.importBatch(transcript, 'done', [
+        event(at, { ...unattributed, requestId: 'ag-unattributed', sessionId: 'agy:sess-1', inputTokens: 100_000, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 10_000 }),
+        // Its compaction checkpoint, a child session of the conversation, shares the conversation's login.
+        event(at, { ...unattributed, requestId: 'ag-checkpoint', sessionId: 'agy:sess-1:agent:checkpoint', parentSessionId: 'agy:sess-1', sessionKind: 'compaction', outputTokens: 7 }),
+      ]);
+      expect(activityLog.day(localDay(at.getTime())).map((e) => e.authIndex)).toEqual([null, null]);
       expect(await activityLog.setAccountMap({ 'antigravity:owner@example.com': 'cred-ag-9' })).toBe(true);
-      expect(activityLog.day(localDay(at.getTime()))[0]?.authIndex).toBe('cred-ag-9');
-      expect(activityLog.totalsList()).toEqual([expect.objectContaining({ authIndex: 'cred-ag-9', requests: 1 })]);
+      expect(activityLog.day(localDay(at.getTime())).map((e) => e.authIndex)).toEqual(['cred-ag-9', 'cred-ag-9']);
+      expect(activityLog.totalsList()).toEqual([expect.objectContaining({ authIndex: 'cred-ag-9', requests: 2 })]);
       // Idempotent once attributed.
       expect(await activityLog.setAccountMap({ 'antigravity:owner@example.com': 'cred-ag-9' })).toBe(false);
     } finally { rmSync(agDir, { recursive: true, force: true }); }

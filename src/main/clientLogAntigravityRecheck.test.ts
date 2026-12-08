@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { ActivityEvent } from '@shared/types';
 import { CONVERSATION_STEPS, TRANSCRIPT_LINES, writeConversationDb, type FixtureStep } from './antigravityConversation.fixture';
 import { awaitingConversation, clientFileWork, importClientFile, type Checkpoint, type ImportSink } from './clientLogImport';
+import { clientLogKey } from './clientLogPaths';
 
 const CONVERSATION = 'conv-1';
 /** Status agy gives a planner step while it streams; its usage arrives with DONE. */
@@ -35,7 +36,7 @@ const replaceDb = async (steps: FixtureStep[] | 'corrupt') => {
   else writeConversationDb(database, steps);
 };
 const byStep = (step: number) => [...records.values()].find((e) => e.at === TRANSCRIPT_LINES.find((l) => l.step_index === step)!.created_at)!;
-const checkpointOf = (file = transcript): Checkpoint => JSON.parse(states.get(file)!);
+const checkpointOf = (file = transcript): Checkpoint => JSON.parse(states.get(clientLogKey(file))!);
 const transcriptIds = () => new Set([2, 7, 8].map((s) => byStep(s).requestId));
 const enriched = (step: number) => ({ thinking: byStep(step).thinkingTokens, latency: byStep(step).latencyMs });
 

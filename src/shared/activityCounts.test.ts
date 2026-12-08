@@ -58,11 +58,11 @@ describe('activity counts', () => {
     expect(withCountsFilled({ provider: 'x', model: 'y', requests: 3 }, '2026-10-26T12:00:00Z').unpricedRequests).toBe(3);
   });
 
-  it('prices effective models and counts only measured timings, preserving sums through merges', () => {
+  it('prices effective models and counts only proxy-measured timings, preserving sums through merges', () => {
     const c = emptyCounts();
     addEvent(c, event({ model: 'coding', effectiveModel: 'claude-opus-5-5', latencyMs: 100, ttftMs: 20 }));
     addEvent(c, event({ model: 'coding', effectiveModel: 'claude-opus-5-5', latencyMs: 900, ttftMs: null }));
-    addEvent(c, event({ source: 'client-log', latencyMs: 0, ttftMs: null }));
+    addEvent(c, event({ source: 'client-log', latencyMs: 500, ttftMs: 100 }));
     addEvent(c, event({ latencyMs: null, ttftMs: null }));
     addEvent(c, event({ failed: true, latencyMs: 5, ttftMs: 2 }));
     expect(c).toMatchObject({ requests: 5, failed: 1, latencyCount: 2, latencySumMs: 1000, ttftCount: 1, ttftSumMs: 20, unpricedRequests: 0 });

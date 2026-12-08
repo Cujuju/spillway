@@ -15,13 +15,14 @@ const sums = () => activityLog.totalsList().reduce((n, t) => ({
 describe('Antigravity conversation-database backfill', () => {
   beforeEach(() => activityLog.clear());
 
-  it('fills thinking, timing and workspace onto the existing row and its totals, once', () => {
+  it('fills thinking, timing and workspace onto the existing row, and thinking into its totals, once', () => {
     const at = daysAgo(0);
     activityLog.append(agy(at));
     activityLog.append(agy(at, enriched));
     activityLog.append(agy(at, enriched));
     expect(storedCount()).toBe(1);
-    expect(sums()).toEqual({ requests: 1, thinking: 20, thinkingOutput: 50, latencyCount: 1, latencySumMs: 3000, ttftCount: 1 });
+    // Aggregated timing is proxy-only; agy's timing stays on the row.
+    expect(sums()).toEqual({ requests: 1, thinking: 20, thinkingOutput: 50, latencyCount: 0, latencySumMs: 0, ttftCount: 0 });
     expect(activityLog.day(localDay(at.getTime()), false)[0]).toMatchObject(enriched);
   });
 
@@ -31,7 +32,7 @@ describe('Antigravity conversation-database backfill', () => {
     activityLog.prune();
     activityLog.append(agy(at, enriched));
     activityLog.append(agy(at, enriched));
-    expect(sums()).toMatchObject({ requests: 1, thinking: 20, latencyCount: 1 });
+    expect(sums()).toMatchObject({ requests: 1, thinking: 20, latencyCount: 0 });
   });
 
   it('moves a placeholder model row to the model its code names, with its price', () => {
@@ -68,6 +69,31 @@ describe('Antigravity conversation-database backfill', () => {
       // Both share the conversation's fallback session once the child form normalizes.
       expect(sessions("SELECT json_extract(fallback_key, '$[0]') AS s FROM usage_identities")).toEqual(['agy:conv', 'agy:conv']);
     } finally { db.close(); }
+  });
+
+  it('clears client-log timing from totals and identities once, keeping proxy timing and the row', async () => {
+    const at = daysAgo(0);
+    activityLog.append(agy(at, enriched));
+    activityLog.append(event(at, { requestId: 'proxy-timed', latencyMs: 800, ttftMs: 200 }));
+    activityLog.close();
+    const { openActivityDb } = await import('./activityDb');
+    const timing = "'$.latencyCount', 1, '$.latencySumMs', 3000, '$.ttftCount', 1, '$.ttftSumMs', 1000";
+    let db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      // What the import before this contract stored.
+      db.exec(`UPDATE activity_totals SET total = json_set(total, ${timing}) WHERE json_extract(total, '$.source') = 'client-log';
+        UPDATE usage_identities SET event = json_set(event, ${timing}) WHERE source = 'client-log';
+        DELETE FROM meta WHERE key = 'client-log-timing-cleared-v1';`);
+    } finally { db.close(); }
+    db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      expect(db.prepare("SELECT json_extract(event, '$.latencyCount') AS n FROM usage_identities WHERE source = 'client-log'").get()).toEqual({ n: 0 });
+    } finally { db.close(); }
+    expect(sums()).toMatchObject({ requests: 2, latencyCount: 1, latencySumMs: 800, ttftCount: 1 });
+    // A later re-read moves nothing negative.
+    activityLog.append(agy(at, { ...enriched, thinkingTokens: null }));
+    expect(sums()).toMatchObject({ requests: 2, latencyCount: 1, latencySumMs: 800 });
+    expect(activityLog.day(localDay(at.getTime()), false).find((e) => e.source === 'client-log')).toMatchObject({ latencyMs: 3000, ttftMs: 1000 });
   });
 
   it('re-reads Antigravity transcripts once from the start after upgrading', async () => {

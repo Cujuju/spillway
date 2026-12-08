@@ -1,5 +1,5 @@
 import type { SessionKind } from '@shared/types';
-import { addDecodeSample, emptyDecodeCounts } from '@shared/activityCounts';
+import { addDecodeSample, aggregatesTiming, emptyDecodeCounts } from '@shared/activityCounts';
 import { decodeSample } from '@shared/decodeSpeed';
 import { promptTokens } from '@shared/modelPrices';
 import { isSubagentSession, traceNodeId, type TraceAttempt, type TraceMetrics, type TraceNode } from '@shared/sessionTrace';
@@ -77,8 +77,7 @@ export function traceNodes(observations: TraceAttempt[]): TraceNode[] {
     else m.missingUsage++;
     if (a.costUsd !== null) { m.priced++; m.costUsd = (m.costUsd ?? 0) + a.costUsd; }
     else if (a.tokens) m.unpriced++;
-    // Client-log attempts carry timing only when the client measured it.
-    if (a.failed === false) {
+    if (a.failed === false && aggregatesTiming(a.source)) {
       if (a.latencyMs !== null && a.latencyMs > 0) { m.latencyCount++; m.latencySumMs += a.latencyMs; }
       if (a.ttftMs !== null && a.ttftMs > 0) { m.ttftCount++; m.ttftSumMs += a.ttftMs; }
     }

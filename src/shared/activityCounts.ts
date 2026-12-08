@@ -59,6 +59,12 @@ export function addDecodeSample(row: DecodeCounts, sample: DecodeSample | null, 
   row.measuredDecodeTokens += counted.measuredDecodeTokens ?? measured?.tokens ?? 0;
 }
 
+/**
+ * Latency and TTFT aggregates measure the proxy's span. Client-log timing (agy: step created to stream end, canceled steps too)
+ * is a different span, so it stays on its request row.
+ */
+export const aggregatesTiming = (source: ActivityEvent['source'] | null | undefined): boolean => source !== 'client-log';
+
 /** Adds one request, priced on its own so long-prompt rates apply. */
 export function addEvent(row: ActivityCounts, e: ActivityEvent & Partial<DecodeCounts & Pick<ActivityCounts,
   'latencyCount' | 'latencySumMs' | 'ttftCount' | 'ttftSumMs'>>): void {
@@ -68,8 +74,7 @@ export function addEvent(row: ActivityCounts, e: ActivityEvent & Partial<DecodeC
   row.outputTokens += e.outputTokens;
   row.cachedTokens += e.cachedTokens;
   row.cacheWriteTokens += e.cacheWriteTokens;
-  // Client logs count timing only when they measured it (Antigravity's step timestamps); decodeSample still skips them.
-  if (!e.failed) {
+  if (!e.failed && aggregatesTiming(e.source)) {
     const latency = Number.isFinite(e.latencyMs) && e.latencyMs! > 0;
     const ttft = Number.isFinite(e.ttftMs) && e.ttftMs! > 0;
     row.latencyCount += e.latencyCount ?? (latency ? 1 : 0);

@@ -2,7 +2,7 @@ import type { Db } from './activityDb';
 import { DAY_KEY } from './activityDb';
 import { scopeClause } from './activityStore';
 import { normalizeScope } from '@shared/activityScope';
-import { emptyDecodeCounts, localDay } from '@shared/activityCounts';
+import { aggregatesTiming, emptyDecodeCounts, localDay } from '@shared/activityCounts';
 import { decodeSample } from '@shared/decodeSpeed';
 import { diffRequestSettings, type RequestSettings } from '@shared/requestSettings';
 import type { DriftQuery, DriftReport, DriftDay, DriftSeries } from '@shared/drift';
@@ -84,7 +84,7 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     }
     if (day < group.firstDay) group.firstDay = day;
     const stats = group.series.days[index]!;
-    // Client logs record only completed replies, so observed attempts and timings come from the proxy.
+    // Client logs record only completed replies, so observed attempts come from the proxy.
     const observed = e.source !== 'client-log';
     if (observed) stats.observedAttempts++;
     if (e.failed) { stats.failed++; continue; }
@@ -96,8 +96,8 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
       stats.thinkingKnown++;
       if (e.thinkingTokens === 0) stats.noThinking++;
     }
-    if (observed && e.stream === true && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
-    if (observed && e.latencyMs != null) { add(stats, 'latencySumMs', e.latencyMs); stats.latencyCount++; }
+    if (aggregatesTiming(e.source) && e.stream === true && e.ttftMs != null) { add(stats, 'ttftSumMs', e.ttftMs); stats.ttftCount++; }
+    if (aggregatesTiming(e.source) && e.latencyMs != null) { add(stats, 'latencySumMs', e.latencyMs); stats.latencyCount++; }
     const decode = decodeSample(e);
     if (decode?.basis === 'measured') {
       add(stats, 'measuredDecodeTokens', decode.tokens);

@@ -54,6 +54,9 @@ const ANTIGRAVITY_EFFORT_NORMALIZED = 'antigravity-effort-normalized-v1';
 /** Antigravity transcripts re-read once from the start, so existing rows gain agy's conversation-database fields in place. */
 const ANTIGRAVITY_CONVERSATION_BACKFILL = 'antigravity-conversation-db-backfill-v1';
 const ANTIGRAVITY_CHECKPOINT_SESSIONS = 'antigravity-checkpoint-agent-sessions-v1';
+/** Aggregated timing is proxy-only (aggregatesTiming); clears the client-log timing totals and identities gained before that. */
+const CLIENT_LOG_TIMING_CLEARED = 'client-log-timing-cleared-v1';
+const ZERO_TIMING = "'$.latencyCount', 0, '$.latencySumMs', 0, '$.ttftCount', 0, '$.ttftSumMs', 0";
 const INCREMENTAL_VACUUM = 'incremental-vacuum-enabled';
 
 /** A conversation's requests on one model (the proxy binds each model separately); queries must use this exact text to use its index. */
@@ -205,6 +208,11 @@ export function openActivityDb(file: string, hexKey: string): Db {
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(ANTIGRAVITY_CHECKPOINT_SESSIONS)) {
         migrateAntigravityCheckpointSessions(db);
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(ANTIGRAVITY_CHECKPOINT_SESSIONS, '1');
+      }
+      if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(CLIENT_LOG_TIMING_CLEARED)) {
+        db.exec(`UPDATE activity_totals SET total = json_set(total, ${ZERO_TIMING}) WHERE json_extract(total, '$.source') = 'client-log';
+          UPDATE usage_identities SET event = json_set(event, ${ZERO_TIMING}) WHERE source = 'client-log';`);
+        db.prepare('INSERT INTO meta VALUES (?, ?)').run(CLIENT_LOG_TIMING_CLEARED, '1');
       }
       // Group-first avoids sorting every identity; time-first also supports bounded range scans.
       db.exec(`CREATE INDEX IF NOT EXISTS usage_coverage ON usage_identities (source, at, provider, client, matched);

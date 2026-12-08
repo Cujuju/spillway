@@ -1,3 +1,4 @@
+import { promptTokens } from '@shared/modelPrices';
 import { RHYTHM_LOOKBACK_DAYS, type ActivityBucket } from '@shared/types';
 export { RHYTHM_LOOKBACK_DAYS } from '@shared/types';
 
@@ -29,7 +30,7 @@ export function rhythmProfile(buckets: ActivityBucket[], provider: string, now: 
   const costHours = Array<number>(24).fill(0);
   let fullyPriced = true;
   for (const b of evidence) {
-    const tokens = Math.max(0, b.inputTokens + b.outputTokens + b.cachedTokens + b.cacheWriteTokens);
+    const tokens = Math.max(0, promptTokens(b.provider, b) + b.outputTokens);
     if (tokens <= 0) continue;
     const cost = b.costUsd;
     const priced = Number.isFinite(cost) && cost >= 0 && b.unpricedRequests === 0;

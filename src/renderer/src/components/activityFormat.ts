@@ -1,7 +1,7 @@
 import { pooledSpeed } from '../lib/streamSpeed';
 import type { ActivityCounts } from '@shared/types';
 import type { Metric, Summary } from '../lib/activityStats';
-import { metricValue } from '../lib/activityStats';
+import { metricValue, UNCACHED_INPUT_LABEL } from '../lib/activityStats';
 import { compactNumber, pct, tokPerSec, usd } from '../lib/format';
 import type { TipRow } from './ChartTip';
 import { appLocale } from '@shared/timeFormat';
@@ -24,7 +24,7 @@ export const countRows = (s: Summary): TipRow[] => {
   return [
     { label: 'API cost', value: costText(s) },
     { label: 'Requests', value: `${s.requests.toLocaleString(appLocale())}${s.failed ? ` (${s.failed} failed)` : ''}` },
-    { label: 'Input', value: compactNumber(s.inputTokens) },
+    { label: UNCACHED_INPUT_LABEL, value: compactNumber(s.uncachedInputTokens) },
     { label: 'Output', value: compactNumber(s.outputTokens) },
     { label: 'Cache read', value: compactNumber(s.cachedTokens) },
     { label: 'Cache write', value: compactNumber(s.cacheWriteTokens) },

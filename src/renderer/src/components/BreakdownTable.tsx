@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import { metricValue, type Metric, type Summary } from '../lib/activityStats';
+import { metricValue, UNCACHED_INPUT_LABEL, type Metric, type Summary } from '../lib/activityStats';
 import { pct } from '../lib/format';
 import { costText, formatMetric, hitRate, metricLabel } from './activityFormat';
 import { HoverTip } from './ChartTip';
@@ -7,7 +7,7 @@ import { TokenCell } from './TokenCell';
 import { ProviderGlyph } from './ui';
 import { appLocale } from '@shared/timeFormat';
 
-const NUMERIC_COLUMNS = ['Requests', 'Input', 'Output', 'Cache read', 'Cache write', 'Cache hit', 'API cost'];
+const NUMERIC_COLUMNS = ['Requests', UNCACHED_INPUT_LABEL, 'Output', 'Cache read', 'Cache write', 'Cache hit', 'API cost'];
 /** Name, the numeric columns, and Share. */
 const COLUMN_COUNT = NUMERIC_COLUMNS.length + 2;
 
@@ -39,7 +39,7 @@ export function BreakdownTable(props: { heading: string; rows: BreakdownRow[]; t
             <tr>
               <td><div class="cell-name"><Show when={r.provider}>{(p) => <ProviderGlyph provider={p()} size="sm" />}</Show><span class="tabular">{r.name || '—'}</span></div></td>
               <td class="tabular num">{r.summary.requests.toLocaleString(appLocale())}</td>
-              <TokenCell v={r.summary.inputTokens} />
+              <TokenCell v={r.summary.uncachedInputTokens} />
               <TokenCell v={r.summary.outputTokens} />
               <TokenCell v={r.summary.cachedTokens} />
               <TokenCell v={r.summary.cacheWriteTokens} provider={r.provider} />

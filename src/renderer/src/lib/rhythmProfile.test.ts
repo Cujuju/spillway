@@ -62,6 +62,13 @@ describe('rhythmProfile', () => {
     );
     expect(allZeroCost[10]).toBeCloseTo(expected);
   });
+  it('counts cache reads once for providers whose input includes them (#420)', () => {
+    const unpriced = { requests: 1, unpricedRequests: 1, costUsd: 0, provider: 'codex' };
+    const morning = evidence().map((b) => ({ ...b, ...unpriced, inputTokens: 1000, cachedTokens: 900 }));
+    const evening = evidence().map((b) => ({ ...b, ...unpriced, start: b.start + 10 * H, inputTokens: 1000 }));
+    const profile = rhythmProfile([...morning, ...evening], 'codex', NOW, utc);
+    expect(profile[10]).toBeCloseTo(profile[20]!);
+  });
   it('weights by cost when zero-cost and positive-cost buckets are all priced', () => {
     const morning = evidence().map((b) => ({ ...b, requests: 1000, unpricedRequests: 0, costUsd: 0,
       inputTokens: 1000, outputTokens: 2000, cachedTokens: 3000, cacheWriteTokens: 4000 }));

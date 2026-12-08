@@ -21,6 +21,7 @@ The 200 body is `{ threads: { <thread>: [<session>…] }, report: SessionSetRepo
 
 - **The set**: each queried session plus every descendant. A descendant is a session whose recorded `parentSessionId` is in the set (subagent, fork or compaction, followed transitively), or whose ID is `<member>:agent:<id>` (the proxy's subagent form). Links that arrive late (`relinkParents`) count from the next call on. Nothing else is summed: there are no time windows, accounts or name matches.
 - **Requests**: the retained, deduplicated rows Activity shows. A request seen by both the proxy and a client log counts once. Cost is the accounting ledger's recorded cost, else list price at the request's time; unpriced models are counted in `unpricedRequests`, not as free.
+- **Tokens**: `counts` carry each provider's raw `inputTokens`. Claude reports uncached input only; Codex, Antigravity and Gemini include cache reads. Compare input within one provider (`byModel`), not across `total`.
 - **Freshness**: the writer worker answers after every proxy event queued before the call. Client-log imports (Claude Code transcripts, Codex rollouts) can land seconds later, so read a run after it has finished.
 
 ### Retention

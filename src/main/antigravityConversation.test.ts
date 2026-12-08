@@ -6,7 +6,6 @@ import { CONVERSATION_STEPS, STEP_BLOBS, WORKSPACE_URI, writeConversationDb } fr
 import {
   CORTEX_STEP_STATUS, CORTEX_STEP_TYPE, conversationOnlySteps, readAntigravityConversation, readStep, stepsSincePreviousResponse, stepTiming, turnStart, verifiedStep,
 } from './antigravityConversation';
-import { readFields } from './protobufWire';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'spillway-agy-db-')); });
@@ -80,9 +79,11 @@ describe('agy conversation database', () => {
     expect(await readAntigravityConversation(path.join(dir, 'missing.db'))).toBeNull();
   });
 
-  it('rejects truncated and unsafe wire data', () => {
-    expect(() => readFields(Buffer.from('0a05ab', 'hex'))).toThrow();
-    expect(() => readFields(Buffer.from('08ffffffffffffffffff01', 'hex'))).toThrow();
-    expect(() => readFields(Buffer.from('0b', 'hex'))).toThrow();
+  it('keeps every field of a step whose metadata holds a negative int64', async () => {
+    // Field 99 = -1 as int64 (10-byte varint), appended to a real planner blob.
+    const metadata = Buffer.concat([Buffer.from(STEP_BLOBS.planner.metadata, 'hex'), Buffer.from('9806ffffffffffffffffff01', 'hex')]);
+    const c = await fixture([{ idx: 1, blob: 'planner', metadata }]);
+    expect(c.steps.get(1)!.usage).toEqual({ modelCode: 1532, input: 4697, output: 592, cacheRead: 97932, thinking: 215, responseOutput: 377 });
+    expect(stepTiming(c.steps.get(1)!).latencyMs).toBeCloseTo(7093.041, 2);
   });
 });

@@ -10,6 +10,7 @@ import { oldestKeptDay, preserveImportedCost } from './activityTransfer';
 import { antigravityLogContext, antigravityOAuthTokenPath, clientLogKey, type ClientLogProvider } from './clientLogPaths';
 import { readAntigravityOAuthEmail } from './clientLogSync';
 import { connectionStatements } from './connectionStatements';
+import { requestVacuum } from './freelistVacuum';
 import { matchLegacyUsage } from './legacyUsage';
 import { identityKey, reconcileUsage, rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { relinkRequestParents, relinkAntigravityAccounts, unattributedAntigravityCheckpoints } from './activityRelink';
@@ -121,7 +122,7 @@ export class ActivityRequestWriter {
         return { changed, pruned };
       }).immediate();
       if (checkpoint) this.checkpoints.set(checkpoint.file, checkpoint.state);
-      if (pruned) this.db.pragma('incremental_vacuum');
+      if (pruned) void requestVacuum(this.db);
       return changed;
     } catch (e) {
       this.totalsCache.invalidate();
@@ -252,7 +253,7 @@ export class ActivityRequestWriter {
     this.prunedOn = localDay(Date.now());
     const oldest = oldestKeptDay(Date.now(), this.retentionDays());
     this.statements.prune.run(oldest);
-    this.db.pragma('incremental_vacuum');
+    void requestVacuum(this.db);
   }
 
   clearRelinks(): void {

@@ -1,0 +1,88 @@
+import { globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3-multiple-ciphers';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { ActivityEvent } from '@shared/types';
+import { openKeyed, type Db } from './activityDb';
+import { ActivityLog } from './activityStore';
+import { requestVacuum, vacuumStep, VACUUM_SLICE_PAGES } from './freelistVacuum';
+
+const dirs: string[] = [];
+const tempDir = () => { const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-vacuum-')); dirs.push(dir); return dir; };
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+/** Enough freed pages for several bounded steps. */
+const FREED_PAGES = VACUUM_SLICE_PAGES * 4;
+const freePages = (db: Db) => Number(db.pragma('freelist_count', { simple: true }));
+function freedDb(): Db {
+  const db = new Database(path.join(tempDir(), 'vacuum.db'));
+  db.pragma('auto_vacuum = INCREMENTAL');
+  db.exec('CREATE TABLE t(v BLOB)');
+  const insert = db.prepare('INSERT INTO t VALUES (?)');
+  const pageSize = Number(db.pragma('page_size', { simple: true }));
+  db.transaction(() => { for (let i = 0; i < FREED_PAGES; i++) insert.run(Buffer.alloc(pageSize)); })();
+  db.exec('DELETE FROM t');
+  return db;
+}
+
+it('is the only code that runs incremental_vacuum', () => {
+  const offenders = globSync('src/main/**/*.ts')
+    .filter((file) => !file.endsWith('.test.ts') && path.basename(file) !== 'freelistVacuum.ts')
+    .filter((file) => readFileSync(file, 'utf8').includes('incremental_vacuum'));
+  expect(offenders).toEqual([]);
+});
+
+it('reclaims at most one slice per step', () => {
+  const db = freedDb();
+  try {
+    const before = freePages(db);
+    expect(before).toBeGreaterThan(VACUUM_SLICE_PAGES);
+    expect(vacuumStep(db)).toBe(true);
+    expect(before - freePages(db)).toBe(VACUUM_SLICE_PAGES);
+  } finally { db.close(); }
+});
+
+it('drains in steps that yield to queued work, sharing one run per connection', async () => {
+  const db = freedDb();
+  try {
+    const run = requestVacuum(db);
+    expect(requestVacuum(db)).toBe(run);
+    expect(freePages(db)).toBeGreaterThan(0);
+    const seen: number[] = [];
+    let done = false;
+    const sample = () => { if (done) return; seen.push(freePages(db)); setImmediate(sample); };
+    setImmediate(sample);
+    await run;
+    done = true;
+    expect(freePages(db)).toBe(0);
+    expect(seen.filter((n) => n > 0).length).toBeGreaterThan(1);
+  } finally { db.close(); }
+});
+
+it('stops when its connection closes', async () => {
+  const db = freedDb();
+  const run = requestVacuum(db);
+  db.close();
+  await expect(run).resolves.toBeUndefined();
+});
+
+it('returns from a retention prune before reclaiming its pages, then reclaims them in steps', async () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'activity.db');
+  const key = 'ab'.repeat(32);
+  const log = new ActivityLog({ activityDb: file, legacyActivityDir: path.join(dir, 'legacy'), databaseKey: key, retentionDays: 30 });
+  let reader: Db | undefined;
+  try {
+    const at = new Date(Date.now() - 20 * 86_400_000).toISOString();
+    const events = Array.from({ length: FREED_PAGES }, (_, i): ActivityEvent => ({
+      at, requestId: `r${i}`, source: 'client-log', upstreamId: `r${i}`, sessionId: 's', provider: 'claude', model: 'opus', client: 'claude-cli',
+      authIndex: null, selectionId: null, stream: true, failed: true, statusCode: 500, error: 'x'.repeat(4_096), latencyMs: 0, ttftMs: null,
+      inputTokens: 1, outputTokens: 1, cachedTokens: 0, cacheWriteTokens: 0, movedFrom: null, userAgent: null,
+    }));
+    log.importBatch('log', 'state', events);
+    reader = openKeyed(file, key, { readonly: true });
+    log.setRetention(10);
+    expect(freePages(reader)).toBeGreaterThan(VACUUM_SLICE_PAGES);
+    await vi.waitFor(() => expect(freePages(reader!)).toBe(0));
+  } finally { reader?.close(); log.close(); }
+});

@@ -5,6 +5,7 @@ import { pieceBytes } from './archivePieces';
 import type { ArchiveFactSink } from './archiveStore';
 import { CLICKHOUSE_CDC_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, cdcWireContent, type CdcFrameBoundary } from './clickhouseWire';
 import { connectionStatements } from './connectionStatements';
+import { vacuumStep } from './freelistVacuum';
 
 // Normalized FastCDC: 2 KiB min, 8 KiB normal (13/11-bit masks), 64 KiB max.
 export const CDC_MIN_BYTES = 2 * 1024;
@@ -46,9 +47,8 @@ CREATE TABLE IF NOT EXISTS clickhouse_cdc_chunks(
 CREATE INDEX IF NOT EXISTS clickhouse_cdc_chunks_unsent ON clickhouse_cdc_chunks(sent) WHERE sent=0;
 `;
 
-// Step sizes between writer yields: 500-row delete + 256-page vacuum steps measured 379 ms p95 on a synthetic 1M-row table.
+// Rows per delete step between writer yields; with a VACUUM_SLICE_PAGES step, measured 379 ms p95 on a synthetic 1M-row table.
 export const CDC_PRUNE_SLICE_ROWS = 500;
-const CDC_VACUUM_SLICE_PAGES = 256;
 // At most ~16k refs per pin step at CDC_MAX_REFS_PER_FACT refs per row.
 const CDC_PIN_PAGE_ROWS = 8;
 const pruneStatements = connectionStatements({
@@ -84,7 +84,6 @@ export function* pruneSentCdcChunks(db: Db, cutoff: string): Generator<void> {
     yield;
   }
 
-  const vacuum = `incremental_vacuum(${CDC_VACUUM_SLICE_PAGES})`;
   const { id: lastId } = maxId.get() as { id: number };
   let cursor = 0;
   while (cursor < lastId) {
@@ -100,18 +99,11 @@ export function* pruneSentCdcChunks(db: Db, cutoff: string): Generator<void> {
     cursor = endId;
     const ids = slice.filter(({ id }) => !pinned.has(id)).map(({ id }) => id);
     if (ids.length) remove.run(JSON.stringify(ids));
-    db.pragma(vacuum);
+    vacuumStep(db);
     yield;
   }
 
-  for (;;) {
-    const pagesBefore = Number(db.pragma('freelist_count', { simple: true }));
-    if (pagesBefore === 0) return;
-    db.pragma(vacuum);
-    const pagesAfter = Number(db.pragma('freelist_count', { simple: true }));
-    if (pagesAfter === 0 || pagesAfter >= pagesBefore) return;
-    yield;
-  }
+  while (vacuumStep(db)) yield;
 }
 
 /** Streaming FastCDC chunker; holds at most CDC_MAX_BYTES regardless of body size. */

@@ -4,7 +4,7 @@ import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
 import { startTitleExport } from './titleExport';
-import type { ActivityMethods, EvalMethods, Request, WorkerConfig } from './activityProtocol';
+import type { ActivityMethods, AppendBatchResult, EvalMethods, Request, WorkerConfig } from './activityProtocol';
 const port = parentPort!;
 installCatalogPrices((workerData as WorkerConfig).catalogPrices);
 const log = new ActivityLog(workerData as WorkerConfig, (value) => port.postMessage({ event: 'migration', value }));
@@ -60,6 +60,14 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
       else if (stored && log.lastAppendBuckets.length) port.postMessage({ event: 'buckets', value: { watermark: log.lastAppendWatermark, buckets: log.lastAppendBuckets } });
     }
     return stored;
+  },
+  appendBatch: (events) => {
+    const stored: AppendBatchResult['stored'] = [];
+    for (const e of events) {
+      try { stored.push(methods.append(e)); }
+      catch (error) { return { stored, error: error instanceof Error ? error.message : String(error) }; }
+    }
+    return { stored };
   },
   page: (q) => log.page(q), day: (...args) => log.day(...args), days: () => log.days(),
   daySummaries: (scope) => log.daySummaries(scope), totalsList: () => log.totalsList(), thinking: (q, models) => log.thinking(q, models), compare: (q, quota) => log.compare(q, quota), sessionUsage: (q, quota) => log.sessionUsage(q, quota), waste: (q) => log.waste(q),

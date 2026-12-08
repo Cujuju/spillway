@@ -2,10 +2,15 @@ import type { ActivityLog, ActivityConfig } from './activityStore';
 import type { conversationNames } from './conversationNames';
 import type { ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import type { CatalogPrices } from '@shared/modelPrices';
-import type { ActivityBucketDelta } from '@shared/types';
+import type { ActivityBucketDelta, StoredActivityEvent } from '@shared/types';
+import type { AccountedActivityEvent } from './usageLedger';
+/** Stored results for the batch's leading appends, in order; `error` is the first append that failed, which ends the batch. */
+export type AppendBatchResult = { stored: (StoredActivityEvent | null)[]; error?: string };
 export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'prune' | 'setRetention' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archiveStorage' | 'archiveExportWarning' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
   names: typeof conversationNames.names;
   activityOlderBoundaries: ActivityLog['activityOlderBoundaries'];
+  /** Wire form of queued `append` calls; ActivityRpc sends runs of them as one request. */
+  appendBatch(events: AccountedActivityEvent[]): AppendBatchResult;
   close(): Promise<void>;
 };
 export type EvalMethods = Pick<ActivityLog, 'evalList' | 'evalGet' | 'evalCreate' | 'evalRevise' | 'evalDelete' | 'evalExport' | 'evalImport'>;
@@ -18,10 +23,12 @@ export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
   'traceQuery', 'traceAttempts', 'archiveStorage',
 ]);
 /**
- * Writer calls that jump queued calls (a startup replay queues thousands of appends).
- * They act on the ClickHouse outbox as it is when they run; queued calls only add rows.
+ * Writer calls that jump queued calls (startup replay, #491): each acts on current state and
+ * needs no queued call first; capture ingest stays queued for observed thread grouping.
  */
-export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>(['clickhouseStatus', 'clickhouseRetry', 'clickhouseClear']);
+export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
+  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'archiveStatus', 'sessionUsage', 'thinking', 'compare',
+]);
 export type Request = { [K in Method]: { id: number; method: K; args: Parameters<(ActivityMethods & EvalMethods)[K]> } }[Method];
 export type Reply = { id: number; value?: unknown; error?: string };
 export type WorkerMessage = Reply | { event: 'progress'; value: ActivityImportState } | { event: 'migration'; value: ArchiveMigrationState } | { event: 'reset' } | { event: 'buckets'; value: ActivityBucketDelta };

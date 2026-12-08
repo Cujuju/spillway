@@ -2,6 +2,28 @@ import type { ActivityEvent } from '@shared/types';
 
 /** Client timestamps mark receipt; proxy timestamps can mark request start. Allows ordinary long responses on one machine. */
 export const USAGE_MATCH_TOLERANCE_MS = 5 * 60_000;
+const MS_PER_SECOND = 1000;
+/** SQLite caps a seconds fraction below the next second (date.c parseHhMmSs). */
+const SQLITE_MAX_FRACTION = 0.999;
+const SECONDS_FRACTION = /:(\d{2})\.(\d+)/;
+
+/** Milliseconds as SQLite's `unixepoch(at, 'subsec')` resolves a zoned ISO time: rounded half up (date.c computeJD), not truncated like Date.parse. */
+export function usageTimeMs(at: string): number {
+  const match = SECONDS_FRACTION.exec(at);
+  if (!match) return Date.parse(at);
+  const [text, secondsText, digits] = match as unknown as [string, string, string];
+  const seconds = Number(secondsText);
+  const wholeSecond = Date.parse(at.slice(0, match.index + 1) + secondsText + at.slice(match.index + text.length));
+  let fraction = 0;
+  let scale = 1;
+  for (const digit of digits) { fraction = fraction * 10 + Number(digit); scale *= 10; }
+  const capped = Math.min(fraction / scale, SQLITE_MAX_FRACTION);
+  return wholeSecond - seconds * MS_PER_SECOND + Math.trunc((seconds + capped) * MS_PER_SECOND + 0.5);
+}
+
+/** The one time test for proxy/client-log pairing, in JS and (via `unixepoch(at, 'subsec')`) in SQL. */
+export const withinUsageMatchWindow = (a: string, b: string): boolean => Math.abs(usageTimeMs(a) - usageTimeMs(b)) <= USAGE_MATCH_TOLERANCE_MS;
+
 export type UsageIdentity = Pick<ActivityEvent, 'upstreamId' | 'sessionId' | 'provider' | 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheWriteTokens' | 'at'>;
 export const normalizedSession = (s: string | null): string | null => s?.replace(/:agent:.*$/, '') ?? null;
 
@@ -22,7 +44,7 @@ export function sameUsage(a: UsageIdentity, b: UsageIdentity): boolean {
   return !!a.sessionId && normalizedSession(a.sessionId) === normalizedSession(b.sessionId)
     && a.inputTokens === b.inputTokens && a.outputTokens === b.outputTokens
     && a.cachedTokens === b.cachedTokens && a.cacheWriteTokens === b.cacheWriteTokens
-    && Math.abs(Date.parse(a.at) - Date.parse(b.at)) <= USAGE_MATCH_TOLERANCE_MS;
+    && withinUsageMatchWindow(a.at, b.at);
 }
 
 /** One-to-one matching preserves separate requests with identical usage. Proxy order and rows are preserved. */

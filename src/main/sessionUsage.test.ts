@@ -9,6 +9,7 @@ import type { ActivityEvent } from '@shared/types';
 import { ActivityLog } from './activityStore';
 import { openActivityDb } from './activityDb';
 import { quotaShares, SESSION_USAGE_SQL } from './sessionUsage';
+import { USAGE_MATCH_TOLERANCE_MS } from './usageMerge';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-session-usage-'));
 const RETENTION_DAYS = 30;
@@ -275,6 +276,25 @@ describe('sessionSetReport', () => {
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(cutoff - 2, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
     expect(report('claude:s:agent:new')).toMatchObject({ status: 'expired', total: null });
+  });
+
+  // SQLite's legacy matcher rounds `.000600` to `.001`, one tolerance from the client log; the replay must keep that edge to force the pairing.
+  it('keeps a pruned legacy pair on the sub-millisecond tolerance edge apart from a retained sibling pair on its row ID', () => {
+    log.prune();
+    const second = Math.floor((now - (RETENTION_DAYS + 5) * DAY_MINUTES * 60_000) / 1000) * 1000;
+    const at = (offsetMs: number, fraction: string) => `${new Date(second + offsetMs).toISOString().slice(0, 19)}.${fraction}Z`;
+    const oldProxy = log.append(event(0, { at: at(0, '000600'), upstreamId: null }))!;
+    log.append(event(0, { at: at(1000, '000'), sessionId: 'claude:other', upstreamId: 'msg_boundary', inputTokens: 3000 }));
+    const oldClient = event(0, { at: at(USAGE_MATCH_TOLERANCE_MS, '001'), sessionId: 'claude:s1', upstreamId: null, source: 'client-log' });
+    log.append(oldClient);
+    log.prune();
+    // The sibling client log is within tolerance of both proxies; the sibling proxy is beyond it from the old client log.
+    const sibling = { sessionId: 'claude:s1:agent:new', upstreamId: null };
+    expect(log.append(event(0, { ...sibling, at: at(-60_000, '000') }))?.id).toBe(oldProxy.id);
+    expect(log.append(event(0, { ...sibling, at: at(60_000, '000'), source: 'client-log' }))?.id).toBe(oldProxy.id);
+    const r = report('claude:s1');
+    expect(r).toMatchObject({ status: 'expired', expired: { requests: 1, sessions: ['claude:s1'] }, total: null });
+    expect(r.expired.costUsd).toBeCloseTo(cost(oldClient), 8);
   });
 
   it('rejects malformed queries', () => {

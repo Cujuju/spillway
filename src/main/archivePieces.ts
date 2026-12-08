@@ -250,8 +250,8 @@ export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { 
 export function refreshThread(db: Db, thread: string): void {
   threadStatements(db).refresh.run(thread, thread, thread, thread);
 }
-export function migratePieces(db: Db, progress?: (state: ArchiveMigrationState) => void): void {
-  db.exec(PIECE_SCHEMA);
+/** Adds the piece columns and index to pre-piece archive tables. Runs at database open, so every connection sees them. */
+export function upgradePieceColumns(db: Db): void {
   for (const [table, extension] of [['archive_pieces', ['sent_raw', 'INTEGER NOT NULL DEFAULT 0']], ['archive_threads', ['clickhouse_wire_version', `INTEGER NOT NULL DEFAULT ${CLICKHOUSE_WIRE_VERSION}`]]] as const) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     for (const [name, type] of [['dict', 'TEXT'], extension]) if (!columns.some((c) => c.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
@@ -259,6 +259,9 @@ export function migratePieces(db: Db, progress?: (state: ArchiveMigrationState) 
   const columns = db.prepare('PRAGMA table_info(archive_entries)').all() as { name: string }[];
   for (const [name, type] of [['thread_id', 'TEXT'], ['stored_bytes', 'INTEGER NOT NULL DEFAULT 0'], ['search_key', 'INTEGER']] as const) if (!columns.some((c) => c.name === name)) db.exec(`ALTER TABLE archive_entries ADD COLUMN ${name} ${type}`);
   db.exec('CREATE INDEX IF NOT EXISTS archive_entry_thread ON archive_entries(thread_id)');
+}
+/** Moves pre-piece bodies into pieces; the schema is already installed at open. */
+export function migratePieces(db: Db, progress?: (state: ArchiveMigrationState) => void): void {
   if (db.prepare("SELECT 1 FROM archive_meta WHERE key='piecesMigrated'").get()) return;
   const savedCursor = db.prepare("SELECT value FROM archive_meta WHERE key='pieceCursor'").get() as { value: string } | undefined;
   const [startAt, startId] = savedCursor ? JSON.parse(savedCursor.value) : ['', ''];

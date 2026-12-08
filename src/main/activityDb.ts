@@ -2,7 +2,7 @@ import { relabelIdentities, repairMatchedIdentities, type IdentityRow } from './
 import { splitAntigravityModelEffort } from './clientLogParser';
 import { clientLogKey, isClientLogFile } from './clientLogPaths';
 import { migrateAntigravityCheckpointSessions } from './activityRelink';
-import { ARCHIVE_SCHEMA } from './archiveStore';
+import { installArchiveSchema } from './archiveStore';
 import { CLICKHOUSE_SCHEMA } from './clickhouseStore';
 import { installClickHouseRecords } from './clickhouseRecords';
 import { TRACE_SCHEMA } from './traceStore';
@@ -135,7 +135,7 @@ export function openActivityDb(file: string, hexKey: string): Db {
     db.pragma('synchronous = NORMAL');
     db.transaction(() => {
       db.exec(SCHEMA);
-      db.exec(ARCHIVE_SCHEMA);
+      installArchiveSchema(db);
       for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'clickhouse_*'").all() as { name: string }[]) db.exec(`DROP TRIGGER "${row.name.replaceAll('"', '""')}"`);
       if (!db.prepare("SELECT 1 FROM archive_meta WHERE key='clickhouseV1'").get()) {
         db.exec("DROP TABLE IF EXISTS clickhouse_export; DROP TABLE IF EXISTS clickhouse_outbox; INSERT INTO archive_meta VALUES('clickhouseV1','true')");

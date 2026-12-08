@@ -22,6 +22,7 @@ const MAX_REUSE_PROBES = 16;
 export const PIECE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS archive_threads(id TEXT PRIMARY KEY,first_at TEXT NOT NULL,last_at TEXT NOT NULL,over_budget INTEGER NOT NULL DEFAULT 0,stored_bytes INTEGER NOT NULL DEFAULT 0,logical_bytes INTEGER NOT NULL DEFAULT 0,base TEXT,dict TEXT,clickhouse_wire_version INTEGER NOT NULL DEFAULT ${CLICKHOUSE_WIRE_VERSION});
 CREATE INDEX IF NOT EXISTS archive_threads_last_at ON archive_threads(last_at,id);
+CREATE INDEX IF NOT EXISTS archive_threads_over_budget ON archive_threads(id) WHERE over_budget=1;
 CREATE TABLE IF NOT EXISTS archive_pieces(id INTEGER PRIMARY KEY AUTOINCREMENT,thread_id TEXT,bytes BLOB NOT NULL,sent INTEGER NOT NULL DEFAULT 0,dict TEXT,sent_raw INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS archive_piece_thread ON archive_pieces(thread_id);
 CREATE TABLE IF NOT EXISTS archive_pins(piece_id INTEGER NOT NULL,case_id TEXT NOT NULL,PRIMARY KEY(piece_id,case_id));

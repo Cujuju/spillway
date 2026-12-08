@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS archive_entries (
 CREATE INDEX IF NOT EXISTS archive_time ON archive_entries(at, id);
 CREATE INDEX IF NOT EXISTS archive_session ON archive_entries(session_id, at, id);
 CREATE INDEX IF NOT EXISTS archive_expiry ON archive_entries(at, id) WHERE bytes > 0;
+CREATE INDEX IF NOT EXISTS archive_body_sessions ON archive_entries(session_id, bytes) WHERE bytes > 0;
 CREATE INDEX IF NOT EXISTS archive_entries_pending ON archive_entries(at, id) WHERE state='pending';
 CREATE TABLE IF NOT EXISTS archive_attempts (identity TEXT PRIMARY KEY, trace_id TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS archive_attempt_trace ON archive_attempts(trace_id);
@@ -287,13 +288,14 @@ export class ArchiveStore {
     this.lastPruned = 0;
   }
 }
-/** Read-only, so the WAL reader can answer it without queueing behind ingest. Body totals read the `bytes>0` partial index, not every entry row. */
+/** Read-only for the WAL reader; counts read covering partial indexes. A conversation is a session, else one capture, never a storage thread (one per v2 capture). */
 export function readArchiveStatus(db: Db): ArchiveStatus {
   const meta = <T>(key: string, fallback: T) => readArchiveMeta(db, key, fallback);
   return db.transaction(() => {
     const { entries } = db.prepare('SELECT count(*) AS entries FROM archive_entries').get() as { entries: number };
-    const bodies = db.prepare('SELECT count(*) AS bodies, coalesce(sum(bytes),0) AS bytes, count(DISTINCT thread_id) AS threads FROM archive_entries WHERE bytes>0').get() as { bodies: number; bytes: number; threads: number };
-    const { overBudgetThreads } = db.prepare('SELECT coalesce(sum(over_budget),0) AS overBudgetThreads FROM archive_threads').get() as { overBudgetThreads: number };
+    const bodies = db.prepare('SELECT count(*) AS bodies, coalesce(sum(bytes),0) AS bytes, count(DISTINCT session_id)+count(*)-count(session_id) AS threads FROM archive_entries WHERE bytes>0').get() as { bodies: number; bytes: number; threads: number };
+    // Legacy v1 thread IDs are `[session, model]` or `[entryId]`; the first element is the conversation.
+    const { overBudgetThreads } = db.prepare("SELECT count(DISTINCT json_extract(id,'$[0]')) AS overBudgetThreads FROM archive_threads WHERE over_budget=1").get() as { overBudgetThreads: number };
     const stored = storedBytes(db);
     return { clearPending: meta('proxyClearPending', false), policy: normalizeArchivePolicy(meta('policy', {})), entries, ...bodies, overBudgetThreads, storedBytes: stored, openBytes: stored - budgetedBytes(db),
       diffFallbacks: meta('diffFallbacks', 0), epoch: meta<string | null>('epoch', null), sequence: meta('sequence', 0), dropped: meta('dropped', 0), gaps: meta('gaps', 0), restarts: meta('restarts', 0), rejected: meta('rejected', 0) };

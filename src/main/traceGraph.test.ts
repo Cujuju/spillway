@@ -53,7 +53,7 @@ it('keeps unassigned exchanges separate, with unknown usage/outcome instead of z
     attempt('historical', null, null, { source: 'client-log', traceId: null, latencyMs: 20, ttftMs: 10 })]);
   expect(nodes).toHaveLength(3);
   expect(nodes[0]).toMatchObject({ kind: 'unassigned', id: 'trace:full-inbound-a', metrics: { missingUsage: 1, costUsd: null, tokens: null, unknownOutcomes: 1 } });
-  expect(nodes[2]).toMatchObject({ id: 'attempt:historical', attemptsWithoutTrace: 1, metrics: { importedAttempts: 1, latencyCount: 1, latencySumMs: 20, ttftCount: 1, ttftSumMs: 10 } });
+  expect(nodes[2]).toMatchObject({ id: 'attempt:historical', attemptsWithoutTrace: 1, metrics: { importedAttempts: 1, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0 } });
 });
 
 it('handles a 5,000-node chain and a closing cycle without recursion or ancestor cost propagation', () => {

@@ -134,18 +134,14 @@ export interface UsageMerge {
 }
 
 /**
- * Fills what a re-read client log adds to an unmatched identity (thinking, timing, a resolved Antigravity model) by UPDATE.
+ * Fills what a re-read client log adds to an unmatched identity (thinking, a resolved Antigravity model) by UPDATE.
  * Returns the counts to move; the caller owns the totals.
  */
 function fillAccounting(db: Db, existing: IdentityRow, e: ActivityEvent): Pick<UsageMerge, 'removeCounts' | 'removeKey' | 'addCounts' | 'addTotal'> | undefined {
   const parsed = JSON.parse(existing.event) as Record<string, unknown>;
   const old = identityEvent(existing);
-  const fresh = accountedUsage(e);
   const patch: Record<string, unknown> = {};
   if (typeof parsed.thinkingTokens !== 'number' && typeof e.thinkingTokens === 'number') patch.thinkingTokens = e.thinkingTokens;
-  if (!parsed.latencyCount && !parsed.ttftCount && (fresh.latencyCount || fresh.ttftCount)) {
-    Object.assign(patch, { latencyCount: fresh.latencyCount, latencySumMs: fresh.latencySumMs, ttftCount: fresh.ttftCount, ttftSumMs: fresh.ttftSumMs });
-  }
   const model = resolvesPlaceholder(old, e);
   if (model) Object.assign(patch, { model: e.model, ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}) });
   if (!Object.keys(patch).length) return undefined;

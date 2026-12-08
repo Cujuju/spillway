@@ -91,12 +91,12 @@ it('uses canonical reconciliation for imported/proxy usage in either arrival ord
   }
 });
 
-it('preserves recorded cost, unpriced models, absent transport, and timing a client log measured', () => {
+it('preserves recorded cost, unpriced models and absent transport; client-log timing stays out of node timing', () => {
   const { log } = setup();
   log.importEvents([{ ...event({ source: 'client-log', requestId: 'imported', effectiveModel: null, latencyMs: 999, ttftMs: 999 }), costUsd: 7, uncachedCostUsd: 8 }]);
   log.append(event({ model: 'unpriced-model', effectiveModel: null, sessionId: 'claude:unknown-price' }));
   const nodes = log.traceQuery({ ...query, source: 'all' }).nodes;
-  expect(nodes.find((n) => n.sessionId === 'claude:main')?.metrics).toMatchObject({ costUsd: 7, importedAttempts: 1, latencyCount: 1, latencySumMs: 999, ttftCount: 1, ttftSumMs: 999 });
+  expect(nodes.find((n) => n.sessionId === 'claude:main')?.metrics).toMatchObject({ costUsd: 7, importedAttempts: 1, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0 });
   expect(nodes.find((n) => n.sessionId === 'claude:unknown-price')?.metrics).toMatchObject({ costUsd: null, unpriced: 1 });
   expect(log.traceAttempts({ ...query, source: 'all', nodeId: 'session:claude:main' }).attempts[0]).toMatchObject({ downstreamTransport: null, upstreamTransport: null, latencyMs: 999, ttftMs: 999, costUsd: 7 });
 });

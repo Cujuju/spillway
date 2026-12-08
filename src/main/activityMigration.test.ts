@@ -139,20 +139,24 @@ it('keeps removal attached to the filed baseline day after a time-zone mismatch'
   expect(rows()).toEqual([old]);
 });
 
-it('rebuilds the bulk fixture with one ordered request scan', () => {
-  const hours = ['2026-10-20T12:05:00Z', '2026-10-21T12:05:00Z'].map((at) => {
+it('reads only candidate-day requests, one indexed day at a time', () => {
+  const hours = ['2026-10-20T12:05:00Z', '2026-10-22T12:05:00Z'].map((at) => {
     const events = [event(at), event(at, { failed: true })];
     events.forEach(store);
     return { ...baseline(events), start: localHourStart(Date.parse(at)) };
   });
+  // Retained days without a baseline sort before, between and after the candidates.
+  for (const at of ['2026-10-19T12:05:00Z', '2026-10-21T12:05:00Z', '2026-10-23T12:05:00Z']) store(event(at));
 
   const { reads } = traceActivitySql(db, key, (traced) => traced.transaction(() => rebuildRetainedTotals(traced))());
   const requestReads = reads.filter((sql) => /\brequests\b/i.test(sql));
-  expect(requestReads).toEqual([expect.stringMatching(/\bORDER BY day\b/i)]);
-  const plan = queryPlan(db, requestReads[0]!);
-  expect(plan.filter((detail) => /^(?:SCAN|SEARCH)\b/.test(detail))).toEqual([expect.stringMatching(/^(?:SCAN|SEARCH) requests\b/)]);
-  // Day order must come from the index, not a sort of every request.
-  expect(plan).not.toContainEqual(expect.stringMatching(/TEMP B-TREE/));
+  // Expanded SQL binds each day, so this lists every day read.
+  expect(requestReads.map((sql) => /\bday = '([^']+)'/.exec(sql)?.[1])).toEqual(['2026-10-20', '2026-10-22']);
+  for (const sql of requestReads) {
+    const plan = queryPlan(db, sql);
+    expect(plan.filter((detail) => /^(?:SCAN|SEARCH)\b/.test(detail))).toEqual([expect.stringMatching(/^SEARCH requests USING INDEX \w+ \(day=\?\)/)]);
+    expect(plan).not.toContainEqual(expect.stringMatching(/TEMP B-TREE/));
+  }
   expect(rows().sort((a, b) => a.start! - b.start!)).toEqual(hours);
 });
 

@@ -218,10 +218,10 @@ export function turnStart(conversation: AgyConversation, step: AgyStep): number 
 }
 
 /**
- * Finished statuses the transcript doesn't record (it writes model steps once, as DONE). CLEARED steps were DONE first: they
- * share the transcript's request identity, so they add nothing.
+ * Finished statuses the transcript doesn't record (it writes model steps once, as DONE). CLEARED is excluded: those steps were
+ * DONE first and already have a transcript line.
  */
-export const CONVERSATION_ONLY_STATUSES: ReadonlySet<number> = new Set([CORTEX_STEP_STATUS.CLEARED, CORTEX_STEP_STATUS.CANCELED, CORTEX_STEP_STATUS.INTERRUPTED, CORTEX_STEP_STATUS.ERROR]);
+export const CONVERSATION_ONLY_STATUSES: ReadonlySet<number> = new Set([CORTEX_STEP_STATUS.CANCELED, CORTEX_STEP_STATUS.INTERRUPTED, CORTEX_STEP_STATUS.ERROR]);
 
 /** Finished model steps with usage under a status the transcript doesn't record. */
 export const conversationOnlySteps = (conversation: AgyConversation): AgyStep[] =>

@@ -60,7 +60,7 @@ it('imports compaction checkpoints as their own session under the conversation',
   await write();
   await run();
   expect(byStep(8)).toMatchObject({
-    sessionId: `agy:${CONVERSATION}:checkpoint`, parentSessionId: `agy:${CONVERSATION}`, sessionKind: 'compaction',
+    sessionId: `agy:${CONVERSATION}:agent:checkpoint`, parentSessionId: `agy:${CONVERSATION}`, sessionKind: 'compaction',
     model: 'gemini-4-neon', reasoningEffort: 'high', thinkingTokens: 42, inputTokens: 2518 + 440290, outputTokens: 3753, ttftMs: null, turnKey: 'agy:1',
   });
 });
@@ -74,12 +74,12 @@ it('imports a canceled step only the database holds, once, under the transcript 
     sessionId: `agy:${CONVERSATION}`,
   })]);
   expect(records.size).toBe(4);
-  // A cleared step was DONE in the transcript first: the database copy takes the same request ID, so it adds nothing.
+  // A cleared step was DONE in the transcript first, so only the canceled step is synthesized from the database.
   await rm(database);
   writeConversationDb(database, CONVERSATION_STEPS.map((s) => (s.idx === 2 ? { ...s, status: CORTEX_STEP_STATUS.CLEARED } : s)));
   await importClientFile(transcript, 'antigravity', sink);
   expect(records.size).toBe(4);
-  expect(batches.at(-1)!.map((e) => e.requestId).sort()).toEqual([requestFor(2), requestFor(6)].sort());
+  expect(batches.at(-1)!.map((e) => e.requestId)).toEqual([requestFor(6)]);
 });
 
 it('leaves database fields null when the step does not match the transcript', async () => {

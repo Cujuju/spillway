@@ -1,24 +1,24 @@
 import { hash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { createZstdDecompress } from 'node:zlib';
 import { readdir, readFile, open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { antigravityConversationDbPath, antigravityLogContext, antigravityOAuthTokenPath, antigravitySummaryDbPath, clientLogKey, isClientLogFile, shouldSkipClientLogPath, type ClientLogProvider } from './clientLogPaths';
 import { fileStamp, readAntigravityParents } from './antigravityParents';
-import { readAntigravityConversation, type AgyConversation } from './antigravityConversation';
-import { conversationOnlyRecords } from './clientLogAntigravity';
-import { parseClientLine, parseClientRecord, type LogContext } from './clientLogParser';
+import { ARCHIVE_SUFFIX, archiveChunks, CHECKPOINT_ANCHOR_BYTES, PredecessorMismatch } from './clientLogArchive';
+import { readAntigravityConversation } from './antigravityConversation';
+import { awaitsConversation, conversationOnlyRecords } from './clientLogAntigravity';
+import { parseClientRecord, parseLogRecord, type LogContext } from './clientLogParser';
 import type { ActivityEvent } from '@shared/types';
 
-const CHECKPOINT_ANCHOR_BYTES = 256;
 const READ_CHUNK_BYTES = 256 * 1024;
 /** Small usage-only lines must not turn a byte-sized read into an unbounded synchronous transaction. */
 const MAX_BATCH_LINES = 128;
 /** Identity-aware checkpoints; unchanged legacy files adopt identity without replay. */
 const CHECKPOINT_VERSION = 2;
+/** First Antigravity model line read before agy's database finished its step: offset, prior context, database stamp. Re-read when the stamp changes. */
+export interface Recheck { offset: number; context: LogContext; conversation: string | null }
 /** `conversation`: stamp of agy's conversation database (null when absent) an Antigravity import last read; a change re-imports. */
-export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null }
+export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck }
 export interface ImportSink {
   checkpoint(file: string): string | undefined;
   /** False means only the checkpoint changed; void preserves sinks without accounting feedback. */
@@ -74,38 +74,11 @@ export async function* clientLogFiles(dir: string, provider: ClientLogProvider, 
   }
 }
 
-const ARCHIVE_SUFFIX = '.zst';
-/** The archive's skipped bytes differ from its plain predecessor's; nothing has been yielded yet. */
-class PredecessorMismatch extends Error {}
-
 /** Codex compresses a finished rollout in place; its archive resumes from the plain log's checkpoint. Like plain-log resumes, only the 256-byte anchor is verified. */
 function plainPredecessor(file: string, sink: ImportSink): Checkpoint | undefined {
   const saved = sink.checkpoint(clientLogKey(file.slice(0, -ARCHIVE_SUFFIX.length)));
   const cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
   return cp?.version === CHECKPOINT_VERSION && cp.anchor ? cp : undefined;
-}
-
-/** Archives resume at decompressed offsets. With `anchor`, the bytes before `offset` must hash to it before anything is yielded. */
-async function* archiveChunks(file: string, offset: number, anchor?: string): AsyncGenerator<Buffer> {
-  const input = createReadStream(file);
-  const decoded = input.pipe(createZstdDecompress());
-  input.on('error', (error) => decoded.destroy(error));
-  let tail = Buffer.alloc(0);
-  try {
-    for await (const chunk of decoded) {
-      const buffer = chunk as Buffer;
-      const skip = Math.min(offset, buffer.length);
-      offset -= skip;
-      if (anchor !== undefined) {
-        tail = Buffer.concat([tail, buffer.subarray(0, skip)]).subarray(-CHECKPOINT_ANCHOR_BYTES);
-        if (offset > 0) continue;
-        if (hash('sha256', tail) !== anchor) throw new PredecessorMismatch();
-        anchor = undefined;
-      }
-      if (skip < buffer.length) yield buffer.subarray(skip);
-    }
-    if (anchor !== undefined) throw new PredecessorMismatch();
-  } finally { input.destroy(); decoded.destroy(); }
 }
 
 interface FileCheckpoint {
@@ -138,6 +111,13 @@ async function readFileCheckpoint(file: string, sink: ImportSink): Promise<FileC
   return { key, archived, cp, info, identity };
 }
 
+/** The up to CHECKPOINT_ANCHOR_BYTES bytes before `offset`. */
+async function bytesBefore(handle: Awaited<ReturnType<typeof open>>, offset: number): Promise<Buffer> {
+  const tail = Buffer.alloc(Math.min(CHECKPOINT_ANCHOR_BYTES, offset));
+  await handle.read(tail, 0, tail.length, offset - tail.length);
+  return tail;
+}
+
 /** Stamp of the conversation database beside an Antigravity transcript; undefined for other logs. */
 async function conversationStamp(file: string, provider: ClientLogProvider | null): Promise<string | null | undefined> {
   if (provider !== 'antigravity' && !isClientLogFile(file, 'antigravity')) return undefined;
@@ -149,6 +129,14 @@ async function upToDate({ cp, info }: FileCheckpoint, file: string): Promise<boo
   if (!cp?.complete || cp.size !== info.size || cp.mtime !== info.mtimeMs) return false;
   const stamp = await conversationStamp(file, null);
   return stamp === undefined || stamp === cp.conversation;
+}
+
+/** An Antigravity log with lines awaiting its existing conversation database, which the watcher doesn't see; scans re-check it each poll. */
+export async function awaitingConversation(file: string, sink: ImportSink): Promise<boolean> {
+  const saved = sink.checkpoint(clientLogKey(file));
+  if (!saved || !(JSON.parse(saved) as Checkpoint).recheck) return false;
+  try { await stat(file); } catch (e) { if (missing(e)) return false; throw e; }
+  return !!(await conversationStamp(file, 'antigravity'));
 }
 
 /** What a scan must do with a path: import it, walk it as a directory, or skip it. Missing paths are skipped. */
@@ -184,19 +172,22 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     if (!archived) {
       handle = await open(file, 'r');
       if (cp) {
-        const tail = Buffer.alloc(Math.min(CHECKPOINT_ANCHOR_BYTES, cp.offset));
-        await handle.read(tail, 0, tail.length, cp.offset - tail.length);
+        const tail = await bytesBefore(handle, cp.offset);
         if (cp.anchor === hash('sha256', tail)) anchorTail = tail;
         else cp = undefined;
       }
     }
-    const context = cp?.context ?? {};
-    let antigravityEmail: string | null = null;
-    let conversation: AgyConversation | null = null;
     const conversationState = await conversationStamp(file, provider);
+    const conversationDb = provider === 'antigravity' ? antigravityConversationDbPath(file) : null;
+    const conversation = conversationDb && conversationState ? await readAntigravityConversation(conversationDb) : null;
+    // Lines read before the database held their steps are read again once it has changed and can be read.
+    const recheck = cp?.recheck && conversation && conversationState !== cp.recheck.conversation ? cp.recheck : undefined;
+    if (recheck && handle) anchorTail = await bytesBefore(handle, recheck.offset);
+    const context: LogContext = recheck ? structuredClone(recheck.context) : cp?.context ?? {};
+    /** The first line awaiting the database; a read that starts at the checkpoint keeps the saved one, which precedes it. */
+    let awaiting: Recheck | undefined = recheck ? undefined : cp?.recheck;
+    let antigravityEmail: string | null = null;
     if (provider === 'antigravity') {
-      const db = antigravityConversationDbPath(file);
-      conversation = db && conversationState ? await readAntigravityConversation(db) : null;
       const derived = antigravityLogContext(file);
       context.session ??= derived.session;
       context.client ??= derived.client;
@@ -224,10 +215,13 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     const conversationEvents = () => conversation
       ? conversationOnlyRecords(conversation, context, (r) => parseClientRecord(r, provider, context, conversation)) : [];
     const finishedConversation = conversationState === undefined ? {} : { conversation: conversationState };
-    let offset = cp?.offset ?? 0;
+    let offset = recheck?.offset ?? cp?.offset ?? 0;
     let position = offset;
     let pending = Buffer.alloc(0);
     let changed = false;
+    const checkpointState = (complete: boolean): Checkpoint => ({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
+      birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail),
+      ...(awaiting ? { recheck: awaiting } : {}), ...(complete ? { complete, ...finishedConversation } : {}) });
     async function* chunks(): AsyncGenerator<Buffer> {
       if (archived) { yield* archiveChunks(file, offset, predecessor?.anchor); return; }
       while (position < info.size && !stopped()) {
@@ -252,9 +246,15 @@ export async function importClientFile(file: string, provider: ClientLogProvider
           }
           end = boundary;
           const events: ActivityEvent[] = [];
-          for (const line of pending.subarray(0, end).toString('utf8').split('\n')) {
-            const e = parseClientLine(line, provider, context, conversation);
+          for (let at = 0; at < end;) {
+            const next = pending.indexOf(10, at);
+            const r = parseLogRecord(pending.subarray(at, next).toString('utf8'));
+            if (r && !awaiting && provider === 'antigravity' && awaitsConversation(r, conversation)) {
+              awaiting = { offset: offset + at, context: structuredClone(context), conversation: conversationState ?? null };
+            }
+            const e = r && parseClientRecord(r, provider, context, conversation);
             if (e) events.push(e);
+            at = next + 1;
           }
           const consumed = end + 1;
           if (!archived) {
@@ -267,8 +267,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
           // An archive reaches EOF only after decompression finishes.
           const complete = !archived && position === info.size && pending.length === 0;
           if (complete) events.push(...conversationEvents());
-          const state: Checkpoint = { version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
-            birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail), ...(complete ? { complete, ...finishedConversation } : {}) };
+          const state = checkpointState(complete);
           if (stopped()) break;
           // Resolve synchronously at commit so credential maps arriving mid-scan attribute the batch.
           applyAccountAtCommit(events);
@@ -284,8 +283,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     if (!stopped()) {
       const events = conversationEvents();
       applyAccountAtCommit(events);
-      const committed = sink.importBatch(key, JSON.stringify({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
-        birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail), complete: true, ...finishedConversation } satisfies Checkpoint), events);
+      const committed = sink.importBatch(key, JSON.stringify(checkpointState(true)), events);
       changed = (events.length > 0 && committed !== false) || changed;
     }
     return changed;

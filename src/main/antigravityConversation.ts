@@ -153,6 +153,18 @@ export async function readAntigravityConversation(file: string): Promise<AgyConv
   } catch { return null; }
 }
 
+const FINISHED_STATUSES: ReadonlySet<number> = new Set(Object.values(CORTEX_STEP_STATUS));
+/**
+ * True while the database may still gain this step's usage. agy writes the transcript line, then finished status and
+ * usage together, then the next step. Null: unreadable or absent.
+ */
+export function awaitsStep(conversation: AgyConversation | null, index: number): boolean {
+  if (!conversation) return true;
+  const step = conversation.steps.get(index);
+  if (step && FINISHED_STATUSES.has(step.status)) return false;
+  return (conversation.order.at(-1)?.index ?? -1) <= index;
+}
+
 export interface TranscriptUsage { input: number; output: number; cacheRead: number }
 
 /** A model step's usage, accepted only when it repeats the transcript's counts and adds up; otherwise null, so a format change reads as unknown. */

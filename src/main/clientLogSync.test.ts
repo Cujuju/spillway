@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { type ImportSink } from './clientLogSync';
 import type { ActivityEvent } from '@shared/types';
-import { mkdtemp, mkdir, writeFile, appendFile, rename, rm, open, stat, utimes, importClientFile, startClientLogSync, createZstdDecompress, zstdCompressSync, parseClientLine } from './clientLogSync.fixture';
+import { mkdtemp, mkdir, writeFile, appendFile, rename, rm, open, stat, utimes, importClientFile, startClientLogSync, createZstdDecompress, zstdCompressSync, parseLogRecord } from './clientLogSync.fixture';
 
 it('resumes complete UTF-8 lines, checkpoints context, tolerates truncation and deletion', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'spillway-sync-'));
@@ -47,7 +47,7 @@ it.each([false, true])('does not open or decompress a completed unchanged file (
     await writeFile(file, archive ? zstdCompressSync('{}\n{') : '{}\n{');
     await importClientFile(file, 'claude', sink);
     vi.mocked(open).mockClear();
-    vi.mocked(parseClientLine).mockClear();
+    vi.mocked(parseLogRecord).mockClear();
     vi.mocked(createZstdDecompress).mockClear();
     expect(await importClientFile(file, 'claude', sink)).toBe(false);
     expect(open).not.toHaveBeenCalled();
@@ -73,10 +73,10 @@ it.each([true, false])('resumes a compressed rollout from its plain predecessor 
     const archive = `${plain}.zst`;
     await writeFile(archive, zstdCompressSync(prefix + usage('r3')));
     await rm(plain);
-    vi.mocked(parseClientLine).mockClear();
+    vi.mocked(parseLogRecord).mockClear();
     expect(await importClientFile(archive, 'codex', sink)).toBe(true);
     // A matching prefix is skipped unparsed and its context (model) carries over; a mismatch re-imports the whole archive.
-    expect(parseClientLine).toHaveBeenCalledTimes(matches ? 1 : 5);
+    expect(parseLogRecord).toHaveBeenCalledTimes(matches ? 1 : 5);
     expect(records.size).toBe(matches ? 3 : 5);
     expect([...records.values()].every((e) => e.model === 'gpt-6.2-sol')).toBe(true);
     const archiveState = [...states].find(([key]) => key.endsWith('.zst'))![1];
@@ -141,11 +141,11 @@ it.each(['truncate', 'replace', 'backwards'])('restarts after %s even with a val
     }
     vi.mocked(open).mockClear();
     const batch = vi.spyOn(sink, 'importBatch');
-    vi.mocked(parseClientLine).mockClear();
+    vi.mocked(parseLogRecord).mockClear();
     await importClientFile(file, 'claude', sink);
     expect(open).toHaveBeenCalled();
     expect(JSON.parse(batch.mock.calls[0]![1]).offset).toBe(mode === 'backwards' ? 9 : mode === 'truncate' ? 3 : 6);
-    expect(parseClientLine).toHaveBeenCalledTimes(mode === 'backwards' ? 3 : mode === 'truncate' ? 1 : 2);
+    expect(parseLogRecord).toHaveBeenCalledTimes(mode === 'backwards' ? 3 : mode === 'truncate' ? 1 : 2);
     // A restart parses every line, even when the old anchor is still present.
     expect(JSON.parse(state!).complete).toBe(true);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -164,10 +164,10 @@ it('keeps the checkpoint when only ctime changes (metadata-only touch)', async (
     vi.mocked(stat).mockResolvedValueOnce({ ...raw, isFile: () => true, isDirectory: () => false,
       ctimeNs: raw.ctimeNs + NS_PER_SECOND } as never);
     vi.mocked(open).mockClear();
-    vi.mocked(parseClientLine).mockClear();
+    vi.mocked(parseLogRecord).mockClear();
     expect(await importClientFile(file, 'claude', sink)).toBe(false);
     expect(open).not.toHaveBeenCalled();
-    expect(parseClientLine).not.toHaveBeenCalled();
+    expect(parseLogRecord).not.toHaveBeenCalled();
     expect(JSON.parse(state!)).toMatchObject({ offset: 6, complete: true });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -316,10 +316,10 @@ it.each(['zero', 'large'])('compares %s filesystem identities without false repl
     await importClientFile(file, 'claude', sink);
     const cp = JSON.parse(state!);
     if (mode === 'zero') { cp.dev = '1'; cp.ino = '123'; state = JSON.stringify(cp); }
-    vi.mocked(open).mockClear(); vi.mocked(parseClientLine).mockClear();
+    vi.mocked(open).mockClear(); vi.mocked(parseLogRecord).mockClear();
     vi.mocked(stat).mockResolvedValueOnce({ ...info, ino: mode === 'zero' ? 0n : 9007199254740993n } as never);
     await importClientFile(file, 'claude', sink);
     expect(open).toHaveBeenCalledTimes(mode === 'zero' ? 0 : 1);
-    expect(parseClientLine).toHaveBeenCalledTimes(mode === 'zero' ? 0 : 1);
+    expect(parseLogRecord).toHaveBeenCalledTimes(mode === 'zero' ? 0 : 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

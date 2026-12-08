@@ -1,6 +1,6 @@
 import type { ActivityEvent, SessionKind } from '@shared/types';
 import {
-  conversationOnlySteps, consistentUsage, CORTEX_STEP_STATUS, CORTEX_STEP_TYPE, stepsSincePreviousResponse, stepTiming, turnStart, verifiedStep,
+  awaitsStep, conversationOnlySteps, consistentUsage, CORTEX_STEP_STATUS, CORTEX_STEP_TYPE, stepsSincePreviousResponse, stepTiming, turnStart, verifiedStep,
   CONVERSATION_ONLY_STATUSES, type AgyConversation, type AgyStep,
 } from './antigravityConversation';
 
@@ -65,6 +65,13 @@ function databaseExtras(step: AgyStep, conversation: AgyConversation): Antigravi
     ...stepTiming(step), failed, error: failed ? step.error ?? `CORTEX_STEP_STATUS_${name}` : null,
     outcome: { source: 'client-log', stopReason: done ? null : `CORTEX_STEP_STATUS_${name}`, toolErrors: since.toolErrors, interrupted: since.interrupted, toolWaitMs: since.toolWaitMs },
   };
+}
+
+/** A transcript model line whose step the database doesn't hold finished yet, so a later read may add its fields. */
+export function awaitsConversation(r: Json, conversation: AgyConversation | null): boolean {
+  const index = stepIndexOf(r);
+  return index !== null && STEP_TYPES[r.type as string] !== undefined
+    && (typeof r.input_tokens === 'number' || typeof r.output_tokens === 'number') && awaitsStep(conversation, index);
 }
 
 /** Reads one transcript record (or one synthesized from the database); null when it carries no usage. Updates `context`. */

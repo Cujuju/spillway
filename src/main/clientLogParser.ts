@@ -55,9 +55,16 @@ function claudeOutcome(context: LogContext, message: string, rawStopReason: unkn
 
 /** Stateful per-file parser; context is checkpointed alongside the byte offset. No prompt or response text is retained. */
 export function parseClientLine(line: string, provider: ClientLogProvider, context: LogContext, conversation: AgyConversation | null = null): ActivityEvent | null {
-  let r: Json;
-  try { r = JSON.parse(line); } catch { return null; }
-  return r && typeof r === 'object' ? parseClientRecord(r, provider, context, conversation) : null;
+  const r = parseLogRecord(line);
+  return r ? parseClientRecord(r, provider, context, conversation) : null;
+}
+
+/** One log line as a JSON object; null when it is not one. */
+export function parseLogRecord(line: string): Json | null {
+  try {
+    const r: unknown = JSON.parse(line);
+    return r && typeof r === 'object' ? r as Json : null;
+  } catch { return null; }
 }
 
 /** parseClientLine for a parsed record; `conversation` is agy's database for Antigravity transcripts, when readable. */

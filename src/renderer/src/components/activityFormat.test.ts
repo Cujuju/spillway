@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { usd } from '../lib/format';
 import { emptyCounts } from '@shared/activityCounts';
-import { compactNumber } from '../lib/format';
+import { compactNumber, usd } from '../lib/format';
 import { summarize, UNCACHED_INPUT_LABEL } from '../lib/activityStats';
 import { costText, countRows } from './activityFormat';
 

@@ -9,7 +9,7 @@ export type Metric = ActivityMetric;
 
 /** Raw `inputTokens` is left out: providers report it with or without cache reads (#420). */
 export interface Summary extends Omit<ActivityCounts, 'inputTokens'> {
-  /** Prompt tokens not read from or written to cache; with cache reads and writes, they make up `promptTokens`. */
+  /** Prompt tokens not read from or written to cache; with cache reads and billed cache writes, they make up `promptTokens`. */
   uncachedInputTokens: number;
   /** Tokens the model read, cached or not. */
   promptTokens: number;

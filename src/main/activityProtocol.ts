@@ -23,11 +23,11 @@ export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
   'traceQuery', 'traceAttempts', 'archiveStorage',
 ]);
 /**
- * Writer calls that jump queued calls (startup replay, #491): each acts on current state and
- * needs no queued call first; capture ingest stays queued for observed thread grouping.
+ * Writer calls that jump queued calls (startup replay, #491). Each needs no queued call first;
+ * reports accept the WAL reader's lag. Excluded: sessionUsage (docs/agent-api.md freshness), capture ingest.
  */
 export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
-  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'archiveStatus', 'sessionUsage', 'thinking', 'compare',
+  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'archiveStatus', 'thinking', 'compare',
 ]);
 export type Request = { [K in Method]: { id: number; method: K; args: Parameters<(ActivityMethods & EvalMethods)[K]> } }[Method];
 export type Reply = { id: number; value?: unknown; error?: string };

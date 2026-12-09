@@ -18,8 +18,8 @@ export function vacuumStep(db: Db): boolean {
 const running = new WeakMap<Db, Promise<void>>();
 
 /**
- * Reclaims free pages in bounded steps after the current call, yielding so queued calls run (#507).
- * One run per connection; it steps until the freelist is empty.
+ * Reclaims free pages in bounded steps after the current call, yielding to queued calls (#507).
+ * One run per connection; stops when empty, a step stalls, or the connection closes.
  */
 export function requestVacuum(db: Db): Promise<void> {
   let run = running.get(db);

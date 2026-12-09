@@ -121,10 +121,10 @@ it('sends priority calls right after the in-flight call, in their own order, and
   const rpc = new ActivityRpc(() => port);
   rpc.start();
   const append = (id: string) => rpc.call('append', { requestId: id } as import('@shared/types').ActivityEvent);
-  const calls = [append('head'), append('a'), rpc.call('archiveIngestBatch', []), append('b'), rpc.call('clickhouseClear'), rpc.call('sessionUsage', {}), append('c')];
+  const calls = [append('head'), append('a'), rpc.call('archiveIngestBatch', []), append('b'), rpc.call('clickhouseClear'), rpc.call('thinking', {} as never, []), rpc.call('sessionUsage', {}), append('c')];
   for (let i = 0; i < calls.length; i++) port.ack();
   await Promise.all(calls);
-  expect(port.sent.map(label)).toEqual([['head'], 'clickhouseClear', 'sessionUsage', ['a'], 'archiveIngestBatch', ['b', 'c']]);
+  expect(port.sent.map(label)).toEqual([['head'], 'clickhouseClear', 'thinking', ['a'], 'archiveIngestBatch', ['b'], 'sessionUsage', ['c']]);
 });
 
 it('keeps a failed append at the head ahead of a ClickHouse control', async () => {
@@ -142,22 +142,25 @@ it('keeps a failed append at the head ahead of a ClickHouse control', async () =
   expect(port.sent.map((r) => r.method)).toEqual(['appendBatch', 'appendBatch', 'clickhouseClear']);
 });
 
-it('drains a replay backlog in batches and answers a turn read after the in-flight batch', async () => {
+it('drains a replay backlog in batches; a priority call waits one batch, the Agent API read waits for every queued append', async () => {
   const port = new Port();
   const rpc = new ActivityRpc(() => port);
   rpc.start();
   const backlog = 2_000;
   const writes = Array.from({ length: backlog }, (_, i) => rpc.call('append', { requestId: String(i) } as import('@shared/types').ActivityEvent));
+  const status = rpc.call('archiveStatus');
   const usage = rpc.call('sessionUsage', {});
   // Each answer sends the next request; the loop ends once an answer sends nothing new.
   for (let answered = 0; port.sent.length > answered;) {
     answered = port.sent.length;
     port.ack({ total: 1 });
   }
+  expect(await status).toEqual({ total: 1 });
   expect(await usage).toEqual({ total: 1 });
   expect((await Promise.all(writes)).map((stored) => (stored as unknown as { id: string }).id)).toEqual(writes.map((_, i) => String(i)));
-  expect(port.sent.findIndex((r) => r.method === 'sessionUsage')).toBe(1);
-  expect(port.sent.length).toBe(2 + Math.ceil((backlog - 1) / APPEND_BATCH_EVENTS));
+  expect(port.sent.findIndex((r) => r.method === 'archiveStatus')).toBe(1);
+  expect(port.sent.at(-1)?.method).toBe('sessionUsage');
+  expect(port.sent.length).toBe(3 + Math.ceil((backlog - 1) / APPEND_BATCH_EVENTS));
 });
 
 it('acknowledges a batch up to its failed append, then retries from that append', async () => {

@@ -1,13 +1,12 @@
 import type { ArchiveMigrationState } from '@shared/ipc';
 import { durableTransaction, type Db } from './activityDb';
 import { ARCHIVE_PAGE_SIZE, CAPTURE_BODY_LIMIT, normalizeArchivePolicy, type ArchiveDetail, type ArchiveEntry, type ArchivePage, type ArchivePolicy, type ArchiveQuery, type ArchiveStatus, type CapturePage, type CaptureCut } from '@shared/archive';
-import { sessionKind, type ActivityEvent } from '@shared/types';
+import type { ActivityEvent } from '@shared/types';
+import { archiveProvenance, proxyProvenance } from '@shared/archiveExport';
 import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, storeBody, readBody, expireThread, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
 import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
 import { CLICKHOUSE_CDC_WIRE_VERSION } from './clickhouseWire';
-import { normalizeTransport } from '@shared/activityTransport';
-import { normalizeOutputTiming } from '@shared/outputTiming';
 import { readArchiveMeta, writeArchiveMeta } from './archiveMeta';
 import { backfillArchiveOutcomes, readOutcomesBeforeDrop, writeOpenSocketOutcomes, writeOutcome } from './archiveOutcomes';
 
@@ -103,14 +102,7 @@ export class ArchiveStore {
         ON CONFLICT(trace_id) DO UPDATE SET session_id=coalesce(excluded.session_id,session_id),model=excluded.model,provider=excluded.provider,client=coalesce(excluded.client,client)`)
         .run(`trace:${e.traceId}`, e.traceId, e.at, this.policy.captureBodies ? 'pending' : 'missing', this.policy.captureBodies ? 'awaiting-finalization' : 'metadata-only', e.sessionId, e.model, e.provider, e.client);
       const identity = JSON.stringify([e.requestId, e.at, e.authIndex]);
-      const text = (v: unknown) => typeof v === 'string' && v ? v.slice(0, 512) : null;
-      const measured = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
-      const outputTiming = normalizeOutputTiming(e.outputTiming);
-      const provenance = { source: 'proxy', model: text(e.model), effectiveModel: text(e.effectiveModel), reasoningEffort: text(e.reasoningEffort),
-        provider: text(e.provider), client: text(e.client), sessionId: text(e.sessionId), parentSessionId: text(e.parentSessionId), sessionKind: sessionKind(e.sessionKind),
-        failed: typeof e.failed === 'boolean' ? e.failed : null, stream: typeof e.stream === 'boolean' ? e.stream : null,
-        statusCode: measured(e.statusCode), latencyMs: measured(e.latencyMs), ttftMs: measured(e.ttftMs),
-        ...(outputTiming ? { outputTiming } : {}), ...normalizeTransport(e) };
+      const provenance = proxyProvenance({ ...e });
       const attempt = { requestId: e.requestId, selectionId: e.selectionId, at: e.at, provenance };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO archive_attempts SELECT ?,?,? WHERE (SELECT count(*) FROM archive_attempts WHERE trace_id=?) < 200').run(identity, e.traceId, JSON.stringify(attempt), e.traceId);
       if (inserted.changes) this.sink?.append({ kind: 'attempt', traceId: e.traceId!, at: e.at, captureState: '', record: { ...attempt, sessionId: e.sessionId, model: e.model, provider: e.provider, client: e.client }, content: null });
@@ -270,7 +262,10 @@ export class ArchiveStore {
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
     const r = this.db.prepare('SELECT * FROM archive_entries WHERE trace_id=?').get(traceId) as Row | undefined;
     if (!r) return null;
-    const attempts = (this.db.prepare("SELECT detail FROM archive_attempts WHERE trace_id=? ORDER BY json_extract(detail, '$.at'),identity LIMIT 200").all(traceId) as { detail: string }[]).map((a) => JSON.parse(a.detail) as ArchiveDetail['attempts'][number]);
+    const attempts = (this.db.prepare("SELECT detail FROM archive_attempts WHERE trace_id=? ORDER BY json_extract(detail, '$.at'),identity LIMIT 200").all(traceId) as { detail: string }[]).map((a) => {
+      const link = JSON.parse(a.detail) as ArchiveDetail['attempts'][number];
+      return { ...link, provenance: archiveProvenance(link.provenance) ?? undefined };
+    });
     return { ...entry(r), ...EMPTY_DETAIL, ...readBody(this.db, r.detail), attempts };
   }
   status(): ArchiveStatus { return readArchiveStatus(this.db); }

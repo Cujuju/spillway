@@ -2,17 +2,13 @@ import type { ArchiveStore } from './archiveStore';
 import type { Db } from './activityDb';
 import { DIAGNOSTIC_LIMITS, type DiagnosticSource, type DiagnosticAttempt } from '@shared/diagnosticBundle';
 import type { ActivityEvent } from '@shared/types';
-import { normalizeTransport } from '@shared/activityTransport';
+import { proxyProvenance } from '@shared/archiveExport';
+import type { ArchiveDetail } from '@shared/archive';
 
-type RetainedLink = { requestId: string; selectionId: string | null; at: string; provenance?: Partial<DiagnosticAttempt> | null };
-function fromLink(link: RetainedLink): DiagnosticAttempt {
-  const p = link.provenance?.source === 'proxy' ? link.provenance : undefined;
-  return { requestId: link.requestId, selectionId: link.selectionId, at: link.at, metadataSource: p ? 'archive-link' : 'unavailable',
-    model: p?.model ?? null, effectiveModel: p?.effectiveModel ?? null, reasoningEffort: p?.reasoningEffort ?? null,
-    provider: p?.provider ?? null, client: p?.client ?? null, sessionId: p?.sessionId ?? null, parentSessionId: p?.parentSessionId ?? null,
-    failed: p?.failed ?? null, statusCode: p?.statusCode ?? null, latencyMs: p?.latencyMs ?? null, ttftMs: p?.ttftMs ?? null,
-    ...normalizeTransport(p ?? {}),
-  };
+/** Attempt whose Activity row expired: only its archived provenance remains (normalized by `ArchiveStore.detail`). */
+function fromLink(link: ArchiveDetail['attempts'][number]): DiagnosticAttempt {
+  const p = link.provenance;
+  return { requestId: link.requestId, selectionId: link.selectionId, at: link.at, metadataSource: p ? 'archive-link' : 'unavailable', ...(p ?? proxyProvenance({})) };
 }
 
 /** Called only inside the Activity worker; no second database connection or body import. */

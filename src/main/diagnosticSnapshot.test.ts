@@ -99,3 +99,16 @@ it('uses the trace index and does not count beyond-page Activity rows as unavail
   const plan = db.prepare("EXPLAIN QUERY PLAN SELECT event FROM requests WHERE json_extract(event,'$.traceId')=? AND coalesce(json_extract(event,'$.source'),'proxy')='proxy' ORDER BY id LIMIT 200").all('trace-selected');
   expect(JSON.stringify(plan)).toContain('USING INDEX requests_by_trace'); expect(JSON.stringify(plan)).not.toContain('SCAN requests');
 });
+it('carries the archived stream flag after Activity expiry and keeps older or malformed values unknown', () => {
+  const { db, archive } = setup();
+  const snapshotStream = () => diagnosticSnapshot(db, archive, 'trace-selected', false).attempts[0]?.stream;
+  const setStream = (sql: string) => db.prepare(`UPDATE archive_attempts SET detail=${sql} WHERE trace_id=?`).run('trace-selected');
+  archive.observe(parseActivityEvent('{"request_id":"lost-attempt","trace_id":"trace-selected","stream":true}')!);
+  expect(snapshotStream()).toBe(true);
+  setStream("json_set(detail,'$.provenance.stream',json('false'))");
+  expect(snapshotStream()).toBe(false);
+  setStream("json_set(detail,'$.provenance.stream','true')");
+  expect(snapshotStream()).toBeNull();
+  setStream("json_remove(detail,'$.provenance.stream')");
+  expect(snapshotStream()).toBeNull();
+});

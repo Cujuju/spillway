@@ -1,16 +1,13 @@
 import { validCaptureCut } from './archiveStore';
 import { readBody } from './archivePieces';
-import { sessionKind } from '@shared/types';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { archiveCursor, CAPTURE_BODY_LIMIT, type ArchiveEntry, type ArchiveQuery, type CaptureState } from '@shared/archive';
-import { DEFAULT_EXPORT_LIMITS, EXPORT_PREVIEW_TTL_MS, type ExportLimits, PORTABLE_ARCHIVE_FORMAT, type ArchiveExportJob, type ArchiveExportOptions, type PortableAttempt, type PortableCapture, type PortablePayloadData, type PortableTrailer } from '@shared/archiveExport';
+import { DEFAULT_EXPORT_LIMITS, EXPORT_PREVIEW_TTL_MS, type ExportLimits, PORTABLE_ARCHIVE_FORMAT, type ArchiveExportJob, type ArchiveExportOptions, type PortableAttempt, type PortableCapture, type PortablePayloadData, type PortableTrailer, archiveProvenance } from '@shared/archiveExport';
 import type { Db } from './activityDb';
 import type { ArchiveStore } from './archiveStore';
-import { normalizeTransport } from '@shared/activityTransport';
-import { normalizeOutputTiming } from '@shared/outputTiming';
 import { snapshotWire, wireDetail, wireSnapshot, WIRE_EXPORT_SCHEMA } from './archiveWireExport';
 
 const STATES: CaptureState[] = ['unknown', 'missing', 'pending', 'partial', 'complete', 'expired'];
@@ -72,20 +69,7 @@ function attempts(raw: string): PortableAttempt[] {
   if (!Array.isArray(rows) || rows.length > 200) throw new Error('Malformed archived attempt links');
   return rows.map((v) => {
     if (!record(v) || !text(v.requestId, 2 * 1024 * 1024) || !date(v.at) || v.selectionId !== null && !text(v.selectionId, 2 * 1024 * 1024)) throw new Error('Malformed archived attempt link');
-    let provenance: PortableAttempt['provenance'] = null;
-    if (record(v.provenance)) {
-      const p = v.provenance, fields: Record<string, unknown> = { source: 'proxy' };
-      for (const k of ['model', 'effectiveModel', 'reasoningEffort', 'provider', 'client', 'sessionId', 'parentSessionId']) fields[k] = text(p[k], 512) ? p[k] : null;
-      fields.sessionKind = sessionKind(p.sessionKind);
-      Object.assign(fields, normalizeTransport(p));
-      for (const k of ['statusCode', 'latencyMs', 'ttftMs']) fields[k] = typeof p[k] === 'number' && Number.isFinite(p[k]) && p[k] >= 0 ? p[k] : null;
-      fields.failed = typeof p.failed === 'boolean' ? p.failed : null;
-      fields.stream = typeof p.stream === 'boolean' ? p.stream : null;
-      const outputTiming = normalizeOutputTiming(p.outputTiming);
-      if (outputTiming) fields.outputTiming = outputTiming;
-      provenance = fields as unknown as NonNullable<PortableAttempt['provenance']>;
-    }
-    return { requestId: v.requestId, selectionId: v.selectionId, at: v.at, provenance } as PortableAttempt;
+    return { requestId: v.requestId, selectionId: v.selectionId, at: v.at, provenance: archiveProvenance(v.provenance) } as PortableAttempt;
   });
 }
 

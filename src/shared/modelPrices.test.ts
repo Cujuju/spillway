@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cheapestModel, installCatalogPrices, priceAt, priceTableSnapshot, promptTokens, repriceStart, reportsCacheWrites, tokenCost } from './modelPrices';
+import { cheapestModel, installCatalogPrices, listedPrices, priceAt, priceTableSnapshot, promptTokens, repriceStart, reportsCacheWrites, tokenCost } from './modelPrices';
 
 describe('price table changes', () => {
   const old = { from: null, rates: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } };
@@ -159,10 +159,45 @@ describe('observed billing metadata', () => {
   it('uses standard rates for absent, null, unknown and unsupported tiers', () => {
     const tokens = t(100_000, 0);
     const expected = tokenCost('codex', 'gpt-6.1-sol', AT, tokens);
-    for (const tier of [undefined, null, 'standard', 'other']) {
+    // The proxy reports no Ultrafast tier yet (#550), so a stray one must not borrow fast rates.
+    for (const tier of [undefined, null, 'standard', 'other', 'ultrafast']) {
       expect(tokenCost('codex', 'gpt-6.1-sol', AT, { ...tokens, tier } as Parameters<typeof tokenCost>[3])).toEqual(expected);
     }
     expect(tokenCost('claude', 'claude-sonnet-5-5', AT, { ...tokens, tier: 'flex' }))
       .toEqual(tokenCost('claude', 'claude-sonnet-5-5', AT, tokens));
+  });
+});
+
+describe('dated changes from the pricing pages', () => {
+  const million = { ...t(1_000_000, 0), tier: 'fast' as const };
+  it('prices GPT-5.6 Sol at the promotion until the price check saw it end on 2026-12-04, at every tier', () => {
+    const short = t(100_000, 100_000);
+    expect(tokenCost('codex', 'gpt-5.6-sol', '2026-12-03T23:59:59Z', short)!.usd).toBeCloseTo(0.1 * (4 + 20));
+    expect(tokenCost('codex', 'gpt-5.6-sol', '2026-12-04T00:00:00Z', short)!.usd).toBeCloseTo(0.1 * (5 + 30));
+    expect(tokenCost('codex', 'gpt-5.6-sol', '2026-12-04T00:00:00Z', { ...short, tier: 'fast' })!.usd).toBeCloseTo(0.1 * (10 + 60));
+    expect(tokenCost('codex', 'gpt-5.6-sol', '2026-12-04T00:00:00Z', { ...short, tier: 'flex' })!.usd).toBeCloseTo(0.1 * (2.5 + 15));
+    expect(tokenCost('codex', 'gpt-5.6-sol', '2026-12-04T00:00:00Z', t(1_000_000, 0))!.usd).toBeCloseTo(10);
+  });
+  it('prices Opus 4.8 fast requests at fast rates until Anthropic removed fast mode on 2026-11-30', () => {
+    expect(tokenCost('claude', 'claude-opus-4-8', '2026-11-29T23:59:59Z', million)!.usd).toBeCloseTo(10);
+    expect(tokenCost('claude', 'claude-opus-4-8', '2026-11-30T00:00:00Z', million)!.usd).toBeCloseTo(5);
+  });
+  it('lists GPT-6.2 Ultrafast at 3x Standard until midnight Pacific on 2027-03-01, then 6x', () => {
+    for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+      const before = listedPrices(Date.parse('2027-03-01T07:59:59Z')).get(id)!;
+      expect(before.tiers!.ultrafast!.rates.input).toBeCloseTo(before.rates.input * 3);
+      expect(before.tiers!.ultrafast!.long!.output).toBeCloseTo(before.long!.output * 3);
+      expect(before.next!.tiers!.ultrafast!.rates.input).toBeCloseTo(before.rates.input * 6);
+      const after = listedPrices(Date.parse('2027-03-01T08:00:00Z')).get(id)!;
+      expect(after.tiers!.ultrafast).toEqual(before.next!.tiers!.ultrafast);
+      expect(after.next).toBeUndefined();
+    }
+  });
+  it('lists Ultrafast at 6x Standard for GPT-6 Astra and GPT-6.1 Sol', () => {
+    for (const id of ['gpt-6-astra', 'gpt-6.1-sol']) {
+      const price = listedPrices(Date.parse('2026-12-08T00:00:00Z')).get(id)!;
+      expect(price.tiers!.ultrafast!.rates.cacheWriteLong).toBeCloseTo(price.rates.cacheWriteLong * 6);
+      expect(price.tiers!.ultrafast!.long!.cacheRead).toBeCloseTo(price.long!.cacheRead * 6);
+    }
   });
 });

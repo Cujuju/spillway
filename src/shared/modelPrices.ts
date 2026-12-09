@@ -17,13 +17,18 @@ export interface Rates {
 
 export interface TierPrice { rates: Rates; long?: Rates }
 
+/** Paid service tiers; requests without one bill at the model's standard rates. */
+export const PRICE_TIERS = ['fast', 'flex', 'ultrafast'] as const;
+export type PriceTier = typeof PRICE_TIERS[number];
+
 export interface ModelPrice {
+  /** First UTC date (or ISO instant, for a provider's local-time cutover) the rates apply; null since the start. */
   from: string | null;
   rates: Rates;
   /** Prompts over this many tokens bill at `long` instead. */
   longAbove?: number;
   long?: Rates;
-  tiers?: { fast?: TierPrice; flex?: TierPrice };
+  tiers?: Partial<Record<PriceTier, TierPrice>>;
 }
 
 /** Anthropic pricing: 1-hour writes cost twice base input. */
@@ -41,6 +46,20 @@ const HAIKU_5_5_LONG_ABOVE = 100_000;
 const OPENAI_LONG_ABOVE = 272_000;
 /** Gemini Pro's long-context step. */
 const GEMINI_LONG_ABOVE = 200_000;
+/** Each rate times `k`, for tiers a provider prices as a multiple of Standard. */
+const times = (rates: Rates, k: number): Rates =>
+  ({ input: rates.input * k, output: rates.output * k, cacheRead: rates.cacheRead * k, cacheWrite: rates.cacheWrite * k, cacheWriteLong: rates.cacheWriteLong * k });
+const timesTier = (price: TierPrice, k: number): TierPrice => ({ rates: times(price.rates, k), ...price.long && { long: times(price.long, k) } });
+/** OpenAI's Ultrafast list price, and GPT-6.2's promotional one before its list start. */
+const ULTRAFAST_MULTIPLIER = 6;
+const GPT_6_2_ULTRAFAST_PROMO_MULTIPLIER = 3;
+/** Midnight Pacific (PST, UTC-8) when GPT-6.2 Ultrafast moves to list price. */
+const GPT_6_2_ULTRAFAST_LIST_FROM = '2027-03-01T08:00:00Z';
+/** GPT-6.2 history: promotional Ultrafast, then list Ultrafast. Ultrafast is unpriced per request until the proxy reports it (#550). */
+const gpt62 = (standard: TierPrice, fast: TierPrice): ModelPrice[] => [
+  { from: null, ...standard, longAbove: OPENAI_LONG_ABOVE, tiers: { fast, ultrafast: timesTier(standard, GPT_6_2_ULTRAFAST_PROMO_MULTIPLIER) } },
+  { from: GPT_6_2_ULTRAFAST_LIST_FROM, ...standard, longAbove: OPENAI_LONG_ABOVE, tiers: { fast, ultrafast: timesTier(standard, ULTRAFAST_MULTIPLIER) } },
+];
 /** Gemini includes cached tokens in input and reports no separate cache-write fee. */
 const g = (input: number, cacheRead: number, output: number): Rates => o(input, cacheRead, output);
 
@@ -60,7 +79,8 @@ const PRICES: Record<string, readonly ModelPrice[]> = {
   'claude-mythos-5': FABLE_5,
   'claude-opus-5-5': [{ from: null, rates: r(4, 5, 0.2, 20), tiers: { fast: { rates: r(8, 10, 0.4, 40) } } }],
   'claude-opus-5': [{ ...OPUS_4_5_TO_5[0]!, tiers: { fast: { rates: r(10, 12.5, 1, 50) } } }],
-  'claude-opus-4-8': [{ ...OPUS_4_5_TO_5[0]!, tiers: { fast: { rates: r(10, 12.5, 1, 50) } } }],
+  /** Anthropic removed Opus 4.8 fast mode (platform release notes). */
+  'claude-opus-4-8': [{ ...OPUS_4_5_TO_5[0]!, tiers: { fast: { rates: r(10, 12.5, 1, 50) } } }, { ...OPUS_4_5_TO_5[0]!, from: '2026-11-30' }],
   'claude-opus-4-7': OPUS_4_5_TO_5,
   'claude-opus-4-6': OPUS_4_5_TO_5,
   'claude-opus-4-5': OPUS_4_5_TO_5,
@@ -75,13 +95,17 @@ const PRICES: Record<string, readonly ModelPrice[]> = {
   'claude-haiku-5-5': [{ from: null, rates: r(0.1, 0.125, 0.01, 0.5), longAbove: HAIKU_5_5_LONG_ABOVE, long: r(0.5, 0.625, 0.05, 2.5) }],
   'claude-haiku-4-5': [{ from: null, rates: r(1, 1.25, 0.1, 5) }],
   /** OpenAI adds no Flex tier to new models. */
-  'gpt-6.2-sol': [{ from: null, rates: o(2, 0.1, 10, 2.5, 5), longAbove: OPENAI_LONG_ABOVE, long: o(4, 0.2, 15, 5, 10), tiers: { fast: { rates: o(4, 0.2, 20, 5, 10), long: o(8, 0.4, 30, 10, 20) } } }],
-  'gpt-6.2-astra': [{ from: null, rates: o(8, 0.4, 40, 10, 20), longAbove: OPENAI_LONG_ABOVE, long: o(16, 0.8, 60, 20, 40), tiers: { fast: { rates: o(16, 0.8, 80, 20, 40), long: o(32, 1.6, 120, 40, 80) } } }],
-  'gpt-6.1-sol': [{ from: null, rates: o(2, 0.1, 10, 2.5, 5), longAbove: OPENAI_LONG_ABOVE, long: o(4, 0.2, 15, 5, 10), tiers: { fast: { rates: o(4, 0.2, 20, 5, 10), long: o(8, 0.4, 30, 10, 20) }, flex: { rates: o(1, 0.05, 5, 1.25, 2.5), long: o(2, 0.1, 7.5, 2.5, 5) } } }],
+  'gpt-6.2-sol': gpt62({ rates: o(2, 0.1, 10, 2.5, 5), long: o(4, 0.2, 15, 5, 10) }, { rates: o(4, 0.2, 20, 5, 10), long: o(8, 0.4, 30, 10, 20) }),
+  'gpt-6.2-astra': gpt62({ rates: o(8, 0.4, 40, 10, 20), long: o(16, 0.8, 60, 20, 40) }, { rates: o(16, 0.8, 80, 20, 40), long: o(32, 1.6, 120, 40, 80) }),
+  'gpt-6.1-sol': [{ from: null, rates: o(2, 0.1, 10, 2.5, 5), longAbove: OPENAI_LONG_ABOVE, long: o(4, 0.2, 15, 5, 10), tiers: { fast: { rates: o(4, 0.2, 20, 5, 10), long: o(8, 0.4, 30, 10, 20) }, flex: { rates: o(1, 0.05, 5, 1.25, 2.5), long: o(2, 0.1, 7.5, 2.5, 5) }, ultrafast: timesTier({ rates: o(2, 0.1, 10, 2.5, 5), long: o(4, 0.2, 15, 5, 10) }, ULTRAFAST_MULTIPLIER) } }],
   'gpt-6-sol': [{ from: null, rates: o(2, 0.2, 10, 2.5, 5), longAbove: OPENAI_LONG_ABOVE, long: o(4, 0.4, 15, 5, 10), tiers: { fast: { rates: o(4, 0.4, 20, 5, 10), long: o(8, 0.8, 30, 10, 20) }, flex: { rates: o(1, 0.1, 5, 1.25, 2.5), long: o(2, 0.2, 7.5, 2.5, 5) } } }],
   'gpt-6-luna': [{ from: null, rates: o(0.1, 0.01, 0.5, 0.125, 0.25), longAbove: OPENAI_LONG_ABOVE, long: o(0.2, 0.02, 0.75, 0.25, 0.5), tiers: { fast: { rates: o(0.2, 0.02, 1, 0.25, 0.5), long: o(0.4, 0.04, 1.5, 0.5, 1) }, flex: { rates: o(0.05, 0.005, 0.25, 0.0625, 0.125), long: o(0.1, 0.01, 0.375, 0.125, 0.25) } } }],
-  'gpt-6-astra': [{ from: null, rates: o(10, 1, 50, 12.5, 25), longAbove: OPENAI_LONG_ABOVE, long: o(20, 2, 75, 25, 50), tiers: { fast: { rates: o(20, 2, 100, 25, 50), long: o(40, 4, 150, 50, 100) }, flex: { rates: o(5, 0.5, 25, 6.25, 12.5), long: o(10, 1, 37.5, 12.5, 25) } } }],
-  'gpt-5.6-sol': [{ from: null, rates: o(4, 0.4, 20, 5, 10), longAbove: OPENAI_LONG_ABOVE, long: o(8, 0.8, 30, 10, 20), tiers: { fast: { rates: o(8, 0.8, 40, 10, 20), long: o(16, 1.6, 60, 20, 40) }, flex: { rates: o(2, 0.2, 10, 2.5, 5), long: o(4, 0.4, 15, 5, 10) } } }],
+  'gpt-6-astra': [{ from: null, rates: o(10, 1, 50, 12.5, 25), longAbove: OPENAI_LONG_ABOVE, long: o(20, 2, 75, 25, 50), tiers: { fast: { rates: o(20, 2, 100, 25, 50), long: o(40, 4, 150, 50, 100) }, flex: { rates: o(5, 0.5, 25, 6.25, 12.5), long: o(10, 1, 37.5, 12.5, 25) }, ultrafast: timesTier({ rates: o(10, 1, 50, 12.5, 25), long: o(20, 2, 75, 25, 50) }, ULTRAFAST_MULTIPLIER) } }],
+  /** The promotion ended unannounced; the later entry starts when the price check first saw list rates. */
+  'gpt-5.6-sol': [
+    { from: null, rates: o(4, 0.4, 20, 5, 10), longAbove: OPENAI_LONG_ABOVE, long: o(8, 0.8, 30, 10, 20), tiers: { fast: { rates: o(8, 0.8, 40, 10, 20), long: o(16, 1.6, 60, 20, 40) }, flex: { rates: o(2, 0.2, 10, 2.5, 5), long: o(4, 0.4, 15, 5, 10) } } },
+    { from: '2026-12-04', rates: o(5, 0.5, 30, 6.25, 12.5), longAbove: OPENAI_LONG_ABOVE, long: o(10, 1, 45, 12.5, 25), tiers: { fast: { rates: o(10, 1, 60, 12.5, 25), long: o(20, 2, 90, 25, 50) }, flex: { rates: o(2.5, 0.25, 15, 3.125, 6.25), long: o(5, 0.5, 22.5, 6.25, 12.5) } } },
+  ],
   'gpt-5.6-terra': [{ from: null, rates: o(2, 0.2, 12, 2.5, 5), longAbove: OPENAI_LONG_ABOVE, long: o(4, 0.4, 18, 5, 10), tiers: { fast: { rates: o(4, 0.4, 24, 5, 10), long: o(8, 0.8, 36, 10, 20) }, flex: { rates: o(1, 0.1, 6, 1.25, 2.5), long: o(2, 0.2, 9, 2.5, 5) } } }],
   'gpt-5.6-luna': [{ from: null, rates: o(0.2, 0.02, 1.2, 0.25, 0.5), longAbove: OPENAI_LONG_ABOVE, long: o(0.4, 0.04, 1.8, 0.5, 1), tiers: { fast: { rates: o(0.4, 0.04, 2.4, 0.5, 1), long: o(0.8, 0.08, 3.6, 1, 2) }, flex: { rates: o(0.1, 0.01, 0.6, 0.125, 0.25), long: o(0.2, 0.02, 0.9, 0.25, 0.5) } } }],
   'gpt-5.3-codex': [{ from: null, rates: o(1.75, 0.175, 14) }],
@@ -229,8 +253,19 @@ export function priceAt(history: readonly ModelPrice[], at: string | number): Mo
 /** A model's current list rates; null when unpriced. */
 export const currentRates = (model: string): Rates | null => priceHistory(model)?.at(-1)?.rates ?? null;
 
-/** Each bundled model's current rates, for the price check script. */
-export const latestPrices = (): Map<string, ModelPrice> => new Map(Object.entries(PRICES).map(([id, history]) => [id, history.at(-1)!]));
+/** A bundled model's rates in effect at a time, plus its next dated change. */
+export interface ListedPrice extends ModelPrice { next?: ModelPrice }
+
+/** Each bundled model's rates in effect at `at`, with the next scheduled change, for the price check script. */
+export function listedPrices(at: number): Map<string, ListedPrice> {
+  const listed = new Map<string, ListedPrice>();
+  for (const [id, history] of Object.entries(PRICES)) {
+    const current = priceAt(history, at);
+    const next = history.find((price) => price.from !== null && startTime(price.from) > at);
+    if (current) listed.set(id, next ? { ...current, next } : current);
+  }
+  return listed;
+}
 
 /**
  * The model with the lowest input, then output, list price; null when none is priced. A near-empty

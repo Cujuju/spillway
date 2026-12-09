@@ -209,12 +209,14 @@ function pacificStart(from: string): string | null {
 
 /** Differences between the page's scheduled rates and our next dated change, in the tiers the page schedules. */
 function scheduledDiffs(provider: string, ours: Tracked['next'], page: PagePrice['next']): string[] {
-  const start = ours?.from ? pacificStart(ours.from) ?? ours.from : null;
-  if (!page) return start ? [`scheduled rates from ${start} tracked but not listed`] : [];
-  if (!start) return [`scheduled rates from ${page.from} listed but not tracked`];
-  const tiers = Object.fromEntries(Object.keys(page.tiers).map((tier) => [tier, ours?.tiers?.[tier as PriceTier]]));
-  return [...(start === page.from ? [] : [`scheduled rates start ${start} → ${page.from} (Pacific)`]),
-    ...tierDiffs(provider, tiers, page.tiers, 'scheduled ')];
+  const start = ours?.from ? pacificStart(ours.from) : null;
+  const shown = start ?? ours?.from;
+  if (!page) return shown ? [`scheduled rates from ${shown} tracked but not listed`] : [];
+  if (!ours?.from) return [`scheduled rates from ${page.from} listed but not tracked`];
+  const startDiffs = start === null ? [`scheduled rates start ${ours.from}, not midnight Pacific`]
+    : start === page.from ? [] : [`scheduled rates start ${start} → ${page.from} (Pacific)`];
+  const tiers = Object.fromEntries(Object.keys(page.tiers).map((tier) => [tier, ours.tiers?.[tier as PriceTier]]));
+  return [...startDiffs, ...tierDiffs(provider, tiers, page.tiers, 'scheduled ')];
 }
 
 /** Markdown lines describing how one source's page differs from the table; empty when it matches. */

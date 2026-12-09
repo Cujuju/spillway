@@ -232,6 +232,11 @@ describe('OpenAI Ultrafast', () => {
     expect(report).toContain('scheduled ultrafast output: $50 → $60');
     expect(report).toContain('scheduled rates start 2027-04-01 → 2027-03-01 (Pacific)');
   });
+  it('reports a scheduled start that is not midnight Pacific, such as a UTC date', () => {
+    const mine = ours().get('gpt-6.2-sol')!;
+    mine.next.from = '2027-03-01';
+    expect(compare(openai, page(), new Map([['gpt-6.2-sol', mine]])).join('\n')).toContain('scheduled rates start 2027-03-01, not midnight Pacific');
+  });
   it('reports scheduled rates the table lacks, and ones the page dropped', () => {
     const { next: _, ...current } = ours().get('gpt-6.2-sol')!;
     expect(compare(openai, page(), new Map([['gpt-6.2-sol', current]])).join('\n')).toContain('scheduled rates from 2027-03-01 listed but not tracked');

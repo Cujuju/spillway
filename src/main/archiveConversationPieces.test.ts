@@ -47,7 +47,9 @@ it('indexes only new request text and keeps thread ownership fixed after observe
   expect(store.query({ text: 'novelty' }).entries).toHaveLength(1);
   store.observe(parseActivityEvent('{"request_id":"changed","trace_id":"inbound-full-2","session_id":"elsewhere","model":"other"}')!);
   store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record(3, { traceId: 'inbound-full-2', request: 'final' })] });
-  expect(store.status().threads).toBe(1);
+  expect(db.prepare('SELECT count(DISTINCT thread_id) AS n FROM archive_entries WHERE bytes>0').get()).toEqual({ n: 1 });
+  // Conversations follow the session, so the moved exchange counts on its own.
+  expect(store.status().threads).toBe(2);
   expect(db.prepare("SELECT sql FROM sqlite_master WHERE name='archive_search'").get()).toMatchObject({ sql: expect.stringContaining("contentless_delete=1") });
 });
 it('migrates existing full details in batches and resumes after its persisted cursor', () => {

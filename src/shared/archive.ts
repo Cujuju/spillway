@@ -52,7 +52,9 @@ export interface ArchiveStatus {
   /** All stored bytes; `openBytes` of them belong to captures still open, which the budget doesn't count until they finish. */
   storedBytes: number; openBytes: number;
   /** Conversations (sessions, else single exchanges) with recorded text. */
-  threads: number; overBudgetThreads: number; diffFallbacks: number;
+  threads: number;
+  /** Conversations, counted the same way, whose bodies the pre-#171 budget skipped. Nothing sets the flag now; a budget change clears it. */
+  overBudgetThreads: number; diffFallbacks: number;
   rejected: number;
 }
 export const archiveCursor = (entry: Pick<ArchiveEntry, 'at' | 'id'>): string => JSON.stringify([entry.at, entry.id]);

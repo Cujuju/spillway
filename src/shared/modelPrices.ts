@@ -162,6 +162,15 @@ export function promptTokens(provider: string, t: TokenCounts): number {
   return CACHE_APART_FROM_INPUT.has(provider) ? t.inputTokens + t.cachedTokens + t.cacheWriteTokens : t.inputTokens;
 }
 
+/** Cache writes priced as writes; providers that don't report them bill none. */
+const billedCacheWrites = (provider: string, t: TokenCounts) => (reportsCacheWrites(provider) ? Math.max(0, t.cacheWriteTokens) : 0);
+
+/** Prompt tokens neither read from nor written to cache; with cache reads and billed writes, they sum to `promptTokens`. */
+export function uncachedInputTokens(provider: string, t: TokenCounts): number {
+  if (CACHE_APART_FROM_INPUT.has(provider)) return t.inputTokens;
+  return Math.max(0, t.inputTokens - t.cachedTokens - billedCacheWrites(provider, t));
+}
+
 export interface Cost {
   /** Estimated list-price cost. */
   usd: number;
@@ -295,9 +304,9 @@ export function tokenCostBreakdown(provider: string, model: string, at: string |
   const selected = tier ?? price;
   const rates = perRequest && selected.long && prompt > price.longAbove! ? selected.long : selected.rates;
   const apart = CACHE_APART_FROM_INPUT.has(provider);
-  const writes = reportsCacheWrites(provider) ? Math.max(0, t.cacheWriteTokens) : 0;
+  const writes = billedCacheWrites(provider, t);
   const longWrites = Math.min(writes, Math.max(0, (apart ? t.cacheWrite1hTokens : t.cacheWriteLongTokens) ?? 0));
-  const uncachedInput = apart ? t.inputTokens : Math.max(0, t.inputTokens - t.cachedTokens - writes);
+  const uncachedInput = uncachedInputTokens(provider, t);
   const uncachedInputRaw = uncachedInput * rates.input;
   const cacheReadRaw = t.cachedTokens * rates.cacheRead;
   const cacheWriteRaw = (writes - longWrites) * rates.cacheWrite + longWrites * rates.cacheWriteLong;

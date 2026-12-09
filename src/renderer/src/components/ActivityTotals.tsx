@@ -2,7 +2,8 @@ import { HoverTip } from './ChartTip';
 import { createMemo, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { inScope, type ActivityScope } from '@shared/activityScope';
-import type { ActivityCounts, ActivityDayTotal } from '@shared/types';
+import type { ActivityDayTotal } from '@shared/types';
+import { summarize, UNCACHED_INPUT_LABEL, type Summary } from '../lib/activityStats';
 import { periodKey, periodLabel, TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
 import { costText } from './activityFormat';
 import { TokenCell } from './TokenCell';
@@ -10,21 +11,16 @@ import { ProviderGlyph } from './ui';
 import { createActivityReload } from '../lib/activityReload';
 import { appLocale } from '@shared/timeFormat';
 
-const sum = (rows: ActivityCounts[]): ActivityCounts => {
-  const total = emptyCounts();
-  for (const r of rows) addCounts(total, r);
-  return total;
-};
 const n = (v: number) => v.toLocaleString(appLocale());
 const COLUMN_COUNT = 9;
 
 /** `provider` is unset on a day row, which sums every provider. */
-function CountCells(props: { c: ActivityCounts; provider?: string }) {
+function CountCells(props: { c: Summary; provider?: string }) {
   return (
     <>
       <td class="tabular num">{n(props.c.requests)}</td>
       <td class="tabular num" classList={{ zero: !props.c.failed }}>{n(props.c.failed)}</td>
-      <TokenCell v={props.c.inputTokens} />
+      <TokenCell v={props.c.uncachedInputTokens} />
       <TokenCell v={props.c.outputTokens} />
       <TokenCell v={props.c.cachedTokens} />
       <TokenCell v={props.c.cacheWriteTokens} provider={props.provider} />
@@ -70,7 +66,7 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
     }
     return [...groups]
       .sort(([a], [b]) => b.localeCompare(a))
-      .map(([key, rows]) => ({ key, total: sum(rows), rows: byAccountModel(rows).sort((x, y) => y.requests - x.requests) }));
+      .map(([key, rows]) => ({ key, total: summarize(rows), rows: byAccountModel(rows).sort((x, y) => y.requests - x.requests) }));
   });
 
   return (
@@ -82,7 +78,7 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
           <th>Model</th>
           <th class="num">Requests</th>
           <th class="num">Failed</th>
-          <th class="num">Input</th>
+          <th class="num">{UNCACHED_INPUT_LABEL}</th>
           <th class="num">Output</th>
           <th class="num">Cache read</th>
           <th class="num">Cache write</th>
@@ -107,7 +103,7 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
                       </div>
                     </td>
                     <td class="tabular" title={`Requested: ${r.model || 'Unknown'}; effective: ${r.effectiveModel ?? 'Unknown'}`}>{(r.effectiveModel ?? r.model) || '—'} · {r.reasoningEffort ?? 'Unknown effort'}</td>
-                    <CountCells c={r} provider={r.provider} />
+                    <CountCells c={summarize([r])} provider={r.provider} />
                   </tr>
                 )}
               </For>

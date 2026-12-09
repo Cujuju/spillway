@@ -1,5 +1,6 @@
 import { requestTokPerSec, STREAM_SPEED_HELP } from '@shared/decodeSpeed';
-import { tokenCost } from '@shared/modelPrices';
+import { tokenCost, uncachedInputTokens } from '@shared/modelPrices';
+import { UNCACHED_INPUT_LABEL } from './activityStats';
 import { createMemo, type Accessor } from 'solid-js';
 import type { StoredActivityEvent } from '@shared/types';
 
@@ -40,7 +41,7 @@ export const REQUEST_COLUMNS: readonly RequestColumn[] = [
   { key: 'project', label: 'Project', num: false, title: 'Workspace folder the client recorded for the conversation (Antigravity); sort to group by repository', value: (e) => workspaceLabel(e.workspace)?.toLowerCase() ?? null },
   { key: 'client', label: 'Client', num: false, title: 'The program that sent the request, from its User-Agent', value: (e) => e.client?.toLowerCase() ?? null },
   { key: 'result', label: 'Result', num: false, value: (e) => (e.failed ? (e.statusCode ?? null) : 0) },
-  { key: 'input', label: 'Input', num: true, value: (e) => e.inputTokens },
+  { key: 'input', label: UNCACHED_INPUT_LABEL, num: true, value: (e) => uncachedInputTokens(e.provider, e) },
   { key: 'output', label: 'Output', num: true, value: (e) => e.outputTokens },
   { key: 'cacheRead', label: 'Cache read', num: true, value: (e) => e.cachedTokens },
   { key: 'cacheWrite', label: 'Cache write', num: true, value: (e) => e.cacheWriteTokens },

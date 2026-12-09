@@ -3,7 +3,7 @@ import { createSignal, Show } from 'solid-js';
 import { RequestInspector } from './RequestInspector';
 import { requestSpeed } from '../lib/streamSpeed';
 import { SpeedValue } from './SpeedValue';
-import { tokenCost } from '@shared/modelPrices';
+import { tokenCost, uncachedInputTokens } from '@shared/modelPrices';
 import { transportRows } from '@shared/activityTransport';
 import type { ActivityEvent, StoredActivityEvent } from '@shared/types';
 import { conversationLabel, conversationName } from '../lib/conversationNames';
@@ -92,7 +92,7 @@ export function RequestRow(props: { e: StoredActivityEvent; account: (authIndex:
             <span class="badge red">{props.e.statusCode ?? 'Failed'}</span>
           </Show></HoverTip>
         </td>
-        <TokenCell v={props.e.inputTokens} />
+        <TokenCell v={uncachedInputTokens(props.e.provider, props.e)} />
         <TokenCell v={props.e.outputTokens} />
         <TokenCell v={props.e.cachedTokens} />
         <TokenCell v={props.e.cacheWriteTokens} provider={props.e.provider} />

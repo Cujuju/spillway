@@ -40,6 +40,16 @@ describe('series / summarize', () => {
     expect(s.promptTokens).toBe(200);
     expect(s.cacheHitRate).toBeCloseTo(130 / 200);
   });
+  it('counts uncached input the same way for every provider (#420)', () => {
+    const s = summarize([
+      row(NOW, { inputTokens: 10, cachedTokens: 80, cacheWriteTokens: 10 }),
+      row(NOW, { provider: 'codex', model: 'gpt-6.1-sol', inputTokens: 100, cachedTokens: 50, cacheWriteTokens: 20 }),
+      row(NOW, { provider: 'antigravity', model: 'gemini-3-flash', inputTokens: 40, cachedTokens: 30 }),
+    ]);
+    expect(s.uncachedInputTokens).toBe(10 + 30 + 10);
+    expect(s.uncachedInputTokens + s.cachedTokens + s.cacheWriteTokens).toBe(s.promptTokens);
+    expect('inputTokens' in s).toBe(false);
+  });
 });
 
 describe('byModel', () => {

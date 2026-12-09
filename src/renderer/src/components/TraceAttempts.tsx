@@ -3,7 +3,8 @@ import { transportRows } from '@shared/activityTransport';
 import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { requestSpeed } from '../lib/streamSpeed';
 import { SpeedValue } from './SpeedValue';
-import { promptTokens } from '@shared/modelPrices';
+import { promptTokens, uncachedInputTokens } from '@shared/modelPrices';
+import { UNCACHED_INPUT_LABEL } from '../lib/activityStats';
 import type { TraceAttempt } from '@shared/sessionTrace';
 import { DIAGNOSTIC_LIMITS } from '@shared/diagnosticBundle';
 import { shownText } from '../store';
@@ -84,7 +85,7 @@ function AttemptRow(props: { a: TraceAttempt; account: (id: string | null) => st
       <td class="num tabular">
         <Show when={tokens()} fallback={<span class="muted">—</span>}>{(t) => (
           <HoverTip title="Tokens" rows={[
-            { label: 'Input', value: t().inputTokens.toLocaleString(appLocale()) },
+            { label: UNCACHED_INPUT_LABEL, value: uncachedInputTokens(a().provider ?? '', t()).toLocaleString(appLocale()) },
             { label: 'Output', value: t().outputTokens.toLocaleString(appLocale()) },
             { label: 'Cache read', value: t().cachedTokens.toLocaleString(appLocale()) },
             { label: 'Cache write', value: t().cacheWriteTokens.toLocaleString(appLocale()) },

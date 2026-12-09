@@ -2,7 +2,7 @@ import { For } from 'solid-js';
 import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { pooledSpeed } from '../lib/streamSpeed';
 import { SpeedValue, speedSamplesText } from './SpeedValue';
-import { timingMean, type ModelEffortRow } from '../lib/activityStats';
+import { timingMean, UNCACHED_INPUT_LABEL, type ModelEffortRow } from '../lib/activityStats';
 import { compactNumber } from '../lib/format';
 import { costText } from './activityFormat';
 import { InfoTip } from './ChartTip';
@@ -29,14 +29,14 @@ export const EffortsInfo = () => <InfoTip title="Model and effort" rows={ABOUT_R
 export function EffortsTable(props: { rows: ModelEffortRow[] }) {
   return (
     <table class="table dense">
-      <thead><tr><th>Effective model</th><th>Effort</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Cache write</th><th class="num">API cost</th><th class="num">Mean first token</th><th class="num">Mean total time</th><th class="num" title={STREAM_SPEED_HELP}>Stream speed</th></tr></thead>
+      <thead><tr><th>Effective model</th><th>Effort</th><th class="num">Requests</th><th class="num">{UNCACHED_INPUT_LABEL}</th><th class="num">Output</th><th class="num">Cache read</th><th class="num">Cache write</th><th class="num">API cost</th><th class="num">Mean first token</th><th class="num">Mean total time</th><th class="num" title={STREAM_SPEED_HELP}>Stream speed</th></tr></thead>
       <tbody>
         <For each={props.rows} fallback={<tr><td colSpan={11} class="muted">No requests match this range and filters.</td></tr>}>
           {(r) => <tr>
             <td><div class="cell-name"><ProviderGlyph provider={r.provider} size="sm" /><span>{r.model || 'Unknown'}{!r.effectiveKnown && <span class="muted"> (requested; effective unknown)</span>}</span></div></td>
             <td>{r.effort ?? 'Unknown'}</td>
             <td class="tabular num">{r.summary.requests.toLocaleString(appLocale())}<div class="muted">{r.summary.failed.toLocaleString(appLocale())} failed</div></td>
-            <td class="tabular num">{compactNumber(r.summary.inputTokens)}</td>
+            <td class="tabular num">{compactNumber(r.summary.uncachedInputTokens)}</td>
             <td class="tabular num">{compactNumber(r.summary.outputTokens)}</td>
             <td class="tabular num">{compactNumber(r.summary.cachedTokens)}</td>
             <td class="tabular num">{compactNumber(r.summary.cacheWriteTokens)}</td>

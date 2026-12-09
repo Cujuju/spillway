@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cheapestModel, installCatalogPrices, listedPrices, priceAt, priceTableSnapshot, promptTokens, repriceStart, reportsCacheWrites, tokenCost } from './modelPrices';
+import { cheapestModel, installCatalogPrices, listedPrices, priceAt, priceTableSnapshot, promptTokens, repriceStart, reportsCacheWrites, tokenCost, tokenCostBreakdown, uncachedInputTokens } from './modelPrices';
 
 describe('price table changes', () => {
   const old = { from: null, rates: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } };
@@ -127,6 +127,27 @@ describe('tokenCost', () => {
   });
 });
 
+
+describe('uncachedInputTokens', () => {
+  const tokens = t(100_000, 0, 60_000, 10_000);
+  it.each(['claude', 'codex', 'openai', 'antigravity', 'gemini'])('with cache reads and billed writes, makes up %s prompt tokens', (provider) => {
+    const writes = reportsCacheWrites(provider) ? tokens.cacheWriteTokens : 0;
+    expect(uncachedInputTokens(provider, tokens) + tokens.cachedTokens + writes).toBe(promptTokens(provider, tokens));
+  });
+  it('is Claude input as reported, and the remainder of OpenAI and Gemini input', () => {
+    expect(uncachedInputTokens('claude', tokens)).toBe(100_000);
+    expect(uncachedInputTokens('codex', tokens)).toBe(30_000);
+    expect(uncachedInputTokens('antigravity', tokens)).toBe(40_000);
+    expect(uncachedInputTokens('codex', t(10, 0, 20, 5))).toBe(0);
+  });
+  it.each(['claude', 'codex'])('is what %s pricing bills at the input rate', (provider) => {
+    // One uncached token costs the input rate.
+    const model = provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol';
+    const b = tokenCostBreakdown(provider, model, AT, tokens)!;
+    const perToken = tokenCostBreakdown(provider, model, AT, t(1, 0))!.uncachedInputUsd;
+    expect(b.uncachedInputUsd).toBeCloseTo(uncachedInputTokens(provider, tokens) * perToken);
+  });
+});
 
 describe('observed billing metadata', () => {
   it('splits Claude 5-minute and 1-hour writes and bounds invalid subsets', () => {

@@ -1,13 +1,16 @@
 import type { ActivityMetric } from '@shared/activityBoard';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { accountKey, clientKey } from '@shared/activityScope';
-import { promptTokens } from '@shared/modelPrices';
+import { promptTokens, uncachedInputTokens } from '@shared/modelPrices';
 import type { ActivityBucket, ActivityCounts } from '@shared/types';
 import { appLocale } from '@shared/timeFormat';
 
 export type Metric = ActivityMetric;
 
-export interface Summary extends ActivityCounts {
+/** Raw `inputTokens` is left out: providers report it with or without cache reads (#420). */
+export interface Summary extends Omit<ActivityCounts, 'inputTokens'> {
+  /** Prompt tokens not read from or written to cache; with cache reads and billed cache writes, they make up `promptTokens`. */
+  uncachedInputTokens: number;
   /** Tokens the model read, cached or not. */
   promptTokens: number;
   /** Prompt plus output tokens. */
@@ -16,15 +19,21 @@ export interface Summary extends ActivityCounts {
   cacheHitRate: number | null;
 }
 
-export function summarize(rows: ActivityBucket[]): Summary {
-  const c = emptyCounts();
+export function summarize(rows: readonly (ActivityCounts & { provider: string })[]): Summary {
+  const sum = emptyCounts();
+  let uncached = 0;
   let prompt = 0;
   for (const r of rows) {
-    addCounts(c, r);
+    addCounts(sum, r);
+    uncached += uncachedInputTokens(r.provider, r);
     prompt += promptTokens(r.provider, r);
   }
-  return { ...c, promptTokens: prompt, totalTokens: prompt + c.outputTokens, cacheHitRate: prompt > 0 ? c.cachedTokens / prompt : null };
+  const { inputTokens: _raw, ...c } = sum;
+  return { ...c, uncachedInputTokens: uncached, promptTokens: prompt, totalTokens: prompt + c.outputTokens, cacheHitRate: prompt > 0 ? c.cachedTokens / prompt : null };
 }
+
+/** Column label for `uncachedInputTokens`, the one meaning Input has across providers. */
+export const UNCACHED_INPUT_LABEL = 'Uncached input';
 
 export const metricValue = (s: Summary, m: Metric) => (m === 'cost' ? s.costUsd : m === 'tokens' ? s.totalTokens : s.requests);
 

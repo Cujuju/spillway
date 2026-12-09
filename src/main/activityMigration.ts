@@ -22,23 +22,16 @@ export function rebuildRetainedTotals(db: Db): void {
     rows.push(t);
     byDay.set(t.day, rows);
   }
-  // Finish the single day-index scan before writing; SQLite forbids writes while its iterator is active.
-  const candidates = new Set([...byDay].filter(([, rows]) => rows.some((t) => t.start === undefined)).map(([day]) => day));
-  if (!candidates.size) return;
-  let day = '';
-  let events: RetainedRequest[] = [];
-  for (const row of db.prepare('SELECT day, id, event FROM requests ORDER BY day').all() as { day: string; id: number; event: string }[]) {
-    if (row.day !== day) {
-      rebuildDay(db, day, byDay.get(day) ?? [], events, rawKeys);
-      day = row.day;
-      events = [];
-    }
-    if (candidates.has(day)) {
-      const e = JSON.parse(row.event) as ActivityEvent;
-      events.push({ id: row.id, event: { ...e, client: e.client ?? null, source: e.source ?? 'proxy', cacheWriteTokens: e.cacheWriteTokens ?? 0 } });
-    }
+  // One candidate day at a time: memory stays bounded by a day, and each read finishes before that day's writes.
+  const readDay = db.prepare('SELECT id, event FROM requests WHERE day = ? ORDER BY id');
+  for (const [day, totals] of [...byDay].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!totals.some((t) => t.start === undefined)) continue;
+    const requests = (readDay.all(day) as { id: number; event: string }[]).map(({ id, event }): RetainedRequest => {
+      const e = JSON.parse(event) as ActivityEvent;
+      return { id, event: { ...e, client: e.client ?? null, source: e.source ?? 'proxy', cacheWriteTokens: e.cacheWriteTokens ?? 0 } };
+    });
+    rebuildDay(db, day, totals, requests, rawKeys);
   }
-  rebuildDay(db, day, byDay.get(day) ?? [], events, rawKeys);
 }
 
 interface RetainedRequest { id: number; event: ActivityEvent }

@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { describe, expect, it } from 'vitest';
-import { mergeUsage, sameUsage, USAGE_MATCH_TOLERANCE_MS, usageTimeMs, withinUsageMatchWindow } from './usageMerge';
+import { mergeUsage, sameUsage, USAGE_MATCH_TOLERANCE_MS, sqliteTimeMs, withinLegacyMatchWindow } from './usageMerge';
 import { parseClientLine, splitAntigravityModelEffort } from './clientLogParser';
 import { tokenCost } from '@shared/modelPrices';
 import type { ActivityEvent } from '@shared/types';
@@ -25,6 +25,9 @@ describe('usage merge contract', () => {
     for (const patch of [{ inputTokens: 101 }, { outputTokens: 31 }, { cachedTokens: 21 }, { cacheWriteTokens: 11 }, { sessionId: null }, { provider: 'codex' },
       { at: new Date(Date.parse(a.at) + USAGE_MATCH_TOLERANCE_MS + 1).toISOString() }]) expect(sameUsage(a, sampleUsage(patch))).toBe(false);
   });
+  it('keeps the session window on Date.parse, the precision stored session pairs were matched with', () => {
+    expect(sameUsage(sampleUsage({ at: '2026-10-29T12:00:00.000Z' }), sampleUsage({ at: '2026-10-29T12:05:00.000600Z' }))).toBe(true);
+  });
   it('resolves times exactly as SQLite unixepoch(at, \'subsec\') does', () => {
     const db = new Database(':memory:');
     const sqlite = db.prepare<[string], { ms: number }>("SELECT CAST(round(unixepoch(?, 'subsec') * 1000) AS INTEGER) AS ms");
@@ -33,7 +36,7 @@ describe('usage merge contract', () => {
         '2026-10-29T12:00:00.0005Z', '2026-10-29T12:00:00.000600Z', '2026-10-29T12:00:59.999999Z', '2026-10-29T12:00:00.9995Z',
         '2026-10-29T12:00:00.123456789Z', '2026-10-29T12:00:00.000500000000000001Z', '2026-10-29T12:00:00.000600+02:00',
         '2026-10-29T12:00:00.1234-05:30', '2026-12-31T23:59:59.9996Z', '2026-10-29T12:00Z']) {
-        expect(usageTimeMs(at), at).toBe(sqlite.get(at)!.ms);
+        expect(sqliteTimeMs(at), at).toBe(sqlite.get(at)!.ms);
       }
     } finally { db.close(); }
   });
@@ -45,10 +48,10 @@ describe('usage merge contract', () => {
     try {
       for (const [a, b] of [['2026-10-29T12:00:00.000600Z', '2026-10-29T12:05:00.001Z'], ['2026-10-29T12:00:00.0004Z', '2026-10-29T12:05:00.001Z'],
         ['2026-10-29T12:00:00.000499Z', '2026-10-29T12:05:00.000500Z'], ['2026-10-29T12:05:00.001Z', '2026-10-29T12:00:00.000600Z']] as const) {
-        expect(withinUsageMatchWindow(a, b), `${a} ${b}`).toBe(within.get(b, toleranceSeconds, a, a, toleranceSeconds)!.v === 1);
+        expect(withinLegacyMatchWindow(a, b), `${a} ${b}`).toBe(within.get(b, toleranceSeconds, a, a, toleranceSeconds)!.v === 1);
       }
-      expect(withinUsageMatchWindow('2026-10-29T12:00:00.000600Z', '2026-10-29T12:05:00.001Z')).toBe(true);
-      expect(withinUsageMatchWindow('2026-10-29T12:00:00.0004Z', '2026-10-29T12:05:00.001Z')).toBe(false);
+      expect(withinLegacyMatchWindow('2026-10-29T12:00:00.000600Z', '2026-10-29T12:05:00.001Z')).toBe(true);
+      expect(withinLegacyMatchWindow('2026-10-29T12:00:00.0004Z', '2026-10-29T12:05:00.001Z')).toBe(false);
     } finally { db.close(); }
   });
   it('keeps the proxy, deduplicates reimports, and matches one-to-one', () => {

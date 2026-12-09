@@ -4,7 +4,7 @@ import type { ActivityCounts, ActivityEvent } from '@shared/types';
 import { IDENTITY_BY_ROW_INDEX, type Db } from './activityDb';
 import { readTotalRows, storedTotalKey } from './activityTotals';
 import { identityEvent, identityKey, type IdentityRow } from './usageLedger';
-import { sameUsage, withinUsageMatchWindow } from './usageMerge';
+import { sameUsage, withinLegacyMatchWindow } from './usageMerge';
 
 export const PRICE_TABLE_KEY = 'activity-price-table';
 /** Independent imports need distinct markers even when no price snapshot exists. */
@@ -188,5 +188,5 @@ function matchesPartner(a: ActivityEvent, b: ActivityEvent, boundary: string | u
     && a.provider === b.provider && a.model === b.model
     && a.inputTokens === b.inputTokens && a.outputTokens === b.outputTokens
     && a.cachedTokens === b.cachedTokens && (a.cacheWriteTokens ?? 0) === (b.cacheWriteTokens ?? 0)
-    && withinUsageMatchWindow(a.at, b.at);
+    && withinLegacyMatchWindow(a.at, b.at);
 }

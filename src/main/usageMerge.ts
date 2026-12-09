@@ -8,7 +8,7 @@ const SQLITE_MAX_FRACTION = 0.999;
 const SECONDS_FRACTION = /:(\d{2})\.(\d+)/;
 
 /** Milliseconds as SQLite's `unixepoch(at, 'subsec')` resolves a zoned ISO time: rounded half up (date.c computeJD), not truncated like Date.parse. */
-export function usageTimeMs(at: string): number {
+export function sqliteTimeMs(at: string): number {
   const match = SECONDS_FRACTION.exec(at);
   if (!match) return Date.parse(at);
   const [text, secondsText, digits] = match as unknown as [string, string, string];
@@ -21,8 +21,8 @@ export function usageTimeMs(at: string): number {
   return wholeSecond - seconds * MS_PER_SECOND + Math.trunc((seconds + capped) * MS_PER_SECOND + 0.5);
 }
 
-/** The one time test for proxy/client-log pairing, in JS and (via `unixepoch(at, 'subsec')`) in SQL. */
-export const withinUsageMatchWindow = (a: string, b: string): boolean => Math.abs(usageTimeMs(a) - usageTimeMs(b)) <= USAGE_MATCH_TOLERANCE_MS;
+/** The legacy matcher's time test (legacyUsage.ts SQL), for its JS replays. Session pairs keep sameUsage's Date.parse, which matched them. */
+export const withinLegacyMatchWindow = (a: string, b: string): boolean => Math.abs(sqliteTimeMs(a) - sqliteTimeMs(b)) <= USAGE_MATCH_TOLERANCE_MS;
 
 export type UsageIdentity = Pick<ActivityEvent, 'upstreamId' | 'sessionId' | 'provider' | 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheWriteTokens' | 'at'>;
 export const normalizedSession = (s: string | null): string | null => s?.replace(/:agent:.*$/, '') ?? null;
@@ -44,7 +44,7 @@ export function sameUsage(a: UsageIdentity, b: UsageIdentity): boolean {
   return !!a.sessionId && normalizedSession(a.sessionId) === normalizedSession(b.sessionId)
     && a.inputTokens === b.inputTokens && a.outputTokens === b.outputTokens
     && a.cachedTokens === b.cachedTokens && a.cacheWriteTokens === b.cacheWriteTokens
-    && withinUsageMatchWindow(a.at, b.at);
+    && Math.abs(Date.parse(a.at) - Date.parse(b.at)) <= USAGE_MATCH_TOLERANCE_MS;
 }
 
 /** One-to-one matching preserves separate requests with identical usage. Proxy order and rows are preserved. */

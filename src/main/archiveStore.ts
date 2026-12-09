@@ -3,14 +3,14 @@ import { durableTransaction, type Db } from './activityDb';
 import { ARCHIVE_PAGE_SIZE, CAPTURE_BODY_LIMIT, normalizeArchivePolicy, type ArchiveDetail, type ArchiveEntry, type ArchivePage, type ArchivePolicy, type ArchiveQuery, type ArchiveStatus, type CapturePage, type CaptureCut } from '@shared/archive';
 import type { ActivityEvent } from '@shared/types';
 import { archiveProvenance, proxyProvenance } from '@shared/archiveExport';
-import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, storeBody, readBody, expireThread, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
+import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, upgradePieceColumns, storeBody, readBody, expireThread, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
 import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
 import { CLICKHOUSE_CDC_WIRE_VERSION } from './clickhouseWire';
 import { readArchiveMeta, writeArchiveMeta } from './archiveMeta';
 import { backfillArchiveOutcomes, readOutcomesBeforeDrop, writeOpenSocketOutcomes, writeOutcome } from './archiveOutcomes';
 
-export const ARCHIVE_SCHEMA = `
+const ARCHIVE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS archive_entries (
  id TEXT PRIMARY KEY, trace_id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL,
  session_id TEXT, model TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', client TEXT,
@@ -27,6 +27,11 @@ CREATE INDEX IF NOT EXISTS archive_attempt_trace ON archive_attempts(trace_id);
 
 CREATE TABLE IF NOT EXISTS archive_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ` + PIECE_SCHEMA + WIRE_SCHEMA;
+/** Creates or upgrades every archive table, column and index. openActivityDb runs it, so readers never see a partial schema. */
+export function installArchiveSchema(db: Db): void {
+  db.exec(ARCHIVE_SCHEMA);
+  upgradePieceColumns(db);
+}
 export interface ArchiveFactSink { append(fact: ArchiveFact): void; rawWireEnabled?(): boolean; cdcWireEnabled?(): boolean; cdcExportMode?(): 'off' | 'metadata' | 'bodies' }
 export type ArchiveFact = { kind: 'attempt' | 'capture' | 'finalized' | 'snapshot' | 'capture-start' | 'capture-chunk' | 'capture-end'; traceId: string; at: string; captureState: string; record: object; content: object | null };
 type Row = { id: string; trace_id: string; at: string; state: ArchiveEntry['state']; reason: string; session_id: string | null; model: string; provider: string; client: string | null; capture_id: string | null; capture_epoch: string | null; capture_sequence: number | null; method: string; path: string; status: number; bytes: number; detail: string };

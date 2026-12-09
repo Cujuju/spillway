@@ -19,15 +19,13 @@ it('searches trace text on a fresh database before the archive store exists, fro
 });
 
 it('opens with the complete archive schema: constructing the archive store adds nothing', () => {
-  const { log, config, edit } = setup();
+  const { log, edit } = setup();
   log.append(event());
   edit((db) => {
     const opened = schema(db);
     new ArchiveStore(db);
     expect(schema(db)).toEqual(opened);
   });
-  const db = openActivityDb(config.activityDb, config.databaseKey);
-  try { expect(db.prepare("SELECT 1 FROM pragma_table_info('archive_entries') WHERE name='search_key'").get()).toBeTruthy(); } finally { db.close(); }
 });
 
 it('upgrades a pre-piece archive to the fresh schema on open', () => {

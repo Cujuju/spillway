@@ -7,7 +7,7 @@ import { RETAINED_IDENTITY_MATCH } from './activityTransfer';
 import { connectionStatements } from './connectionStatements';
 import { estimateQuotaWindows, type QuotaContext } from './quotaValue';
 import { accountedUsage, countedUsage, identityEvent, identityKeySql, type IdentityRow } from './usageLedger';
-import { fallbackSessionRange, sameUsage, USAGE_MATCH_TOLERANCE_MS } from './usageMerge';
+import { fallbackSessionRange, sameUsage, withinLegacyMatchWindow } from './usageMerge';
 
 const SESSION_SQL = `json_extract(event, '$.sessionId')`;
 /** The `:agent:` identity form names a subagent of the session before it (docs/desktop-api.md in the fork). */
@@ -72,7 +72,7 @@ function canPairFallback(p: ActivityEvent, c: ActivityEvent): boolean {
   return !p.upstreamId && !p.sessionId && p.provider === c.provider && p.model === c.model
     && p.inputTokens === c.inputTokens && p.outputTokens === c.outputTokens
     && p.cachedTokens === c.cachedTokens && (p.cacheWriteTokens ?? 0) === (c.cacheWriteTokens ?? 0)
-    && Math.abs(Date.parse(p.at) - Date.parse(c.at)) <= USAGE_MATCH_TOLERANCE_MS;
+    && withinLegacyMatchWindow(p.at, c.at);
 }
 
 /** Pairs forced in every complete pairing of proxies to clients (or mutually unique when incomplete). */

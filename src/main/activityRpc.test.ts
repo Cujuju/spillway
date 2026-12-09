@@ -1,12 +1,18 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ActivityRpc, ACTIVITY_QUEUE_CAP, ACTIVITY_RESTART_BACKOFF_MS, type RpcPort } from './activityRpc';
+import { ActivityRpc, ACTIVITY_QUEUE_CAP, ACTIVITY_RESTART_BACKOFF_MS, APPEND_BATCH_EVENTS, type RpcPort } from './activityRpc';
 import type { Request } from './activityProtocol';
 class Port extends EventEmitter implements RpcPort {
   sent: Request[] = [];
   postMessage(request: Request): void { this.sent.push(request); }
   reply(value?: unknown, error?: string): void { this.emit('message', { id: this.sent.at(-1)!.id, value, error }); }
+  /** Answers the last request; an append batch stores every event as `{ id: requestId }`. */
+  ack(value?: unknown): void {
+    const last = this.sent.at(-1)!;
+    this.reply(last.method === 'appendBatch' ? { stored: last.args[0].map((e) => ({ id: e.requestId })) } : value);
+  }
 }
+const label = (r: Request) => r.method === 'appendBatch' ? r.args[0].map((e) => e.requestId) : r.method;
 afterEach(() => vi.useRealTimers());
 it('serializes requests and propagates errors without blocking later calls', async () => {
   const port = new Port();
@@ -66,10 +72,10 @@ it('retains a failed proxy write for retry ahead of queries and shutdown', async
   port.reply(undefined, 'disk temporarily unavailable');
   expect(failure).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(ACTIVITY_RESTART_BACKOFF_MS);
-  expect(port.sent.map((r) => r.method)).toEqual(['append', 'append']);
+  expect(port.sent.map((r) => r.method)).toEqual(['appendBatch', 'appendBatch']);
   expect(port.sent[0]).toEqual(port.sent[1]);
-  port.reply({ id: 1 });
-  await write;
+  port.reply({ stored: [{ id: 1 }] });
+  expect(await write).toEqual({ id: 1 });
   expect(port.sent.at(-1)!.method).toBe('close');
   port.reply();
   await close;
@@ -87,7 +93,7 @@ it('bounds outages, drops the oldest append, and reports the cumulative loss', a
   expect(await writes[0]).toBeNull();
   expect(ACTIVITY_QUEUE_CAP).toBe(4_000);
   rpc.start();
-  expect(port.sent[0]).toMatchObject({ args: [{ requestId: '2' }] });
+  expect(label(port.sent[0]!).slice(0, 2)).toEqual(['2', '3']);
   const progress = vi.fn();
   rpc.on('progress', progress);
   port.emit('message', { event: 'progress', value: { state: 'idle', error: null } });
@@ -103,23 +109,22 @@ it('does not move an overflowing backlog into a stalled worker port', async () =
   const writes = Array.from({ length: ACTIVITY_QUEUE_CAP + 3 }, (_, i) =>
     rpc.call('append', { requestId: String(i) } as import('@shared/types').ActivityEvent).catch(() => null));
   expect(port.sent).toHaveLength(1);
-  port.reply({ id: 1 });
+  port.ack();
   expect(port.sent).toHaveLength(2);
-  expect(port.sent[1]).toMatchObject({ args: [{ requestId: '3' }] });
+  expect(label(port.sent[1]!)).toEqual(Array.from({ length: APPEND_BATCH_EVENTS }, (_, i) => String(i + 3)));
   rpc.cancel();
   await Promise.all(writes);
 });
 
-it('sends ClickHouse controls right after the in-flight call, in their own order', async () => {
+it('sends priority calls right after the in-flight call, in their own order, and batches appends between other calls', async () => {
   const port = new Port();
   const rpc = new ActivityRpc(() => port);
   rpc.start();
   const append = (id: string) => rpc.call('append', { requestId: id } as import('@shared/types').ActivityEvent);
-  const calls = [append('head'), append('a'), rpc.call('archiveStatus'), append('b'), rpc.call('clickhouseClear'), rpc.call('clickhouseStatus'), append('c')];
-  for (let i = 0; i < calls.length; i++) port.reply();
+  const calls = [append('head'), append('a'), rpc.call('archiveIngestBatch', []), append('b'), rpc.call('clickhouseClear'), rpc.call('thinking', {} as never, []), rpc.call('sessionUsage', {}), append('c')];
+  for (let i = 0; i < calls.length; i++) port.ack();
   await Promise.all(calls);
-  expect(port.sent.map((r) => r.method === 'append' ? r.args[0].requestId : r.method))
-    .toEqual(['head', 'clickhouseClear', 'clickhouseStatus', 'a', 'archiveStatus', 'b', 'c']);
+  expect(port.sent.map(label)).toEqual([['head'], 'clickhouseClear', 'thinking', ['a'], 'archiveIngestBatch', ['b'], 'sessionUsage', ['c']]);
 });
 
 it('keeps a failed append at the head ahead of a ClickHouse control', async () => {
@@ -131,10 +136,53 @@ it('keeps a failed append at the head ahead of a ClickHouse control', async () =
   port.reply(undefined, 'disk temporarily unavailable');
   const clear = rpc.call('clickhouseClear');
   await vi.advanceTimersByTimeAsync(ACTIVITY_RESTART_BACKOFF_MS);
-  port.reply({ id: 1 });
-  port.reply();
+  port.ack();
+  port.ack();
   await Promise.all([write, clear]);
-  expect(port.sent.map((r) => r.method)).toEqual(['append', 'append', 'clickhouseClear']);
+  expect(port.sent.map((r) => r.method)).toEqual(['appendBatch', 'appendBatch', 'clickhouseClear']);
+});
+
+it('drains a replay backlog in batches; a priority call waits one batch, the Agent API read waits for every queued append', async () => {
+  const port = new Port();
+  const rpc = new ActivityRpc(() => port);
+  rpc.start();
+  const backlog = 2_000;
+  const writes = Array.from({ length: backlog }, (_, i) => rpc.call('append', { requestId: String(i) } as import('@shared/types').ActivityEvent));
+  const status = rpc.call('archiveStatus');
+  const usage = rpc.call('sessionUsage', {});
+  // Each answer sends the next request; the loop ends once an answer sends nothing new.
+  for (let answered = 0; port.sent.length > answered;) {
+    answered = port.sent.length;
+    port.ack({ total: 1 });
+  }
+  expect(await status).toEqual({ total: 1 });
+  expect(await usage).toEqual({ total: 1 });
+  expect((await Promise.all(writes)).map((stored) => (stored as unknown as { id: string }).id)).toEqual(writes.map((_, i) => String(i)));
+  expect(port.sent.findIndex((r) => r.method === 'archiveStatus')).toBe(1);
+  expect(port.sent.at(-1)?.method).toBe('sessionUsage');
+  expect(port.sent.length).toBe(3 + Math.ceil((backlog - 1) / APPEND_BATCH_EVENTS));
+});
+
+it('acknowledges a batch up to its failed append, then retries from that append', async () => {
+  vi.useFakeTimers();
+  const port = new Port();
+  const rpc = new ActivityRpc(() => port);
+  const failure = vi.fn();
+  rpc.on('failure', failure);
+  rpc.start();
+  const append = (id: string) => rpc.call('append', { requestId: id } as import('@shared/types').ActivityEvent);
+  const head = append('head');
+  const rest = ['a', 'b', 'c'].map(append);
+  port.reply({ stored: [{ id: 'head' }] });
+  await head;
+  expect(port.sent.at(-1)).toMatchObject({ method: 'appendBatch', args: [[{ requestId: 'a' }, { requestId: 'b' }, { requestId: 'c' }]] });
+  port.reply({ stored: [{ id: 'a' }], error: 'disk temporarily unavailable' });
+  expect(await rest[0]).toEqual({ id: 'a' });
+  expect(failure).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(ACTIVITY_RESTART_BACKOFF_MS);
+  expect(port.sent.at(-1)).toMatchObject({ method: 'appendBatch', args: [[{ requestId: 'b' }, { requestId: 'c' }]] });
+  port.reply({ stored: [{ id: 'b' }, { id: 'c' }] });
+  expect(await Promise.all(rest)).toEqual([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
 });
 
 it('forwards migration progress while a worker request is waiting', async () => {

@@ -53,6 +53,22 @@ it('emits bucket replacements on append, skips replay deltas, and prefers resets
   expect(state.postMessage.mock.calls).toEqual([[{ event: 'reset' }], [{ id: 1, value: stored }]]);
 });
 
+it('stores an append batch in order and ends it at the first failed append', async () => {
+  vi.resetModules();
+  await import('./activityWorker');
+  const { parentPort } = await import('node:worker_threads');
+  state.buckets = [];
+  state.append.mockReset()
+    .mockReturnValueOnce({ id: 1 })
+    .mockImplementationOnce(() => { throw new Error('disk full'); })
+    .mockReturnValue({ id: 3 });
+  state.postMessage.mockClear();
+  parentPort!.emit('message', { id: 7, method: 'appendBatch', args: [[{ requestId: 'a' }, { requestId: 'b' }, { requestId: 'c' }]] });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(state.append.mock.calls.map(([e]) => e.requestId)).toEqual(['a', 'b']);
+  expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 7, value: { stored: [{ id: 1 }], error: 'disk full' } });
+});
+
 it('runs periodic archive retention and stops it on close', async () => {
   vi.useFakeTimers();
   try {

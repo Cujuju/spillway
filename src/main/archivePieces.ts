@@ -6,6 +6,7 @@ import { archiveSearchText } from '@shared/archiveContent';
 import { readWireBody, type WireDetail } from './archiveStreams';
 import { CLICKHOUSE_WIRE_VERSION } from './clickhouseWire';
 import { connectionStatements } from './connectionStatements';
+import { requestVacuum } from './freelistVacuum';
 export type Range = [number, number, number];
 export type Body = Pick<ArchiveDetail, 'requestCut' | 'responseCut' | 'request' | 'response' | 'frames' | 'requestType' | 'responseType' | 'requestEncoding' | 'responseEncoding' | 'format' | 'requestDecoded' | 'responseDecoded'>;
 export type PieceDetail = Omit<Body, 'request' | 'response' | 'frames'> & { thread: string; request: Range[]; response: Range[]; frames: Range[] };
@@ -278,7 +279,8 @@ export function migratePieces(db: Db, progress?: (state: ArchiveMigrationState) 
     done += rows.length;
     progress?.({ state: 'migrating', done, total });
   }
-  db.exec("DROP TABLE IF EXISTS archive_fts; PRAGMA incremental_vacuum; INSERT OR REPLACE INTO archive_meta VALUES('piecesMigrated','true')");
+  db.exec("DROP TABLE IF EXISTS archive_fts; INSERT OR REPLACE INTO archive_meta VALUES('piecesMigrated','true')");
+  void requestVacuum(db);
   if (total) progress?.({ state: 'idle', done: total, total });
 }
 export const collectPieces = (db: Db): void => { db.exec('DELETE FROM archive_pieces WHERE (thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)) AND id NOT IN (SELECT piece_id FROM archive_pins)'); };

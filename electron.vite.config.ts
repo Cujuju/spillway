@@ -61,8 +61,9 @@ export default defineConfig(({ command }) => {
       define: devDefine,
       resolve: {
         alias: { '@shared': resolve('src/shared'), '@': resolve('src/renderer/src') },
-        // Linked toolkit packages sit outside this tree; one Solid runtime, or their signals never update ours.
-        dedupe: ['solid-js'],
+        // Linked toolkit packages' peers resolve from here, not the toolkit's install.
+        // One Solid runtime, or their signals never update ours; one hooks copy for shared drag state.
+        dedupe: ['solid-js', '@cujuju/solidjs-hooks'],
       },
       // Bind IPv4 loopback explicitly so Vite never collides with IPv4-only apps via ::1/localhost split-brain.
       server: { host: '127.0.0.1', fs: { allow: ['.', TOOLKIT_DIR] } },

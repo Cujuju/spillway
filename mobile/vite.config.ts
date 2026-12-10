@@ -10,7 +10,8 @@ export default defineConfig({
   resolve: {
     alias: { '@shared': path('../src/shared/'), '@': path('../src/renderer/src/') },
     conditions: ['cujuju-source', 'module', 'browser', 'development|production'],
-    dedupe: ['solid-js'],
+    // The toolkit's peers, resolved from this app rather than the toolkit's own install.
+    dedupe: ['solid-js', '@cujuju/solidjs-hooks'],
   },
   build: {
     target: 'safari26',

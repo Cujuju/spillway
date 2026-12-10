@@ -1,4 +1,4 @@
-import type { ActivityBucket, LimitWindow, ProxyState } from './types';
+import type { ActivityBucket, LimitWindow, ProxyState, ResetCreditOutcome, ResetCredits } from './types';
 
 export const MOBILE_INVITE_HEADER = 'x-spillway-pairing-code';
 export const MOBILE_CONFIRM_PATH = '/v1/pairing/confirm';
@@ -11,6 +11,9 @@ export interface MobileUIBundle { javascript: string; stylesheet: string }
 export interface MobileUIReply extends Partial<MobileUIBundle> { version: string }
 
 export const MOBILE_PATH = '/v1/overview';
+export const MOBILE_RESET_CREDIT_PATH = '/v1/reset-credit';
+export interface MobileResetCreditRequest { accountId: string; grantId?: string }
+export type MobileResetCreditReply = { outcome: ResetCreditOutcome } | { error: string };
 export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];
 export const MOBILE_DEFAULT_RANGE: MobileRange = '7d';
@@ -51,7 +54,8 @@ export interface MobileAccount {
   provider: string;
   label: string;
   plan: string | null;
-  windows: Pick<LimitWindow, 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'>[];
+  resetCredits?: ResetCredits | null;
+  windows: Pick<LimitWindow, 'key' | 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'>[];
 }
 export interface MobileActivityAccount {
   authIndex: string;

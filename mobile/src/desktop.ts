@@ -6,7 +6,8 @@ import {
   type QuotaActivityContent,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
-import type { MobileRange, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
+import type { MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
+import type { ResetCreditOutcome } from '@shared/types';
 
 export type MobileTab = 'dashboard' | 'graphs' | 'activity' | 'connection';
 export interface MobileResume { tab: MobileTab; range: MobileRange; loadedRange: MobileRange; snapshot: MobileSnapshot }
@@ -38,6 +39,7 @@ type Command =
   | { action: 'reorder'; ids: string }
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
+  | { action: 'useResetCredit'; payload: string }
   | { action: 'resume' }
   | ({ action: 'chrome' } & Chrome);
 
@@ -124,6 +126,15 @@ export const desktop = {
   forget: (id: string) => invoke<null>(id ? { action: 'forget', id } : { action: 'forget' }),
   reorder: async (ids: string[]) => ({ ...await invoke<Omit<MobileDesktops, 'legacy'>>({ action: 'reorder', ids: ids.join(',') }), legacy: false }),
   snapshot: (range: MobileRange) => invoke<MobileSnapshot>({ action: 'snapshot', range }),
+  async useResetCredit(accountId: string, grantId?: string): Promise<ResetCreditOutcome> {
+    const request: MobileResetCreditRequest = { accountId, grantId };
+    const reply = await invoke<MobileResetCreditReply>({ action: 'useResetCredit', payload: JSON.stringify(request) }).catch((error: unknown) => {
+      if (error instanceof Error && error.message === 'Unknown app request.') throw new Error('Update Spillway on iPhone to use resets.');
+      throw error;
+    });
+    if ('error' in reply) throw new Error(reply.error);
+    return reply.outcome;
+  },
   resume: () => invoke<MobileResume | null>({ action: 'resume' }).catch(() => null),
   chrome: (state: Chrome) => invoke<null>({ action: 'chrome', ...state }),
 };

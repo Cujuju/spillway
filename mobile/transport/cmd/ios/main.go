@@ -44,6 +44,11 @@ func SpillwayTailcatActivity(handle C.uint64_t, address, token, payload *C.char)
 	return encode(tunnels.RegisterActivity(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(payload)))
 }
 
+//export SpillwayTailcatResetCredit
+func SpillwayTailcatResetCredit(handle C.uint64_t, address, token, payload *C.char) *C.char {
+	return encode(tunnels.UseResetCredit(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(payload)))
+}
+
 //export SpillwayTailcatUI
 func SpillwayTailcatUI(handle C.uint64_t, address, token, have *C.char) *C.char {
 	return encode(tunnels.UI(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(have)))

@@ -4,6 +4,7 @@ uint64_t SpillwayTailcatBegin(void);
 void SpillwayTailcatCancel(uint64_t handle);
 void SpillwayTailcatRelease(uint64_t handle);
 char *SpillwayTailcatActivity(uint64_t handle, const char *address, const char *token, const char *payload);
+char *SpillwayTailcatResetCredit(uint64_t handle, const char *address, const char *token, const char *payload);
 char *SpillwayTailcatUI(uint64_t handle, const char *address, const char *token, const char *have);
 char *SpillwayTailcatSnapshot(uint64_t handle, const char *address, const char *token, const char *rangeID);
 char *SpillwayTailcatConfirm(uint64_t handle, const char *address, const char *token, const char *invitation);

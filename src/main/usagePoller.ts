@@ -127,10 +127,12 @@ class UsagePoller extends EventEmitter {
 
   /** Spends one of a Codex or Claude account's reset credits, then publishes the usage that follows. */
   async useResetCredit(authIndex: string, grantId?: string): Promise<ResetCreditOutcome> {
-    if (!proxy.isRunning()) throw new Error('Start the proxy first');
     return this.enqueue(async () => {
       // Looked up before the spend: its snapshot may drop the account.
-      const credential = this.last?.credentials.find((c) => c.authIndex === authIndex) ?? { id: authIndex, provider: 'unknown' };
+      const credential = this.latest()?.credentials.find((c) => c.authIndex === authIndex);
+      if (!credential) throw new Error('Account not found');
+      if (credential.provider === 'claude' && (typeof grantId !== 'string' || !grantId.trim())) throw new Error('Choose a reset type first');
+      if (!proxy.isRunning()) throw new Error('Start the proxy first');
       try {
         const { outcome, snapshot } = await management.useResetCredit(authIndex, grantId);
         resetCreditLog.use(credential, grantId, outcome, null);

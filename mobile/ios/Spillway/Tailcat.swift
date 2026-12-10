@@ -35,6 +35,8 @@ enum Tailcat {
                             return range.withCString { rangeID in SpillwayTailcatSnapshot(handle, address, token, rangeID) }
                         case .registerActivity(let payload):
                             return payload.withCString { body in SpillwayTailcatActivity(handle, address, token, body) }
+                        case .useResetCredit(let payload):
+                            return payload.withCString { body in SpillwayTailcatResetCredit(handle, address, token, body) }
                         }
                     }
                 }

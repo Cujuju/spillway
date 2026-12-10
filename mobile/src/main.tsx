@@ -11,13 +11,14 @@ import { Graphs } from './Graphs';
 import { createLiveActivity, LiveActivityEntry, LiveActivityScreen } from './LiveActivitySettings';
 import { DashboardSettingsEntry, DashboardSettingsScreen } from './OrderSettings';
 import { Overview } from './Overview';
+import { ResetSettingsEntry, ResetSettingsScreen } from './ResetSettings';
 import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileResume, type MobileTab } from './desktop';
 import { useSwipeBack } from './swipeBack';
 import '@/styles/tokens.css';
 import './mobile.css';
 
 const REFRESH_MS = 30_000;
-type SettingsSubpage = 'none' | 'live' | 'dashboard';
+type SettingsSubpage = 'none' | 'live' | 'dashboard' | 'resets';
 
 function App() {
   let mainRef: HTMLElement | undefined;
@@ -54,7 +55,9 @@ function App() {
   let generation = 0;
   const liveScreen = () => subpage() === 'live' && paired() && snapshot() && liveActivity.status();
   const dashboardSettings = () => subpage() === 'dashboard' && paired() && snapshot();
-  const activeSubpage = () => tab() === 'connection' && !!(liveScreen() || dashboardSettings());
+  const resetSettings = () => subpage() === 'resets' && paired() && snapshot();
+  const activeSubpage = () => tab() === 'connection' && !!(liveScreen() || dashboardSettings() || resetSettings());
+  const openSubpage = (next: SettingsSubpage) => { setSubpage(next); window.scrollTo(0, 0); };
   const { swiping } = useSwipeBack({
     mount: () => mainRef,
     canGoBack: activeSubpage,
@@ -268,11 +271,19 @@ function App() {
           <section class="settings-group" aria-labelledby="settings-display">
             <h2 id="settings-display" class="section-label">Display</h2>
             <div class="card settings-rows">
-              <DashboardSettingsEntry order={displayOrder()} onOpen={() => { setSubpage('dashboard'); window.scrollTo(0, 0); }} />
-              <LiveActivityEntry status={liveActivity.status()} onOpen={() => { setSubpage('live'); window.scrollTo(0, 0); }} />
+              <DashboardSettingsEntry order={displayOrder()} onOpen={() => openSubpage('dashboard')} />
+              <LiveActivityEntry status={liveActivity.status()} onOpen={() => openSubpage('live')} />
             </div>
           </section>
         </Show>
+        <Show when={paired() && snapshot()}>{(data) => (
+          <section class="settings-group" aria-labelledby="settings-quota">
+            <h2 id="settings-quota" class="section-label">Quota</h2>
+            <div class="card settings-rows">
+              <ResetSettingsEntry snapshot={data()} onOpen={() => openSubpage('resets')} />
+            </div>
+          </section>
+        )}</Show>
       </div>
     </div>
   );
@@ -285,7 +296,7 @@ function App() {
         </Show>
         <div class="swipe-panel" data-panel-active={activeSubpage() ? 'true' : undefined}>
           <Show when={tab() === 'connection' && !activeSubpage()} fallback={
-            <div class="page" classList={{ 'live-page': !!liveScreen(), 'subpage-view': !!dashboardSettings() }}>
+            <div class="page" classList={{ 'live-page': !!liveScreen(), 'subpage-view': !!(dashboardSettings() || resetSettings()) }}>
               <Show when={tab() === 'connection'} fallback={
                 <Show when={paired()} fallback={<div class="card empty"><p>Connect to Spillway desktop to see usage and quotas.</p><button class="button primary" onClick={() => open('connection')}>Pair desktop</button></div>}>
                   <Show when={failure()}><div class="notice" role="status">{failure()}{snapshot() ? ' Showing the last successful update.' : ''}</div></Show>
@@ -300,7 +311,8 @@ function App() {
                         <Show when={tab() === 'graphs'} fallback={
                           <div class="activity-body" classList={{ stale: stale() }} aria-busy={stale()}><Overview snapshot={activity()!} theme={theme()} /></div>
                         }><Graphs snapshot={data()} order={displayOrder()} /></Show>
-                      }><Dashboard snapshot={data()} order={displayOrder()} onOrderChange={updateDisplayOrder} /></Show>
+                      }><Dashboard snapshot={data()} order={displayOrder()} onOrderChange={updateDisplayOrder}
+                        onOpenResets={() => { open('connection'); setSubpage('resets'); }} /></Show>
                     )}
                   </Show>
                   <Show when={tab() === 'activity' && sheet() && snapshot()}>{(data) =>
@@ -308,7 +320,10 @@ function App() {
                 </Show>
               }>
                 <Show when={liveScreen()} fallback={
-                  <Show when={dashboardSettings()}>{(data) =>
+                  <Show when={dashboardSettings()} fallback={
+                    <Show when={resetSettings()}>{(data) =>
+                      <ResetSettingsScreen snapshot={data()} onBack={() => open('connection')} onSpent={() => void refresh()} />}</Show>
+                  }>{(data) =>
                     <DashboardSettingsScreen snapshot={data()} order={displayOrder()} onChange={updateDisplayOrder} onBack={() => open('connection')} />}</Show>
                 }>{(status) => <LiveActivityScreen snapshot={snapshot()!} status={status()} providerOrder={displayOrder().providers} activity={liveActivity} onBack={() => open('connection')} />}</Show>
               </Show>

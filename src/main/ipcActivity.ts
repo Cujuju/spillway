@@ -41,6 +41,7 @@ export const activityHandlers = {
     return activityLog.call('thinking', q, lists.flat());
   },
   activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
+  activityPlanWindows: () => activityLog.call('planWindows', quotaContext()),
   activityWaste: (q) => activityLog.call('waste', q),
   activityHealth: (scope) => activityLog.call('health', scope),
   activityCoverage: () => activityLog.call('coverage'),

@@ -6,7 +6,7 @@ import type { ActivityBucketDelta, StoredActivityEvent } from '@shared/types';
 import type { AccountedActivityEvent } from './usageLedger';
 /** Stored results for the batch's leading appends, in order; `error` is the first append that failed, which ends the batch. */
 export type AppendBatchResult = { stored: (StoredActivityEvent | null)[]; error?: string };
-export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archiveStorage' | 'archiveExportWarning' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
+export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'planWindows' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archiveStorage' | 'archiveExportWarning' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
   names: typeof conversationNames.names;
   /** Replies once expired requests are hidden; bounded steps delete them after the reply. */
   prune(): void;
@@ -30,7 +30,7 @@ export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
  * reports accept the WAL reader's lag. Excluded: sessionUsage (docs/agent-api.md freshness), capture ingest.
  */
 export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
-  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'archiveStatus', 'thinking', 'compare',
+  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'archiveStatus', 'thinking', 'compare', 'planWindows',
 ]);
 export type Request = { [K in Method]: { id: number; method: K; args: Parameters<(ActivityMethods & EvalMethods)[K]> } }[Method];
 export type Reply = { id: number; value?: unknown; error?: string };

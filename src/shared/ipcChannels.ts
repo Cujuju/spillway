@@ -57,6 +57,7 @@ export const INVOKE = {
   activityTotals: 'activity:totals',
   activityThinking: 'activity:thinking',
   activityCompare: 'activity:compare',
+  activityPlanWindows: 'activity:plan-windows',
   activityWaste: 'activity:waste',
   activityHealth: 'activity:health',
   activityImportState: 'activity:import-state',

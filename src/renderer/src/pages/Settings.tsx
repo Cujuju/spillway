@@ -12,6 +12,7 @@ import { TrayIconSettings } from '../components/TrayIconSettings';
 import { UpdateSettings } from '../components/UpdateSettings';
 import { WindowStartSettings } from '../components/WindowStartSettings';
 import { RhythmZipSetting } from '../components/RhythmZipSetting';
+import { PlanPriceSettings } from '../components/PlanPriceSettings';
 import { OS_NAME, TASKBAR_NAME, TRAY_NAME } from '../lib/platform';
 import { NumberField, Seg, Select, SettingRow, SettingsGroup, Toggle } from '../components/ui';
 import { setSettingsSection as setSection, settings, settingsSection as section, updateSettings, type SettingsSection } from '../store';
@@ -21,7 +22,7 @@ const ICON_PX = 14;
 const NAV: NavGroup<SettingsSection>[] = [
   { group: 'App', items: [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'notifications', label: 'Notifications' }, { id: 'startup', label: 'Startup' }] },
   { group: 'Proxy', items: [{ id: 'proxy', label: 'Routing & server' }, { id: 'windowStart', label: 'Rolling windows' }, { id: 'dashboard', label: 'Dashboard' }] },
-  { group: 'Data', items: [{ id: 'storage', label: 'Storage' }, { id: 'capture', label: 'Request capture' }, { id: 'clickhouse', label: 'ClickHouse', title: 'ClickHouse export' }] },
+  { group: 'Data', items: [{ id: 'storage', label: 'Storage' }, { id: 'capture', label: 'Request capture' }, { id: 'clickhouse', label: 'ClickHouse', title: 'ClickHouse export' }, { id: 'planPrices', label: 'Plan prices' }] },
   { group: 'System', items: [{ id: 'mobile', label: 'Mobile' }, { id: 'updates', label: 'Updates' }, { id: 'about', label: 'About', gapBefore: true }] },
 ];
 
@@ -199,6 +200,7 @@ export function Settings() {
         <Match when={section() === 'capture'}><RequestCaptureSettings /></Match>
         <Match when={section() === 'storage'}><ActivityStorageSettings /></Match>
         <Match when={section() === 'clickhouse'}><ClickHouseSettings /></Match>
+        <Match when={section() === 'planPrices'}><PlanPriceSettings /></Match>
         <Match when={section() === 'about'}><AboutSection /></Match>
       </Switch>
     </SectionedPage>

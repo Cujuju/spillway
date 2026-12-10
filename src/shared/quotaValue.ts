@@ -114,6 +114,20 @@ export function windowPriority(provider: string, windowKey: string, model: strin
   return 1;
 }
 
+export function bestWindowPerAccount(
+  summaries: readonly QuotaWindowSummary[],
+  bucket: QuotaBucket,
+  rank: (s: QuotaWindowSummary) => number,
+): QuotaWindowSummary[] {
+  const best = new Map<string, QuotaWindowSummary>();
+  for (const s of summaries) {
+    if (s.bucket !== bucket) continue;
+    const prev = best.get(s.credentialId);
+    if (!prev || rank(s) > rank(prev)) best.set(s.credentialId, s);
+  }
+  return [...best.values()];
+}
+
 /** Combines per-account window estimates into a single per-account weighted summary. */
 function combineEstimates(items: readonly { estimate: QuotaWindowEstimate; weight: number }[]): QuotaWindowEstimate | null {
   if (!items.length) return null;
@@ -154,18 +168,8 @@ export function planReachForCombo(
   const usedMatches = inScope.filter((s) => activeAuths.has(s.authIndex));
   const pool = usedMatches.length ? usedMatches : inScope;
 
-  const pickBucket = (bucket: QuotaBucket): QuotaWindowSummary[] => {
-    const candidates = pool.filter((s) => s.bucket === bucket);
-    if (candidates.length <= 1) return candidates;
-    const best = new Map<string, QuotaWindowSummary>();
-    for (const s of candidates) {
-      const prev = best.get(s.credentialId);
-      if (!prev || windowPriority(provider, s.windowKey, model) > windowPriority(provider, prev.windowKey, model)) {
-        best.set(s.credentialId, s);
-      }
-    }
-    return [...best.values()];
-  };
+  const pickBucket = (bucket: QuotaBucket) =>
+    bestWindowPerAccount(pool, bucket, (s) => windowPriority(provider, s.windowKey, model));
 
   const weightOf = (s: QuotaWindowSummary) => {
     const spend = authWeights.get(s.authIndex) ?? 0;

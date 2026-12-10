@@ -20,6 +20,7 @@ import './styles/board.css';
 import './styles/compare.css';
 import './styles/thinking.css';
 import './styles/waste.css';
+import './styles/plans.css';
 import './styles/pages.css';
 import './styles/sectionedPages.css';
 import './styles/providerDialogs.css';

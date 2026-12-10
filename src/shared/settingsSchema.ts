@@ -136,6 +136,8 @@ export interface AppSettings {
     compareBaseline: string | null;
     /** Activity → Thinking's tiles. */
     thinkingBoard: ThinkingBoard;
+    /** Monthly USD price overrides by credential ID. */
+    planPrices: Record<string, number>;
   };
   mobile: {
     /** HTTPS relay endpoint that signs Apple Push updates for iPhone Live Activities. */
@@ -230,6 +232,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     board: DEFAULT_ACTIVITY_BOARD,
     compareBaseline: null,
     thinkingBoard: DEFAULT_THINKING_BOARD,
+    planPrices: {},
   },
   mobile: {
     activityRelayUrl: DEFAULT_ACTIVITY_RELAY_URL,

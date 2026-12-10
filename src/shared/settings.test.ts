@@ -51,6 +51,12 @@ describe('normalizeSettings', () => {
     });
   });
 
+  it('keeps only finite non-negative monthly plan price overrides', () => {
+    expect(normalizeSettings({}).activity.planPrices).toEqual({});
+    const planPrices = { paid: 12.50, free: 0, negative: -1, text: '20', infinite: Infinity, invalid: NaN };
+    expect(normalizeSettings({ activity: { planPrices } }).activity.planPrices).toEqual({ paid: 12.50, free: 0 });
+  });
+
   it('keeps only non-empty string account overrides', () => {
     const s = normalizeSettings({ proxy: { preferredAccounts: { claude: 'abc', codex: '', devin: 3 } } });
     expect(s.proxy.preferredAccounts).toEqual({ claude: 'abc' });

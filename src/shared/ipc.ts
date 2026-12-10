@@ -13,6 +13,7 @@ import type { ActivityScope } from './activityScope';
 import type { OlderBuckets, OlderDays, OlderDaysQuery, OlderPage, OlderPageQuery, OlderRead } from './activityOlder';
 import type { ThinkingQuery, ThinkingReport } from './thinking';
 import type { CompareQuery, CompareReport } from './activityCompare';
+import type { QuotaWindowSummary } from './quotaValue';
 import type { WasteQuery, WasteReport } from './activityWaste';
 import type { BuildInfo } from './buildInfo';
 import type { DiagnosticPreview, DiagnosticSaveResult, DiagnosticSelection } from './diagnosticBundle';
@@ -151,6 +152,8 @@ export interface DesktopApi {
   activityThinking(query: ThinkingQuery): Promise<ThinkingReport | null>;
   /** Combination cards and Compare table (Overview); null for a malformed query. */
   activityCompare(query: CompareQuery): Promise<CompareReport | null>;
+  /** Per-credential 5-hour and weekly quota value estimates for Activity → Plans. */
+  activityPlanWindows(): Promise<QuotaWindowSummary[]>;
   /** Prompt bloat, cost anatomy, cold cache misses, and top burn sessions (Waste); null for a malformed query. */
   activityWaste(query: WasteQuery): Promise<WasteReport | null>;
   activityHealth(scope: ActivityScope): Promise<RateLimitHealthReport>;

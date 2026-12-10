@@ -24,6 +24,7 @@ const (
 	uiPath           = "/v1/ui"
 	confirmPath      = "/v1/pairing/confirm"
 	registrationPath = "/v1/live-activity"
+	resetCreditPath  = "/v1/reset-credit"
 	tunnelPort       = 8787
 	RequestTimeout   = 15 * time.Second
 	maxSnapshotBytes = 32 << 20
@@ -76,9 +77,9 @@ func StartHost(ctx context.Context, config HostConfig) (*Host, error) {
 	proxy.Transport = &http.Transport{ResponseHeaderTimeout: RequestTimeout}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read := r.Method == http.MethodGet && (r.URL.Path == overviewPath || r.URL.Path == uiPath)
-		confirm := r.Method == http.MethodPost && r.URL.RequestURI() == confirmPath
-		register := r.Method == http.MethodPost && r.URL.RequestURI() == registrationPath
-		if !read && !confirm && !register {
+		path := r.URL.RequestURI()
+		write := r.Method == http.MethodPost && (path == confirmPath || path == registrationPath || path == resetCreditPath)
+		if !read && !write {
 			http.NotFound(w, r)
 			return
 		}
@@ -236,6 +237,10 @@ func (t *Tunnels) Confirm(ctx context.Context, address, token, invitation string
 
 func (t *Tunnels) RegisterActivity(ctx context.Context, address, token, payload string) (Reply, error) {
 	return t.request(ctx, address, token, http.MethodPost, registrationPath, "", strings.NewReader(payload))
+}
+
+func (t *Tunnels) UseResetCredit(ctx context.Context, address, token, payload string) (Reply, error) {
+	return t.request(ctx, address, token, http.MethodPost, resetCreditPath, "", strings.NewReader(payload))
 }
 
 func (t *Tunnels) request(ctx context.Context, address, token, method, suffix, invitation string, payload io.Reader) (Reply, error) {

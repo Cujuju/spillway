@@ -25,6 +25,7 @@ import { dashboardProviders } from '@/lib/poolWindows';
 import { MobilePastWindows } from './MobilePastWindows';
 import { MobileQuotaChart } from './MobileQuotaChart';
 import { QuotaGraphCard } from './QuotaGraphCard';
+import { ResetChip } from './ResetSettings';
 import {
   buildAccountChartSeries,
   durationLineId,
@@ -218,6 +219,7 @@ export function Dashboard(props: {
   snapshot: MobileSnapshot;
   order: MobileDisplayOrder;
   onOrderChange: (next: MobileDisplayOrder) => void;
+  onOpenResets?: () => void;
 }) {
   const [expandedAccount, setExpandedAccount] = createSignal<string | null>(null);
   const poolStyle = () => props.order.poolStyle ?? 'bands';
@@ -350,6 +352,7 @@ export function Dashboard(props: {
                                   <div class="line account-head">
                                     <h3>{acc().label}</h3>
                                     <div class="account-head-tail">
+                                      <ResetChip account={acc()} at={props.snapshot.fetchedAt} onOpen={props.onOpenResets} />
                                       <Show when={acc().plan}><span class="plan">{acc().plan}</span></Show>
                                       <Show when={graph()}>
                                         <button

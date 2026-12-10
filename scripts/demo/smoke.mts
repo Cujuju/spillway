@@ -6,8 +6,10 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AGENT_API_FILE, SESSION_USAGE_PATH, type AgentApiDiscovery, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
-import type { MobilePairing, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
-import { MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle } from '../../src/shared/mobileCompanion.ts';
+import type { MobilePairing, MobileResetCreditReply, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
+import {
+  MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle,
+} from '../../src/shared/mobileCompanion.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
 import { launchDemo, type DemoApp } from './launch.mts';
 
@@ -113,6 +115,19 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
     return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&
       data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
   }, exited);
+
+  const { accounts, desktopId } = await (await fetch(url, { headers })).json() as MobileSnapshot;
+  const grant = accounts.flatMap((a) => (a.resetCredits?.grants ?? []).filter((g) => g.applicable > 0).map((g) => ({ desktopId, accountId: a.id!, grantId: g.id })))[0];
+  if (!grant) throw new Error('mobile API sent no usable reset grant');
+  const spend = async (body: unknown) => (await fetch(address + MOBILE_RESET_CREDIT_PATH, {
+    method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).json() as Promise<MobileResetCreditReply>;
+  const elsewhere = await spend({ ...grant, desktopId: 'another-desktop' });
+  if (!('error' in elsewhere)) throw new Error('mobile reset spent on a desktop the phone was not showing');
+  const unchosen = await spend({ desktopId, accountId: grant.accountId });
+  if (!('error' in unchosen) || unchosen.error !== 'Choose a reset type first') throw new Error(`mobile reset spent without a grant: ${JSON.stringify(unchosen)}`);
+  const spent = await spend(grant);
+  if (!('outcome' in spent) || spent.outcome !== 'reset') throw new Error(`mobile reset failed: ${JSON.stringify(spent)}`);
 
   const issue = () => cdp.eval<MobilePairingCode>("window.api.mobilePairingCode('tailscale', 'https://spillway-pairing.example.ts.net')");
   const replaced = decodePairing((await issue()).code).token;

@@ -1,16 +1,18 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { gzip } from 'node:zlib';
 import {
-  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RANGES,
-  MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileRange, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
+  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RANGES, MOBILE_RESET_CREDIT_PATH,
+  MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileRange, type MobileResetCreditReply, type MobileResetCreditRequest,
+  type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
 } from '@shared/mobileCompanion';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
+import type { ResetCreditOutcome } from '@shared/types';
 
 const LOOPBACK = '127.0.0.1';
 const HEADER_TIMEOUT_MS = 5_000;
 const ACTIVITY_PATH = '/v1/live-activity';
-const MAX_REGISTRATION_BYTES = 8_192;
+const MAX_POST_BYTES = 8_192;
 
 function acceptsGzip(header: string | undefined): boolean {
   return header?.toLowerCase().split(',').some((entry) => {
@@ -40,6 +42,20 @@ function versionUI({ javascript, stylesheet }: MobileUIBundle): Required<MobileU
   return { version, javascript, stylesheet };
 }
 
+const unauthorized = (res: ServerResponse) => reply(res, 401, { error: 'Pair with Spillway again.' });
+
+async function readPostBody(req: IncomingMessage): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > MAX_POST_BYTES) return null;
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
 export type ActivityRegister = (
   payload: { id: string; token: string; hidden: string[]; sandbox?: boolean; startToken?: string; origin?: string } | { end: true },
   phoneId: string | null,
@@ -50,27 +66,53 @@ export type ActivityRegister = (
 async function acceptRegistration(
   req: IncomingMessage, res: ServerResponse, register: ActivityRegister, phoneId: string | null, isAuthorized: () => boolean,
 ): Promise<void> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  const unauthorized = () => reply(res, 401, { error: 'Pair with Spillway again.' });
   const disconnect = new AbortController();
   const onClose = () => { if (!res.writableEnded) disconnect.abort(); };
   res.once('close', onClose);
   try {
-    for await (const chunk of req) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      size += buf.length;
-      if (size > MAX_REGISTRATION_BYTES) return isAuthorized() ? reply(res, 413, {}) : unauthorized();
-      chunks.push(buf);
-    }
-    if (!isAuthorized()) return unauthorized();
-    const content = await register(JSON.parse(Buffer.concat(chunks).toString('utf8')), phoneId, isAuthorized, disconnect.signal);
-    return isAuthorized() ? reply(res, 200, { content }) : unauthorized();
+    const body = await readPostBody(req);
+    if (!isAuthorized()) return unauthorized(res);
+    if (!body) return reply(res, 413, {});
+    const content = await register(JSON.parse(body.toString('utf8')), phoneId, isAuthorized, disconnect.signal);
+    return isAuthorized() ? reply(res, 200, { content }) : unauthorized(res);
   } catch {
-    return isAuthorized() ? reply(res, 503, { error: 'Live Activity registration failed.' }) : unauthorized();
+    return isAuthorized() ? reply(res, 503, { error: 'Live Activity registration failed.' }) : unauthorized(res);
   } finally {
     res.off('close', onClose);
   }
+}
+
+type SpendReset = (request: MobileResetCreditRequest) => Promise<ResetCreditOutcome>;
+
+function isResetCreditRequest(payload: unknown): payload is MobileResetCreditRequest {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  const { desktopId, accountId, grantId } = payload as Partial<MobileResetCreditRequest>;
+  return typeof desktopId === 'string' && desktopId.length > 0
+    && typeof accountId === 'string' && accountId.length > 0 && (grantId === undefined || typeof grantId === 'string');
+}
+
+async function acceptResetCredit(
+  req: IncomingMessage, res: ServerResponse, desktopId: string, spendReset: SpendReset, isAuthorized: () => boolean,
+): Promise<void> {
+  const invalid = () => reply(res, 400, { error: 'Invalid reset request.' });
+  let payload: unknown;
+  try {
+    const body = await readPostBody(req);
+    if (!isAuthorized()) return unauthorized(res);
+    if (!body) return reply(res, 413, {});
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return isAuthorized() ? invalid() : unauthorized(res);
+  }
+  if (!isResetCreditRequest(payload)) return invalid();
+  if (payload.desktopId !== desktopId) return reply(res, 200, { error: 'This screen shows another desktop. Refresh and try again.' });
+  let result: MobileResetCreditReply;
+  try {
+    result = { outcome: await spendReset(payload) };
+  } catch (error) {
+    result = { error: error instanceof Error ? error.message : String(error) };
+  }
+  return isAuthorized() ? reply(res, 200, result) : unauthorized(res);
 }
 
 export async function startMobileServer(
@@ -79,7 +121,9 @@ export async function startMobileServer(
   overview: (range: MobileRange) => Promise<MobileSnapshot>,
   ui?: MobileUIBundle | (() => MobileUIBundle | Promise<MobileUIBundle>),
   register?: ActivityRegister,
+  spendReset?: SpendReset,
 ) {
+  const desktopId = randomUUID();
   const staticUI = ui && typeof ui !== 'function' ? versionUI(ui) : undefined;
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
   const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
@@ -93,10 +137,17 @@ export async function startMobileServer(
       return;
     }
     const caller = access.authorize(authorization);
-    if (caller === false) return reply(res, 401, { error: 'Pair with Spillway again.' });
-    if (register && req.method === 'POST' && req.url === ACTIVITY_PATH) {
-      void acceptRegistration(req, res, register, caller, () => access.authorize(authorization) === caller);
-      return;
+    if (caller === false) return unauthorized(res);
+    if (req.method === 'POST') {
+      const isAuthorized = () => access.authorize(authorization) === caller;
+      if (register && req.url === ACTIVITY_PATH) {
+        void acceptRegistration(req, res, register, caller, isAuthorized);
+        return;
+      }
+      if (spendReset && req.url === MOBILE_RESET_CREDIT_PATH) {
+        void acceptResetCredit(req, res, desktopId, spendReset, isAuthorized);
+        return;
+      }
     }
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });
@@ -122,7 +173,7 @@ export async function startMobileServer(
       snapshot = Promise.resolve().then(() => overview(validRange)).finally(() => pending.delete(validRange));
       pending.set(validRange, snapshot);
     }
-    void snapshot.then((data) => reply(res, 200, data), (error: unknown) => {
+    void snapshot.then((data) => reply(res, 200, { ...data, desktopId }), (error: unknown) => {
       console.error('[mobile] overview failed:', error);
       reply(res, 503, { error: 'Activity is temporarily unavailable.' });
     });

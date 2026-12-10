@@ -3,20 +3,20 @@ import { get, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
-import { MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileUIReply } from '@shared/mobileCompanion';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
 import { startMobileServer } from './mobileServer';
 
 const versionPattern = /^[0-9a-f]{64}$/;
+const access = { authorize: (header: string) => header === 'Bearer ok' ? null : false, confirm: async () => true };
+const overview = async () => ({} as never);
+const headers = { authorization: 'Bearer ok' };
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe('startMobileServer UI serving', () => {
-  const access = { authorize: (header: string) => header === 'Bearer ok' ? null : false, confirm: async () => true };
-  const overview = async () => ({} as never);
-  const headers = { authorization: 'Bearer ok' };
   const staticBundle = { javascript: 'cached', stylesheet: 'cached-css' };
 
   it('reads mobile UI fresh from disk per request when given a loader (unpackaged dev mode)', async () => {
@@ -97,5 +97,66 @@ describe('startMobileServer UI serving', () => {
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('startMobileServer reset credits', () => {
+  const spendReset = vi.fn(async () => 'reset' as const);
+  let server: Awaited<ReturnType<typeof startMobileServer>>;
+  let desktopId: MobileSnapshot['desktopId'];
+  beforeEach(async () => {
+    spendReset.mockClear();
+    server = await startMobileServer(0, access, overview, undefined, undefined, spendReset);
+    const response = await fetch(`${server.url}${MOBILE_PATH}`, { headers });
+    expect(response.status).toBe(200);
+    ({ desktopId } = await response.json() as MobileSnapshot);
+    expect(desktopId).toEqual(expect.stringMatching(/\S/));
+  });
+  afterEach(() => server.close());
+
+  const post = (body: string, authorization = headers.authorization) =>
+    fetch(`${server.url}${MOBILE_RESET_CREDIT_PATH}`, {
+      method: 'POST', headers: { authorization, 'Content-Type': 'application/json' }, body,
+    });
+
+  it('returns the reset outcome for the desktop shown in the overview', async () => {
+    const request = { desktopId, accountId: 'account', grantId: 'fable-grant' };
+    const response = await post(JSON.stringify(request));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ outcome: 'reset' });
+    expect(spendReset).toHaveBeenCalledExactlyOnceWith(request);
+  });
+
+  it('rejects a reset for another desktop', async () => {
+    const response = await post(JSON.stringify({ desktopId: 'another-desktop', accountId: 'account' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ error: 'This screen shows another desktop. Refresh and try again.' });
+    expect(spendReset).not.toHaveBeenCalled();
+  });
+
+  it('returns a spend error in a successful HTTP reply', async () => {
+    spendReset.mockRejectedValueOnce(new Error('Account not found'));
+    const request = { desktopId, accountId: 'unknown' };
+    const response = await post(JSON.stringify(request));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ error: 'Account not found' });
+    expect(spendReset).toHaveBeenCalledExactlyOnceWith(request);
+  });
+
+  it.each([
+    '{', 'null', '[]', '{}', '{"accountId":"account"}', '{"desktopId":"","accountId":"account"}',
+    '{"desktopId":"desktop","accountId":""}', '{"desktopId":"desktop","accountId":"account","grantId":null}',
+  ])(
+    'rejects invalid reset body %s', async (body) => {
+      expect((await post(body)).status).toBe(400);
+      expect(spendReset).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects unauthorized reset requests', async () => {
+    const response = await post(JSON.stringify({ desktopId, accountId: 'account' }), 'Bearer other');
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'Pair with Spillway again.' });
+    expect(spendReset).not.toHaveBeenCalled();
   });
 });

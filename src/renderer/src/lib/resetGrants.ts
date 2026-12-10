@@ -15,13 +15,13 @@ export const SCOPE_NOUN: Record<GrantScope, string> = { fable: 'Fable reset', ge
  */
 export type ResetMode = 'grants' | 'untyped' | 'credits';
 
-export function resetMode(c: Credential): ResetMode {
+export function resetMode(c: Pick<Credential, 'provider' | 'resetCredits'>): ResetMode {
   if (c.resetCredits?.grants?.length) return 'grants';
   return c.provider === 'claude' ? 'untyped' : 'credits';
 }
 
 /** True when the account holds any reset credit or grant worth showing. */
-export const hasResetCredits = (c: Credential): boolean =>
+export const hasResetCredits = (c: Pick<Credential, 'resetCredits'>): boolean =>
   (c.resetCredits?.available ?? 0) > 0 || (c.resetCredits?.grants ?? []).some((g) => g.available > 0);
 
 /** Usable now: known scope, applicable, not blocked, and not past a known expiry. Unknown scope is never redeemable. */
@@ -71,7 +71,7 @@ const RESTORED_USAGE: Record<string, string> = {
 };
 
 /** The usage a grant restores, in plain words; an unrecognized key falls back to the account's window label. */
-export const restoresText = (clears: readonly string[], windows: readonly LimitWindow[]): string =>
+export const restoresText = (clears: readonly string[], windows: readonly Pick<LimitWindow, 'key' | 'label'>[]): string =>
   clears.map((k) => RESTORED_USAGE[k] ?? windows.find((w) => w.key === k)?.label ?? k).join(', ');
 
 /** Why a group cannot be spent, for its tooltip. */

@@ -50,13 +50,15 @@ beforeEach(() => {
   registerIpc();
 });
 
-it('requires a selected Claude grant and passes its exact identity to the usage poller', async () => {
+it('maps reset credentials to auth indexes and forwards the exact grant ID', async () => {
   thinkingMocks.latest.mockReturnValue({ credentials: [{ id: 'claude', authIndex: 'claude-index', provider: 'claude' },
     { id: 'codex', authIndex: 'codex-index', provider: 'codex' }] });
   thinkingMocks.useResetCredit.mockReset().mockResolvedValue('reset');
   const redeem = handlers.get(INVOKE.useResetCredit)!;
-  expect(() => redeem(null, 'claude')).toThrow('Choose a reset type first');
+  expect(() => redeem(null, 'unknown')).toThrow('Account not found');
   expect(thinkingMocks.useResetCredit).not.toHaveBeenCalled();
+  await redeem(null, 'claude');
+  expect(thinkingMocks.useResetCredit).toHaveBeenLastCalledWith('claude-index', undefined);
   await expect(redeem(null, 'claude', 'fable-grant')).resolves.toBe('reset');
   expect(thinkingMocks.useResetCredit).toHaveBeenLastCalledWith('claude-index', 'fable-grant');
   await redeem(null, 'codex');

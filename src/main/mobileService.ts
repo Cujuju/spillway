@@ -10,6 +10,7 @@ import { startMobileServer } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
 import { startMobileTailcat } from './mobileTailcat';
 import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileTailcat } from './settingsStore';
+import { usage } from './usagePoller';
 
 const MOBILE_PORT = 47329;
 const TOKEN_BYTES = 32;
@@ -74,8 +75,12 @@ async function listen(key: string): Promise<void> {
   const ui = app.isPackaged ? readMobileUiBundle(root) : () => readMobileUiBundle(root);
   const access = createMobilePairing(key);
   const sender = mobileActivityPush();
-  try { running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui, sender.register); }
-  catch (error) { sender.close(); throw error; }
+  try {
+    running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui, sender.register, async ({ accountId, grantId }) => {
+      if (!usage.latest()?.credentials.some((c) => c.authIndex === accountId && !c.disabled && !c.apiKey)) throw new Error('Account not found');
+      return usage.useResetCredit(accountId, grantId);
+    });
+  } catch (error) { sender.close(); throw error; }
   pushes = sender;
   pairing = access;
 }

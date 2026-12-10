@@ -24,6 +24,7 @@ enum CompanionRequest: Sendable {
     case ui(have: String?)
     case confirm
     case registerActivity(String)
+    case useResetCredit(String)
 
     var path: String {
         switch self {
@@ -31,12 +32,13 @@ enum CompanionRequest: Sendable {
         case .ui: "/v1/ui"
         case .confirm: "/v1/pairing/confirm"
         case .registerActivity: "/v1/live-activity"
+        case .useResetCredit: "/v1/reset-credit"
         }
     }
 
     var method: String {
         switch self {
-        case .confirm, .registerActivity: "POST"
+        case .confirm, .registerActivity, .useResetCredit: "POST"
         case .overview, .ui: "GET"
         }
     }

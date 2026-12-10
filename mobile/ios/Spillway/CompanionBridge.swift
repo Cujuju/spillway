@@ -217,6 +217,14 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 guard let range = body["range"], ranges.contains(range) else { return (nil, "Invalid time range.") }
                 lastRange = range
                 return (try await snapshot(range), nil)
+            case "useResetCredit":
+                guard let payload = body["payload"] else { return (nil, "Invalid reset request.") }
+                let desktops = try PairingStore.load()
+                guard let current = desktops.first(where: { $0.id == activeID }) ?? desktops.first else {
+                    throw CompanionError.notPaired
+                }
+                let ready = try await confirmIfNeeded(current)
+                return (try await request(ready.pairing, operation: .useResetCredit(payload)), nil)
             case "resume":
                 // No desktop answered yet on a cold launch, so the cached overview stands in until one does.
                 if lastSnapshot == nil, activeID == nil, let cached = SnapshotCache.load(),
@@ -526,12 +534,14 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         if pairing.transport == "tailcat" { return try await Tailcat.request(pairing, operation: operation) }
         var request = URLRequest(url: try pairing.url(for: operation), cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = operation.method
-        if case .confirm = operation {
+        switch operation {
+        case .confirm:
             request.setValue(pairing.invitation, forHTTPHeaderField: "X-Spillway-Pairing-Code")
-        }
-        if case .registerActivity(let payload) = operation {
+        case .registerActivity(let payload), .useResetCredit(let payload):
             request.httpBody = Data(payload.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        case .overview, .ui:
+            break
         }
         request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)

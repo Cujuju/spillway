@@ -3,7 +3,7 @@ import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { rollPastResets } from '@shared/usageWindows';
 import { appTimeZone } from '@shared/timeFormat';
-import { maskEmails } from '@shared/privacy';
+import { maskCredential, maskEmails } from '@shared/privacy';
 import type { MobileAccount, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
 import type { ActivityBucket, UsageSnapshot } from '@shared/types';
@@ -20,7 +20,9 @@ export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boole
     provider: c.provider,
     label: showEmails ? c.label : maskEmails(c.label),
     plan: c.plan && maskEmails(c.plan.label),
+    resetCredits: showEmails ? c.resetCredits : maskCredential(c).resetCredits,
     windows: c.windows.map(({ key, label, usedPercent, resetsAt, status, scoped }) => ({
+      key,
       label: c.provider === 'antigravity' && (key === 'ag_summary:gemini-weekly' || key === 'ag_summary:gemini-5h')
         ? `Gemini · ${maskEmails(label)}` : maskEmails(label),
       usedPercent, resetsAt, status, scoped,

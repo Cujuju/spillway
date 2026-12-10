@@ -185,11 +185,10 @@ const handlers: Handlers = {
   installUpdate: () => updates.quitAndInstall(),
   usageLatest: () => ({ snapshot: usage.latest(), error: usage.lastError }),
   usageRefresh: (credentialId) => usage.refresh(credentialId ? usage.latest()?.credentials.find((c) => c.id === credentialId)?.authIndex : undefined),
-    useResetCredit: (credentialId, grantId) => {
-      const credential = usage.latest()?.credentials.find((c) => c.id === credentialId);
-      if (!credential) throw new Error('Account not found');
-      if (credential.provider === 'claude' && (typeof grantId !== 'string' || !grantId.trim())) throw new Error('Choose a reset type first');
-      return usage.useResetCredit(credential.authIndex, grantId);
+  useResetCredit: (credentialId, grantId) => {
+    const credential = usage.latest()?.credentials.find((c) => c.id === credentialId);
+    if (!credential) throw new Error('Account not found');
+    return usage.useResetCredit(credential.authIndex, grantId);
   },
   canaryStatus: () => canaryService.status(), canaryRunNow: () => canaryService.runNow(),
   windowStartStatus: () => windowStarter.status(),

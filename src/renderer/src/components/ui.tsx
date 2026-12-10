@@ -112,9 +112,9 @@ export function SettingsGroup(props: { title?: string; children: JSX.Element }) 
   );
 }
 
-/** Number input that commits on blur or Enter, with an optional unit inside the box. */
+/** Number input that commits on blur or Enter, with an optional unit inside the box; a null value shows blank. */
 export function NumberField(props: {
-  value: number;
+  value: number | null;
   onCommit: (v: number) => void;
   min?: number;
   max?: number;
@@ -126,8 +126,9 @@ export function NumberField(props: {
 }) {
   const commit = (el: HTMLInputElement) => {
     const v = Number(el.value);
-    if (Number.isFinite(v) && v !== props.value) props.onCommit(v);
-    else el.value = String(props.value);
+    // An emptied field restores the value; Number('') would commit 0.
+    if (el.value.trim() !== '' && Number.isFinite(v) && v !== props.value) props.onCommit(v);
+    else el.value = String(props.value ?? '');
   };
   return (
     <label class="input number-field" classList={{ narrow: props.narrow, compact: props.compact }}>
@@ -138,7 +139,7 @@ export function NumberField(props: {
         disabled={props.disabled}
         min={props.min}
         max={props.max}
-        value={props.value}
+        value={props.value ?? ''}
         onBlur={(e) => commit(e.currentTarget)}
         onKeyDown={(e) => e.key === 'Enter' && commit(e.currentTarget)}
       />

@@ -30,8 +30,9 @@ import type { ThinkingQuery } from '@shared/thinking';
 import { compareActivity } from './activityCompare';
 import { sessionSetReport } from './sessionUsage';
 import { wasteActivity } from './activityWaste';
-import type { QuotaContext } from './quotaValue';
+import { estimateQuotaWindows, type QuotaContext } from './quotaValue';
 import type { CompareQuery } from '@shared/activityCompare';
+import type { QuotaWindowSummary } from '@shared/quotaValue';
 import type { WasteQuery } from '@shared/activityWaste';
 export { oldestKeptDay, lastDays } from './activityTransfer';
 import { clientLogKey, type ClientLogProvider } from './clientLogPaths';
@@ -217,6 +218,10 @@ export class ActivityLog {
   thinking(q: ThinkingQuery, models: OfferedModel[]) { return thinkingActivity(this.db, q, models, this.retainedTurns); }
   /** Combination cards and Compare table for the Overview; null for a malformed query. */
   compare(q: CompareQuery, quota?: QuotaContext) { return this.retainedTurns.snapshot(this.db, (turns) => compareActivity(this.db, this.totalsCache.load().values(), q, Date.now(), quota, turns)); }
+  planWindows(quota: QuotaContext): QuotaWindowSummary[] {
+    if (!quota.samples.length || !quota.credentials.length) return [];
+    return this.db.transaction(() => estimateQuotaWindows(this.db, quota))();
+  }
   /** Usage of a session set and its descendants (#293); null for a malformed query. */
   sessionUsage(q: unknown, quota?: QuotaContext) { return this.db.transaction(() => sessionSetReport(this.db, q, Date.now(), quota))(); }
   /** Prompt bloat, cost anatomy, cold cache misses and top burn sessions for Activity → Waste. */

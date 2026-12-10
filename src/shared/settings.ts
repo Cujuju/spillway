@@ -53,6 +53,9 @@ const str = (v: unknown, d: string) => (typeof v === 'string' ? v : d);
 const hexColor = (v: unknown): string | null => (typeof v === 'string' && HEX_COLOR.test(v) ? v.toLowerCase() : null);
 const stringRecord = (v: unknown): Record<string, string> =>
   Object.fromEntries(Object.entries(obj(v)).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''));
+const normalizePlanPrices = (v: unknown): Record<string, number> =>
+  Object.fromEntries(Object.entries(obj(v)).filter((e): e is [string, number] =>
+    typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] >= 0));
 
 function normalizeTrayItem(v: unknown): TrayIconSpec | null {
   const o = obj(v);
@@ -146,6 +149,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       board: normalizeActivityBoard(a.board),
       compareBaseline: typeof a.compareBaseline === 'string' ? a.compareBaseline : null,
       thinkingBoard: normalizeThinkingBoard(a.thinkingBoard),
+      planPrices: normalizePlanPrices(a.planPrices),
     },
     mobile: {
       activityRelayUrl: normalizeActivityRelayUrl(m.activityRelayUrl) ?? d.mobile.activityRelayUrl,

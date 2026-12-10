@@ -1,0 +1,89 @@
+/* Activity → Plans: API value of each subscription account's quota against its plan price. */
+
+.plans {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  --plans-bar-width: 56px;
+  --plans-bar-height: 4px;
+}
+.plans > .card + .card {
+  margin-top: 0;
+}
+
+/* The headline answer: the value multiple reads in the accent colour. */
+.plans .plans-lead .stat-value {
+  color: var(--color-accent);
+}
+
+.plans-table-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2_5);
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-2);
+}
+.plans-table-head .section-label {
+  margin: 0;
+}
+/* The note pushes the button to the row's end. */
+.plans-table-head .chart-head-note {
+  margin-left: 0;
+  flex: 1;
+}
+
+.plans-count {
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.plans-multiple {
+  font-weight: 600;
+}
+.plans-override {
+  color: var(--color-text-muted);
+}
+
+.plans-table tr.plans-total td {
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+/* This month: the figure, then a short bar of its share of monthly capacity. */
+.plans-month {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+}
+.plans-month-track {
+  width: var(--plans-bar-width);
+  height: var(--plans-bar-height);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+}
+/* Group rows sit on the sunken surface, so their track needs the border colour to show. */
+.table tr.group-row .plans-month-track {
+  background: var(--color-border);
+}
+.plans-month-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  transition: width var(--duration-bar);
+}
+
+.plans-empty {
+  display: flex;
+  gap: var(--spacing-3);
+  align-items: flex-start;
+  color: var(--color-text-muted);
+}
+.plans-empty h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--color-text);
+}
+.plans-empty p {
+  margin: var(--spacing-1) 0 0;
+}

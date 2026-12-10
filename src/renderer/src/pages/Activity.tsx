@@ -13,6 +13,8 @@ import { createThinkingReport } from '../lib/thinkingReport';
 import { createWasteReport } from '../lib/wasteReport';
 import { AddThinkingSelect, ThinkingCoverage, ThinkingView, type PendingThinkingTile } from '../components/ThinkingView';
 import { WasteView } from '../components/WasteView';
+import { PlansView } from '../components/PlansView';
+import { createPlansReport } from '../lib/plansReport';
 import { dayText, daysToFetch, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
 import { ActivityOverview } from '../components/ActivityOverview';
 import { ActivityRequests, type RequestFilter } from '../components/ActivityRequests';
@@ -26,7 +28,7 @@ import { activityBuckets, holdActivityDays, now, proxyStatus, settings, snapshot
 import { PageHeader } from '../components/PageHeader';
 import { appLocale } from '@shared/timeFormat';
 
-const VIEWS = [{ value: 'overview', label: 'Overview' }, { value: 'waste', label: 'Waste' }, { value: 'requests', label: 'Requests' }, { value: 'traces', label: 'Traces' }, { value: 'drift', label: 'Drift' }, { value: 'totals', label: 'Totals' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] as const;
+const VIEWS = [{ value: 'overview', label: 'Overview' }, { value: 'waste', label: 'Waste' }, { value: 'plans', label: 'Plans' }, { value: 'requests', label: 'Requests' }, { value: 'traces', label: 'Traces' }, { value: 'drift', label: 'Drift' }, { value: 'totals', label: 'Totals' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] as const;
 const FILTERS: readonly RequestFilter[] = ['all', 'failed'];
 /** Default custom span: the last 30 days. */
 const DEFAULT_CUSTOM_DAYS = 30;
@@ -79,6 +81,8 @@ export function Activity() {
   const compare = createCompareReport(() => view() === 'overview', scope, currentOverviewSpan, overviewRangeKey);
   // Waste uses `from: null` in All mode, so earliest-bucket arrival never changes its range selection.
   const waste = createWasteReport(() => view() === 'waste', scope, currentOverviewSpan, () => range() === 'all', baseRangeKey);
+  // Plans covers every account and all retained history, so it shows no scope row.
+  const plans = createPlansReport(() => view() === 'plans');
   const thinking = createThinkingReport(() => view() === 'thinking', scope, currentOverviewSpan, overviewRangeKey);
   const efforts = createMemo(() => [...new Set([...activityBuckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort());
   const days = createDaySummaries(() => view() === 'requests', scope);
@@ -103,7 +107,7 @@ export function Activity() {
   return (
     <>
       <PageHeader class="tabbed" below={
-        <Show when={view() !== 'evals'}><div class="scope-row">
+        <Show when={view() !== 'evals' && view() !== 'plans'}><div class="scope-row">
           <ActivityScopeLine full={view() !== 'traces'} source={source()} onSource={setSource}
             groups={groups()} accounts={accounts()} onAccounts={setAccounts}
             clients={clientChoices()} clientScope={clients()} onClients={setClients}
@@ -137,6 +141,7 @@ export function Activity() {
       <Show when={view() === 'waste'}>
         <WasteView report={waste()} retentionDays={settings().activity.retentionDays} />
       </Show>
+      <Show when={view() === 'plans'}><PlansView report={plans()} /></Show>
       <Show when={view() === 'traces'}><SessionTraces account={accountName} source={source()} filters={traceFilters()} onFilters={filterTraces} onLimit={setTraceLimit} onEval={startEval} window={{ range: traceRange(), custom: traceCustom() }} /></Show>
       <Show when={view() === 'drift'}><DriftView scope={scope()} from={driftFrom()} to={driftTo()} account={accountName} /></Show>
       <Show when={view() === 'totals'}>

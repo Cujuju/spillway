@@ -105,6 +105,8 @@ it('maps reported cache durations and effective service tiers', () => {
     expect(tokenCost('openai', 'gpt-6.1-sol', Date.now(), counts)?.usd).toBeCloseTo(0.0025);
   }
   expect(responseTokens({ service_tier: 'priority' }, false).tier).toBe('fast');
+  expect(responseTokens({ service_tier: 'ultrafast' }, false).tier).toBe('ultrafast');
+  expect(responseTokens({ service_tier: 'scale' }, false).tier).toBeNull();
   const stream = 'data: {"service_tier":"flex","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n';
   expect(responseTokens(assembleResponse(stream), false).tier).toBe('flex');
 });

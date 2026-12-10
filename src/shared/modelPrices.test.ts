@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cheapestModel, installCatalogPrices, listedPrices, priceAt, priceTableSnapshot, promptTokens, repriceStart, reportsCacheWrites, tokenCost, tokenCostBreakdown, uncachedInputTokens } from './modelPrices';
+import { billingTier, cheapestModel, installCatalogPrices, listedPrices, priceAt, priceTableSnapshot, promptTokens, repriceStart, reportsCacheWrites, tokenCost, tokenCostBreakdown, uncachedInputTokens } from './modelPrices';
 
 describe('price table changes', () => {
   const old = { from: null, rates: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } };
@@ -180,12 +180,27 @@ describe('observed billing metadata', () => {
   it('uses standard rates for absent, null, unknown and unsupported tiers', () => {
     const tokens = t(100_000, 0);
     const expected = tokenCost('codex', 'gpt-6.1-sol', AT, tokens);
-    // The proxy reports no Ultrafast tier yet (#550), so a stray one must not borrow fast rates.
-    for (const tier of [undefined, null, 'standard', 'other', 'ultrafast']) {
+    // Stored events are untyped JSON: inherited property names must not select a tier.
+    for (const tier of [undefined, null, 'standard', 'other', 'priority', 'constructor', '__proto__']) {
       expect(tokenCost('codex', 'gpt-6.1-sol', AT, { ...tokens, tier } as Parameters<typeof tokenCost>[3])).toEqual(expected);
     }
     expect(tokenCost('claude', 'claude-sonnet-5-5', AT, { ...tokens, tier: 'flex' }))
       .toEqual(tokenCost('claude', 'claude-sonnet-5-5', AT, tokens));
+    expect(tokenCost('codex', 'gpt-6-sol', AT, { ...tokens, tier: 'ultrafast' }))
+      .toEqual(tokenCost('codex', 'gpt-6-sol', AT, tokens));
+  });
+  it('selects Ultrafast rates, including long-context cache writes', () => {
+    const tokens = { ...t(1_000_000, 1_000_000, 200_000, 400_000), cacheWriteLongTokens: 100_000 };
+    for (const model of ['gpt-6.1-sol', 'gpt-6-astra']) {
+      expect(tokenCost('codex', model, AT, { ...tokens, tier: 'ultrafast' })!.usd).toBeCloseTo(tokenCost('codex', model, AT, tokens)!.usd * 6);
+    }
+    const short = { ...t(100_000, 100_000), tier: 'ultrafast' as const };
+    expect(tokenCost('codex', 'gpt-6.2-sol', '2027-03-01T07:59:59Z', short)!.usd).toBeCloseTo(0.1 * (6 + 30));
+    expect(tokenCost('codex', 'gpt-6.2-sol', '2027-03-01T08:00:00Z', short)!.usd).toBeCloseTo(0.1 * (12 + 60));
+  });
+  it('reads a reported billing tier, rejecting unknown values', () => {
+    expect(['standard', 'fast', 'flex', 'ultrafast', 'priority', 'constructor', 'FAST', 7, null, undefined].map(billingTier))
+      .toEqual(['standard', 'fast', 'flex', 'ultrafast', null, null, null, null, null, null]);
   });
 });
 

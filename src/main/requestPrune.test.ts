@@ -93,7 +93,7 @@ it('hides a partly deleted prune from day lists, retention boundaries, the Agent
     const today = oldestKeptDay(Date.now(), 1);
     const exported = [...log.exportEvents()].length;
     const cutoff = oldestKeptDay(Date.now(), 10);
-    markExpired(db, cutoff);
+    void log.setRetention(10);
     pruneStep(db);
     expect(rows(db, cutoff)).toBeGreaterThan(0);
     expect(log.days()).toEqual([today]);
@@ -106,8 +106,9 @@ it('hides a partly deleted prune from day lists, retention boundaries, the Agent
     expect(log.sessionUsage({ sessions: ['s21'] })).toMatchObject({ status: 'expired', total: null, retainedFrom: today });
     // Each request leaves once, as a retained row or as its aged-out identity.
     expect([...log.exportEvents()].length).toBe(exported);
-    // Retention rising mid-prune: the hidden days stay remote rather than falling between stores.
+    // Retention rising mid-prune keeps the cutoff, so the hidden days stay remote rather than falling between stores.
     void log.setRetention(30);
+    expect(pruningBefore(db)).toBe(cutoff);
     expect(log.activityOlderBoundaries().requests).toBe(cutoff);
   } finally { log.close(); }
 });

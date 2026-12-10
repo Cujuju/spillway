@@ -42,8 +42,11 @@ queued writer calls between steps, and reclaims the freed pages afterwards. Day
 lists, Requests pages, Waste rows, the Agent API, data export and every
 retention boundary (`oldestRetainedDay`, the ClickHouse read-through boundary)
 skip rows before the mark from the moment it is set, so they see what the
-finished prune leaves. Other readers can still see the undeleted rows, always a
-(day, id) suffix, as they could between a day rollover and the daily prune. A
+finished prune leaves. Other readers (Drift, Compare and Thinking turns, traces)
+can still see the undeleted rows until each step removes them: a (day, id)
+suffix, so the oldest shown day may be partial for a few seconds. Activity
+totals never change, and those readers' retention boundaries come from
+`oldestRetainedDay`. A
 started cutoff never moves back when retention rises; the mark survives a close
 or crash, and the next prune (startup, the day's first append, or a retention
 change) finishes it.

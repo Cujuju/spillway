@@ -34,7 +34,7 @@ export class ActivityTotalsCache {
     const kept = oldestKeptDay(Date.now(), retentionDays);
     const stored = oldestRetainedDay(this.db);
     const local = stored !== null && stored < kept ? stored : kept;
-    // A pending prune keeps its cutoff after retention rises; the days it hides locally stay remote.
+    // A pending prune keeps its cutoff after retention rises; the days it still hides stay remote.
     const pending = pruningBefore(this.db);
     return { totals, requests: pending !== null && pending > local ? pending : local };
   }

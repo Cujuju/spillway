@@ -178,7 +178,8 @@ export function ResetSettingsScreen(props: { snapshot: MobileSnapshot; onBack: (
   const spend = async (account: MobileAccount, kind: ResetKind) => {
     setMessage(null);
     try {
-      const outcome = await desktop.useResetCredit(account.id!, kind.grantId);
+      // The serving desktop stamps every snapshot; a missing stamp fails its request check instead of spending.
+      const outcome = await desktop.useResetCredit(props.snapshot.desktopId ?? '', account.id!, kind.grantId);
       setMessage({ text: outcomeText(outcome, account.label, kind.scope), error: false });
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : String(e), error: true });

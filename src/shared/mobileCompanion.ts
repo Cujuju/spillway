@@ -12,7 +12,7 @@ export interface MobileUIReply extends Partial<MobileUIBundle> { version: string
 
 export const MOBILE_PATH = '/v1/overview';
 export const MOBILE_RESET_CREDIT_PATH = '/v1/reset-credit';
-export interface MobileResetCreditRequest { accountId: string; grantId?: string }
+export interface MobileResetCreditRequest { desktopId: string; accountId: string; grantId?: string }
 export type MobileResetCreditReply = { outcome: ResetCreditOutcome } | { error: string };
 export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];
@@ -131,6 +131,8 @@ export interface MobileQuotaGraphs {
 }
 
 export interface MobileSnapshot {
+  /** Per-launch ID of the desktop that served this snapshot. */
+  desktopId?: string;
   fetchedAt: number;
   quotaAt: string | null;
   proxyState: ProxyState;

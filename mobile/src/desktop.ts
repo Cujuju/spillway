@@ -126,8 +126,8 @@ export const desktop = {
   forget: (id: string) => invoke<null>(id ? { action: 'forget', id } : { action: 'forget' }),
   reorder: async (ids: string[]) => ({ ...await invoke<Omit<MobileDesktops, 'legacy'>>({ action: 'reorder', ids: ids.join(',') }), legacy: false }),
   snapshot: (range: MobileRange) => invoke<MobileSnapshot>({ action: 'snapshot', range }),
-  async useResetCredit(accountId: string, grantId?: string): Promise<ResetCreditOutcome> {
-    const request: MobileResetCreditRequest = { accountId, grantId };
+  async useResetCredit(desktopId: string, accountId: string, grantId?: string): Promise<ResetCreditOutcome> {
+    const request: MobileResetCreditRequest = { desktopId, accountId, grantId };
     const reply = await invoke<MobileResetCreditReply>({ action: 'useResetCredit', payload: JSON.stringify(request) }).catch((error: unknown) => {
       if (error instanceof Error && error.message === 'Unknown app request.') throw new Error('Update Spillway on iPhone to use resets.');
       throw error;

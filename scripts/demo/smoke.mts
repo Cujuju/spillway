@@ -116,13 +116,15 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
       data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
   }, exited);
 
-  const accounts = (await (await fetch(url, { headers })).json() as MobileSnapshot).accounts;
-  const grant = accounts.flatMap((a) => (a.resetCredits?.grants ?? []).filter((g) => g.applicable > 0).map((g) => ({ accountId: a.id!, grantId: g.id })))[0];
+  const { accounts, desktopId } = await (await fetch(url, { headers })).json() as MobileSnapshot;
+  const grant = accounts.flatMap((a) => (a.resetCredits?.grants ?? []).filter((g) => g.applicable > 0).map((g) => ({ desktopId, accountId: a.id!, grantId: g.id })))[0];
   if (!grant) throw new Error('mobile API sent no usable reset grant');
   const spend = async (body: unknown) => (await fetch(address + MOBILE_RESET_CREDIT_PATH, {
     method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body),
   })).json() as Promise<MobileResetCreditReply>;
-  const unchosen = await spend({ accountId: grant.accountId });
+  const elsewhere = await spend({ ...grant, desktopId: 'another-desktop' });
+  if (!('error' in elsewhere)) throw new Error('mobile reset spent on a desktop the phone was not showing');
+  const unchosen = await spend({ desktopId, accountId: grant.accountId });
   if (!('error' in unchosen) || unchosen.error !== 'Choose a reset type first') throw new Error(`mobile reset spent without a grant: ${JSON.stringify(unchosen)}`);
   const spent = await spend(grant);
   if (!('outcome' in spent) || spent.outcome !== 'reset') throw new Error(`mobile reset failed: ${JSON.stringify(spent)}`);

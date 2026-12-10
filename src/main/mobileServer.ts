@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { gzip } from 'node:zlib';
 import {
@@ -86,12 +86,13 @@ type SpendReset = (request: MobileResetCreditRequest) => Promise<ResetCreditOutc
 
 function isResetCreditRequest(payload: unknown): payload is MobileResetCreditRequest {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
-  const { accountId, grantId } = payload as Partial<MobileResetCreditRequest>;
-  return typeof accountId === 'string' && accountId.length > 0 && (grantId === undefined || typeof grantId === 'string');
+  const { desktopId, accountId, grantId } = payload as Partial<MobileResetCreditRequest>;
+  return typeof desktopId === 'string' && desktopId.length > 0
+    && typeof accountId === 'string' && accountId.length > 0 && (grantId === undefined || typeof grantId === 'string');
 }
 
 async function acceptResetCredit(
-  req: IncomingMessage, res: ServerResponse, spendReset: SpendReset, isAuthorized: () => boolean,
+  req: IncomingMessage, res: ServerResponse, desktopId: string, spendReset: SpendReset, isAuthorized: () => boolean,
 ): Promise<void> {
   const invalid = () => reply(res, 400, { error: 'Invalid reset request.' });
   let payload: unknown;
@@ -104,6 +105,7 @@ async function acceptResetCredit(
     return isAuthorized() ? invalid() : unauthorized(res);
   }
   if (!isResetCreditRequest(payload)) return invalid();
+  if (payload.desktopId !== desktopId) return reply(res, 200, { error: 'This screen shows another desktop. Refresh and try again.' });
   let result: MobileResetCreditReply;
   try {
     result = { outcome: await spendReset(payload) };
@@ -121,6 +123,7 @@ export async function startMobileServer(
   register?: ActivityRegister,
   spendReset?: SpendReset,
 ) {
+  const desktopId = randomUUID();
   const staticUI = ui && typeof ui !== 'function' ? versionUI(ui) : undefined;
   const pending = new Map<MobileRange, Promise<MobileSnapshot>>();
   const server = createServer({ headersTimeout: HEADER_TIMEOUT_MS, requestTimeout: HEADER_TIMEOUT_MS }, (req, res) => {
@@ -142,7 +145,7 @@ export async function startMobileServer(
         return;
       }
       if (spendReset && req.url === MOBILE_RESET_CREDIT_PATH) {
-        void acceptResetCredit(req, res, spendReset, isAuthorized);
+        void acceptResetCredit(req, res, desktopId, spendReset, isAuthorized);
         return;
       }
     }
@@ -170,7 +173,7 @@ export async function startMobileServer(
       snapshot = Promise.resolve().then(() => overview(validRange)).finally(() => pending.delete(validRange));
       pending.set(validRange, snapshot);
     }
-    void snapshot.then((data) => reply(res, 200, data), (error: unknown) => {
+    void snapshot.then((data) => reply(res, 200, { ...data, desktopId }), (error: unknown) => {
       console.error('[mobile] overview failed:', error);
       reply(res, 503, { error: 'Activity is temporarily unavailable.' });
     });

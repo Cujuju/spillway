@@ -9,7 +9,7 @@ const port = parentPort!;
 installCatalogPrices((workerData as WorkerConfig).catalogPrices);
 const log = new ActivityLog(workerData as WorkerConfig, (value) => port.postMessage({ event: 'migration', value }));
 const reset = () => port.postMessage({ event: 'reset' });
-log.prune();
+void log.prune();
 try { log.archiveExportReset(); }
 catch (error) { log.archiveExportStartupError(`Portable export startup cleanup failed: ${String(error)}`); }
 reset();
@@ -74,8 +74,9 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   buckets: (days) => log.buckets(days), bucketSnapshot: (...args) => log.bucketSnapshot(...args), coverage: () => log.coverage(),
   activityOlderBoundaries: () => log.activityOlderBoundaries(),
   clear: async () => { await stop(); log.clear(); reset(); stop = startSync(); },
-  prune: () => { const revision = log.revision; log.prune(); if (revision !== log.revision) reset(); },
-  setRetention: (days) => { const revision = log.revision; log.setRetention(days); if (revision !== log.revision) reset(); },
+  // Never awaited: the queue would hold every queued call until the bounded prune steps finish (#552).
+  prune: () => { const revision = log.revision; void log.prune(); if (revision !== log.revision) reset(); },
+  setRetention: (days) => { const revision = log.revision; void log.setRetention(days); if (revision !== log.revision) reset(); },
   setAccountMap: async (accounts) => {
     const changed = await log.setAccountMap(accounts);
     if (changed) reset();

@@ -2,6 +2,7 @@ import { DETAIL_COST_KEYS, localDay } from '@shared/activityCounts';
 import type { ActivityEvent, ActivityCounts } from '@shared/types';
 import type { Db } from './activityDb';
 import { accountedUsage, identityEvent, type AccountedActivityEvent, type IdentityRow } from './usageLedger';
+import { retainedDaySql } from './requestPrune';
 
 /** Oldest local day inside the newest `retentionDays` days ending today. */
 export function oldestKeptDay(today: number, retentionDays: number): string {
@@ -17,7 +18,7 @@ export function lastDays(today: number, count: number): string[] {
 /** Row ids may be reused after retention; all identity fields must still match the retained request. */
 export const RETAINED_IDENTITY_MATCH = `r.id = u.row_id AND json_extract(r.event, '$.requestId') = json_extract(u.event, '$.requestId')
   AND coalesce(json_extract(r.event, '$.source'), 'proxy') = u.source AND json_extract(r.event, '$.at') = u.at
-  AND json_extract(r.event, '$.authIndex') IS json_extract(u.event, '$.authIndex')`;
+  AND json_extract(r.event, '$.authIndex') IS json_extract(u.event, '$.authIndex') AND ${retainedDaySql('r.day')}`;
 
 export function* exportActivityEvents(db: Db): Generator<AccountedActivityEvent> {
   const retained = `SELECT r.event, json_extract(u.event, '$.costUsd') AS costUsd, json_extract(u.event, '$.uncachedCostUsd') AS uncachedCostUsd,
@@ -26,7 +27,7 @@ export function* exportActivityEvents(db: Db): Generator<AccountedActivityEvent>
     json_extract(u.event, '$.decodeCount') AS decodeCount, json_extract(u.event, '$.decodeMs') AS decodeMs, json_extract(u.event, '$.decodeTokens') AS decodeTokens,
     json_extract(u.event, '$.measuredDecodeCount') AS measuredDecodeCount, json_extract(u.event, '$.measuredDecodeMs') AS measuredDecodeMs,
     json_extract(u.event, '$.measuredDecodeTokens') AS measuredDecodeTokens
-    FROM requests r LEFT JOIN usage_identities u ON ${RETAINED_IDENTITY_MATCH} ORDER BY r.id`;
+    FROM requests r LEFT JOIN usage_identities u ON ${RETAINED_IDENTITY_MATCH} WHERE ${retainedDaySql('r.day')} ORDER BY r.id`;
   for (const r of db.prepare(retained).iterate() as Iterable<{ event: string; costUsd: number | null; uncachedCostUsd: number | null;
     latencyCount: number | null; latencySumMs: number | null; ttftCount: number | null; ttftSumMs: number | null;
     decodeCount: number | null; decodeMs: number | null; decodeTokens: number | null;

@@ -3,6 +3,7 @@ import type { ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 import { scopeClause } from './activityRequestReads';
 import { dayWindow, RETAINED_TURNS_SQL } from './retainedTurns';
+import { retainedDaySql } from './requestPrune';
 
 /** Keeps SQLite IN-clause parameter counts well below SQLITE_MAX_VARIABLE_NUMBER. */
 const SESSION_QUERY_CHUNK = 500;
@@ -65,12 +66,12 @@ export function readWasteRows(db: Db, q: WasteQuery, to: number): WasteRow[] {
   let rawRows: { id: number; event: string }[];
   if (q.from === null) {
     const upperDay = dayWindow(to, to).to;
-    const sql = `SELECT id, event FROM requests WHERE day <= ?${clause ? ` AND ${clause.sql}` : ''}`;
+    const sql = `SELECT id, event FROM requests WHERE day <= ? AND ${retainedDaySql()}${clause ? ` AND ${clause.sql}` : ''}`;
     rawRows = db.prepare(sql).all(upperDay, ...(clause?.params ?? [])) as { id: number; event: string }[];
   } else {
     // Bound stored day by Earth's UTC-12..UTC+14 span so requests_by_day serves the range without dropping timezone-shifted rows.
     const win = dayWindow(q.from, to);
-    const sql = `SELECT id, event FROM requests WHERE day BETWEEN ? AND ?${clause ? ` AND ${clause.sql}` : ''}`;
+    const sql = `SELECT id, event FROM requests WHERE day BETWEEN ? AND ? AND ${retainedDaySql()}${clause ? ` AND ${clause.sql}` : ''}`;
     rawRows = db.prepare(sql).all(win.from, win.to, ...(clause?.params ?? [])) as { id: number; event: string }[];
   }
   return rawRows

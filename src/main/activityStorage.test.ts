@@ -97,7 +97,7 @@ it('reads both bucket ranges with one clock across midnight, DST and legacy dail
   } finally { clock.mockRestore(); log.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-it('keeps bucket watermarks strictly monotonic even when pruning deletes the highest request id and SQLite reuses it', () => {
+it('keeps bucket watermarks strictly monotonic even when pruning deletes the highest request id and SQLite reuses it', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-watermark-'));
   const log = new ActivityLog({ activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 7 });
   try {
@@ -106,7 +106,7 @@ it('keeps bucket watermarks strictly monotonic even when pruning deletes the hig
     const firstWatermark = log.lastAppendWatermark;
     expect(firstWatermark).toBeGreaterThan(0);
     // Pruning deletes the sole (highest) row; SQLite reuses id = first.id on the next append.
-    log.prune();
+    await log.prune();
     expect(log.bucketSnapshot(31).watermark).toBe(firstWatermark);
     const second = log.append(event(new Date(), 'new-req', 'proxy'))!;
     expect(second.id).toBe(first.id);

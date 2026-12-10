@@ -167,19 +167,19 @@ describe('activityLog', () => {
     expect(totalKey(stored!)).toBe(`${stored!.day}|claude|a1|opus`);
   });
 
-  it('prunes past retention and keeps the totals', () => {
+  it('prunes past retention and keeps the totals', async () => {
     activityLog.append(event(daysAgo(40)));
     activityLog.append(event(daysAgo(0)));
-    activityLog.prune();
+    await activityLog.prune();
     expect(activityLog.days()).toEqual([localDay(Date.now())]);
     expect(activityLog.totalsList().map((t) => t.day).sort()).toEqual([localDay(daysAgo(40).getTime()), localDay(Date.now())]);
   });
 
-  it('serves stored days hourly and expired days from their totals', () => {
+  it('serves stored days hourly and expired days from their totals', async () => {
     retention.days = 2;
     activityLog.append(event(daysAgo(2)));
     activityLog.append(event(daysAgo(0)));
-    activityLog.prune();
+    await activityLog.prune();
     retention.days = 30;
     const rows = activityLog.buckets(3);
     expect(rows.find((r) => r.start === daysAgo(2).getTime())).toMatchObject({ requests: 1, wholeDay: false });

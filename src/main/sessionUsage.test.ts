@@ -84,11 +84,11 @@ describe('sessionSetReport', () => {
     expect(r.total).toMatchObject({ requests: 2 });
   });
 
-  it('withholds totals when requests of the set aged out, and names them', () => {
+  it('withholds totals when requests of the set aged out, and names them', async () => {
     const old = event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s1' });
     const oldAgent = event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s1:agent:gone' });
     for (const e of [old, oldAgent, event(30, { sessionId: 'claude:s1' }), event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s2' })]) log.append(e);
-    log.prune();
+    await log.prune();
     const r = report('claude:s1');
     expect(r.status).toBe('expired');
     expect(r.expired.requests).toBe(2);
@@ -100,20 +100,20 @@ describe('sessionSetReport', () => {
     expect(ids(r)).toEqual(['claude:s1']);
   });
 
-  it('marks a wholly expired root as found but expired', () => {
+  it('marks a wholly expired root as found but expired', async () => {
     log.append(event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:s1' }));
-    log.prune();
+    await log.prune();
     const r = report('claude:s1');
     expect(r.roots).toEqual([{ sessionId: 'claude:s1', found: true, descendants: 0 }]);
     expect(r.status).toBe('expired');
   });
 
-  it('withholds totals when a parent-linked fork has entirely aged out', () => {
-    log.prune();
+  it('withholds totals when a parent-linked fork has entirely aged out', async () => {
+    await log.prune();
     log.append(event((RETENTION_DAYS + 6) * DAY_MINUTES, { sessionId: 'claude:s1' }));
     log.append(event((RETENTION_DAYS + 5) * DAY_MINUTES, { sessionId: 'claude:f', parentSessionId: 'claude:s1', sessionKind: 'fork' }));
     log.append(event(30, { sessionId: 'claude:s1' }));
-    log.prune();
+    await log.prune();
     expect(report('claude:s1')).toMatchObject({ status: 'expired', roots: [{ descendants: 0 }], total: null });
   });
 
@@ -133,14 +133,14 @@ describe('sessionSetReport', () => {
     expect(r.total).toMatchObject({ requests: 1 });
   });
 
-  it.each([null, 'claude:s1'])('counts an expired matched pair once with proxy session %s', (sessionId) => {
-    log.prune();
+  it.each([null, 'claude:s1'])('counts an expired matched pair once with proxy session %s', async (sessionId) => {
+    await log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const proxy = event(old, { sessionId, upstreamId: 'msg_x' });
     log.append(proxy);
     log.append(event(old, { sessionId: 'claude:s1', upstreamId: 'msg_x', source: 'client-log', effectiveModel: 'claude-fable-5-2' }));
     log.append(event(30, { sessionId: 'claude:s1' }));
-    log.prune();
+    await log.prune();
     const r = report('claude:s1');
     expect(r).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
     if (sessionId) expect(r.expired.costUsd).toBeCloseTo(cost(proxy), 8);
@@ -151,13 +151,13 @@ describe('sessionSetReport', () => {
     { upstreamId: null, inputTokens: 2000, paired: false },
     { upstreamId: 'msg_new', inputTokens: 2000, paired: true },
     { upstreamId: null, inputTokens: 1000, paired: true },
-  ])('detects an expired matched client log after its proxy row ID is reused (%o)', ({ upstreamId, inputTokens, paired }) => {
-    log.prune();
+  ])('detects an expired matched client log after its proxy row ID is reused (%o)', async ({ upstreamId, inputTokens, paired }) => {
+    await log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const proxy = log.append(event(old, { upstreamId: 'msg_x' }))!;
     const oldClient = event(old, { sessionId: 'claude:s1', upstreamId: 'msg_x', source: 'client-log' });
     log.append(oldClient);
-    log.prune();
+    await log.prune();
     const recent = { sessionId: 'claude:s1', upstreamId, inputTokens };
     expect(log.append(event(30, recent))?.id).toBe(proxy.id);
     if (paired) expect(log.append(event(30, { ...recent, source: 'client-log' }))?.id).toBe(proxy.id);
@@ -169,12 +169,12 @@ describe('sessionSetReport', () => {
   it.each([
     { upstreamId: 'msg_new', inputTokens: 2000 },
     { upstreamId: null, inputTokens: 1000 },
-  ])('keeps a retained session complete when its matched pair reuses a pruned proxy row ID (%o)', ({ upstreamId, inputTokens }) => {
-    log.prune();
+  ])('keeps a retained session complete when its matched pair reuses a pruned proxy row ID (%o)', async ({ upstreamId, inputTokens }) => {
+    await log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const oldProxy = log.append(event(old, { sessionId: 'claude:old', upstreamId: 'msg_old' }))!;
     log.append(event(old, { sessionId: 'claude:old', upstreamId: 'msg_old', source: 'client-log' }));
-    log.prune();
+    await log.prune();
     const recentProxy = event(30, { sessionId: 'claude:new', upstreamId, inputTokens });
     expect(log.append(recentProxy)?.id).toBe(oldProxy.id);
     expect(log.append(event(30, { sessionId: 'claude:new', upstreamId, inputTokens, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -186,27 +186,27 @@ describe('sessionSetReport', () => {
     expect(report('claude:old')).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
   });
 
-  it('counts multiple expired pairs on a recycled row ID', () => {
-    log.prune();
+  it('counts multiple expired pairs on a recycled row ID', async () => {
+    await log.prune();
     const old1 = (RETENTION_DAYS + 6) * DAY_MINUTES;
     const old2 = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const p1 = log.append(event(old1, { sessionId: 'claude:s1', upstreamId: 'msg_1' }))!;
     log.append(event(old1, { sessionId: 'claude:s1', upstreamId: 'msg_1', source: 'client-log' }));
-    log.prune();
+    await log.prune();
     const p2 = log.append(event(old2, { upstreamId: 'msg_2' }))!;
     expect(p2.id).toBe(p1.id);
     log.append(event(old2, { sessionId: 'claude:s1', upstreamId: 'msg_2', source: 'client-log' }));
-    log.prune();
+    await log.prune();
     expect(report('claude:s1')).toMatchObject({ status: 'expired', expired: { requests: 2 }, total: null });
   });
 
-  it('stays expired when a pruned client log also matches a retained fallback pair on the recycled row ID', () => {
-    log.prune();
+  it('stays expired when a pruned client log also matches a retained fallback pair on the recycled row ID', async () => {
+    await log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const oldProxy = log.append(event(old, { upstreamId: 'msg_old' }))!;
     const oldClient = event(old, { sessionId: 'claude:s1', upstreamId: 'msg_old', source: 'client-log' });
     log.append(oldClient);
-    log.prune();
+    await log.prune();
     const nearProxy = log.append(event(old - 1, { sessionId: 'claude:s1', upstreamId: null }))!;
     expect(nearProxy.id).toBe(oldProxy.id);
     expect(log.append(event(old - 1, { sessionId: 'claude:s1', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -215,12 +215,12 @@ describe('sessionSetReport', () => {
     expect(r.expired.costUsd).toBeCloseTo(cost(oldClient), 8);
   });
 
-  it('keeps a retained fallback subagent complete when a sibling exact pair previously used its row ID', () => {
-    log.prune();
+  it('keeps a retained fallback subagent complete when a sibling exact pair previously used its row ID', async () => {
+    await log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const oldProxy = log.append(event(old, { sessionId: 'claude:s:agent:old', upstreamId: 'msg_old' }))!;
     log.append(event(old, { sessionId: 'claude:s:agent:old', upstreamId: 'msg_old', source: 'client-log' }));
-    log.prune();
+    await log.prune();
     const newProxy = log.append(event(old - 2, { sessionId: 'claude:s:agent:new', upstreamId: null }))!;
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(old - 2, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -232,29 +232,29 @@ describe('sessionSetReport', () => {
     expect(report('claude:s:agent:old')).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
   });
 
-  it('does not deduplicate expired identities from different pairs sharing a recycled row ID across sibling subagents', () => {
-    log.prune();
+  it('does not deduplicate expired identities from different pairs sharing a recycled row ID across sibling subagents', async () => {
+    await log.prune();
     const old = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const exactProxy = event(old, { sessionId: 'claude:s:agent:a', upstreamId: 'msg_1', effectiveModel: 'claude-fable-5-2' });
     const p1 = log.append(exactProxy)!;
     log.append(event(old, { sessionId: 'claude:s:agent:b', upstreamId: 'msg_1', source: 'client-log', effectiveModel: 'claude-fable-5-2' }));
-    log.prune();
+    await log.prune();
     const p2 = log.append(event(old - 2, { sessionId: 'claude:s:agent:b', upstreamId: null, effectiveModel: 'claude-opus-5-5' }))!;
     expect(p2.id).toBe(p1.id);
     const fallbackClient = event(old - 2, { sessionId: 'claude:s:agent:a', upstreamId: null, source: 'client-log', effectiveModel: 'claude-opus-5-5' });
     expect(log.append(fallbackClient)?.id).toBe(p1.id);
-    log.prune();
+    await log.prune();
     const r = report('claude:s:agent:a');
     expect(r).toMatchObject({ status: 'expired', expired: { requests: 2 }, total: null });
     expect(r.expired.costUsd).toBeCloseTo(cost(exactProxy) + cost(fallbackClient), 8);
   });
 
-  it('resolves a uniquely forced fallback pairing across overlapping timestamps on a recycled row ID', () => {
-    log.prune();
+  it('resolves a uniquely forced fallback pairing across overlapping timestamps on a recycled row ID', async () => {
+    await log.prune();
     const cutoff = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const oldProxy = log.append(event(cutoff + 1, { sessionId: 'claude:s:agent:old', upstreamId: null }))!;
     log.append(event(cutoff, { sessionId: 'claude:s:agent:old', upstreamId: null, source: 'client-log' }));
-    log.prune();
+    await log.prune();
     const newProxy = log.append(event(cutoff - 3, { sessionId: 'claude:s:agent:new', upstreamId: null }))!;
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(cutoff - 7, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -266,12 +266,12 @@ describe('sessionSetReport', () => {
     expect(report('claude:s:agent:old')).toMatchObject({ status: 'expired', expired: { requests: 1 }, total: null });
   });
 
-  it('fails closed when two fallback pairs on a recycled row ID are genuinely interchangeable', () => {
-    log.prune();
+  it('fails closed when two fallback pairs on a recycled row ID are genuinely interchangeable', async () => {
+    await log.prune();
     const cutoff = (RETENTION_DAYS + 5) * DAY_MINUTES;
     const oldProxy = log.append(event(cutoff + 1, { sessionId: 'claude:s:agent:old', upstreamId: null }))!;
     log.append(event(cutoff, { sessionId: 'claude:s:agent:old', upstreamId: null, source: 'client-log' }));
-    log.prune();
+    await log.prune();
     const newProxy = log.append(event(cutoff - 1, { sessionId: 'claude:s:agent:new', upstreamId: null }))!;
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(cutoff - 2, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -279,15 +279,15 @@ describe('sessionSetReport', () => {
   });
 
   // SQLite's legacy matcher rounds `.000600` to `.001`, one tolerance from the client log; the replay must keep that edge to force the pairing.
-  it('keeps a pruned legacy pair on the sub-millisecond tolerance edge apart from a retained sibling pair on its row ID', () => {
-    log.prune();
+  it('keeps a pruned legacy pair on the sub-millisecond tolerance edge apart from a retained sibling pair on its row ID', async () => {
+    await log.prune();
     const second = Math.floor((now - (RETENTION_DAYS + 5) * DAY_MINUTES * 60_000) / 1000) * 1000;
     const at = (offsetMs: number, fraction: string) => `${new Date(second + offsetMs).toISOString().slice(0, 19)}.${fraction}Z`;
     const oldProxy = log.append(event(0, { at: at(0, '000600'), upstreamId: null }))!;
     log.append(event(0, { at: at(1000, '000'), sessionId: 'claude:other', upstreamId: 'msg_boundary', inputTokens: 3000 }));
     const oldClient = event(0, { at: at(USAGE_MATCH_TOLERANCE_MS, '001'), sessionId: 'claude:s1', upstreamId: null, source: 'client-log' });
     log.append(oldClient);
-    log.prune();
+    await log.prune();
     // The sibling client log is within tolerance of both proxies; the sibling proxy is beyond it from the old client log.
     const sibling = { sessionId: 'claude:s1:agent:new', upstreamId: null };
     expect(log.append(event(0, { ...sibling, at: at(-60_000, '000') }))?.id).toBe(oldProxy.id);

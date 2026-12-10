@@ -8,6 +8,7 @@ import type { ActivityTotal } from './activityTotals';
 import { scopeClause } from './activityStore';
 import { estimateQuotaWindows, planReachForCombo, type QuotaContext } from './quotaValue';
 import { measureTurnSteps, scopedTurnRequests, type Request, type RetainedTurnsGetter, type Turn, type WindowRequest } from './retainedTurns';
+import { oldestRetainedDay } from './requestPrune';
 
 /** Longest parent chain followed to a root; deeper or cyclic chains stop at the last session reached. */
 const MAX_PARENT_DEPTH = 64;
@@ -67,7 +68,7 @@ export function compareActivity(
     addWeight(providerWeights, r.key, t.provider, weight);
     if (t.authIndex) addWeight(authWeights, r.key, t.authIndex, weight);
   }
-  const oldest = (db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
+  const oldest = oldestRetainedDay(db);
   const retained = clipDaySpan(oldest, range);
   if (retained) {
     const clause = scopeClause(q.scope);

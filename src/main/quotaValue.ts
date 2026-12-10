@@ -2,7 +2,8 @@ import { localDay } from '@shared/activityCounts';
 import { windowBucket, type QuotaWindowEstimate, type QuotaWindowSummary } from '@shared/quotaValue';
 import type { HistorySample } from '@shared/types';
 import type { Db } from './activityDb';
-import { loadSpendByAuth, oldestRetainedDay } from './quotaSpend';
+import { loadSpendByAuth } from './quotaSpend';
+import { oldestRetainedDay } from './requestPrune';
 import { estimateClaudeSevenDayNonFable, estimateWindow, FABLE_WEEKLY_KEY, type DatedSample } from './quotaWindowEstimate';
 
 export { planReachForCombo } from '@shared/quotaValue';

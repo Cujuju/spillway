@@ -46,7 +46,7 @@ export interface SessionSetReport {
   status: SessionSetStatus;
   /** When the report was read; requests still queued for the database aren't in it. */
   asOf: string;
-  /** Oldest local day with retained requests; null when none. */
+  /** Oldest local day whose requests are all retained; a pending prune's days never count. Null when none. */
   retainedFrom: string | null;
   roots: { sessionId: string; found: boolean; descendants: number }[];
   /** Every retained session in the closure, roots first. */

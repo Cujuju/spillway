@@ -8,6 +8,7 @@ import { diffRequestSettings, type RequestSettings } from '@shared/requestSettin
 import type { DriftQuery, DriftReport, DriftDay, DriftSeries } from '@shared/drift';
 import type { CanaryResult } from '@shared/canary';
 import type { ActivityEvent } from '@shared/types';
+import { oldestRetainedDay } from './requestPrune';
 /** A week captures the version in use before the requested range. */
 export const DRIFT_CHANGE_LOOKBACK_DAYS = 7;
 /** Tiny result rows permit a year of comparable baselines. */
@@ -148,12 +149,12 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
   }
   // Keep version changes before settings changes at the same timestamp.
   for (const { series } of groups.values()) series.changes.sort((a, b) => a.at.localeCompare(b.at) || a.kind.localeCompare(b.kind));
-  const retained = db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null };
+  const retainedFrom = oldestRetainedDay(db);
   // Preserve the original GROUP BY order when reply counts tie.
   const series = [...groups.values()].sort((a, b) => b.series.replies - a.series.replies
     || sqliteTextOrder(a.firstDay, b.firstDay) || sqliteTextOrder(a.series.provider, b.series.provider)
     || sqliteTextOrder(a.series.model, b.series.model) || sqliteTextOrder(a.series.effort, b.series.effort)).map((group) => group.series);
-  return { from: q.from, to: q.to, retainedFrom: retained.day, series };
+  return { from: q.from, to: q.to, retainedFrom, series };
 }
 export function storeCanaryResults(db: Db, results: CanaryResult[]): void {
   db.transaction(() => {

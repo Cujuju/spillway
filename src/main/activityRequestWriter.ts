@@ -10,8 +10,8 @@ import { oldestKeptDay, preserveImportedCost } from './activityTransfer';
 import { antigravityLogContext, antigravityOAuthTokenPath, clientLogKey, type ClientLogProvider } from './clientLogPaths';
 import { readAntigravityOAuthEmail } from './clientLogSync';
 import { connectionStatements } from './connectionStatements';
-import { requestVacuum } from './freelistVacuum';
 import { matchLegacyUsage } from './legacyUsage';
+import { markExpired, requestPrune } from './requestPrune';
 import { identityKey, reconcileUsage, rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { relinkRequestParents, relinkAntigravityAccounts, unattributedAntigravityCheckpoints } from './activityRelink';
 
@@ -20,7 +20,6 @@ const statementsFor = connectionStatements({
   saveSettings: 'INSERT OR IGNORE INTO request_settings VALUES (?, ?, ?)',
   checkpoint: 'SELECT state FROM client_log_checkpoints WHERE path = ?',
   changes: 'SELECT total_changes() AS n',
-  prune: 'DELETE FROM requests WHERE day < ?',
   saveCheckpoint: 'INSERT OR REPLACE INTO client_log_checkpoints VALUES (?, ?)',
   storedRequest: 'SELECT id, event FROM requests WHERE id = (SELECT row_id FROM usage_identities WHERE key = ?)',
   identity: 'SELECT 1 FROM usage_identities WHERE key = ?',
@@ -113,7 +112,7 @@ export class ActivityRequestWriter {
         if (events.length && matchLegacyUsage(this.db, events.map(identityKey))) {
           this.totalsCache.invalidate(); this.revise(); this.totalsCache.bumpBucketWatermark();
         }
-        const pruned = events.length > 0 && this.statements.prune.run(oldestKeptDay(Date.now(), this.retentionDays())).changes > 0;
+        const pruned = events.length > 0 && markExpired(this.db, oldestKeptDay(Date.now(), this.retentionDays()));
         const changed = events.length > 0 && changes() !== before;
         if (changed && events.some((e) => e.costUsd !== undefined || e.uncachedCostUsd !== undefined)) {
           invalidateActivityPrices(this.db);
@@ -122,7 +121,7 @@ export class ActivityRequestWriter {
         return { changed, pruned };
       }).immediate();
       if (checkpoint) this.checkpoints.set(checkpoint.file, checkpoint.state);
-      if (pruned) void requestVacuum(this.db);
+      if (pruned) void requestPrune(this.db);
       return changed;
     } catch (e) {
       this.totalsCache.invalidate();
@@ -248,12 +247,10 @@ export class ActivityRequestWriter {
     return previous && previous !== e.authIndex ? previous : null;
   }
 
-  /** Deletes requests outside the retention setting; their totals stay. */
-  prune(): void {
+  /** Hides requests outside the retention setting now; resolves once bounded steps delete them. Their totals stay. */
+  prune(): Promise<void> {
     this.prunedOn = localDay(Date.now());
-    const oldest = oldestKeptDay(Date.now(), this.retentionDays());
-    this.statements.prune.run(oldest);
-    void requestVacuum(this.db);
+    return markExpired(this.db, oldestKeptDay(Date.now(), this.retentionDays())) ? requestPrune(this.db) : Promise.resolve();
   }
 
   clearRelinks(): void {
@@ -264,5 +261,7 @@ export class ActivityRequestWriter {
   close(): void {
     this.clearRelinks();
     this.checkpoints.clear();
+    // The next open may hold an unfinished prune or another file; its first append prunes again.
+    this.prunedOn = '';
   }
 }

@@ -3,6 +3,7 @@ import type { Db } from './activityDb';
 import { dailyTotals, readTotals, toBucket, type ActivityTotal } from './activityTotals';
 import { lastDays, oldestKeptDay } from './activityTransfer';
 import { connectionStatements } from './connectionStatements';
+import { oldestRetainedDay, pruningBefore } from './requestPrune';
 
 const statementsFor = connectionStatements({
   readWatermark: "SELECT CAST(value AS INTEGER) AS v FROM meta WHERE key = 'bucket-watermark'",
@@ -31,8 +32,11 @@ export class ActivityTotalsCache {
     }
     // A day past retention stays stored until the next prune, so the oldest stored day bounds remote reads too.
     const kept = oldestKeptDay(Date.now(), retentionDays);
-    const stored = (this.db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
-    return { totals, requests: stored !== null && stored < kept ? stored : kept };
+    const stored = oldestRetainedDay(this.db);
+    const local = stored !== null && stored < kept ? stored : kept;
+    // A pending prune keeps its cutoff after retention rises; the days it still hides stay remote.
+    const pending = pruningBefore(this.db);
+    return { totals, requests: pending !== null && pending > local ? pending : local };
   }
 
   /** Totals for the latest `days` local days; null returns all. */

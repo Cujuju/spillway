@@ -32,7 +32,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it('preserves every count and dimension through pruning, re-pruning and restart', () => {
+it('preserves every count and dimension through pruning, re-pruning and restart', async () => {
   const events = [
     event('2026-11-01T10:05:00Z'), event('2026-11-01T10:15:00Z', { failed: true }),
     event('2026-11-01T11:05:00Z', { source: 'client-log', authIndex: null }),
@@ -42,7 +42,7 @@ it('preserves every count and dimension through pruning, re-pruning and restart'
   activityLog.importBatch('client.jsonl', 'checkpoint', events);
   const expected = emptyCounts();
   for (const e of events) addEvent(expected, e);
-  activityLog.prune();
+  await activityLog.prune();
   expect(activityLog.days()).toEqual([]);
   const rows = activityLog.buckets(10);
   expect(rows).toHaveLength(4);
@@ -51,7 +51,7 @@ it('preserves every count and dimension through pruning, re-pruning and restart'
   expect(actual).toEqual(expected);
   expect(rows.every((r) => !r.wholeDay)).toBe(true);
   expect(rows.filter((r) => inScope({ ...EVERY_REQUEST, source: 'proxy' }, r)).reduce((n,r) => n+r.requests, 0)).toBe(4);
-  activityLog.prune();
+  await activityLog.prune();
   activityLog.close();
   expect(activityLog.buckets(10)).toEqual(rows);
   expect(activityLog.checkpoint('client.jsonl')).toBe('checkpoint');
@@ -59,12 +59,12 @@ it('preserves every count and dimension through pruning, re-pruning and restart'
   expect(activityLog.buckets(10)).toEqual(rows);
 });
 
-it('keeps both fall-back hours distinct after pruning', () => {
+it('keeps both fall-back hours distinct after pruning', async () => {
   vi.stubEnv('TZ', 'America/Los_Angeles');
   try {
     activityLog.append(event('2026-11-01T01:15:00-07:00'));
     activityLog.append(event('2026-11-01T01:15:00-08:00'));
-    activityLog.prune();
+    await activityLog.prune();
     expect(activityLog.totalsList()).toEqual([expect.objectContaining({ day: '2026-11-01', requests: 2 })]);
     expect(activityLog.buckets(10).map((r) => [r.start, r.requests])).toEqual([
       [Date.parse('2026-11-01T01:00:00-07:00'), 1], [Date.parse('2026-11-01T01:00:00-08:00'), 1],
@@ -72,7 +72,7 @@ it('keeps both fall-back hours distinct after pruning', () => {
   } finally { vi.unstubAllEnvs(); }
 });
 
-it('keeps the entire fall-back cutoff day through repeated pruning', () => {
+it('keeps the entire fall-back cutoff day through repeated pruning', async () => {
   vi.stubEnv('TZ', 'America/Los_Angeles');
   try {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T23:59:59-08:00'));
@@ -80,17 +80,17 @@ it('keeps the entire fall-back cutoff day through repeated pruning', () => {
       '2026-11-01T01:15:00-08:00', '2026-11-01T23:59:00-08:00'];
     activityLog.append(event('2026-10-31T23:59:59-07:00'));
     for (const at of times) activityLog.append(event(at));
-    activityLog.prune();
+    await activityLog.prune();
     expect(activityLog.days()).toEqual(['2026-11-01']);
     expect(activityLog.day('2026-11-01').map((e) => e.at).sort()).toEqual([...times].sort());
     const totals = activityLog.totalsList();
-    activityLog.prune();
+    await activityLog.prune();
     expect(activityLog.totalsList()).toEqual(totals);
     expect(activityLog.day('2026-11-01')).toHaveLength(times.length);
   } finally { vi.unstubAllEnvs(); }
 });
 
-it('migrates daily baselines once and reconciles against the correct baseline on mixed days', () => {
+it('migrates daily baselines once and reconciles against the correct baseline on mixed days', async () => {
   const old = event('2026-11-01T10:05:00Z', { source: 'client-log', upstreamId: 'old', authIndex: null });
   const total = { ...emptyCounts(), day: localDay(Date.parse(old.at)), provider: old.provider, authIndex: old.authIndex,
     model: old.model, client: old.client, source: old.source };
@@ -113,7 +113,7 @@ it('migrates daily baselines once and reconciles against the correct baseline on
   expect(rows.filter((r) => r.wholeDay).reduce((n,r) => n+r.requests, 0)).toBe(0);
   expect(rows.filter((r) => r.source === 'client-log').reduce((n,r) => n+r.requests, 0)).toBe(1);
   expect(rows.reduce((n,r) => n+r.requests, 0)).toBe(2);
-  activityLog.prune();
+  await activityLog.prune();
   expect(activityLog.totalsList().reduce((n,r) => n+r.requests, 0)).toBe(2);
 });
 

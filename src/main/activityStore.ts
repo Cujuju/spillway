@@ -44,6 +44,7 @@ import { toStored, type RequestRow } from './activityRequestRow';
 import { proxyCoverage, requestDay, requestDays, requestDaySummaries, requestPage } from './activityRequestReads';
 import { ActivityRequestWriter } from './activityRequestWriter';
 import { ActivityTotalsCache } from './activityTotalsCache';
+import { PRUNING_BEFORE_KEY } from './requestPrune';
 export { scopeClause } from './activityRequestReads';
 
 /**
@@ -141,7 +142,7 @@ export class ActivityLog {
   traceQuery(q: TraceQuery) { return new TraceStore(this.db).query(q); }
   traceAttempts(q: TraceAttemptQuery) { return new TraceStore(this.db).attempts(q); }
   constructor(private config: ActivityConfig, private migrationProgress?: (state: ArchiveMigrationState) => void) {}
-  setRetention(days: number): void { this.config.retentionDays = days; this.prune(); }
+  setRetention(days: number): Promise<void> { this.config.retentionDays = days; return this.prune(); }
   priceSnapshot(): string | null { return activityPriceSnapshot(this.db); }
   pricesChanged(): void { this.totalsCache.invalidate(); this.revision += 1; }
   setPrices(prices: CatalogPrices): void { installCatalogPrices(prices); this.pricesChanged(); }
@@ -149,7 +150,7 @@ export class ActivityLog {
   private conn: Db | null = null;
   private totalsCache = new ActivityTotalsCache(() => this.db);
   private writer = new ActivityRequestWriter(() => this.db, () => this.config.retentionDays, this.totalsCache,
-    () => { this.revision += 1; }, () => this.prune());
+    () => { this.revision += 1; }, () => void this.prune());
 
   resolveAccount(provider: ClientLogProvider, email: string): string | null { return this.writer.resolveAccount(provider, email); }
 
@@ -232,14 +233,14 @@ export class ActivityLog {
   /** Both ranges use one clock and share bucket objects from the same totals. */
   bucketSnapshot(days: number | null, includeHeld = true): ActivityBucketSnapshot { return this.totalsCache.bucketSnapshot(days, includeHeld); }
 
-  /** Deletes requests outside the retention setting; their totals stay. */
-  prune(): void { this.writer.prune(); }
+  /** Hides requests outside the retention setting now; resolves once bounded steps delete them. Their totals stay. */
+  prune(): Promise<void> { return this.writer.prune(); }
 
   clear(): void {
     this.exporter?.cancelCurrent();
     this.retainedTurns.clear();
     durableTransaction(this.db, () => {
-      this.db.exec("DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key = 'first-matchable-proxy';");
+      this.db.exec(`DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`);
       this.db.exec(ARCHIVE_CLEAR_SQL);
       this.db.exec('DELETE FROM eval_cases; DELETE FROM archive_pins; DELETE FROM archive_pieces WHERE thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)');
       this.totalsCache.bumpBucketWatermark();

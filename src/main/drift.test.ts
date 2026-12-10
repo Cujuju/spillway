@@ -57,7 +57,7 @@ it('merges nullable metadata in either arrival order and queries dense scoped da
 });
 it('compares prior-range settings, scopes efforts/accounts/source and excludes failed timings', () => {
   const db = new Database(':memory:');
-  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT PRIMARY KEY, settings TEXT, first_at TEXT); CREATE TABLE canary_results (id TEXT PRIMARY KEY, day TEXT, result TEXT)');
+  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE request_settings (hash TEXT PRIMARY KEY, settings TEXT, first_at TEXT); CREATE TABLE canary_results (id TEXT PRIMARY KEY, day TEXT, result TEXT)');
   try {
     const a = parseRequestSettings({ max_tokens: 64000 })!, b = parseRequestSettings({ max_tokens: 128000 })!;
     for (const setting of [a, b]) db.prepare('INSERT INTO request_settings VALUES (?, ?, ?)').run(requestSettingsHash(setting), JSON.stringify(setting), '2026-11-01');
@@ -80,7 +80,7 @@ it('compares prior-range settings, scopes efforts/accounts/source and excludes f
 
 it('pools throughput samples from successful streamed proxy attempts with valid timings', () => {
   const db = new Database(':memory:');
-  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   try {
     const sample = { provider: 'claude', model: 'opus', source: 'proxy', stream: true, failed: false, outputTokens: 100, ttftMs: 10, latencyMs: 30 };
     const insert = db.prepare('INSERT INTO requests(day,event) VALUES (?,?)');
@@ -102,7 +102,7 @@ it('pools throughput samples from successful streamed proxy attempts with valid 
 
 it('bounds change history to the seven-day lookback', () => {
   const db = new Database(':memory:');
-  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   try {
     const add = (day: string, version: string) => db.prepare('INSERT INTO requests(day,event) VALUES (?,?)').run(day,
       JSON.stringify({ at: `${day}T12:00:00Z`, provider: 'claude', model: 'opus', clientVersion: version, outputTokens: 1 }));
@@ -114,7 +114,7 @@ it('bounds change history to the seven-day lookback', () => {
 });
 it('reports a new value once, not each time concurrent sessions alternate', () => {
   const db = new Database(':memory:');
-  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   try {
     for (const [hour, version] of ['1', '2', '1', '2', '1'].entries()) db.prepare('INSERT INTO requests(day,event) VALUES (?,?)').run('2026-11-08',
       JSON.stringify({ at: `2026-11-08T1${hour}:00:00Z`, provider: 'claude', model: 'opus', clientVersion: version, outputTokens: 1 }));
@@ -124,7 +124,7 @@ it('reports a new value once, not each time concurrent sessions alternate', () =
 });
 it('leaves failure rate unknown on days only client logs saw', () => {
   const db = new Database(':memory:');
-  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT)');
+  db.exec('CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   try {
     for (let i = 0; i < DRIFT_MIN_DAY_SAMPLES; i++) db.prepare('INSERT INTO requests(day,event) VALUES (?,?)').run('2026-11-08',
       JSON.stringify({ at: '2026-11-08T12:00:00Z', provider: 'claude', model: 'opus', source: 'client-log', failed: false, outputTokens: 1 }));

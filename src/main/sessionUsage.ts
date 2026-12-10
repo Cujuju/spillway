@@ -8,6 +8,7 @@ import { connectionStatements } from './connectionStatements';
 import { estimateQuotaWindows, type QuotaContext } from './quotaValue';
 import { accountedUsage, countedUsage, identityEvent, identityKeySql, type IdentityRow } from './usageLedger';
 import { fallbackSessionRange, sameUsage, withinLegacyMatchWindow } from './usageMerge';
+import { oldestRetainedDay, retainedDaySql } from './requestPrune';
 
 const SESSION_SQL = `json_extract(event, '$.sessionId')`;
 /** The `:agent:` identity form names a subagent of the session before it (docs/desktop-api.md in the fork). */
@@ -19,9 +20,9 @@ const agentRange = (session: string): [string, string] => [`${session}${AGENT_IN
 export const SESSION_USAGE_SQL = {
   rows: `SELECT requests.event, i.event -> '$.costUsd' AS cost, i.event -> '$.uncachedCostUsd' AS uncached
     FROM requests LEFT JOIN usage_identities AS i INDEXED BY ${IDENTITY_BY_ROW_INDEX} ON i.row_id = requests.id AND i.key = ${identityKeySql('requests.event')}
-    WHERE ${SESSION_SQL.replace('event', 'requests.event')} IN (SELECT value FROM json_each(?))`,
-  children: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
-  agents: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${SESSION_SQL} >= ? AND ${SESSION_SQL} < ?`,
+    WHERE ${SESSION_SQL.replace('event', 'requests.event')} IN (SELECT value FROM json_each(?)) AND ${retainedDaySql('requests.day')}`,
+  children: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?)) AND ${retainedDaySql()}`,
+  agents: `SELECT DISTINCT ${SESSION_SQL} AS id FROM requests WHERE ${SESSION_SQL} >= ? AND ${SESSION_SQL} < ? AND ${retainedDaySql()}`,
   // Matched client logs follow their proxy twin's row; reused row IDs (count != 1) are resolved against the retained proxy.
   expired: `SELECT u.* FROM usage_identities AS u WHERE u.fallback_key >= ? AND u.fallback_key < ?
     AND CASE WHEN u.source = 'client-log' AND u.matched = 1
@@ -35,7 +36,6 @@ export const SESSION_USAGE_SQL = {
     WHERE p.row_id = ? AND p.source = 'proxy' AND p.matched = 1 AND ${RETAINED_IDENTITY_MATCH.replaceAll('u.', 'p.')}`,
   matchedByRow: `SELECT u.* FROM usage_identities AS u INDEXED BY ${IDENTITY_BY_ROW_INDEX}
     WHERE u.row_id = ? AND u.matched = 1`,
-  oldest: 'SELECT min(day) AS day FROM requests',
 };
 const statementsFor = connectionStatements(SESSION_USAGE_SQL);
 
@@ -264,7 +264,7 @@ export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: Quot
   return {
     status,
     asOf: new Date(now).toISOString(),
-    retainedFrom: (s.oldest.get() as { day: string | null }).day,
+    retainedFrom: oldestRetainedDay(db),
     roots,
     sessions: [...sessions.values()].sort((a, b) => order(a) - order(b) || a.firstAt.localeCompare(b.firstAt)),
     expired,

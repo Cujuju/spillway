@@ -74,7 +74,7 @@ it('carries the reset-credit log to the import', async () => {
 it('transfers a pruned identity with its historically accounted cost', async () => {
   const a = fixture(); const b = fixture();
   a.log.append(event({ at: '2020-01-01T12:00:00Z' }));
-  a.log.prune(); a.log.close();
+  await a.log.prune(); a.log.close();
   const db = openActivityDb(a.config.activityDb, a.config.databaseKey);
   try {
     db.exec("UPDATE usage_identities SET event = json_set(event, '$.costUsd', 7, '$.uncachedCostUsd', 9)");
@@ -212,7 +212,7 @@ it.each(['claude', 'codex'])('preserves %s billing context through encrypted tra
     inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 1_000_000,
     cacheWrite1hTokens: 500_000, cacheWriteLongTokens: 500_000, tier: 'fast' });
   a.log.append(original);
-  a.log.prune();
+  await a.log.prune();
   expect(a.log.days()).toEqual([]);
   const expectedPrice = tokenCost(provider, original.model, original.at, original);
   expect(expectedPrice?.usd).toBeCloseTo(provider === 'claude' ? 13 : 7.5);

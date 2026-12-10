@@ -3,12 +3,12 @@ import { dbFile, secrets, localDay, activityLog, event, storedCount, daysAgo } f
 
 describe('client-log accounting', () => {
   beforeEach(() => activityLog.clear());
-  it('reconciles either arrival order, including after retention and restart', () => {
+  it('reconciles either arrival order, including after retention and restart', async () => {
     const at = daysAgo(40);
     const imported = event(at, { requestId: 'local', source: 'client-log', upstreamId: 'msg_merge', authIndex: null, sessionId: 'claude:s' });
     const proxy = event(at, { requestId: 'proxy', upstreamId: 'msg_merge', sessionId: 'claude:s' });
     activityLog.append(imported);
-    activityLog.prune();
+    await activityLog.prune();
     activityLog.close();
     activityLog.append(proxy);
     activityLog.append(imported);
@@ -53,11 +53,11 @@ describe('client-log accounting', () => {
 });
 
 
-it('does not delete a newer request when SQLite reuses a pruned imported row id', () => {
+it('does not delete a newer request when SQLite reuses a pruned imported row id', async () => {
   activityLog.clear();
   const old = event(daysAgo(40), { requestId: 'local-reused', source: 'client-log', upstreamId: 'msg_reused', authIndex: null });
   activityLog.append(old);
-  activityLog.prune();
+  await activityLog.prune();
   activityLog.append(event(daysAgo(0), { requestId: 'new-proxy' }));
   activityLog.append(event(daysAgo(40), { requestId: 'old-proxy', upstreamId: 'msg_reused' }));
   expect(activityLog.day(localDay(Date.now())).map((e) => e.requestId)).toContain('new-proxy');
@@ -76,11 +76,11 @@ it('returns the original account move when a committed proxy append is replayed 
   expect(activityLog.daySummaries().reduce((n, row) => n + row.requests, 0)).toBe(2);
 });
 
-it('proxy replay after pruning and row-ID reuse returns no unrelated row', () => {
+it('proxy replay after pruning and row-ID reuse returns no unrelated row', async () => {
   activityLog.clear();
   const old = event(daysAgo(40), { requestId: 'old' });
   activityLog.append(old);
-  activityLog.prune();
+  await activityLog.prune();
   const fresh = activityLog.append(event(daysAgo(0), { requestId: 'new' }));
   expect(fresh?.id).toBe(1);
   const totals = activityLog.totalsList();

@@ -66,7 +66,7 @@ it('stops when its connection closes', async () => {
   await expect(run).resolves.toBeUndefined();
 });
 
-it('returns from a retention prune before reclaiming its pages, then reclaims them in steps', async () => {
+it('reclaims a retention prune\'s pages once its bounded delete steps finish', async () => {
   const dir = tempDir();
   const file = path.join(dir, 'activity.db');
   const key = 'ab'.repeat(32);
@@ -81,8 +81,11 @@ it('returns from a retention prune before reclaiming its pages, then reclaims th
     }));
     log.importBatch('log', 'state', events);
     reader = openKeyed(file, key, { readonly: true });
-    log.setRetention(10);
-    expect(freePages(reader)).toBeGreaterThan(VACUUM_SLICE_PAGES);
-    await vi.waitFor(() => expect(freePages(reader!)).toBe(0));
+    let peak = 0;
+    const sample = setInterval(() => { peak = Math.max(peak, freePages(reader!)); }, 0);
+    await log.setRetention(10);
+    clearInterval(sample);
+    expect(peak).toBeGreaterThan(VACUUM_SLICE_PAGES);
+    expect(freePages(reader)).toBe(0);
   } finally { reader?.close(); log.close(); }
 });

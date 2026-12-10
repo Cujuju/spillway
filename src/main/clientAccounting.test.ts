@@ -154,11 +154,11 @@ it('rolls back rows, totals and checkpoints together on a failed batch', () => {
   expect(totals()).toBe(1);
 });
 
-it('keeps checkpoints and identities when requests expire', () => {
+it('keeps checkpoints and identities when requests expire', async () => {
   const old = new Date(); old.setDate(old.getDate() - 40);
   const e = sampleUsage({ at: old.toISOString(), requestId: 'expired', source: 'client-log' });
   activityLog.importBatch('expired', 'complete', [e]);
-  activityLog.prune(); activityLog.close();
+  await activityLog.prune(); activityLog.close();
   expect(activityLog.checkpoint('expired')).toBe('complete');
   activityLog.importBatch('expired', 'complete', [e]);
   expect(totals()).toBe(1);

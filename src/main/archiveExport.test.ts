@@ -208,7 +208,7 @@ it('keeps new attempt provenance after Activity retention/body expiry and cancel
     const at = new Date(Date.now() - 2 * 86400_000).toISOString();
     const e = { ...parseActivityEvent('{"trace_id":"full-trace-1","request_id":"attempt-1","model":"upstream","alias":"alias","reasoning_effort":"high"}')!, at };
     log.append(e); log.archiveObserve(e); log.archiveIngest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [fixture(1, { startedAt: at })] });
-    log.prune(); log.archivePolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: false, retentionDays: 1 });
+    await log.prune(); log.archivePolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: false, retentionDays: 1 });
     expect(log.archiveDetail('full-trace-1')).toMatchObject({ state: 'expired', attempts: [{ provenance: { model: 'alias', effectiveModel: 'upstream', reasoningEffort: 'high' } }] });
     const preview = log.archiveExportPrepare({ includeRecordedBodies: true }); log.archiveClear();
     expect(log.archiveExportStatus(preview.id).state).toBe('canceled'); expect(log.archiveStatus().entries).toBe(0);

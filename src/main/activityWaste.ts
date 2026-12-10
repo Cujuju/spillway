@@ -15,6 +15,7 @@ import { promptTokens, tokenCostBreakdown } from '@shared/modelPrices';
 import type { Db } from './activityDb';
 import { clipDaySpan, daySpan } from './activityDaySpan';
 import { partialSessions, readWasteRows, sessionPredecessors, type SessionPredecessor } from './activityWasteRequests';
+import { oldestRetainedDay } from './requestPrune';
 
 const P90 = 0.9;
 const PROMPT_100K = 100_000;
@@ -103,7 +104,7 @@ export function wasteActivity(db: Db, raw: Partial<WasteQuery> | undefined, now:
 function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
   const to = Math.min(q.to, now);
   const toDay = localDay(to);
-  const oldest = (db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
+  const oldest = oldestRetainedDay(db);
 
   const buckets = new Map<PromptBucketId, { requests: number; costUsd: number }>(
     BUCKET_DEFS.map((b) => [b.id, { requests: 0, costUsd: 0 }]),

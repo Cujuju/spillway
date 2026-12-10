@@ -31,9 +31,25 @@ Earlier client-log imports could repopulate pruned days only partially, so the
 migration proves completeness by comparing all usage counts and dimensions,
 rather than treating the earliest surviving request date as proof.
 
-Client-log imports delete expired request details in each batch transaction,
+Client-log imports mark expired request details in each batch transaction,
 even after today's ordinary prune has run. Totals, identities and checkpoints
 still commit; replay cannot resurrect expired details or count usage twice.
+
+A prune is bounded (`src/main/requestPrune.ts`, #552). It first records the
+cutoff as meta `requests-pruning-before` in one short transaction, then deletes
+at most `PRUNE_SLICE_ROWS` rows per step, oldest day and id first, yielding to
+queued writer calls between steps, and reclaims the freed pages afterwards. Day
+lists, Requests pages, Waste rows, the Agent API, data export and every
+retention boundary (`oldestRetainedDay`, the ClickHouse read-through boundary)
+skip rows before the mark from the moment it is set, so they see what the
+finished prune leaves. Other readers (Drift, Compare and Thinking turns, traces)
+can still see the undeleted rows until each step removes them: a (day, id)
+suffix, so the oldest shown day may be partial for a few seconds. Activity
+totals never change, and those readers' retention boundaries come from
+`oldestRetainedDay`. A
+started cutoff never moves back when retention rises; the mark survives a close
+or crash, and the next prune (startup, the day's first append, or a retention
+change) finishes it.
 
 Usage identities store source, response ID, timestamp, provider and client in
 columns only, rather than duplicating them in their accounting JSON. Existing

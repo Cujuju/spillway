@@ -32,10 +32,10 @@ describe('Antigravity conversation-database backfill', () => {
     expect(activityLog.day(localDay(at.getTime()), false)[0]).toMatchObject(enriched);
   });
 
-  it('fills the identity and totals after retention dropped the request row', () => {
+  it('fills the identity and totals after retention dropped the request row', async () => {
     const at = daysAgo(40);
     activityLog.append(agy(at));
-    activityLog.prune();
+    await activityLog.prune();
     activityLog.append(agy(at, enriched));
     activityLog.append(agy(at, enriched));
     expect(sums()).toMatchObject({ requests: 1, thinking: 20, latencyCount: 0 });

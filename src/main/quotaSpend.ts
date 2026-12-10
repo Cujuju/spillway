@@ -27,11 +27,6 @@ function firstAfter(events: readonly SpendEvent[], targetMs: number): number {
   return lo;
 }
 
-/** Oldest local day held in `requests`, or null when empty. Pruning drops whole days, so every day >= this is unpruned. */
-export function oldestRetainedDay(db: Db): string | null {
-  return (db.prepare('SELECT min(day) AS day FROM requests').get() as { day: string | null }).day;
-}
-
 /** Loads retained request costs in `[fromMs, toMs]` indexed by `authIndex` and sorted by timestamp. */
 export function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndices: ReadonlySet<string>): Map<string, SpendEvent[]> {
   const byAuth = new Map<string, SpendEvent[]>();

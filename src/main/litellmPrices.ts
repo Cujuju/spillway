@@ -2,7 +2,7 @@
  * Converts LiteLLM's public price file (model_prices_and_context_window.json) into Spillway's price shape.
  * Only first-party OpenAI, Anthropic and Gemini entries: resellers' rates are not list prices.
  */
-import { CLAUDE_LONG_WRITE_MULTIPLIER, type ModelPrice, type Rates } from '@shared/modelPrices';
+import { CLAUDE_LONG_WRITE_MULTIPLIER, PRICE_TIERS, type ModelPrice, type PriceTier, type Rates } from '@shared/modelPrices';
 
 /** LiteLLM providers whose entries carry the provider's own list prices. */
 const FIRST_PARTY = new Set(['openai', 'anthropic', 'gemini']);
@@ -11,6 +11,8 @@ const TOKENS_PER_MTOK = 1_000_000;
 const PRICE_DIGITS = 12;
 const LONG_INPUT = /^input_cost_per_token_above_(\d+)k_tokens$/;
 const TOKENS_PER_K = 1_000;
+/** LiteLLM field suffix of each priced tier; Anthropic lists fast mode as a multiplier instead. */
+const TIER_SUFFIX: Record<PriceTier, string> = { fast: '_priority', flex: '_flex', ultrafast: '_ultrafast' };
 
 type Entry = Record<string, unknown>;
 
@@ -50,11 +52,13 @@ function modelPrice(entry: Entry, provider: string): ModelPrice | null {
   };
   // Anthropic lists fast mode as a multiplier on every rate.
   const multiplier = (entry.provider_specific_entry as { fast?: unknown } | undefined)?.fast;
-  const fast = provider === 'anthropic'
-    ? typeof multiplier === 'number' && multiplier > 0 ? { rates: scaled(rates, multiplier), ...(long ? { long: scaled(long, multiplier) } : {}) } : undefined
-    : tier('_priority');
-  const flex = tier('_flex');
-  if (fast || flex) price.tiers = { ...(fast ? { fast } : {}), ...(flex ? { flex } : {}) };
+  const anthropicFast = typeof multiplier === 'number' && multiplier > 0 ? { rates: scaled(rates, multiplier), ...(long ? { long: scaled(long, multiplier) } : {}) } : undefined;
+  const tiers: NonNullable<ModelPrice['tiers']> = {};
+  for (const name of PRICE_TIERS) {
+    const listed = name === 'fast' && provider === 'anthropic' ? anthropicFast : tier(TIER_SUFFIX[name]);
+    if (listed) tiers[name] = listed;
+  }
+  if (Object.keys(tiers).length) price.tiers = tiers;
   return price;
 }
 

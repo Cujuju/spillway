@@ -20,6 +20,11 @@ export interface TierPrice { rates: Rates; long?: Rates }
 /** Paid service tiers; requests without one bill at the model's standard rates. */
 export const PRICE_TIERS = ['fast', 'flex', 'ultrafast'] as const;
 export type PriceTier = typeof PRICE_TIERS[number];
+/** A billed service tier as the proxy reports it. */
+export type BillingTier = 'standard' | PriceTier;
+const BILLING_TIERS: ReadonlySet<unknown> = new Set<BillingTier>(['standard', ...PRICE_TIERS]);
+/** A reported billing tier; null when absent or unknown. Every reader of reported or stored tiers parses through this. */
+export const billingTier = (value: unknown): BillingTier | null => BILLING_TIERS.has(value) ? value as BillingTier : null;
 
 export interface ModelPrice {
   /** First UTC date (or ISO instant, for a provider's local-time cutover) the rates apply; null since the start. */
@@ -55,7 +60,7 @@ const ULTRAFAST_MULTIPLIER = 6;
 const GPT_6_2_ULTRAFAST_PROMO_MULTIPLIER = 3;
 /** Midnight Pacific (PST, UTC-8) when GPT-6.2 Ultrafast moves to list price. */
 const GPT_6_2_ULTRAFAST_LIST_FROM = '2027-03-01T08:00:00Z';
-/** GPT-6.2 history: promotional Ultrafast, then list Ultrafast. Ultrafast is unpriced per request until the proxy reports it (#550). */
+/** GPT-6.2 history: promotional Ultrafast, then list Ultrafast. */
 const gpt62 = (standard: TierPrice, fast: TierPrice): ModelPrice[] => [
   { from: null, ...standard, longAbove: OPENAI_LONG_ABOVE, tiers: { fast, ultrafast: timesTier(standard, GPT_6_2_ULTRAFAST_PROMO_MULTIPLIER) } },
   { from: GPT_6_2_ULTRAFAST_LIST_FROM, ...standard, longAbove: OPENAI_LONG_ABOVE, tiers: { fast, ultrafast: timesTier(standard, ULTRAFAST_MULTIPLIER) } },
@@ -154,7 +159,7 @@ export interface TokenCounts {
   cacheWriteTokens: number;
   cacheWrite1hTokens?: number | null;
   cacheWriteLongTokens?: number | null;
-  tier?: 'standard' | 'fast' | 'flex' | null;
+  tier?: BillingTier | null;
 }
 
 /** Prompt tokens of a request or total: what the model read, cached or not. */
@@ -300,7 +305,8 @@ export function tokenCostBreakdown(provider: string, model: string, at: string |
   if (!price) return null;
   const prompt = promptTokens(provider, t);
   // Unknown or unlisted tiers use standard rates.
-  const tier = t.tier === 'fast' || t.tier === 'flex' ? price.tiers?.[t.tier] : undefined;
+  const reported = billingTier(t.tier);
+  const tier = reported && reported !== 'standard' ? price.tiers?.[reported] : undefined;
   const selected = tier ?? price;
   const rates = perRequest && selected.long && prompt > price.longAbove! ? selected.long : selected.rates;
   const apart = CACHE_APART_FROM_INPUT.has(provider);

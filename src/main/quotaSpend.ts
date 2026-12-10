@@ -1,5 +1,5 @@
 import { localDay } from '@shared/activityCounts';
-import { tokenCost } from '@shared/modelPrices';
+import { billingTier, tokenCost } from '@shared/modelPrices';
 import { isFableModel, windowAppliesToModel } from '@shared/quotaValue';
 import type { Db } from './activityDb';
 
@@ -49,7 +49,7 @@ export function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndice
     if (!r.authIndex || !authIndices.has(r.authIndex) || !r.at || !r.provider || !r.model) continue;
     const atMs = Date.parse(r.at);
     if (!Number.isFinite(atMs) || atMs < fromMs || atMs > toMs) continue;
-    const tier = r.tier === 'fast' || r.tier === 'flex' || r.tier === 'standard' ? r.tier : null;
+    const tier = billingTier(r.tier);
     const costUsd = typeof r.costUsd === 'number' && Number.isFinite(r.costUsd)
       ? r.costUsd
       : tokenCost(r.provider, r.model, r.at, {

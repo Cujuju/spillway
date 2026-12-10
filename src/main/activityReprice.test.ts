@@ -59,6 +59,16 @@ it('reprices detail costs of detailed hours and leaves hours recorded without de
   expect(byDay.get(legacy.day)).toMatchObject({ detailRequests: 0, detailCostUsd: 0 });
 });
 
+it('reprices stored Ultrafast requests at Ultrafast rates', () => {
+  saveSnapshot('{}');
+  const ultrafast = event('2026-10-06T12:00:00Z', { provider: 'codex', model: 'gpt-6.1-sol', cachedTokens: 0, tier: 'ultrafast' });
+  stored(ultrafast);
+  repriceActivity(db);
+  const standard = costs({ ...ultrafast, tier: 'standard' }).costUsd;
+  expect(standard).toBeGreaterThan(0);
+  expect(totals()[0]!.costUsd / standard).toBeCloseTo(6);
+});
+
 it('reprices dated changes per request, preserving earlier and pruned totals and all counts', () => {
   const table = JSON.parse(priceTableSnapshot());
   table['claude-sonnet-5-5'] = [table['claude-sonnet-5-5'][0]];

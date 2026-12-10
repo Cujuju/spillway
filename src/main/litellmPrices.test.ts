@@ -60,6 +60,16 @@ describe('catalogFromLiteLLM', () => {
     expect(catalog['gpt-5-pro']!.rates.cacheRead).toBe(15);
   });
 
+  it('reads the Ultrafast tier with its long-context band', () => {
+    const entry = { litellm_provider: 'openai', input_cost_per_token: 2 * M, output_cost_per_token: 10 * M, input_cost_per_token_above_272k_tokens: 4 * M,
+      output_cost_per_token_above_272k_tokens: 15 * M, input_cost_per_token_ultrafast: 12 * M, output_cost_per_token_ultrafast: 60 * M,
+      cache_read_input_token_cost_ultrafast: 0.6 * M, input_cost_per_token_above_272k_tokens_ultrafast: 24 * M, output_cost_per_token_above_272k_tokens_ultrafast: 90 * M };
+    expect(catalogFromLiteLLM({ 'gpt-7-sol': entry })['gpt-7-sol']!.tiers).toEqual({ ultrafast: {
+      rates: { input: 12, output: 60, cacheRead: 0.6, cacheWrite: 12, cacheWriteLong: 12 },
+      long: { input: 24, output: 90, cacheRead: 24, cacheWrite: 24, cacheWriteLong: 24 },
+    } });
+  });
+
   it('rejects a file that is not an object', () => {
     expect(() => catalogFromLiteLLM([])).toThrow('not an object');
   });

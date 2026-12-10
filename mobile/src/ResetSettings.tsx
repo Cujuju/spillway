@@ -101,10 +101,11 @@ export function ResetSettingsEntry(props: { snapshot: MobileSnapshot; onOpen: ()
   );
 }
 
-function HoldToApply(props: { kind: ResetKind; offline: boolean; onSpend: (kind: ResetKind) => Promise<void> }) {
+function HoldToApply(props: { kind: ResetKind; desktopId: string | undefined; offline: boolean; onSpend: (kind: ResetKind) => Promise<void> }) {
   const [busy, setBusy] = createSignal(false);
   const enabled = () => props.kind.target !== null && !props.offline && !busy();
-  const spendable = () => (props.offline ? null : props.kind.target);
+  // Keyed by desktop too: a Codex target is the same on every desktop, and a switch mid-hold must cancel it.
+  const spendable = () => (props.offline || props.kind.target === null ? null : JSON.stringify([props.desktopId, props.kind.target]));
   const hold = useHoldAction({
     durationMs: RESET_HOLD_MS,
     enabled,
@@ -129,7 +130,7 @@ function HoldToApply(props: { kind: ResetKind; offline: boolean; onSpend: (kind:
   );
 }
 
-function KindRow(props: { kind: ResetKind; offline: boolean; onSpend: (kind: ResetKind) => Promise<void> }) {
+function KindRow(props: { kind: ResetKind; desktopId: string | undefined; offline: boolean; onSpend: (kind: ResetKind) => Promise<void> }) {
   const note = () => (props.kind.target === null ? props.kind.note : props.offline ? 'Start the proxy on desktop to apply one.' : null);
   return (
     <div class="reset-kind">
@@ -144,14 +145,14 @@ function KindRow(props: { kind: ResetKind; offline: boolean; onSpend: (kind: Res
       </dl>
       <Show when={note()}>{(text) => <p class="secondary reset-note">{text()}</p>}</Show>
       <Show when={props.kind.target !== null}>
-        <HoldToApply kind={props.kind} offline={props.offline} onSpend={props.onSpend} />
+        <HoldToApply kind={props.kind} desktopId={props.desktopId} offline={props.offline} onSpend={props.onSpend} />
       </Show>
     </div>
   );
 }
 
 /** Keyed by kind: each refresh rebuilds the kinds, and a re-created button would drop its hold. */
-function AccountCard(props: { account: MobileAccount; at: number; offline: boolean; onSpend: (kind: ResetKind) => Promise<void> }) {
+function AccountCard(props: { account: MobileAccount; at: number; desktopId: string | undefined; offline: boolean; onSpend: (kind: ResetKind) => Promise<void> }) {
   const kinds = createMemo(() => resetKinds(props.account, props.at));
   return (
     <section class="settings-group">
@@ -161,7 +162,7 @@ function AccountCard(props: { account: MobileAccount; at: number; offline: boole
       </h2>
       <div class="card reset-card">
         <For each={kinds().map((k) => k.key)}>{(key) => (
-          <Show when={kinds().find((k) => k.key === key)}>{(kind) => <KindRow kind={kind()} offline={props.offline} onSpend={props.onSpend} />}</Show>
+          <Show when={kinds().find((k) => k.key === key)}>{(kind) => <KindRow kind={kind()} desktopId={props.desktopId} offline={props.offline} onSpend={props.onSpend} />}</Show>
         )}</For>
         <Show when={props.account.resetCredits?.checkedAt}>{(at) => <p class="secondary reset-checked">Checked {dateTime(at())}</p>}</Show>
       </div>
@@ -198,7 +199,7 @@ export function ResetSettingsScreen(props: { snapshot: MobileSnapshot; onBack: (
         <Show when={message()}>{(m) => <div class="notice" classList={{ 'reset-error': m().error }} role="status">{m().text}</div>}</Show>
         <For each={accountIds()} fallback={<div class="card empty"><p>No provider reset credits held.</p></div>}>{(id) => (
           <Show when={accounts().find((a) => a.id === id)}>{(account) => (
-            <AccountCard account={account()} at={props.snapshot.fetchedAt} offline={offline()} onSpend={(kind) => spend(account(), kind)} />
+            <AccountCard account={account()} at={props.snapshot.fetchedAt} desktopId={props.snapshot.desktopId} offline={offline()} onSpend={(kind) => spend(account(), kind)} />
           )}</Show>
         )}</For>
         <p class="secondary settings-footnote">Applying a reset spends it at the provider and can't be undone.</p>

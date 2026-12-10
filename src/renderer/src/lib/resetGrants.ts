@@ -24,6 +24,12 @@ export function resetMode(c: Pick<Credential, 'provider' | 'resetCredits'>): Res
 export const hasResetCredits = (c: Pick<Credential, 'resetCredits'>): boolean =>
   (c.resetCredits?.available ?? 0) > 0 || (c.resetCredits?.grants ?? []).some((g) => g.available > 0);
 
+/** Tooltip note while an applied reset awaits a usage re-read; the main process refuses spends until then. */
+export const AWAITING_REFRESH_NOTE = 'Reset applied, but usage was not re-read yet. Unlocks after the next usage lookup.';
+
+/** True while every hold on the account stays locked. */
+export const isAwaitingRefresh = (c: Pick<Credential, 'resetCredits'>): boolean => c.resetCredits?.awaitingRefresh === true;
+
 /** Usable now: known scope, applicable, not blocked, and not past a known expiry. Unknown scope is never redeemable. */
 export const isGrantUsable = (g: ResetCreditGrant, at: number): boolean =>
   g.scope !== 'unknown' && g.applicable > 0 && g.unavailableReason === null && (g.expiresAt === null || Date.parse(g.expiresAt) > at);

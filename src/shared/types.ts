@@ -54,6 +54,8 @@ export interface ResetCredits {
   expiries: string[];
   /** Claude grants; absent for Codex and older proxies. */
   grants?: ResetCreditGrant[];
+  /** Set by the app: a reset was applied after this lookup, so spending is refused until a later one. */
+  awaitingRefresh?: boolean;
 }
 
 /** The provider's answer to spending a reset credit: spent, nothing to clear, none usable, or a replayed request. */

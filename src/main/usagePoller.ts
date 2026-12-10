@@ -46,6 +46,8 @@ class UsagePoller extends EventEmitter {
   private pollPending = false;
   private mutations: Promise<void> = Promise.resolve();
   private mutationRevision = 0;
+  /** Accounts whose applied reset was not re-read: authIndex → when the spend answered. */
+  private awaitingRefresh = new Map<string, number>();
   lastError: string | null = null;
 
   latest(): UsageSnapshot | null {
@@ -64,8 +66,22 @@ class UsagePoller extends EventEmitter {
     return this.accept(snapshot);
   }
 
+  /** Flags credits looked up before an unconfirmed spend; only a lookup dated after the spend lifts the flag. */
+  private flagAwaitingRefresh(snapshot: UsageSnapshot): UsageSnapshot {
+    if (!this.awaitingRefresh.size) return snapshot;
+    return { ...snapshot, credentials: snapshot.credentials.map((c) => {
+      const spentAt = this.awaitingRefresh.get(c.authIndex);
+      if (spentAt === undefined || !c.resetCredits) return c;
+      if (Date.parse(c.resetCredits.checkedAt) > spentAt) {
+        this.awaitingRefresh.delete(c.authIndex);
+        return c;
+      }
+      return { ...c, resetCredits: { ...c.resetCredits, awaitingRefresh: true } };
+    }) };
+  }
+
   private accept(fetched: UsageSnapshot): UsageSnapshot {
-    const snapshot = rollPastResets(fetched, Date.parse(fetched.fetchedAt));
+    const snapshot = this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt)));
     for (const event of diffUsage(this.last, snapshot)) {
       const notice = usageNotice(event);
       if (notice) notify(notice);
@@ -132,6 +148,7 @@ class UsagePoller extends EventEmitter {
       const credential = this.latest()?.credentials.find((c) => c.authIndex === authIndex);
       if (!credential) throw new Error('Account not found');
       if (credential.provider === 'claude' && (typeof grantId !== 'string' || !grantId.trim())) throw new Error('Choose a reset type first');
+      if (this.awaitingRefresh.has(authIndex)) throw new Error('The last reset on this account was not re-read yet. Try again after the next usage lookup.');
       if (!proxy.isRunning()) throw new Error('Start the proxy first');
       try {
         const { outcome, snapshot } = await management.useResetCredit(authIndex, grantId);
@@ -141,6 +158,8 @@ class UsagePoller extends EventEmitter {
       } catch (err) {
         const outcome = err instanceof UsageRefreshError ? err.outcome ?? null : null;
         resetCreditLog.use(credential, grantId, outcome, err instanceof Error ? err.message : String(err));
+        // The held credits on screen predate the spend; a repeat could spend another (Codex redeems by fresh ID).
+        if (outcome === 'reset') this.awaitingRefresh.set(authIndex, Date.now());
         if (err instanceof UsageRefreshError) this.acceptMutation(err.snapshot);
         throw err;
       }

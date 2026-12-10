@@ -6,7 +6,7 @@ import { ProviderGlyph } from '@/components/ui';
 import { dateTime } from '@/lib/format';
 import { ChevronLeft, ChevronRight, Lock, RotateCcw } from '@/lib/icons';
 import {
-  createHoldBinding, groupGrants, hasResetCredits, outcomeText, resetMode, restoresText, unusableNote, type GrantScope,
+  AWAITING_REFRESH_NOTE, createHoldBinding, groupGrants, hasResetCredits, isAwaitingRefresh, outcomeText, resetMode, restoresText, unusableNote, type GrantScope,
 } from '@/lib/resetGrants';
 import { desktop } from './desktop';
 
@@ -39,7 +39,15 @@ interface ResetKind {
   note: string;
 }
 
+/** Every kind stays locked while an applied reset awaits a usage re-read. */
 export function resetKinds(account: MobileAccount, at: number): ResetKind[] {
+  const kinds = heldKinds(account, at);
+  return isAwaitingRefresh(credentialOf(account))
+    ? kinds.map((k) => ({ ...k, usable: 0, target: null, grantId: undefined, note: AWAITING_REFRESH_NOTE }))
+    : kinds;
+}
+
+function heldKinds(account: MobileAccount, at: number): ResetKind[] {
   const credits = account.resetCredits;
   if (!credits) return [];
   switch (resetMode(credentialOf(account))) {

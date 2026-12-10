@@ -2,7 +2,7 @@ import { createMemo, For, Match, Show, Switch } from 'solid-js';
 import type { Credential, ResetCredits } from '@shared/types';
 import { appLocale } from '@shared/timeFormat';
 import { dateTime } from '../lib/format';
-import { groupGrants, outcomeText, resetMode, restoresText, SCOPE_NOUN, unusableNote, type GrantGroup, type GrantScope } from '../lib/resetGrants';
+import { AWAITING_REFRESH_NOTE, groupGrants, isAwaitingRefresh, outcomeText, resetMode, restoresText, SCOPE_NOUN, unusableNote, type GrantGroup, type GrantScope } from '../lib/resetGrants';
 import { now } from '../store';
 import { ResetHoldBadge } from './ResetHoldBadge';
 
@@ -35,6 +35,7 @@ export function ResetCreditButton(props: {
   const credits = () => props.credential.resetCredits!;
   const checked = () => ({ label: 'Checked', value: dateTime(credits().checkedAt) });
   const groups = createMemo(() => groupGrants(credits().grants ?? [], now()));
+  const locked = () => isAwaitingRefresh(props.credential);
 
   const spend = async (grantId: string | undefined, scope?: GrantScope) => {
     try {
@@ -69,11 +70,11 @@ export function ResetCreditButton(props: {
                 <ResetHoldBadge
                   text={plural(g().available, SCOPE_NOUN[scope])}
                   label={props.shortLabel ? `${count(g().available)} ${SCOPE_LABEL[scope]}` : undefined}
-                  target={g().target?.id ?? null}
+                  target={locked() ? null : g().target?.id ?? null}
                   disabled={props.disabled}
                   tipTitle={TIP_TITLE[scope]}
                   tipRows={grantRows(g())}
-                  unusableNote={unusableNote(g(), now())}
+                  unusableNote={locked() ? AWAITING_REFRESH_NOTE : unusableNote(g(), now())}
                   spends={`a ${SCOPE_NOUN[scope]}`}
                   expiries={g().expiries}
                   showExpiry={props.showExpiry}
@@ -100,7 +101,7 @@ export function ResetCreditButton(props: {
       <Match when={resetMode(props.credential) === 'credits'}>
         <ResetHoldBadge
           text={plural(credits().available, 'reset')}
-          target={credits().applicable > 0 ? PROVIDER_DEFAULT : null}
+          target={!locked() && credits().applicable > 0 ? PROVIDER_DEFAULT : null}
           disabled={props.disabled}
           tipTitle="Rate-limit reset credits"
           tipRows={[
@@ -108,7 +109,7 @@ export function ResetCreditButton(props: {
             { label: 'Usable now', value: count(credits().applicable) },
             checked(),
           ]}
-          unusableNote="Not currently redeemable."
+          unusableNote={locked() ? AWAITING_REFRESH_NOTE : 'Not currently redeemable.'}
           spends="one"
           expiries={upcoming(credits(), now())}
           showExpiry={props.showExpiry}

@@ -148,7 +148,7 @@ class UsagePoller extends EventEmitter {
       const credential = this.latest()?.credentials.find((c) => c.authIndex === authIndex);
       if (!credential) throw new Error('Account not found');
       if (credential.provider === 'claude' && (typeof grantId !== 'string' || !grantId.trim())) throw new Error('Choose a reset type first');
-      if (credential.resetCredits?.awaitingRefresh) throw new Error('The last reset on this account was not re-read yet. Try again after the next usage lookup.');
+      if (this.awaitingRefresh.has(authIndex)) throw new Error('The last reset on this account was not re-read yet. Try again after the next usage lookup.');
       if (!proxy.isRunning()) throw new Error('Start the proxy first');
       try {
         const { outcome, snapshot } = await management.useResetCredit(authIndex, grantId);

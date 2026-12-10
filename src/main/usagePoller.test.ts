@@ -126,12 +126,12 @@ it('logs every reset-credit spend with its outcome, including one whose follow-u
   expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, 'reset', null);
   vi.mocked(management.refreshUsage).mockResolvedValueOnce(accountSnapshot);
   await usage.refresh();
-  vi.mocked(management.useResetCredit).mockRejectedValueOnce(new UsageRefreshError(accountSnapshot, ['down'], 'Reset applied, but usage refresh failed.', 'reset'));
-  await expect(usage.useResetCredit('idx', 'g1')).rejects.toThrow('Reset applied');
-  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, 'g1', 'reset', 'Reset applied, but usage refresh failed.');
   vi.mocked(management.useResetCredit).mockRejectedValueOnce(new Error('HTTP 500'));
   await expect(usage.useResetCredit('idx')).rejects.toThrow('HTTP 500');
   expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, null, 'HTTP 500');
+  vi.mocked(management.useResetCredit).mockRejectedValueOnce(new UsageRefreshError(accountSnapshot, ['down'], 'Reset applied, but usage refresh failed.', 'reset'));
+  await expect(usage.useResetCredit('idx', 'g1')).rejects.toThrow('Reset applied');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, 'g1', 'reset', 'Reset applied, but usage refresh failed.');
 });
 
 it('locks an account whose applied reset was not re-read until a lookup dated after the spend', async () => {
@@ -149,6 +149,9 @@ it('locks an account whose applied reset was not re-read until a lookup dated af
   vi.mocked(management.usage).mockResolvedValueOnce(before);
   await usage.poll();
   expect(flagged()).toBe(true);
+  vi.mocked(management.usage).mockResolvedValueOnce({ ...before, credentials: [{ ...before.credentials[0]!, resetCredits: null }] });
+  await usage.poll();
+  await expect(usage.useResetCredit('lock')).rejects.toThrow('not re-read yet');
   vi.mocked(management.refreshUsage).mockResolvedValueOnce(withCredits(new Date(Date.now() + 1_000).toISOString()));
   await usage.refresh();
   expect(flagged()).toBeUndefined();

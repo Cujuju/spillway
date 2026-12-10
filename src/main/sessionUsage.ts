@@ -1,7 +1,8 @@
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { windowAppliesToModel, windowPriority, type QuotaWindowSummary } from '@shared/quotaValue';
-import { normalizeSessionSetQuery, type ModelUsage, type QuotaShare, type SessionSetReport, type SessionSetStatus, type SessionUsage } from '@shared/sessionUsage';
-import type { ActivityCounts, ActivityEvent } from '@shared/types';
+import { promptTokens, uncachedInputTokens } from '@shared/modelPrices';
+import { normalizeSessionSetQuery, type ModelUsage, type QuotaShare, type SessionCounts, type SessionSetReport, type SessionSetStatus, type SessionUsage } from '@shared/sessionUsage';
+import type { ActivityEvent } from '@shared/types';
 import { PARENT_SESSION_SQL, IDENTITY_BY_ROW_INDEX, type Db } from './activityDb';
 import { RETAINED_IDENTITY_MATCH } from './activityTransfer';
 import { connectionStatements } from './connectionStatements';
@@ -218,6 +219,13 @@ export function quotaShares(summaries: readonly QuotaWindowSummary[], spend: Map
   return { shares: [...shares.values()].sort((a, b) => b.percent - a.percent), unestimatedCostUsd };
 }
 
+const emptySessionCounts = (): SessionCounts => ({ ...emptyCounts(), uncachedInputTokens: 0, promptTokens: 0 });
+function addSessionCounts(into: SessionCounts, c: SessionCounts): void {
+  addCounts(into, c);
+  into.uncachedInputTokens += c.uncachedInputTokens;
+  into.promptTokens += c.promptTokens;
+}
+
 /** Usage of the queried sessions and all their descendants, from retained requests; null for malformed input. See SessionSetReport. */
 export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: QuotaContext): SessionSetReport | null {
   const q = normalizeSessionSetQuery(raw);
@@ -227,24 +235,26 @@ export function sessionSetReport(db: Db, raw: unknown, now: number, quota?: Quot
   const sessions = new Map<string, SessionUsage>();
   const byModel = new Map<string, ModelUsage>();
   const spend = new Map<string, { authIndex: string | null; provider: string; model: string; costUsd: number }>();
-  const total = emptyCounts();
+  const total = emptySessionCounts();
   for (const row of s.rows.all(JSON.stringify([...rootOf.keys()])) as { event: string; cost: string | null; uncached: string | null }[]) {
     const e = JSON.parse(row.event) as ActivityEvent;
     const cost = ledgerNumber(row.cost), uncached = ledgerNumber(row.uncached);
-    const counts: ActivityCounts = accountedUsage({ ...e, ...(cost === null ? {} : { costUsd: cost }), ...(uncached === null ? {} : { uncachedCostUsd: uncached }) });
+    const accounted = accountedUsage({ ...e, ...(cost === null ? {} : { costUsd: cost }), ...(uncached === null ? {} : { uncachedCostUsd: uncached }) });
+    // Per request: the input meaning depends on the request's provider, and a session or model row can span providers.
+    const counts: SessionCounts = { ...accounted, uncachedInputTokens: uncachedInputTokens(e.provider, accounted), promptTokens: promptTokens(e.provider, accounted) };
     const id = e.sessionId!;
-    const session = sessions.get(id) ?? { sessionId: id, root: rootOf.get(id)!, parentSessionId: e.parentSessionId ?? null, firstAt: e.at, lastAt: e.at, counts: emptyCounts() };
+    const session = sessions.get(id) ?? { sessionId: id, root: rootOf.get(id)!, parentSessionId: e.parentSessionId ?? null, firstAt: e.at, lastAt: e.at, counts: emptySessionCounts() };
     sessions.set(id, session);
-    addCounts(session.counts, counts);
+    addSessionCounts(session.counts, counts);
     session.parentSessionId ??= e.parentSessionId ?? null;
     if (e.at < session.firstAt) session.firstAt = e.at;
     if (e.at > session.lastAt) session.lastAt = e.at;
-    addCounts(total, counts);
+    addSessionCounts(total, counts);
     const model = e.effectiveModel ?? e.model;
     const modelKey = JSON.stringify([e.provider, model, e.reasoningEffort ?? null]);
-    const m = byModel.get(modelKey) ?? { provider: e.provider, model, effort: e.reasoningEffort ?? null, counts: emptyCounts() };
+    const m = byModel.get(modelKey) ?? { provider: e.provider, model, effort: e.reasoningEffort ?? null, counts: emptySessionCounts() };
     byModel.set(modelKey, m);
-    addCounts(m.counts, counts);
+    addSessionCounts(m.counts, counts);
     const spendKey = JSON.stringify([e.authIndex, e.provider, model]);
     const sp = spend.get(spendKey) ?? { authIndex: e.authIndex, provider: e.provider, model, costUsd: 0 };
     sp.costUsd += counts.costUsd;

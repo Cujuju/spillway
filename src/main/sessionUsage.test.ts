@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { tokenCost } from '@shared/modelPrices';
+import { reportsCacheWrites, tokenCost } from '@shared/modelPrices';
 import type { QuotaWindowSummary } from '@shared/quotaValue';
 import { MAX_SESSION_SET, type SessionSetReport } from '@shared/sessionUsage';
 import type { ActivityEvent } from '@shared/types';
@@ -123,6 +123,41 @@ describe('sessionSetReport', () => {
     expect(r.status).toBe('unknown');
     expect(r.roots.find((x) => x.sessionId === 'claude:typo')?.found).toBe(false);
     expect(r.total).toBeNull();
+  });
+
+  it('adds input across providers only in normalized fields, leaving raw inputTokens as reported (#547)', () => {
+    // Claude reports uncached input apart from cache; Codex and Antigravity include cache reads (and Codex writes) in input.
+    const claude = event(30, { sessionId: 'claude:s1', inputTokens: 1_000, cachedTokens: 9_000, cacheWriteTokens: 500 });
+    const switched = event(25, { sessionId: 'claude:s1', provider: 'antigravity', model: 'gemini-3.1-pro', effectiveModel: 'gemini-3.1-pro', inputTokens: 6_000, cachedTokens: 5_000 });
+    const child = event(20, { sessionId: 'codex:t1', parentSessionId: 'claude:s1', provider: 'codex', model: 'gpt-6.1-sol', effectiveModel: 'gpt-6.1-sol', inputTokens: 10_000, cachedTokens: 7_000, cacheWriteTokens: 1_000 });
+    for (const e of [claude, switched, child]) log.append(e);
+    const r = report('claude:s1');
+    expect(r.status).toBe('complete');
+    expect(r.total).toMatchObject({ inputTokens: 17_000, uncachedInputTokens: 1_000 + 1_000 + 2_000, promptTokens: 10_500 + 6_000 + 10_000 });
+    const session = (id: string) => r.sessions.find((s) => s.sessionId === id)!.counts;
+    expect(session('claude:s1')).toMatchObject({ inputTokens: 7_000, uncachedInputTokens: 2_000, promptTokens: 16_500 });
+    expect(session('codex:t1')).toMatchObject({ inputTokens: 10_000, uncachedInputTokens: 2_000, promptTokens: 10_000 });
+    const model = (provider: string) => r.byModel!.find((m) => m.provider === provider)!.counts;
+    expect(model('claude')).toMatchObject({ uncachedInputTokens: 1_000, promptTokens: 10_500 });
+    expect(model('antigravity')).toMatchObject({ uncachedInputTokens: 1_000, promptTokens: 6_000 });
+    expect(model('codex')).toMatchObject({ uncachedInputTokens: 2_000, promptTokens: 10_000 });
+  });
+
+  it('gives total, sessions and byModel the same normalized input, each with cache reads and writes making up the prompt', () => {
+    log.append(event(30, { sessionId: 'claude:s1', inputTokens: 300, cachedTokens: 700, cacheWriteTokens: 50 }));
+    log.append(event(20, { sessionId: 'codex:t1', parentSessionId: 'claude:s1', provider: 'codex', model: 'gpt-6.1-sol', effectiveModel: 'gpt-6.1-sol', inputTokens: 900, cachedTokens: 600, cacheWriteTokens: 100 }));
+    log.append(event(10, { sessionId: 'claude:s1:agent:x', provider: 'gemini', model: 'gemini-3.1-pro', effectiveModel: 'gemini-3.1-pro', inputTokens: 400, cachedTokens: 100 }));
+    const r = report('claude:s1');
+    const sum = (rows: { counts: { uncachedInputTokens: number; promptTokens: number } }[]) => ({
+      uncachedInputTokens: rows.reduce((n, x) => n + x.counts.uncachedInputTokens, 0),
+      promptTokens: rows.reduce((n, x) => n + x.counts.promptTokens, 0),
+    });
+    expect(r.total).toMatchObject(sum(r.sessions));
+    expect(r.total).toMatchObject(sum(r.byModel!));
+    for (const { provider, counts } of r.byModel!) {
+      const writes = reportsCacheWrites(provider) ? counts.cacheWriteTokens : 0;
+      expect(counts.uncachedInputTokens + counts.cachedTokens + writes).toBe(counts.promptTokens);
+    }
   });
 
   it('counts a request matched across proxy and client log once', () => {

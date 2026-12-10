@@ -18,6 +18,14 @@ export interface SessionSetQuery { sessions: string[] }
 /** `complete`: all retained. `expired`: some requests aged out. `unknown`: a root has no record. Totals only when complete. */
 export type SessionSetStatus = 'complete' | 'expired' | 'unknown';
 
+/** Raw `inputTokens` keeps each provider's meaning (#420); the added fields mean the same for every provider, so they add across providers (#547). */
+export interface SessionCounts extends ActivityCounts {
+  /** Prompt tokens neither read from nor written to cache. */
+  uncachedInputTokens: number;
+  /** Every prompt token the model read, cached or not. */
+  promptTokens: number;
+}
+
 export interface SessionUsage {
   sessionId: string;
   /** The queried root this session descends from (itself for a root). */
@@ -26,10 +34,10 @@ export interface SessionUsage {
   parentSessionId: string | null;
   firstAt: string;
   lastAt: string;
-  counts: ActivityCounts;
+  counts: SessionCounts;
 }
 
-export interface ModelUsage { provider: string; model: string; effort: string | null; counts: ActivityCounts }
+export interface ModelUsage { provider: string; model: string; effort: string | null; counts: SessionCounts }
 
 /** Estimated share of one account's quota window: the set's cost there ÷ the window's implied $ per 100%. */
 export interface QuotaShare {
@@ -54,7 +62,7 @@ export interface SessionSetReport {
   /** Requests of the set that are counted in Activity's totals but whose details aged out. */
   expired: { requests: number; costUsd: number; sessions: string[] };
   /** Null unless `complete`. */
-  total: ActivityCounts | null;
+  total: SessionCounts | null;
   /** Null unless `complete`. */
   byModel: ModelUsage[] | null;
   /** Null unless `complete`. Estimates; per bucket, cost with no account or no window estimate is in `unestimatedCostUsd`. */

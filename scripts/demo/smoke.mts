@@ -172,17 +172,20 @@ export async function smoke(): Promise<string[]> {
     await until('account usage from the proxy', () => cdp.eval<boolean>('window.api.usageLatest().then((u) => u.snapshot !== null)').then((ok) => ok || null), exited);
     const opened: string[] = [];
     for (const page of pages) {
+      const seenPage = errors.length;
       await cdp.eval(`document.querySelector('button.nav-btn[aria-label=${JSON.stringify(page)}]').click()`);
       if (page === 'Dashboard') await checkKeyConsumption(cdp);
       await sleep(PAGE_SETTLE_MS);
+      if (errors.length > seenPage) throw new Error(`opening ${page}: ${errors.slice(seenPage).join('\n')}`);
       const tabs = await cdp.eval<string[]>(VIEW_TAB_LABELS_JS);
       for (const tab of tabs) {
         const seen = errors.length;
         const fail = (detail: string, cause?: unknown) => new Error(`opening ${page} → ${tab}: ${detail}`, { cause });
-        await cdp.eval(`[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].find((t) => t.textContent === ${JSON.stringify(tab)}).click()`)
-          .catch((cause: unknown) => { throw fail(errors.slice(seen).join('\n') || String(cause), cause); });
+        const find = `[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].find((t) => t.textContent === ${JSON.stringify(tab)})`;
+        await cdp.eval(`${find}.click()`).catch((cause: unknown) => { throw fail(errors.slice(seen).join('\n') || String(cause), cause); });
         await sleep(PAGE_SETTLE_MS);
         if (errors.length > seen) throw fail(errors.slice(seen).join('\n'));
+        if (!await cdp.eval<boolean>(`${find}?.getAttribute('aria-selected') === 'true'`)) throw fail('the tab did not open');
       }
       opened.push(tabs.length ? `${page} (${tabs.join(', ')})` : page);
     }

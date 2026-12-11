@@ -35,7 +35,7 @@ The app installation, settings, encryption keys and account logins stay in their
 
 The demo uses the maintainer's UI settings (`scripts/demo/launch.mts`): theme, window size (1842×1179), Dashboard options and Activity board. Screenshots grow to a page's full height. `pnpm demo --screenshots` captures the Dashboard, Activity and Providers pages from it in a dark and a light theme into `docs/images/`, then quits. `pnpm release promote` runs it and opens an auto-merge PR with the changed images. 5-hour windows follow the local clock, so run it during the day to show live ones.
 
-`pnpm smoke` builds the app, boots it the same way, opens every page and quits. It exits non-zero if Electron is missing, the app exits or the window never draws, or a page crashes or throws an uncaught error. It runs the built app, not the `pnpm dev` server.
+`pnpm smoke` builds the app, boots it the same way, opens every page and view tab and quits. It exits non-zero if Electron is missing, the app exits or the window never draws, or a page crashes or throws an uncaught error. It runs the built app, not the `pnpm dev` server.
 
 The app's `--proxy-endpoint=<url>` switch makes it use a proxy already running at that address instead of starting the bundled one; the demo uses it.
 

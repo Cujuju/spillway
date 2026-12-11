@@ -1,4 +1,4 @@
-/** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page, queries the agent API; fails on a crash, missing window or renderer error. */
+/** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page and tab, queries the agent API; fails on a crash or renderer error. */
 
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync } from 'node:fs';
@@ -20,6 +20,9 @@ const SMOKE_ACTIVITY_DAYS = 2;
 /** A crash can drop DevTools before Node sees the app exit; a failing run waits this long for the exit code. */
 const EXIT_EVENT_GRACE_MS = 2_000;
 const NAV_LABELS_JS = `[...document.querySelectorAll('button.nav-btn[aria-label]')].map((b) => b.getAttribute('aria-label'))`;
+/** A page's header view tabs (Activity's Overview, Plans, …); smoke opens each one. */
+const VIEW_TABS = '.header-tabs [role="tab"]';
+const VIEW_TAB_LABELS_JS = `[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].map((t) => t.textContent)`;
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
 
@@ -167,10 +170,21 @@ export async function smoke(): Promise<string[]> {
     await cdp.send('Runtime.enable');
     const pages = await until('the page navigation', () => cdp.eval<string[]>(NAV_LABELS_JS).then((labels) => (labels.length ? labels : null)), exited);
     await until('account usage from the proxy', () => cdp.eval<boolean>('window.api.usageLatest().then((u) => u.snapshot !== null)').then((ok) => ok || null), exited);
+    const opened: string[] = [];
     for (const page of pages) {
       await cdp.eval(`document.querySelector('button.nav-btn[aria-label=${JSON.stringify(page)}]').click()`);
       if (page === 'Dashboard') await checkKeyConsumption(cdp);
       await sleep(PAGE_SETTLE_MS);
+      const tabs = await cdp.eval<string[]>(VIEW_TAB_LABELS_JS);
+      for (const tab of tabs) {
+        const seen = errors.length;
+        const fail = (detail: string, cause?: unknown) => new Error(`opening ${page} → ${tab}: ${detail}`, { cause });
+        await cdp.eval(`[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].find((t) => t.textContent === ${JSON.stringify(tab)}).click()`)
+          .catch((cause: unknown) => { throw fail(errors.slice(seen).join('\n') || String(cause), cause); });
+        await sleep(PAGE_SETTLE_MS);
+        if (errors.length > seen) throw fail(errors.slice(seen).join('\n'));
+      }
+      opened.push(tabs.length ? `${page} (${tabs.join(', ')})` : page);
     }
     await checkAgentApi(app, exited);
     await checkMobileApi(cdp, exited);
@@ -178,7 +192,7 @@ export async function smoke(): Promise<string[]> {
     const crash = exited();
     if (crash) throw new Error(crash);
     if (errors.length) throw new Error(`renderer failures:\n${errors.join('\n')}`);
-    return pages;
+    return opened;
   } catch (error) {
     // Any failure may follow a native crash; a renderer crash leaves the app running.
     await Promise.race([app.exited, sleep(EXIT_EVENT_GRACE_MS)]);

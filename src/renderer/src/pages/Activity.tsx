@@ -28,7 +28,7 @@ import { activityBuckets, holdActivityDays, now, proxyStatus, settings, snapshot
 import { PageHeader } from '../components/PageHeader';
 import { appLocale } from '@shared/timeFormat';
 
-const VIEWS = [{ value: 'overview', label: 'Overview' }, { value: 'waste', label: 'Waste' }, { value: 'plans', label: 'Plans' }, { value: 'requests', label: 'Requests' }, { value: 'traces', label: 'Traces' }, { value: 'drift', label: 'Drift' }, { value: 'totals', label: 'Totals' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] as const;
+const VIEWS = [{ value: 'overview', label: 'Overview' }, { value: 'plans', label: 'Plans' }, { value: 'waste', label: 'Waste' }, { value: 'requests', label: 'Requests' }, { value: 'traces', label: 'Traces' }, { value: 'drift', label: 'Drift' }, { value: 'totals', label: 'Totals' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] as const;
 const FILTERS: readonly RequestFilter[] = ['all', 'failed'];
 /** Default custom span: the last 30 days. */
 const DEFAULT_CUSTOM_DAYS = 30;

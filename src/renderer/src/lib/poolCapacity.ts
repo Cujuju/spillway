@@ -1,9 +1,10 @@
-import type { ActivityBucket, Credential, HistorySample, LimitWindow } from '@shared/types';
+import type { QuotaWindowSummary } from '@shared/quotaValue';
+import type { Credential, HistorySample, LimitWindow } from '@shared/types';
 import { consumedBetween } from '@shared/usageWindows';
 
 /**
  * Account window sizes, in Pro 5-hour sessions, so plans add up. Session size is the plan multiplier,
- * else measured (sessionSizes). Longer windows use each account's measured session-to-window ratio.
+ * else measured (sizesFromEvidence). Longer windows use each account's measured session-to-window ratio.
  */
 
 /** Plan size when the proxy reports none (other providers, older proxies, Team): Pro-sized. */
@@ -23,7 +24,7 @@ export interface AccountShare {
 }
 
 export interface PoolEvidence {
-  /** Cached per-account measured session USD (independent of window account-set normalization). */
+  /** API dollars one full session window holds, from SessionValues; null when Plans has no estimate. */
   measuredSessionUsd(c: Credential, session: string): number | null;
   /** Cached per-account consumed percent for a window key across the evidence samples. */
   consumed(id: string, key: string): number;
@@ -50,24 +51,13 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 
 type TimedSample = { sample: HistorySample; time: number };
 
-/** API cost an account's grouped hourly buckets spent between `from` and `to`, spreading each hour evenly. */
-function costBetween(buckets: ReadonlyMap<number, number>, from: number, to: number): number {
-  let usd = 0;
-  for (const [start, costUsd] of buckets) {
-    const overlap = Math.min(to, start + HOUR_MS) - Math.max(from, start);
-    if (overlap > 0) usd += (costUsd * overlap) / HOUR_MS;
-  }
-  return usd;
-}
-
-function windowUsage(samples: TimedSample[], id: string, key: string, loggedFrom = -Infinity, measuredUntil = Infinity) {
+function windowUsage(samples: TimedSample[], id: string, key: string): number {
   let percent = 0;
-  let first: TimedSample | undefined;
   let prev: TimedSample | undefined;
   for (const next of samples) {
     const { sample, time } = next;
     const used = sample.used[id]?.[key];
-    if (used === undefined || time < loggedFrom || time > measuredUntil) continue;
+    if (used === undefined) continue;
     if (prev) {
       const reset = prev.sample.resets?.[id]?.[key];
       // The missing-next-reset case uses the parsed timestamp instead of parsing again.
@@ -77,51 +67,34 @@ function windowUsage(samples: TimedSample[], id: string, key: string, loggedFrom
         percent += consumedBetween(prev.sample, sample, id, key) ?? 0;
       }
     }
-    first ??= next;
     prev = next;
   }
-  return { percent, from: first?.time ?? 0, to: prev?.time ?? 0 };
+  return percent;
 }
 
-export function preparePoolEvidence(samples: HistorySample[], buckets: ActivityBucket[], measuredUntil = Infinity): PoolEvidence {
+/** API dollars per full window, by credential and window key: the estimates Activity → Plans shows. */
+export type SessionValues = ReadonlyMap<string, number>;
+
+const valueKey = (credentialId: string, windowKey: string) => `${credentialId}\0${windowKey}`;
+
+export const NO_SESSION_VALUES: SessionValues = new Map();
+
+/** Session values from `estimateQuotaWindows` (src/main/quotaValue.ts), so pool sizing and Plans agree. */
+export function sessionValues(summaries: readonly QuotaWindowSummary[]): SessionValues {
+  return new Map(summaries.map((s) => [valueKey(s.credentialId, s.windowKey), s.estimate.usdPerFull]));
+}
+
+export function preparePoolEvidence(samples: HistorySample[], values: SessionValues): PoolEvidence {
   const sorted = samples.map((sample) => ({ sample, time: Date.parse(sample.at) }));
   if (sorted.some(({ time }, i) => i > 0 && time < sorted[i - 1]!.time)) sorted.sort((a, b) => a.time - b.time);
-
-  let loggedFrom = Infinity;
-  const hourly = new Map<ActivityBucket['authIndex'], Map<number, number>>();
-  for (const b of buckets) {
-    if (b.wholeDay) continue;
-    loggedFrom = Math.min(loggedFrom, b.start);
-    const hours = hourly.get(b.authIndex) ?? new Map<number, number>();
-    hours.set(b.start, (hours.get(b.start) ?? 0) + b.costUsd);
-    hourly.set(b.authIndex, hours);
-  }
-
-  const sessions = new Map<string, number | null>();
   const windows = new Map<string, number>();
   return {
-    measuredSessionUsd(c, session) {
-      const key = `${c.authIndex}\0${c.id}\0${session}`;
-      const cached = sessions.get(key);
-      if (cached !== undefined) return cached;
-      let result = null;
-      const mine = hourly.get(c.authIndex);
-      if (mine) {
-        const { percent, from, to } = windowUsage(sorted, c.id, session, loggedFrom, measuredUntil);
-        if (percent >= MIN_SIZED_PERCENT) {
-          // Consecutive readings partition one span, so scan the account's buckets once for its total cost.
-          const usd = costBetween(mine, from, to);
-          if (usd > 0) result = (usd / percent) * FULL;
-        }
-      }
-      sessions.set(key, result);
-      return result;
-    },
+    measuredSessionUsd: (c, session) => values.get(valueKey(c.id, session)) ?? null,
     consumed(id, key) {
-      const cacheKey = `${id}\0${key}`;
+      const cacheKey = valueKey(id, key);
       const cached = windows.get(cacheKey);
       if (cached !== undefined) return cached;
-      const { percent } = windowUsage(sorted, id, key);
+      const percent = windowUsage(sorted, id, key);
       windows.set(cacheKey, percent);
       return percent;
     },
@@ -129,21 +102,9 @@ export function preparePoolEvidence(samples: HistorySample[], buckets: ActivityB
 }
 
 /**
- * API-cost dollars a session window holds: logged cost over how far the window moved. Null below
- * MIN_SIZED_PERCENT. Use outside the proxy moves the window without cost, so it reads low.
- */
-export function measuredSessionUsd(samples: HistorySample[], buckets: ActivityBucket[], c: Credential, session: string): number | null {
-  return preparePoolEvidence(samples, buckets).measuredSessionUsd(c, session);
-}
-
-/**
  * Session window size per account, in Pro sessions: the plan multiple, else measured dollars over
  * the known-plan accounts' dollars per Pro session. Otherwise Pro-sized.
  */
-export function sessionSizes(samples: HistorySample[], buckets: ActivityBucket[], accounts: Credential[]): Map<string, number> {
-  return sizesFromEvidence(accounts, preparePoolEvidence(samples, buckets));
-}
-
 function sizesFromEvidence(accounts: Credential[], evidence: PoolEvidence): Map<string, number> {
   const usd = new Map(accounts.map((c) => {
     const session = sessionWindow(c);
@@ -165,9 +126,9 @@ function sizesFromEvidence(accounts: Credential[], evidence: PoolEvidence): Map<
 
 /**
  * Per-account share of the pool for `key` and the cost of 1 pool-percent in each window.
- * Uses all of `samples` and `buckets`: plans change rarely.
+ * Uses all of `samples` and `values`: plans change rarely.
  */
-export function poolShares(samples: HistorySample[], credentials: Credential[], key: string | ((c: Credential) => string | undefined), buckets: ActivityBucket[], evidence = preparePoolEvidence(samples, buckets)): Map<string, AccountShare> {
+export function poolShares(samples: HistorySample[], credentials: Credential[], key: string | ((c: Credential) => string | undefined), values: SessionValues, evidence = preparePoolEvidence(samples, values)): Map<string, AccountShare> {
   const keyFor = typeof key === 'string' ? () => key : key;
   const keys = new Map<string, string>();
   const accounts = credentials.filter((c) => {

@@ -3,7 +3,7 @@ import type { Credential } from '@shared/types';
 import { readTray } from '@shared/trayValues';
 import { rollPastResets } from '@shared/usageWindows';
 import { poolSummary, poolWindowKey, project } from './forecast';
-import { poolShares, type AccountShare } from './poolCapacity';
+import { NO_SESSION_VALUES, poolShares, type AccountShare } from './poolCapacity';
 import { H, STEP, FIVE_H, WEEK, NOW, MAX_5X, PRO, iso, win, account, weekly, run, at } from './forecast.fixture';
 
 describe('poolWindowKey', () => {
@@ -19,14 +19,14 @@ describe('poolWindowKey', () => {
 describe('poolSummary', () => {
   it('is the percent of the pool left, over enabled accounts', () => {
     const creds = [weekly('a', 40, H), weekly('b', 10, H), weekly('c', 0, H, { disabled: true })];
-    expect(poolSummary(creds, 'seven_day', poolShares([], creds, 'seven_day', []))).toEqual({ remaining: 75, accounts: 2 });
+    expect(poolSummary(creds, 'seven_day', poolShares([], creds, 'seven_day', NO_SESSION_VALUES))).toEqual({ remaining: 75, accounts: 2 });
   });
   it('counts a Max 5x account five times a Pro one', () => {
     const creds = [weekly('max', 0, H, { plan: MAX_5X }), weekly('pro', 0, H, { plan: PRO })];
     // 5-hour windows at 10% used: (5 x 90 + 1 x 90) / 6.
-    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', [])).remaining).toBeCloseTo(90);
+    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', NO_SESSION_VALUES)).remaining).toBeCloseTo(90);
     creds[1]!.windows[0]!.usedPercent = 100;
-    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', [])).remaining).toBeCloseTo(75);
+    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', NO_SESSION_VALUES)).remaining).toBeCloseTo(75);
   });
   it.each([
     ['claude', 'five_hour', 'seven_day'],
@@ -36,8 +36,8 @@ describe('poolSummary', () => {
       account('max', [win(session, 100, H, FIVE_H), win(week, 50, WEEK, WEEK)], { provider, plan: MAX_5X }),
       account('pro', [win(session, 0, null, FIVE_H), win(week, 100, 2 * H, WEEK)], { provider, plan: PRO }),
     ];
-    const remaining = (cs: Credential[], key: string) => poolSummary(cs, key, poolShares([], cs, key, [])).remaining;
-    expect(poolSummary(creds, session, poolShares([], creds, session, []))).toEqual({ remaining: 0, accounts: 2 });
+    const remaining = (cs: Credential[], key: string) => poolSummary(cs, key, poolShares([], cs, key, NO_SESSION_VALUES)).remaining;
+    expect(poolSummary(creds, session, poolShares([], creds, session, NO_SESSION_VALUES))).toEqual({ remaining: 0, accounts: 2 });
     expect(readTray({ provider, windowKey: session, scope: 'pool' }, { fetchedAt: '', strategy: '', credentials: creds }, remaining).usedPercent).toBe(100);
     expect(remaining(creds, week)).toBeCloseTo(50 * 5 / 6);
     expect(creds[1]!.windows[0]!.usedPercent).toBe(0);
@@ -47,16 +47,16 @@ describe('poolSummary', () => {
       account('max', [win('five_hour', 0, null, FIVE_H), win('seven_day', 100, H, WEEK)], { plan: MAX_5X }),
       account('pro', [win('five_hour', 0, null, FIVE_H), win('seven_day', 0, WEEK, WEEK)], { plan: PRO }),
     ];
-    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', [])).remaining).toBeCloseTo(100 / 6);
+    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', NO_SESSION_VALUES)).remaining).toBeCloseTo(100 / 6);
     const rolled = rollPastResets({ fetchedAt: '', strategy: '', credentials: creds }, NOW + H).credentials;
-    expect(poolSummary(rolled, 'five_hour', poolShares([], rolled, 'five_hour', [])).remaining).toBeCloseTo(100);
+    expect(poolSummary(rolled, 'five_hour', poolShares([], rolled, 'five_hour', NO_SESSION_VALUES)).remaining).toBeCloseTo(100);
   });
   it('does not block the session for scoped or unknown weekly usage', () => {
     const creds = [account('a', [
       win('five_hour', 20, H, FIVE_H), win('seven_day', null, WEEK, WEEK),
       win('seven_day_fable', 100, WEEK, WEEK, { scoped: true, status: 'rejected' }),
     ])];
-    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', [])).remaining).toBe(80);
+    expect(poolSummary(creds, 'five_hour', poolShares([], creds, 'five_hour', NO_SESSION_VALUES)).remaining).toBe(80);
   });
 });
 

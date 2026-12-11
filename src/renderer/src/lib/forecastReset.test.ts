@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LimitWindow } from '@shared/types';
 import { project } from './forecast';
-import { poolShares } from './poolCapacity';
+import { NO_SESSION_VALUES, poolShares } from './poolCapacity';
 import { H, STEP, FIVE_H, WEEK, NOW, iso, win, account, weekly, run, at } from './forecast.fixture';
 
 describe('project: reset cadence', () => {
@@ -126,7 +126,7 @@ describe('project: account forecasts and stuck', () => {
   });
   it('covers account resets beyond the chart, freezing forecasts at the first reset', () => {
     const creds = [account('a', [win('five_hour', 10, 4 * H, FIVE_H)])];
-    const p = project(creds, 'five_hour', 10, NOW, 1, 'fill-first', poolShares([], creds, 'five_hour', []));
+    const p = project(creds, 'five_hour', 10, NOW, 1, 'fill-first', poolShares([], creds, 'five_hour', NO_SESSION_VALUES));
     expect(p.points).toHaveLength(5);
     expect(p.accounts.get('a')).toEqual({ runsOutAt: null, endsAtPercent: 50 });
     expect(p.nextReset).toBeNull();

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Credential, HistorySample, WindowSummary } from '@shared/types';
 import { forecastRate, sustainedForecastRate } from './forecastRate';
 import { project } from './forecast';
-import { poolShares } from './poolCapacity';
+import { NO_SESSION_VALUES, poolShares } from './poolCapacity';
 
 const H = 3_600_000;
 const NOW = Date.parse('2026-10-25T00:00:00Z');
@@ -192,8 +192,8 @@ describe('sustainedForecastRate', () => {
       { at: iso(NOW - 30 * H), used: { a: { five_hour: 0, seven_day: 0 } } },
       { at: iso(NOW), used: { a: { five_hour: 50, seven_day: 10 } } },
     ];
-    const fiveShares = poolShares(samples, credentials, 'five_hour', []);
-    const weekShares = poolShares(samples, credentials, 'seven_day', []);
+    const fiveShares = poolShares(samples, credentials, 'five_hour', NO_SESSION_VALUES);
+    const weekShares = poolShares(samples, credentials, 'seven_day', NO_SESSION_VALUES);
     const weekRate = sustainedForecastRate(samples, [], credentials, 'seven_day', weekShares, 'seven_day', weekShares, NOW, 24)!;
     const fiveRate = sustainedForecastRate(samples, [], credentials, 'five_hour', fiveShares, 'seven_day', weekShares, NOW, 24)!;
     expect(weekRate).toBeCloseTo(1);
@@ -220,8 +220,8 @@ describe('sustainedForecastRate', () => {
       { at: iso(NOW - 2 * H), used: { a: { five_hour: 99, seven_day: 30 } } },
       { at: iso(NOW), used: { a: { five_hour: 99, seven_day: 30 } } },
     ];
-    const fiveShares = poolShares(samples, credentials, 'five_hour', []);
-    const weekShares = poolShares(samples, credentials, 'seven_day', []);
+    const fiveShares = poolShares(samples, credentials, 'five_hour', NO_SESSION_VALUES);
+    const weekShares = poolShares(samples, credentials, 'seven_day', NO_SESSION_VALUES);
     const weekRate = sustainedForecastRate(samples, [], credentials, 'seven_day', weekShares, 'seven_day', weekShares, NOW, 48)!;
     const fiveRate = sustainedForecastRate(samples, [], credentials, 'five_hour', fiveShares, 'seven_day', weekShares, NOW, 48)!;
     const weekProj = project(credentials, 'seven_day', weekRate, NOW, 4, 'soonest-reset', weekShares);
@@ -243,8 +243,8 @@ describe('sustainedForecastRate', () => {
       { at: iso(NOW - 50 * H), used: { a: { five_hour: 0, seven_day: 0, seven_day_fable: 0 } } },
       { at: iso(NOW), used: { a: { five_hour: 50, seven_day: 25, seven_day_fable: 10 } } },
     ];
-    const scopedShares = poolShares(samples, credentials, 'seven_day_fable', []);
-    const weekShares = poolShares(samples, credentials, 'seven_day', []);
+    const scopedShares = poolShares(samples, credentials, 'seven_day_fable', NO_SESSION_VALUES);
+    const weekShares = poolShares(samples, credentials, 'seven_day', NO_SESSION_VALUES);
     expect(sustainedForecastRate(samples, [], credentials, 'seven_day_fable', scopedShares, 'seven_day', weekShares, NOW, 24)).toBeCloseTo(10 / 50);
   });
 });

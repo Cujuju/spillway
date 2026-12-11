@@ -6,8 +6,10 @@ import { appTimeZone } from '@shared/timeFormat';
 import { maskCredential, maskEmails } from '@shared/privacy';
 import type { MobileAccount, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
+import { sessionValues } from '../renderer/src/lib/poolCapacity';
 import type { ActivityBucket, UsageSnapshot } from '@shared/types';
 import { history } from './historyStore';
+import { quotaContext } from './ipcActivity';
 import { activityLog } from './activityService';
 import { clickhouseActivityReader } from './clickhouseService';
 import { proxy } from './proxySupervisor';
@@ -47,19 +49,21 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
 }
 
 export async function mobileQuotaSnapshot() {
-  const { forecast } = await activityLog.call('bucketSnapshot', null, false);
+  const values = sessionValues(await activityLog.call('planWindows', quotaContext()));
   const snapshot = usage.latest();
   const current = snapshot && rollPastResets(snapshot, Date.now());
-  return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), forecast) };
+  return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), values) };
 }
 
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
   const fetchedAt = Date.now();
   const span = rangeSpan(range, fetchedAt, { from: '', to: '' }, null);
-  const [{ held: local, forecast }, older] = await Promise.all([
+  const [{ held: local, forecast }, older, planWindows] = await Promise.all([
     activityLog.call('bucketSnapshot', daysToFetch(range, span, fetchedAt)),
     clickhouseActivityReader.buckets(span),
+    activityLog.call('planWindows', quotaContext()),
   ]);
+  const values = sessionValues(planWindows);
   const earliest = local.reduce((min, row) => Math.min(min, row.start), Infinity);
   const boundary = Number.isFinite(earliest) ? floorTo(earliest, 'day') : earliest;
   const archive = older.state === 'ok' ? older.buckets.filter((row) => row.start < boundary) : [];
@@ -69,7 +73,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   const { showEmails, drainLookbackHours, forecastHours, refreshIntervalSeconds } = settings.dashboard;
   const samples = history.all();
   const quotaGraphs = buildMobileQuotaGraphs({
-    snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast,
+    snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast, sessionValues: values,
     strategy: snapshot?.strategy ?? settings.proxy.strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now: fetchedAt, showEmails,
   });
   return {
@@ -77,7 +81,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
     accounts: mobileAccounts(current, showEmails),
-    providerQuotaPools: mobileProviderQuotaPools(current, samples, forecast),
+    providerQuotaPools: mobileProviderQuotaPools(current, samples, values),
     ...(quotaGraphs ? { quotaGraphs } : {}),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,

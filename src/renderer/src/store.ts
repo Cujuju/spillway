@@ -80,7 +80,7 @@ const isDocumentHidden = () => typeof document !== 'undefined' && document.hidde
 const bucketStore = createActivityBucketStore(api, page, isDocumentHidden);
 export const {
   activityBuckets, setActivityBuckets, activityBucketStatus, liveActivityVersion, setLiveActivityVersion,
-  forecastBuckets, setForecastBuckets, forecastAsOf, setForecastAsOf,
+  forecastBuckets, setForecastBuckets, sessionValues,
   holdActivityDays, subscribeActivityBuckets,
 } = bucketStore;
 

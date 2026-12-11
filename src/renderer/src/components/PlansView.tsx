@@ -90,30 +90,32 @@ function MonthCell(props: { v: PlanValueRow | PlanValueTotals }) {
   );
 }
 
-/** Monthly capacity; account rows also draw it against the plan price and this month's use, on the table's shared scale. */
-function CapacityCell(props: { v: PlanValueRow | PlanValueTotals; price: number | null; scale?: number }) {
-  const at = (usd: number) => barWidth(usd / props.scale!);
+/** Monthly capacity: a track cell, then the figure. Account rows draw it against the plan price and this month's use, on the table's shared scale. */
+function CapacityCells(props: { v: PlanValueRow | PlanValueTotals; price: number | null; scale?: number }) {
+  // A zero scale means every drawn value is zero: draw them at the origin.
+  const at = (usd: number) => barWidth(props.scale! > 0 ? usd / props.scale! : 0);
   const rows = (): TipRow[] => [
     { label: 'Plan price', value: dollars(props.price) },
     { label: 'Monthly capacity', value: dollars(props.v.monthlyCapacityUsd) },
     ...monthRows(props.v),
   ];
   return (
-    <td class="tabular num plans-capacity" classList={{ below: below(props.v.valueMultiple) }}>
-      <div class="plans-capacity-row">
-        <Show when={props.scale}>
-          <HoverTip title="Capacity against price" rows={rows()} layout="block" class="plans-track-tip">
+    <>
+      <td class="plans-track-cell" classList={{ below: below(props.v.valueMultiple) }}>
+        <Show when={props.scale !== undefined}>
+          <HoverTip title="Capacity against price" rows={rows()} layout="block">
+            {/* Capacity draws over the use fills, so its outline shows even when use passes it. */}
             <span class="plans-track" aria-hidden="true">
-              <Show when={props.v.monthlyCapacityUsd !== null}><span class="plans-track-capacity" style={{ width: at(props.v.monthlyCapacityUsd!) }} /></Show>
               <Show when={props.v.projectedMonthUsd !== null}><span class="plans-track-projected" style={{ width: at(props.v.projectedMonthUsd!) }} /></Show>
               <span class="plans-track-used" style={{ width: at(props.v.monthToDateUsd) }} />
+              <Show when={props.v.monthlyCapacityUsd !== null}><span class="plans-track-capacity" style={{ width: at(props.v.monthlyCapacityUsd!) }} /></Show>
               <Show when={props.price !== null}><span class="plans-track-price" style={{ left: at(props.price!) }} /></Show>
             </span>
           </HoverTip>
         </Show>
-        <span class="plans-capacity-value">{dollars(props.v.monthlyCapacityUsd)}</span>
-      </div>
-    </td>
+      </td>
+      <td class="tabular num">{dollars(props.v.monthlyCapacityUsd)}</td>
+    </>
   );
 }
 
@@ -131,7 +133,7 @@ function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | 
           {usd(props.price!, DOLLAR_DIGITS)}<Show when={props.overridden}><span class="plans-override">*</span></Show>
         </Show>
       </td>
-      <CapacityCell v={props.v} price={props.price} scale={props.scale} />
+      <CapacityCells v={props.v} price={props.price} scale={props.scale} />
       <td class="tabular num plans-multiple" classList={{ below: below(props.v.valueMultiple) }}
         title={('valued' in props.v ? coverage(props.v) : undefined) ?? (below(props.v.valueMultiple) ? 'The API would cost less than this plan' : undefined)}>
         {multiple(props.v.valueMultiple)}
@@ -209,7 +211,7 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
                     <th class="num" title="API value of 100% of the weekly window">Weekly</th>
                     <th class="num" title="Full 5-hour sessions one week holds">Sessions/wk</th>
                     <th class="num" title="Subscription price per month">Price</th>
-                    <th class="num plans-capacity" title="Weekly × 30 ÷ 7, drawn against the plan price and this month’s use">Monthly capacity</th>
+                    <th class="num plans-capacity" colSpan={2} title="Weekly × 30 ÷ 7, drawn against the plan price and this month’s use">Monthly capacity</th>
                     <th class="num" title="Monthly capacity ÷ price">Value</th>
                     <th class="num" title="API value used this month, projected to month end">This month</th>
                   </tr>

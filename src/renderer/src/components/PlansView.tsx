@@ -22,7 +22,14 @@ const DASH = '—';
 const BREAK_EVEN = 1;
 const NO_ESTIMATE = 'Not enough clean history yet: the window must move a few percent while the proxy logs its requests.';
 
-const multiple = (v: number | null) => (v === null ? DASH : `${v.toLocaleString(appLocale(), { maximumFractionDigits: MULTIPLE_DIGITS })}×`);
+const below = (v: number | null) => v !== null && v < BREAK_EVEN;
+const formatMultiple = (v: number, roundingMode: 'floor' | 'halfExpand') => v.toLocaleString(appLocale(), { maximumFractionDigits: MULTIPLE_DIGITS, roundingMode });
+/** Rounds down only when a below-break-even multiple would otherwise read as 1×. */
+const multiple = (v: number | null) => {
+  if (v === null) return DASH;
+  const rounded = formatMultiple(v, 'halfExpand');
+  return `${below(v) && rounded === formatMultiple(BREAK_EVEN, 'halfExpand') ? formatMultiple(v, 'floor') : rounded}×`;
+};
 const dollars = (v: number | null) => (v === null ? DASH : usd(v, DOLLAR_DIGITS));
 const share = (v: number) => pct(v * PERCENT);
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString(appLocale())} ${n === 1 ? one : many}`;
@@ -100,8 +107,8 @@ function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | 
       </Show>
       <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : props.v.sessionsPerWeek.toLocaleString(appLocale(), { maximumFractionDigits: SESSIONS_DIGITS })}</td>
       <td class="tabular num">{dollars(props.v.monthlyCapacityUsd)}</td>
-      <td class="tabular num plans-multiple" classList={{ below: props.v.valueMultiple !== null && props.v.valueMultiple < BREAK_EVEN }}
-        title={('valued' in props.v ? coverage(props.v) : undefined) ?? (props.v.valueMultiple !== null && props.v.valueMultiple < BREAK_EVEN ? 'The API would cost less than this plan' : undefined)}>
+      <td class="tabular num plans-multiple" classList={{ below: below(props.v.valueMultiple) }}
+        title={('valued' in props.v ? coverage(props.v) : undefined) ?? (below(props.v.valueMultiple) ? 'The API would cost less than this plan' : undefined)}>
         {multiple(props.v.valueMultiple)}
       </td>
       <MonthCell v={props.v} />
@@ -115,9 +122,9 @@ function AccountCells(props: { a: PlanValueRow }) {
 
 const planName = (g: PlanValueGroup) => `${providerLabel(g.provider)} ${g.planLabel ?? '(plan not reported)'}`;
 
-function Stat(props: { label: string; value: string; sub: string; title?: string; lead?: boolean }) {
+function Stat(props: { label: string; value: string; sub: string; title?: string; lead?: boolean; below?: boolean }) {
   return (
-    <div class="stat-cell" classList={{ 'plans-lead': props.lead }} title={props.title}>
+    <div class="stat-cell" classList={{ 'plans-lead': props.lead, below: props.below }} title={props.title}>
       <div class="stat-label">{props.label}</div>
       <div class="stat-value">{props.value}</div>
       <div class="stat-sub truncate">{props.sub}</div>
@@ -145,7 +152,7 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
             </div>
           }>
             <div class="card stat-strip">
-              <Stat label="Value multiple" lead value={multiple(r().total.valueMultiple)}
+              <Stat label="Value multiple" lead below={below(r().total.valueMultiple)} value={multiple(r().total.valueMultiple)}
                 sub={coverage(r().total) ?? 'Monthly capacity ÷ plan prices'}
                 title="API value a month of quota holds, per dollar the plans cost" />
               <Stat label="Monthly capacity" value={dollars(r().total.monthlyCapacityUsd)}

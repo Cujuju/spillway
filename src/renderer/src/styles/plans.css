@@ -4,8 +4,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--card-gap);
-  /* Leftover width after the fill account column, so bars stay long enough to compare. */
-  --plans-capacity-share: 32%;
   --plans-track-min: 96px;
   --plans-track-height: 8px;
   --plans-tick-overhang: 3px;
@@ -57,10 +55,14 @@
   border-top: var(--border-width) solid var(--color-border);
 }
 
-/* Monthly capacity: one bar per account on a shared scale. Capacity past the price tick means the plan beats the API. */
-.table td.plans-capacity {
-  width: var(--plans-capacity-share);
+/* Figure columns shrink to their content plus one even gap; the capacity bar takes the width left after the account column. */
+.plans-table :is(th, td).num:not(.plans-capacity) {
+  width: 1%;
+  padding-left: var(--spacing-5);
+  white-space: nowrap;
 }
+
+/* Monthly capacity: one bar per account on a shared scale. Capacity past the price tick means the plan beats the API. */
 .plans-capacity-row {
   display: flex;
   align-items: center;

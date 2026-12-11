@@ -4,8 +4,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--card-gap);
-  --plans-bar-width: 56px;
-  --plans-bar-height: 4px;
+  /* Leftover width after the fill account column, so bars stay long enough to compare. */
+  --plans-capacity-share: 32%;
+  --plans-track-min: 96px;
+  --plans-track-height: 8px;
+  --plans-tick-overhang: 3px;
+  /* Fits "$1,400"; keeps every track's right end aligned. */
+  --plans-capacity-label-width: 6ch;
 }
 .plans > .card + .card {
   margin-top: 0;
@@ -52,30 +57,84 @@
   border-top: var(--border-width) solid var(--color-border);
 }
 
-/* This month: the figure, then a short bar of its share of monthly capacity. */
-.plans-month {
+/* Monthly capacity: one bar per account on a shared scale. Capacity past the price tick means the plan beats the API. */
+.table td.plans-capacity {
+  width: var(--plans-capacity-share);
+}
+.plans-capacity-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2_5);
+}
+.plans-capacity-value {
+  margin-left: auto;
+  min-width: var(--plans-capacity-label-width);
+}
+.plans-track-tip {
+  flex: 1;
+  min-width: var(--plans-track-min);
+}
+.plans-track {
+  position: relative;
+  display: block;
+  height: var(--plans-track-height);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-sunken);
+}
+.plans-track > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--radius-xs);
+  transition: width var(--duration-bar), left var(--duration-bar);
+}
+.plans-track-capacity {
+  background: var(--color-accent-subtle);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-accent-border);
+}
+.plans-track-projected {
+  background: var(--color-accent-border);
+}
+.plans-track-used {
+  background: var(--color-accent);
+}
+.plans-track-price {
+  background: var(--color-text);
+}
+/* Overhangs the track so it reads on top of every layer. */
+.plans-track > .plans-track-price {
+  inset: calc(-1 * var(--plans-tick-overhang)) auto;
+  width: var(--border-width-strong);
+  border-radius: 0;
+  transform: translateX(-50%);
+}
+/* Under 1×: capacity stops short of the price. */
+.plans-capacity.below .plans-track-capacity {
+  background: var(--color-amber-subtle);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-amber-border);
+}
+
+/* Swatches reuse the track layers' colours. */
+.plans-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-3_5);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.plans-legend > span {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--spacing-2);
+  gap: var(--spacing-1_5);
 }
-.plans-month-track {
-  width: var(--plans-bar-width);
-  height: var(--plans-bar-height);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-sunken);
-  overflow: hidden;
+.plans-legend i {
+  width: var(--spacing-2_5);
+  height: var(--plans-track-height);
+  border-radius: var(--radius-xs);
 }
-/* Group rows sit on the sunken surface, so their track needs the border colour to show. */
-.table tr.group-row .plans-month-track {
-  background: var(--color-border);
-}
-.plans-month-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  transition: width var(--duration-bar);
+.plans-legend i.plans-track-price {
+  width: var(--border-width-strong);
+  height: calc(var(--plans-track-height) + 2 * var(--plans-tick-overhang));
+  border-radius: 0;
 }
 
 .plans-empty {

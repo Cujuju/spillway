@@ -18,6 +18,8 @@ const DOLLAR_DIGITS = 0;
 const MULTIPLE_DIGITS = 1;
 const SESSIONS_DIGITS = 1;
 const DASH = '—';
+/** A non-breaking hyphen, so the narrow column header never splits after "5-". */
+const FIVE_HOUR = '5\u2011hour';
 /** A value multiple under 1× means paying the API per request would cost less than the plan. */
 const BREAK_EVEN = 1;
 const NO_ESTIMATE = 'Not enough clean history yet: the window must move a few percent while the proxy logs its requests.';
@@ -39,6 +41,14 @@ const coverage = (t: PlanValueTotals): string | undefined => {
   return t.valued === 0 ? 'Needs a price and a measured week' : `Across ${t.valued} of ${plural(t.accounts, 'account', 'accounts')} with a price and a measured week`;
 };
 const barWidth = (v: number) => `${Math.min(PERCENT, Math.max(0, v * PERCENT)).toFixed(1)}%`;
+const monthRows = (v: PlanValueRow | PlanValueTotals): TipRow[] => [
+  { label: 'So far', value: usd(v.monthToDateUsd) },
+  { label: 'Projected', value: dollars(v.projectedMonthUsd) },
+  ...(v.projectedShare === null ? [] : [{ label: 'Of capacity', value: share(v.projectedShare) }]),
+];
+/** The largest figure any account bar draws, so every account shares one scale. */
+const trackScale = (r: PlanValueReport): number =>
+  Math.max(0, ...r.groups.flatMap((g) => g.rows.flatMap((a) => [a.monthlyCapacityUsd ?? 0, a.price?.usdPerMonth ?? 0, a.projectedMonthUsd ?? a.monthToDateUsd])));
 
 function estimateRows(e: QuotaWindowEstimate): TipRow[] {
   const rows: TipRow[] = [
@@ -69,44 +79,59 @@ function BucketCell(props: { title: string; estimate: QuotaWindowEstimate | null
   );
 }
 
-/** Projected API value this month, with a bar for its share of monthly capacity. */
+/** Projected API value this month; the tooltip splits it into spend so far and projection. */
 function MonthCell(props: { v: PlanValueRow | PlanValueTotals }) {
-  const rows = (): TipRow[] => [
-    { label: 'So far', value: usd(props.v.monthToDateUsd) },
-    { label: 'Projected', value: dollars(props.v.projectedMonthUsd) },
-    ...(props.v.projectedShare === null ? [] : [{ label: 'Of capacity', value: share(props.v.projectedShare) }]),
-  ];
   return (
     <td class="tabular num">
-      <div class="plans-month">
-        <HoverTip title="This month" rows={rows()} note={props.v.projectedMonthUsd === null ? 'Projection starts after the month’s first full day.' : undefined}>
-          {dollars(props.v.projectedMonthUsd ?? props.v.monthToDateUsd)}
-        </HoverTip>
-        <Show when={props.v.projectedShare !== null}>
-          <span class="plans-month-track" aria-hidden="true">
-            <span class="plans-month-fill" style={{ width: barWidth(props.v.projectedShare!) }} />
-          </span>
+      <HoverTip title="This month" rows={monthRows(props.v)} note={props.v.projectedMonthUsd === null ? 'Projection starts after the month’s first full day.' : undefined}>
+        {dollars(props.v.projectedMonthUsd ?? props.v.monthToDateUsd)}
+      </HoverTip>
+    </td>
+  );
+}
+
+/** Monthly capacity; account rows also draw it against the plan price and this month's use, on the table's shared scale. */
+function CapacityCell(props: { v: PlanValueRow | PlanValueTotals; price: number | null; scale?: number }) {
+  const at = (usd: number) => barWidth(usd / props.scale!);
+  const rows = (): TipRow[] => [
+    { label: 'Plan price', value: dollars(props.price) },
+    { label: 'Monthly capacity', value: dollars(props.v.monthlyCapacityUsd) },
+    ...monthRows(props.v),
+  ];
+  return (
+    <td class="tabular num plans-capacity" classList={{ below: below(props.v.valueMultiple) }}>
+      <div class="plans-capacity-row">
+        <Show when={props.scale}>
+          <HoverTip title="Capacity against price" rows={rows()} layout="block" class="plans-track-tip">
+            <span class="plans-track" aria-hidden="true">
+              <Show when={props.v.monthlyCapacityUsd !== null}><span class="plans-track-capacity" style={{ width: at(props.v.monthlyCapacityUsd!) }} /></Show>
+              <Show when={props.v.projectedMonthUsd !== null}><span class="plans-track-projected" style={{ width: at(props.v.projectedMonthUsd!) }} /></Show>
+              <span class="plans-track-used" style={{ width: at(props.v.monthToDateUsd) }} />
+              <Show when={props.price !== null}><span class="plans-track-price" style={{ left: at(props.price!) }} /></Show>
+            </span>
+          </HoverTip>
         </Show>
+        <span class="plans-capacity-value">{dollars(props.v.monthlyCapacityUsd)}</span>
       </div>
     </td>
   );
 }
 
-/** Columns after the name; `buckets` is set on account rows, whose bucket cells explain their estimate. */
-function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | null; overridden?: boolean; buckets?: { fiveHour: QuotaWindowEstimate | null; weekly: QuotaWindowEstimate | null } }) {
+/** Columns after the name; `buckets` is set on account rows, whose bucket cells explain their estimate and whose capacity draws a bar. */
+function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | null; overridden?: boolean; scale?: number; buckets?: { fiveHour: QuotaWindowEstimate | null; weekly: QuotaWindowEstimate | null } }) {
   const totals = () => props.v as PlanValueTotals;
   return (
     <>
+      <Show when={props.buckets} fallback={<><td class="tabular num">{dollars(totals().fiveHourUsd)}</td><td class="tabular num">{dollars(totals().weeklyUsd)}</td></>}>
+        {(b) => <><BucketCell title="5-hour bucket" estimate={b().fiveHour} /><BucketCell title="Weekly bucket" estimate={b().weekly} /></>}
+      </Show>
+      <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : props.v.sessionsPerWeek.toLocaleString(appLocale(), { maximumFractionDigits: SESSIONS_DIGITS })}</td>
       <td class="tabular num" title={props.overridden ? 'Your price, from Settings → Plan prices' : undefined}>
         <Show when={props.price !== null} fallback={<span class="muted" title="No bundled price. Set one in Settings → Plan prices.">{DASH}</span>}>
           {usd(props.price!, DOLLAR_DIGITS)}<Show when={props.overridden}><span class="plans-override">*</span></Show>
         </Show>
       </td>
-      <Show when={props.buckets} fallback={<><td class="tabular num">{dollars(totals().fiveHourUsd)}</td><td class="tabular num">{dollars(totals().weeklyUsd)}</td></>}>
-        {(b) => <><BucketCell title="5-hour bucket" estimate={b().fiveHour} /><BucketCell title="Weekly bucket" estimate={b().weekly} /></>}
-      </Show>
-      <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : props.v.sessionsPerWeek.toLocaleString(appLocale(), { maximumFractionDigits: SESSIONS_DIGITS })}</td>
-      <td class="tabular num">{dollars(props.v.monthlyCapacityUsd)}</td>
+      <CapacityCell v={props.v} price={props.price} scale={props.scale} />
       <td class="tabular num plans-multiple" classList={{ below: below(props.v.valueMultiple) }}
         title={('valued' in props.v ? coverage(props.v) : undefined) ?? (below(props.v.valueMultiple) ? 'The API would cost less than this plan' : undefined)}>
         {multiple(props.v.valueMultiple)}
@@ -116,8 +141,8 @@ function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | 
   );
 }
 
-function AccountCells(props: { a: PlanValueRow }) {
-  return <ValueCells v={props.a} price={props.a.price?.usdPerMonth ?? null} overridden={props.a.price?.source === 'override'} buckets={{ fiveHour: props.a.fiveHour, weekly: props.a.weekly }} />;
+function AccountCells(props: { a: PlanValueRow; scale: number }) {
+  return <ValueCells v={props.a} price={props.a.price?.usdPerMonth ?? null} overridden={props.a.price?.source === 'override'} scale={props.scale} buckets={{ fiveHour: props.a.fiveHour, weekly: props.a.weekly }} />;
 }
 
 const planName = (g: PlanValueGroup) => `${providerLabel(g.provider)} ${g.planLabel ?? '(plan not reported)'}`;
@@ -168,17 +193,23 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
               <div class="plans-table-head">
                 <h2 class="section-label">By plan</h2>
                 <span class="chart-head-note">API list-price value of each account’s quota</span>
+                <span class="plans-legend" aria-hidden="true">
+                  <span><i class="plans-track-capacity" />Monthly capacity</span>
+                  <span><i class="plans-track-used" />Used this month</span>
+                  <span><i class="plans-track-projected" />Projected</span>
+                  <span><i class="plans-track-price" />Plan price</span>
+                </span>
                 <button class="btn ghost" type="button" onClick={() => openSettings('planPrices')}><Settings2 size={ICON_PX} />Plan prices</button>
               </div>
               <table class="table dense plans-table">
                 <thead>
                   <tr>
                     <th>Account</th>
-                    <th class="num" title="Subscription price per month">Price</th>
-                    <th class="num" title="API value of 100% of the 5-hour window">5-hour</th>
+                    <th class="num" title="API value of 100% of the 5-hour window">{FIVE_HOUR}</th>
                     <th class="num" title="API value of 100% of the weekly window">Weekly</th>
                     <th class="num" title="Full 5-hour sessions one week holds">Sessions/wk</th>
-                    <th class="num" title="Weekly × 30 ÷ 7">Monthly capacity</th>
+                    <th class="num" title="Subscription price per month">Price</th>
+                    <th class="num plans-capacity" title="Weekly × 30 ÷ 7, drawn against the plan price and this month’s use">Monthly capacity</th>
                     <th class="num" title="Monthly capacity ÷ price">Value</th>
                     <th class="num" title="API value used this month, projected to month end">This month</th>
                   </tr>
@@ -197,7 +228,7 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
                                 <span class="plans-account">{g.rows[0]!.label}</span>
                               </div>
                             </td>
-                            <AccountCells a={g.rows[0]!} />
+                            <AccountCells a={g.rows[0]!} scale={trackScale(r())} />
                           </tr>
                         }>
                           <tr class="group-row">
@@ -214,7 +245,7 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
                             {(a) => (
                               <tr class="child-row">
                                 <td class="fill" title={a.label}><div class="cell-name"><span>{a.label}</span></div></td>
-                                <AccountCells a={a} />
+                                <AccountCells a={a} scale={trackScale(r())} />
                               </tr>
                             )}
                           </For>

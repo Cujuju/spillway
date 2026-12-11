@@ -1,5 +1,5 @@
 import type { ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
-import { createComputed, createRoot, createSignal } from 'solid-js';
+import { createComputed, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
 import { maskEmails, maskSnapshot } from '@shared/privacy';
@@ -80,9 +80,15 @@ const isDocumentHidden = () => typeof document !== 'undefined' && document.hidde
 const bucketStore = createActivityBucketStore(api, page, isDocumentHidden);
 export const {
   activityBuckets, setActivityBuckets, activityBucketStatus, liveActivityVersion, setLiveActivityVersion,
-  forecastBuckets, setForecastBuckets, forecastAsOf, setForecastAsOf,
+  forecastBuckets, setForecastBuckets, sessionValues,
   holdActivityDays, subscribeActivityBuckets,
 } = bucketStore;
+
+// Plans estimates read the account set and stored history; refresh when either changes shape.
+createRoot(() => {
+  const estimateInputs = createMemo(() => JSON.stringify([(rawSnapshot()?.credentials ?? []).map((c) => c.id).sort(), history().length === 0]));
+  createComputed(on(estimateInputs, () => bucketStore.refreshSessionValues(), { defer: true }));
+});
 
 const MAX_LOG_LINES = 2_000;
 let pendingLogs: LogLine[] = [];

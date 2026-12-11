@@ -1,6 +1,6 @@
 import type { Credential, CredentialPlan, LimitWindow } from '@shared/types';
 import { project } from './forecast';
-import { poolShares } from './poolCapacity';
+import { NO_SESSION_VALUES, poolShares } from './poolCapacity';
 
 const H = 3_600_000;
 const STEP = 0.25 * H;
@@ -27,7 +27,7 @@ const weekly = (id: string, used: number, resetIn: number | null, patch: Partial
   account(id, [win('five_hour', 10, null, FIVE_H), win('seven_day', used, resetIn, WEEK)], patch);
 /** Projects with shares from plans alone (no history): same-plan accounts split the pool evenly. */
 const run = (creds: Credential[], key: string, perHour: number, strategy: string, days = 1) =>
-  project(creds, key, perHour, NOW, days * 24, strategy, poolShares([], creds, key, []));
+  project(creds, key, perHour, NOW, days * 24, strategy, poolShares([], creds, key, NO_SESSION_VALUES));
 const at = (p: { points: { t: number; remaining: number }[] }, t: number) => p.points.find((x) => x.t === t)!.remaining;
 
 export { H, STEP, FIVE_H, WEEK, NOW, MAX_5X, PRO, iso, win, account, weekly, run, at };

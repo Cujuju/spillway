@@ -6,8 +6,10 @@ import { appTimeZone } from '@shared/timeFormat';
 import { maskCredential, maskEmails } from '@shared/privacy';
 import type { MobileAccount, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
+import { sessionValues, type SessionValues } from '../renderer/src/lib/poolCapacity';
 import type { ActivityBucket, UsageSnapshot } from '@shared/types';
 import { history } from './historyStore';
+import { quotaContext } from './ipcActivity';
 import { activityLog } from './activityService';
 import { clickhouseActivityReader } from './clickhouseService';
 import { proxy } from './proxySupervisor';
@@ -46,19 +48,38 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
   return [...totals.values()];
 }
 
+/** Plans estimates scan every retained request; reuse them as long as the desktop's hourly forecast refresh does. */
+const SESSION_VALUES_MAX_AGE_MS = 3_600_000;
+let cachedValues: { key: string; at: number; values: Promise<SessionValues> } | undefined;
+// Clearing or importing Activity history changes every estimate.
+activityLog.on('reset', () => { cachedValues = undefined; });
+
+/** Session values for pool sizing, rebuilt when the account set changes or history is cleared. */
+function mobileSessionValues(): Promise<SessionValues> {
+  const context = quotaContext();
+  const key = JSON.stringify([context.credentials.map((c) => c.id).sort(), context.samples.length === 0]);
+  const now = Date.now();
+  if (cachedValues?.key === key && now - cachedValues.at < SESSION_VALUES_MAX_AGE_MS) return cachedValues.values;
+  const values = activityLog.call('planWindows', context).then(sessionValues);
+  cachedValues = { key, at: now, values };
+  values.catch(() => { if (cachedValues?.values === values) cachedValues = undefined; });
+  return values;
+}
+
 export async function mobileQuotaSnapshot() {
-  const { forecast } = await activityLog.call('bucketSnapshot', null, false);
+  const values = await mobileSessionValues();
   const snapshot = usage.latest();
   const current = snapshot && rollPastResets(snapshot, Date.now());
-  return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), forecast) };
+  return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), values) };
 }
 
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
   const fetchedAt = Date.now();
   const span = rangeSpan(range, fetchedAt, { from: '', to: '' }, null);
-  const [{ held: local, forecast }, older] = await Promise.all([
+  const [{ held: local, forecast }, older, values] = await Promise.all([
     activityLog.call('bucketSnapshot', daysToFetch(range, span, fetchedAt)),
     clickhouseActivityReader.buckets(span),
+    mobileSessionValues(),
   ]);
   const earliest = local.reduce((min, row) => Math.min(min, row.start), Infinity);
   const boundary = Number.isFinite(earliest) ? floorTo(earliest, 'day') : earliest;
@@ -69,7 +90,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   const { showEmails, drainLookbackHours, forecastHours, refreshIntervalSeconds } = settings.dashboard;
   const samples = history.all();
   const quotaGraphs = buildMobileQuotaGraphs({
-    snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast,
+    snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast, sessionValues: values,
     strategy: snapshot?.strategy ?? settings.proxy.strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now: fetchedAt, showEmails,
   });
   return {
@@ -77,7 +98,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
     accounts: mobileAccounts(current, showEmails),
-    providerQuotaPools: mobileProviderQuotaPools(current, samples, forecast),
+    providerQuotaPools: mobileProviderQuotaPools(current, samples, values),
     ...(quotaGraphs ? { quotaGraphs } : {}),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,

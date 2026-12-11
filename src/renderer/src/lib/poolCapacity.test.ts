@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { emptyCounts } from '@shared/activityCounts';
 import { FIVE_HOUR_MS, WEEK_MS } from '@shared/quotaValue';
-import type { ActivityBucket, Credential, CredentialPlan, HistorySample } from '@shared/types';
-import { consumedBetween } from '@shared/usageWindows';
-import { measuredSessionUsd, poolShares, preparePoolEvidence } from './poolCapacity';
+import type { Credential, CredentialPlan, HistorySample } from '@shared/types';
+import { NO_SESSION_VALUES, poolShares, preparePoolEvidence } from './poolCapacity';
+import { valuesOf } from './sessionValues.fixture';
 import { accountsFor, remainingOf } from './forecastState';
 import { poolSummary, project } from './forecast';
 import { pastSeries } from './poolHistory';
@@ -32,7 +31,7 @@ it('reports a weekly-only Codex primary window ahead of a durationless secondary
   Object.assign(c.windows[0]!, { key: 'secondary', durationMs: null });
   Object.assign(c.windows[1]!, { key: 'primary', usedPercent: 87 });
   const snapshot = { fetchedAt: '', strategy: '', credentials: [c] };
-  expect(mobileProviderQuotaPools(snapshot, [], [])).toEqual([
+  expect(mobileProviderQuotaPools(snapshot, [], NO_SESSION_VALUES)).toEqual([
     { provider: 'codex', columns: [{ label: 'Week', pool: { remaining: 13, accounts: 1 } }] },
   ]);
 });
@@ -44,7 +43,7 @@ describe('mobile Antigravity quota pools', () => {
   const legacy = [limit('ag_gemini', null, 70), limit('ag_claude', null, 80)];
   const pools = (windows: Credential['windows']) => mobileProviderQuotaPools({
     fetchedAt: '', strategy: '', credentials: [{ ...base, provider: 'antigravity', windows }],
-  }, [], []);
+  }, [], NO_SESSION_VALUES);
   const column = (label: string, remaining: number) => ({ label, pool: { remaining, accounts: 1 } });
 
   it('reads each family and duration separately, preferring windows with a known duration', () => {
@@ -76,18 +75,16 @@ describe('mobile Antigravity quota pools', () => {
     ]);
   });
 
-  it('keeps Gemini spend out of Claude & GPT five-hour account weights', () => {
+  it('sizes Claude & GPT accounts from their own window estimates, not Gemini ones', () => {
     const provider = 'antigravity';
     const key = 'ag_summary:3p-5h';
-    const credential = (id: string, used: number) => ({ ...account(id, null), provider, windows: [limit(key, FIVE_HOUR_MS, used)] });
+    const gemini = 'ag_summary:gemini-5h';
+    const credential = (id: string, used: number) => ({ ...account(id, null), provider, windows: [limit(key, FIVE_HOUR_MS, used), limit(gemini, FIVE_HOUR_MS, 0)] });
     const snapshot = { fetchedAt: '', strategy: '', credentials: [credential('a', 25), credential('b', 75)] };
-    const samples = [at(NOW - H, { a: { [key]: 0 }, b: { [key]: 50 } }), at(NOW, { a: { [key]: 25 }, b: { [key]: 75 } })];
-    const spend = (authIndex: string, model: string, costUsd: number): ActivityBucket => ({
-      ...emptyCounts(), start: NOW - H, wholeDay: false, provider, authIndex, model, client: null, requests: 1, costUsd,
-    });
-    const buckets = [spend('a', 'claude', 1), spend('b', 'claude', 1), spend('b', 'gemini', 9)];
-    const pool = mobileProviderQuotaPools(snapshot, samples, buckets).find((p) => p.label === 'Claude & GPT');
-    expect(pool?.columns.find((c) => c.label === '5h')?.pool).toEqual({ remaining: 50, accounts: 2 });
+    // b's window holds three times a's dollars; its Gemini estimate would make them equal.
+    const values = valuesOf([['a', key, 4], ['b', key, 12], ['b', gemini, 4]]);
+    const pool = mobileProviderQuotaPools(snapshot, [], values).find((p) => p.label === 'Claude & GPT');
+    expect(pool?.columns.find((c) => c.label === '5h')?.pool).toEqual({ remaining: (4 * 75 + 12 * 25) / 16, accounts: 2 });
   });
 
   it('maps legacy durationless keys to their respective buckets', () => {
@@ -100,7 +97,7 @@ describe('mobile Antigravity quota pools', () => {
 
 describe('poolShares', () => {
   it('sizes the 5-hour pool by plan multiple', () => {
-    const shares = poolShares([], [account('max', MAX_5X), account('pro', PRO)], 'five_hour', []);
+    const shares = poolShares([], [account('max', MAX_5X), account('pro', PRO)], 'five_hour', NO_SESSION_VALUES);
     expect(shares.get('max')!.share).toBeCloseTo(5 / 6);
     expect(shares.get('pro')!.share).toBeCloseTo(1 / 6);
     // 1% of the pool is 6/5% of the Max session window and 6% of the Pro one.
@@ -114,7 +111,7 @@ describe('poolShares', () => {
     codex.windows[0]!.usedPercent = 50;
     const keyFor = (c: Credential) => c.windows[0]!.key;
     const creds = [claude, codex];
-    const shares = poolShares([], creds, keyFor, []);
+    const shares = poolShares([], creds, keyFor, NO_SESSION_VALUES);
     expect(remainingOf(creds.flatMap((c) => accountsFor([c], keyFor(c), shares)))).toBeCloseTo((5 * 80 + 50) / 6);
   });
   it('sizes weekly windows from each account\'s own 5-hour-to-weekly ratio', () => {
@@ -123,7 +120,7 @@ describe('poolShares', () => {
       at(NOW - 2 * H, { max: { five_hour: 0, seven_day: 0 }, pro: { five_hour: 0, seven_day: 0 } }),
       at(NOW - H, { max: { five_hour: 50, seven_day: 50 / 7 }, pro: { five_hour: 50, seven_day: 5 } }),
     ];
-    const shares = poolShares(samples, [account('max', MAX_5X), account('pro', PRO)], 'seven_day', []);
+    const shares = poolShares(samples, [account('max', MAX_5X), account('pro', PRO)], 'seven_day', NO_SESSION_VALUES);
     // Weekly sizes in Pro sessions: Max 5 x 7 = 35, Pro 1 x 10 = 10.
     expect(shares.get('max')!.share).toBeCloseTo(35 / 45);
     // On the weekly view a pool percent costs the session window ratio-times more.
@@ -135,16 +132,16 @@ describe('poolShares', () => {
       at(NOW - 2 * H, { pro: { five_hour: 0, seven_day: 0 } }),
       at(NOW - H, { pro: { five_hour: 50, seven_day: 5 } }),
     ];
-    const shares = poolShares(samples, [account('max', MAX_5X), account('pro', PRO)], 'seven_day', []);
+    const shares = poolShares(samples, [account('max', MAX_5X), account('pro', PRO)], 'seven_day', NO_SESSION_VALUES);
     expect(shares.get('max')!.share).toBeCloseTo(50 / 60);
   });
   it('without any measured ratio, weights by plan and leaves the windows uncoupled', () => {
-    const shares = poolShares([], [account('max', MAX_5X), account('pro', PRO)], 'seven_day', []);
+    const shares = poolShares([], [account('max', MAX_5X), account('pro', PRO)], 'seven_day', NO_SESSION_VALUES);
     expect(shares.get('max')!.share).toBeCloseTo(5 / 6);
     expect(shares.get('max')!.cost.five_hour).toBeUndefined();
   });
   it('treats an unknown plan as Pro-sized', () => {
-    const shares = poolShares([], [account('a', null), account('b', null)], 'five_hour', []);
+    const shares = poolShares([], [account('a', null), account('b', null)], 'five_hour', NO_SESSION_VALUES);
     expect(shares.get('a')!.share).toBe(0.5);
   });
 });
@@ -168,7 +165,7 @@ describe('usable pooled quota', () => {
 
   it('converts each account weekly remainder before adding fixed plan-weighted session contributions', () => {
     const creds = credentials();
-    const shares = poolShares(samples, creds, 'five_hour', []);
+    const shares = poolShares(samples, creds, 'five_hour', NO_SESSION_VALUES);
     expect(shares.get('max')!.share).toBeCloseTo(5 / 6);
     expect(shares.get('pro')!.share).toBeCloseTo(1 / 6);
     expect(poolSummary(creds, 'five_hour', shares).remaining).toBeCloseTo(remaining);
@@ -183,7 +180,7 @@ describe('usable pooled quota', () => {
     expect(projection.points.at(-1)!.remaining).toBeCloseTo(remaining - 1);
     const tray = readTray({ provider: 'claude', windowKey: 'five_hour', scope: 'pool' },
       { fetchedAt: '', strategy: '', credentials: creds },
-      (cs, key) => poolSummary(cs, key, poolShares(samples, cs, key, [])).remaining);
+      (cs, key) => poolSummary(cs, key, poolShares(samples, cs, key, NO_SESSION_VALUES)).remaining);
     expect(tray.usedPercent).toBeCloseTo(100 - remaining);
   });
 
@@ -191,19 +188,19 @@ describe('usable pooled quota', () => {
     const creds = credentials();
     creds[0]!.windows[0]!.usedPercent = 98;
     creds[1]!.windows[0]!.usedPercent = 95;
-    expect(poolSummary(creds, 'five_hour', poolShares(samples, creds, 'five_hour', [])).remaining).toBeCloseTo((5 * 2 + 5) / 6);
+    expect(poolSummary(creds, 'five_hour', poolShares(samples, creds, 'five_hour', NO_SESSION_VALUES)).remaining).toBeCloseTo((5 * 2 + 5) / 6);
   });
 
   it('keeps weekly quota independent of session windows that can refill', () => {
     const creds = credentials();
     for (const c of creds) c.windows[0]!.usedPercent = 100;
     // Weekly capacities are 35 and 10 Pro sessions; their remaining fractions are 1% and 2%.
-    expect(poolSummary(creds, 'seven_day', poolShares(samples, creds, 'seven_day', [])).remaining).toBeCloseTo((35 + 10 * 2) / 45);
+    expect(poolSummary(creds, 'seven_day', poolShares(samples, creds, 'seven_day', NO_SESSION_VALUES)).remaining).toBeCloseTo((35 + 10 * 2) / 45);
   });
 
   it('retains session weighting without inventing a missing weekly conversion ratio', () => {
     const creds = credentials();
-    const shares = poolShares([], creds, 'five_hour', []);
+    const shares = poolShares([], creds, 'five_hour', NO_SESSION_VALUES);
     expect(poolSummary(creds, 'five_hour', shares).remaining).toBeCloseTo((5 * 80 + 60) / 6);
     for (const c of creds) c.windows[1]!.usedPercent = 100;
     expect(poolSummary(creds, 'five_hour', shares).remaining).toBe(0);
@@ -212,119 +209,62 @@ describe('usable pooled quota', () => {
 
 describe('measured session sizes', () => {
   const TEAM: CredentialPlan = { tier: 'claude_team', label: 'Team', multiplier: null };
-  const bucket = (id: string, start: number, costUsd: number): ActivityBucket => ({
-    ...emptyCounts(), start, wholeDay: false, provider: 'claude', authIndex: id, model: 'm', client: null, requests: 1, costUsd,
-  });
-  // Over one logged hour, each account's 5-hour window moves `moved` percent while it spends `usd`.
-  const hour = (moves: Record<string, [moved: number, usd: number]>) => ({
-    samples: [
-      at(NOW - H, Object.fromEntries(Object.keys(moves).map((id) => [id, { five_hour: 0, seven_day: 0 }]))),
-      at(NOW, Object.fromEntries(Object.entries(moves).map(([id, [moved]]) => [id, { five_hour: moved, seven_day: 0 }]))),
-    ],
-    buckets: Object.entries(moves).map(([id, [, usd]]) => bucket(id, NOW - H, usd)),
-  });
 
-  it('is the cost per full window, once the window moved enough', () => {
-    const { samples, buckets } = hour({ a: [25, 5], b: [10, 5] });
-    expect(measuredSessionUsd(samples, buckets, account('a', null), 'five_hour')).toBeCloseTo(20);
-    expect(measuredSessionUsd(samples, buckets, account('b', null), 'five_hour')).toBeNull();
+  it('reads each account session window value from the Plans estimates', () => {
+    const evidence = preparePoolEvidence([], valuesOf([['a', 'five_hour', 20], ['a', 'seven_day', 300]]));
+    expect(evidence.measuredSessionUsd(account('a', null), 'five_hour')).toBe(20);
+    expect(evidence.measuredSessionUsd(account('b', null), 'five_hour')).toBeNull();
   });
   it('sizes a plan without a published multiple against a known plan in the pool', () => {
-    // Pro spends $10 per window; Team spends $40, so it holds 4 Pro sessions.
-    const { samples, buckets } = hour({ pro: [50, 5], team: [25, 10] });
-    const shares = poolShares(samples, [account('pro', PRO), account('team', TEAM)], 'five_hour', buckets);
+    // Pro holds $10 per window; Team holds $40, so it holds 4 Pro sessions.
+    const values = valuesOf([['pro', 'five_hour', 10], ['team', 'five_hour', 40]]);
+    const shares = poolShares([], [account('pro', PRO), account('team', TEAM)], 'five_hour', values);
     expect(shares.get('team')!.share).toBeCloseTo(4 / 5);
   });
   it('compares measured dollars directly in a pool with no known plan', () => {
-    const { samples, buckets } = hour({ a: [50, 10], b: [50, 30], c: [0, 0] });
-    const shares = poolShares(samples, [account('a', null), account('b', null), account('c', null)], 'five_hour', buckets);
-    // a $20, b $60, unmeasured c takes the mean, $40.
+    const values = valuesOf([['a', 'five_hour', 20], ['b', 'five_hour', 60]]);
+    const shares = poolShares([], [account('a', null), account('b', null), account('c', null)], 'five_hour', values);
+    // Unmeasured c takes the mean, $40.
     expect(shares.get('b')!.share).toBeCloseTo(60 / 120);
     expect(shares.get('c')!.share).toBeCloseTo(40 / 120);
   });
+  it('sizes and caps a scoped Antigravity group only by its own windows', () => {
+    const group = (id: string, used: number): Credential => ({ ...account(id, null), provider: 'antigravity', windows: [
+      { ...account(id, null).windows[0]!, key: 'ag_summary:gemini-5h', usedPercent: 0 },
+      { ...account(id, null).windows[1]!, key: 'ag_summary:gemini-weekly', usedPercent: 95 },
+      { ...account(id, null).windows[0]!, key: 'ag_summary:3p-5h', usedPercent: used, scoped: true },
+    ] });
+    const creds = [group('a', 25), group('b', 75)];
+    // Gemini weekly moved alongside the third-party window; it must not cap that pool.
+    const samples = [
+      at(NOW - H, { a: { 'ag_summary:3p-5h': 5, 'ag_summary:gemini-weekly': 90 } }),
+      at(NOW, { a: { 'ag_summary:3p-5h': 25, 'ag_summary:gemini-weekly': 95 } }),
+    ];
+    const shares = poolShares(samples, creds, 'ag_summary:3p-5h', valuesOf([['a', 'ag_summary:3p-5h', 4], ['b', 'ag_summary:3p-5h', 12]]));
+    expect(shares.get('b')!.share).toBeCloseTo(12 / 16);
+    expect(Object.keys(shares.get('a')!.cost)).toEqual(['ag_summary:3p-5h']);
+  });
   it('keeps the published multiple over a measurement', () => {
-    const { samples, buckets } = hour({ max: [50, 100], pro: [50, 5] });
-    expect(poolShares(samples, [account('max', MAX_5X), account('pro', PRO)], 'five_hour', buckets).get('max')!.share).toBeCloseTo(5 / 6);
+    const values = valuesOf([['max', 'five_hour', 200], ['pro', 'five_hour', 10]]);
+    expect(poolShares([], [account('max', MAX_5X), account('pro', PRO)], 'five_hour', values).get('max')!.share).toBeCloseTo(5 / 6);
   });
-
-  it('matches interval-by-interval costing across randomized samples and buckets', () => {
-    const session = 'five_hour';
-    const accounts = ['a', 'b', 'missing'].map((id) => account(id, null));
-    let seed = 42;
-    const random = () => {
-      seed = (Math.imul(1_664_525, seed) + 1_013_904_223) >>> 0;
-      return seed / 2 ** 32;
-    };
-    const naive = (samples: HistorySample[], buckets: ActivityBucket[], c: Credential) => {
-      const hourly = buckets.filter((b) => !b.wholeDay);
-      const loggedFrom = Math.min(...hourly.map((b) => b.start));
-      const relevant = samples.map((sample) => ({ sample, time: Date.parse(sample.at) }))
-        .filter(({ sample, time }) => time >= loggedFrom && sample.used[c.id]?.[session] !== undefined)
-        .sort((a, b) => a.time - b.time);
-      let percent = 0;
-      let usd = 0;
-      for (let i = 1; i < relevant.length; i++) {
-        const prev = relevant[i - 1]!;
-        const next = relevant[i]!;
-        percent += consumedBetween(prev.sample, next.sample, c.id, session) ?? 0;
-        for (const b of hourly) {
-          if (b.authIndex !== c.authIndex) continue;
-          const overlap = Math.min(next.time, b.start + H) - Math.max(prev.time, b.start);
-          if (overlap > 0) usd += (b.costUsd * overlap) / H;
-        }
-      }
-      return percent >= 20 && usd > 0 ? 100 * (usd / percent) : null;
-    };
-
-    for (let trial = 0; trial < 100; trial++) {
-      const samples = Array.from({ length: 25 }, () => {
-        const time = NOW + Math.floor(random() * 30 - 3) * (H / 4);
-        const used = Object.fromEntries(accounts.filter(() => random() > 0.2).map(({ id }) => [id, { [session]: Math.floor(random() * 100) }]));
-        const resets = Object.fromEntries(accounts.filter(() => random() > 0.3).map(({ id }) => [id, { [session]: NOW + Math.floor(random() * 8) * H }]));
-        return { ...at(time, used), resets };
-      });
-      const buckets = [{ ...bucket('missing', NOW - H, 100), wholeDay: true }];
-      if (trial % 5 !== 0) {
-        buckets.push(bucket('b', NOW, 1));
-        for (let i = 0; i < 20; i++) {
-          const start = NOW + (1 + Math.floor(random() * 6)) * H;
-          const id = random() < 0.5 ? 'a' : 'b';
-          buckets.push(bucket(id, start, random() * 3), { ...bucket(id, start, random() * 2), model: 'other' });
-        }
-      }
-      for (const c of accounts) {
-        const expected = naive(samples, buckets, c);
-        const actual = measuredSessionUsd(samples, buckets, c, session);
-        if (expected === null) expect(actual).toBeNull();
-        else expect(actual).toBeCloseTo(expected, 10);
-      }
-    }
-  });
-
   it('reuses evidence while normalizing session sizes for each window account set', () => {
-    const { samples, buckets } = hour({ pro: [50, 5], max: [50, 100], team: [50, 20] });
+    const samples = [
+      at(NOW - H, { pro: { five_hour: 0, seven_day: 0 }, max: { five_hour: 0, seven_day: 0 }, team: { five_hour: 0, seven_day: 0 } }),
+      at(NOW, { pro: { five_hour: 50, seven_day: 0 }, max: { five_hour: 50, seven_day: 0 }, team: { five_hour: 50, seven_day: 0 } }),
+    ];
+    const values = valuesOf([['pro', 'five_hour', 10], ['max', 'five_hour', 200], ['team', 'five_hour', 40]]);
     const credentials = [account('pro', PRO), account('max', MAX_5X), account('team', TEAM)];
     credentials[0]!.windows[1]!.usedPercent = null;
-    const evidence = preparePoolEvidence(samples, buckets);
+    const evidence = preparePoolEvidence(samples, values);
 
-    const session = poolShares(samples, credentials, 'five_hour', buckets, evidence);
-    const weekly = poolShares(samples, credentials, 'seven_day', buckets, evidence);
-    expect(session).toEqual(poolShares(samples, credentials, 'five_hour', buckets));
-    expect(weekly).toEqual(poolShares(samples, credentials, 'seven_day', buckets));
+    const session = poolShares(samples, credentials, 'five_hour', values, evidence);
+    const weekly = poolShares(samples, credentials, 'seven_day', values, evidence);
+    expect(session).toEqual(poolShares(samples, credentials, 'five_hour', values));
+    expect(weekly).toEqual(poolShares(samples, credentials, 'seven_day', values));
     expect(weekly.has('pro')).toBe(false);
-    expect(session.get('team')!.share).toBeCloseTo((40 / 25) / (6 + 40 / 25));
+    // Dollars per Pro session: $25 with Pro and Max, $40 once the weekly view drops Pro.
+    expect(session.get('team')!.share).toBeCloseTo(1.6 / (6 + 1.6));
     expect(weekly.get('team')!.share).toBeCloseTo(1 / 6);
-  });
-
-  it('bounds measuredSessionUsd at the completed-hour cutoff so newer history samples do not dilute frozen costs', () => {
-    const samples = [
-      at(NOW - H, { a: { five_hour: 0 } }),
-      at(NOW, { a: { five_hour: 25 } }),
-      // Arrives during the live hour before forecast buckets refresh.
-      at(NOW + 15 * 60_000, { a: { five_hour: 100 } }),
-    ];
-    const buckets = [bucket('a', NOW - H, 1.25)];
-    const evidence = preparePoolEvidence(samples, buckets, NOW);
-    expect(evidence.measuredSessionUsd(account('a', null), 'five_hour')).toBeCloseTo(5);
   });
 });

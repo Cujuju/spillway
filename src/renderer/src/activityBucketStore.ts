@@ -1,23 +1,24 @@
 import type { DesktopApi } from '@shared/ipc';
 import type { ActivityBucket, ActivityBucketDelta } from '@shared/types';
 import { batch, createComputed, createRoot, createSignal, untrack, type Accessor } from 'solid-js';
+import { NO_SESSION_VALUES, sessionValues as toSessionValues, type SessionValues } from './lib/poolCapacity';
 import { localHourStart } from './lib/rhythmProfile';
 
 export function createActivityBucketStore(
-  api: Pick<DesktopApi, 'activityBucketSnapshot' | 'onActivityReset' | 'onActivityBuckets'>,
+  api: Pick<DesktopApi, 'activityBucketSnapshot' | 'activityPlanWindows' | 'onActivityReset' | 'onActivityBuckets'>,
   page: Accessor<string>,
   isDocumentHidden: () => boolean,
 ) {
-  /** Hourly activity for the Activity overview and plan sizing (poolCapacity). */
+  /** Hourly activity for the Activity overview. */
   const [activityBuckets, setActivityBuckets] = createSignal<ActivityBucket[]>([]);
   const [activityBucketStatus, setActivityBucketStatus] = createSignal<'loading' | 'ready' | 'unavailable'>('loading');
   const [liveActivityVersion, setLiveActivityVersion] = createSignal(0);
   /** Fixed forecast evidence, independent of the Activity page's chosen range. */
   const [forecastBuckets, setForecastBuckets] = createSignal<ActivityBucket[]>([]);
-  /** Snapshot timestamp for `forecastBuckets`, bounding measured session sizing so 5-minute history refreshes do not drift ahead of frozen costs. */
-  const [forecastAsOf, setForecastAsOf] = createSignal(Infinity);
+  /** Each account window's API dollars per full window, as Activity → Plans estimates it; refreshed with `forecastBuckets`. */
+  const [sessionValues, setSessionValues] = createSignal<SessionValues>(NO_SESSION_VALUES);
 
-  /** Plan sizing (poolCapacity) and the account lists read recent history; they have always had 31 local days. */
+  /** The account lists read recent history; they have always had 31 local days. */
   const MIN_ACTIVITY_DAYS = 31;
   /** Local days of activity held; null holds all. The Activity page widens it to its time frame. */
   const [activityDays, setActivityDays] = createSignal<number | null>(MIN_ACTIVITY_DAYS);
@@ -81,6 +82,21 @@ export function createActivityBucketStore(
     return next;
   }
 
+  let sessionValuesRequest = 0;
+  let sessionValuesQueued = false;
+  /** Loads with each forecast refresh; same-tick requests share one scan, and a failure keeps the previous values. */
+  function loadSessionValues(): void {
+    if (sessionValuesQueued) return;
+    sessionValuesQueued = true;
+    queueMicrotask(() => {
+      sessionValuesQueued = false;
+      const request = ++sessionValuesRequest;
+      void api.activityPlanWindows().then((summaries) => {
+        if (request === sessionValuesRequest) setSessionValues(toSessionValues(summaries));
+      }, (err: unknown) => console.error('[activity] plan windows failed to load:', err));
+    });
+  }
+
   const loadActivity = (wantsForecast: boolean, forceHeld = false) => {
     clearBucketRetry();
     const includeHeld = forceHeld || canMergeLiveBuckets();
@@ -91,7 +107,10 @@ export function createActivityBucketStore(
     forecastDirtiedDuringLoad = false;
     pendingDeltas = [];
     forecastDirty ||= wantsForecast;
-    if (forecastDirty) pendingForecastHour = requestHour;
+    if (forecastDirty) {
+      pendingForecastHour = requestHour;
+      loadSessionValues();
+    }
     if (includeHeld) setActivityBucketStatus('loading');
     void api.activityBucketSnapshot(untrack(activityDays), includeHeld).then(({ held, forecast, watermark }) => {
       if (request !== activityRequest) return;
@@ -120,7 +139,6 @@ export function createActivityBucketStore(
           if (!forecastDirty) lastForecastHour = requestHour;
           pendingForecastHour = undefined;
           setForecastBuckets(forecast);
-          setForecastAsOf(requestHour);
         }
       });
       if (activityDirty && canMergeLiveBuckets()) loadActivity(forecastDirty);
@@ -215,7 +233,7 @@ export function createActivityBucketStore(
 
   return {
     activityBuckets, setActivityBuckets, activityBucketStatus, liveActivityVersion, setLiveActivityVersion,
-    forecastBuckets, setForecastBuckets, forecastAsOf, setForecastAsOf,
+    forecastBuckets, setForecastBuckets, sessionValues, refreshSessionValues: loadSessionValues,
     holdActivityDays, subscribeActivityBuckets, start, reload, reveal, tick, hide: clearBucketRetry,
   };
 }

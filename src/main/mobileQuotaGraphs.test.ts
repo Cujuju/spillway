@@ -5,7 +5,8 @@ import { missedReadingGapMs } from '@shared/usageWindows';
 import { project } from '../renderer/src/lib/forecast';
 import { account, FIVE_H, H, iso, MAX_5X, NOW, PRO, WEEK, win } from '../renderer/src/lib/forecast.fixture';
 import { sustainedForecastRate } from '../renderer/src/lib/forecastRate';
-import { poolShares } from '../renderer/src/lib/poolCapacity';
+import { NO_SESSION_VALUES, poolShares } from '../renderer/src/lib/poolCapacity';
+import { valuesOf } from '../renderer/src/lib/sessionValues.fixture';
 import { mobileProviderQuotaPools } from './mobileProviderQuotaPools';
 import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 
@@ -21,7 +22,7 @@ const LENGTH_WEEK = `length:${WEEK}`;
 function input(credentials: Credential[]): Parameters<typeof buildMobileQuotaGraphs>[0] {
   return {
     snapshot: { credentials, fetchedAt: iso(NOW), strategy: STRATEGY },
-    samples: [], summaries: [], observed: [], forecastBuckets: [], strategy: STRATEGY,
+    samples: [], summaries: [], observed: [], forecastBuckets: [], sessionValues: NO_SESSION_VALUES, strategy: STRATEGY,
     drainLookbackHours: 24, forecastHours: SHORT_HORIZON_HOURS, refreshIntervalSeconds: 60, now: NOW, showEmails: false,
   };
 }
@@ -80,7 +81,7 @@ describe('buildMobileQuotaGraphs', () => {
       },
     ];
     const { pools } = buildMobileQuotaGraphs(data)!;
-    const columns = mobileProviderQuotaPools(data.snapshot, data.samples, data.forecastBuckets)[0]!.columns;
+    const columns = mobileProviderQuotaPools(data.snapshot, data.samples, data.sessionValues)[0]!.columns;
     expect(pools.map(({ id, remaining }) => [id, remaining])).toEqual([
       [LENGTH_5H, columns[0]!.pool!.remaining], [LENGTH_WEEK, columns[1]!.pool!.remaining],
     ]);
@@ -118,7 +119,7 @@ describe('buildMobileQuotaGraphs', () => {
     expect(buildMobileQuotaGraphs(data)!.pools.find(({ id }) => id === `scoped:${argon}`)?.remaining).toBe(remaining);
   });
 
-  it('uses only family spend to weight Antigravity quota and forecast', () => {
+  it('uses only family estimates and spend to weight Antigravity quota and forecast', () => {
     const provider = 'antigravity';
     const key = 'ag_summary:3p-5h';
     const data = input([25, 75].map((used) => account(String(used), [win(key, used, H, FIVE_H, { scoped: true })], { provider })));
@@ -130,6 +131,7 @@ describe('buildMobileQuotaGraphs', () => {
       ...emptyCounts(), start: NOW - H, wholeDay: false, provider, authIndex, model, client: null, requests: 1, costUsd,
     });
     data.forecastBuckets = [spend('25', 'claude', 1), spend('75', 'claude', 1)];
+    data.sessionValues = valuesOf([['25', key, 4], ['75', key, 4], ['75', 'ag_summary:gemini-5h', 40]]);
     const line = buildMobileQuotaGraphs(data)!.pools[0]!;
     expect(line).toMatchObject({ remaining: 50, windowKeys: [key] });
     data.forecastBuckets.push(spend('75', 'gemini', 9));
@@ -170,7 +172,7 @@ describe('buildMobileQuotaGraphs', () => {
     expect(line.future.at(-1)?.[0]).toBe(NOW + MAX_HORIZON_MS);
     expect(buildMobileQuotaGraphs({ ...data, forecastHours: MAX_HORIZON_MS / H })!.pools[0]!.future).toEqual(line.future);
 
-    const shares = poolShares(data.samples, credentials, WEEKLY, []);
+    const shares = poolShares(data.samples, credentials, WEEKLY, NO_SESSION_VALUES);
     const rate = sustainedForecastRate(data.samples, [], credentials, WEEKLY, shares, WEEKLY, null, NOW, data.drainLookbackHours)!;
     const short = project(credentials, WEEKLY, rate, NOW, SHORT_HORIZON_HOURS, STRATEGY, shares);
     const expected = new Map(short.points.map(({ t, remaining }) => [t, Math.round(remaining * 10) / 10]));

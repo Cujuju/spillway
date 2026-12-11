@@ -14,7 +14,7 @@ vi.mock('./settingsStore', () => ({ getSettings: () => settings, setSettings: (n
 vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true, restart, applyConfig } }));
 const thinkingMocks = vi.hoisted(() => ({ latest: vi.fn(), credentialModels: vi.fn(), useResetCredit: vi.fn() }));
 vi.mock('./usagePoller', () => ({ usage: { start: startUsage, latest: thinkingMocks.latest, useResetCredit: thinkingMocks.useResetCredit } }));
-vi.mock('./activityService', () => ({ activityLog: { call: archiveMocks.call } }));
+vi.mock('./activityService', () => ({ activityLog: { call: archiveMocks.call, on: vi.fn() } }));
 vi.mock('./archiveSync', () => ({ archiveSync: { refresh: archiveMocks.refresh, clear: archiveMocks.clear } }));
 vi.mock('./diagnosticService', () => ({ diagnosticExporter: {} }));
 vi.mock('./evalService', () => ({ evalReplay: {}, forgetEvalExport: vi.fn(), invalidateEval: vi.fn(), importEvalFile: vi.fn(), prepareEvalExport: vi.fn(), prepareEvalReplay: vi.fn(), saveEvalExport: vi.fn(), withEvalDeletion: (fn: () => Promise<unknown>) => fn() }));

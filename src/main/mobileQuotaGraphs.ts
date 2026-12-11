@@ -7,7 +7,7 @@ import { earlyResetFor, missedReadingGapMs, windowEnd } from '@shared/usageWindo
 import { poolSummary, poolWindowKey, project } from '../renderer/src/lib/forecast';
 import { sustainedForecastRate } from '../renderer/src/lib/forecastRate';
 import { pastTimeline, windowStart, type PastEntry } from '../renderer/src/lib/pastTimeline';
-import { poolShares, preparePoolEvidence } from '../renderer/src/lib/poolCapacity';
+import { poolShares, preparePoolEvidence, type SessionValues } from '../renderer/src/lib/poolCapacity';
 import { drainSeries, pastSeries, type SeriesPoint } from '../renderer/src/lib/poolHistory';
 import { appendLivePoint, dashboardProviders, durationChoices, lengthLineId, scopedChoices, scopedLineId } from '../renderer/src/lib/poolWindows';
 import { localHourStart, rhythmProfile } from '../renderer/src/lib/rhythmProfile';
@@ -84,13 +84,14 @@ function timelineEntry(entry: PastEntry, durationMs: number | null): MobilePastT
 }
 
 export function buildMobileQuotaGraphs({
-  snapshot, samples, summaries, observed, forecastBuckets, strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now, showEmails,
+  snapshot, samples, summaries, observed, forecastBuckets, sessionValues, strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now, showEmails,
 }: {
   snapshot: UsageSnapshot | null;
   samples: HistorySample[];
   summaries: WindowSummary[];
   observed: ObservedSpan[];
   forecastBuckets: ActivityBucket[];
+  sessionValues: SessionValues;
   strategy: string;
   drainLookbackHours: number;
   forecastHours: number;
@@ -103,7 +104,7 @@ export function buildMobileQuotaGraphs({
   if (!credentials.length) return undefined;
 
   const hour = localHourStart(now);
-  const evidence = preparePoolEvidence(samples, forecastBuckets, hour);
+  const evidence = preparePoolEvidence(samples, sessionValues);
   const groups = dashboardProviders(credentials).map(({ id }) => credentials.filter((c) => c.provider === id));
   const durations = durationChoices(groups).map(({ value, label }) => ({ value, label: maskEmails(label), durationMs: Number(value) }));
   const pools = groups.flatMap((group) => {
@@ -126,13 +127,12 @@ export function buildMobileQuotaGraphs({
         ...c, windows: c.windows.filter((w) => groupKeys.includes(w.key)).map((w) => ({ ...w, scoped: false })),
       })) : group;
       const buckets = groupKeys ? forecastBuckets.filter((b) => b.provider === provider && windowAppliesToModel(provider, originalKey, b.model)) : forecastBuckets;
-      const poolEvidence = groupKeys ? preparePoolEvidence(samples, buckets, hour) : evidence;
       const view = alignPoolWindows(accounts, samples, summaries, scoped);
       const rhythm = rhythmProfile(buckets, provider, hour);
       function sharesFor(key: string) {
         const select = (c: Credential) => c.windows.find((w) => hasReading(w) && view.rename(c.id, w.key) === key)?.key;
         // Keep capacity estimates in the provider's original keys, as in the quota table.
-        const original = poolShares(samples, accounts, select, buckets, poolEvidence);
+        const original = poolShares(samples, accounts, select, sessionValues, evidence);
         const shares = new Map([...original].map(([id, share]) => [id, { ...share, cost: view.renameValues(id, share.cost) }]));
         const windowKeys = [...new Set(accounts.flatMap((c) => shares.has(c.id) ? [select(c)!] : []))];
         return { shares, windowKeys };

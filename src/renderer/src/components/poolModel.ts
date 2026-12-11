@@ -5,7 +5,7 @@ import { sustainedForecastRate } from '../lib/forecastRate';
 import { poolShares, preparePoolEvidence, type AccountShare } from '../lib/poolCapacity';
 import { drainRatePerHour, drainSeries, pastSeries } from '../lib/poolHistory';
 import { appendLivePoint, keyForDuration, lengthLineId, nextResetAt, poolSegments, scopedChoices, scopedLineId, type WindowChoice } from '../lib/poolWindows';
-import { forecastAsOf, forecastBuckets, history, now, settings, windowSummaries } from '../store';
+import { forecastBuckets, history, now, sessionValues, settings, windowSummaries } from '../store';
 import { localHourStart, rhythmProfile, type RhythmProfile } from '../lib/rhythmProfile';
 
 const HOUR_MS = 3_600_000;
@@ -22,7 +22,7 @@ export interface PoolInput {
 }
 
 /** Shared across Dashboard pools and TrayIconSync so history/bucket indexing runs once per evidence change. */
-const poolEvidence = createRoot(() => createMemo(() => preparePoolEvidence(history(), forecastBuckets(), forecastAsOf())));
+const poolEvidence = createRoot(() => createMemo(() => preparePoolEvidence(history(), sessionValues())));
 /** Hourly buckets only change across local hour boundaries; coarsening avoids minute-tick rhythm recomputes. */
 const currentHour = createRoot(() => createMemo(() => localHourStart(now())));
 
@@ -55,7 +55,7 @@ function sharedPoolShares(credentials: Credential[], key: string): Map<string, A
   const cacheKey = shareInputsKey(credentials, key);
   const hit = cachedShares.get(cacheKey);
   if (hit) return hit;
-  const computed = poolShares(history(), credentials, key, forecastBuckets(), evidence);
+  const computed = poolShares(history(), credentials, key, sessionValues(), evidence);
   if (cachedShares.size >= MAX_SHARES_CACHE) cachedShares.clear();
   cachedShares.set(cacheKey, computed);
   return computed;

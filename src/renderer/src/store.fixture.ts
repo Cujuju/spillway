@@ -2,12 +2,14 @@ import { vi } from 'vitest';
 import { unwrap } from 'solid-js/store';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
 import type { PriceCatalogState } from '@shared/modelPrices';
+import type { QuotaWindowSummary } from '@shared/quotaValue';
 import type { ActivityBucketDelta, ActivityBucketSnapshot, Credential, LogLine, UsageSnapshot } from '@shared/types';
 
 // IPC clones the request before main normalizes it.
 const api = {
   setSettings: async (s: AppSettings) => normalizeSettings(structuredClone(s)),
   activityBucketSnapshot: vi.fn<(days: number | null, includeHeld?: boolean) => Promise<ActivityBucketSnapshot>>().mockResolvedValue({ held: [], forecast: [], watermark: 0 }),
+  activityPlanWindows: vi.fn<() => Promise<QuotaWindowSummary[]>>().mockResolvedValue([]),
 };
 const stubWindow = () => vi.stubGlobal('window', { api, matchMedia: () => ({ matches: true, addEventListener: () => {} }) });
 stubWindow();

@@ -51,7 +51,7 @@ export function LimitBar(props: { window: LimitWindow; cappedBy?: LimitWindow | 
       </div>
       <HoverTip title={props.window.label} rows={rows()} layout="block">
         <div class="limit-bar">
-          <div style={{ width: `${Math.min(BAR_FULL, shown() ?? 0)}%`, background: quotaColor(used(), rejected()) }} />
+          <div style={{ width: `${Math.min(BAR_FULL, shown() ?? 0)}%`, 'background-color': quotaColor(used(), rejected()) }} />
           <Show when={used() !== null && props.forecast}>
             {(f) => {
               const from = () => Math.min(at(used()!), at(f().endsAtPercent));

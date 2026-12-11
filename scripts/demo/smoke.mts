@@ -26,7 +26,7 @@ const VIEW_TAB_LABELS_JS = `[...document.querySelectorAll(${JSON.stringify(VIEW_
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
 
-async function checkKeyConsumption(cdp: Cdp): Promise<void> {
+async function checkDashboard(cdp: Cdp): Promise<void> {
   const keyButton = 'button[aria-label="Show API key consumption"]';
   const bars = 'svg[aria-label="Daily API key tokens"] path';
   const waitForSelector = (selector: string) => cdp.eval(`new Promise((resolve) => {
@@ -41,6 +41,15 @@ async function checkKeyConsumption(cdp: Cdp): Promise<void> {
     check();
   })`).catch((cause: unknown) => { throw new Error(`Waiting for ${selector}`, { cause }); });
   await waitForSelector(keyButton);
+  await waitForSelector('.pool-charts .quota-now-point');
+  const dashboard = await cdp.eval<boolean>(`(() => {
+    const shell = document.querySelector('.shell');
+    const point = document.querySelector('.pool-charts .quota-now-point');
+    const projection = point.ownerSVGElement.querySelector('.quota-projection');
+    return getComputedStyle(shell).backgroundImage.includes('radial-gradient')
+      && projection?.width.baseVal.value > 0 && point.cx.baseVal.value === projection.x.baseVal.value;
+  })()`);
+  if (!dashboard) throw new Error('Expected theme lighting and a quota projection starting at the live reading');
   await cdp.eval(`document.querySelector(${JSON.stringify(keyButton)}).click()`);
   await waitForSelector(bars);
   await cdp.eval(`document.querySelector('button[aria-label="Back to the pool chart"]').click()`);
@@ -174,7 +183,7 @@ export async function smoke(): Promise<string[]> {
     for (const page of pages) {
       const seenPage = errors.length;
       await cdp.eval(`document.querySelector('button.nav-btn[aria-label=${JSON.stringify(page)}]').click()`);
-      if (page === 'Dashboard') await checkKeyConsumption(cdp);
+      if (page === 'Dashboard') await checkDashboard(cdp);
       await sleep(PAGE_SETTLE_MS);
       if (errors.length > seenPage) throw new Error(`opening ${page}: ${errors.slice(seenPage).join('\n')}`);
       const tabs = await cdp.eval<string[]>(VIEW_TAB_LABELS_JS);

@@ -1,12 +1,12 @@
 import { ChartLine, RefreshCw, Settings2 } from '@/lib/icons';
-import { createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import { accountState } from '@shared/accountState';
 import type { Credential } from '@shared/types';
 import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
 import type { AccountForecast } from '../lib/forecast';
 import { dateTime, timeAgo } from '../lib/format';
 import { isExhausted } from '../lib/quotaColor';
-import { now, proxyStatus, setPage } from '../store';
+import { now, proxyStatus, setPage, settings } from '../store';
 import { LimitBar } from './LimitBar';
 import { HoverTip } from './ChartTip';
 import { ResetCreditButton } from './ResetCreditButton';
@@ -18,6 +18,37 @@ const ICON_PX = 13;
 
 /** Controls inside the row keep their own clicks; the rest of the row picks the account. */
 const ROW_CONTROLS = 'button, a, input, select';
+
+/** Share headings only when every visible window has the same label at its position and the bars fit on one line. */
+export function AccountList(props: { rows: Credential[]; children: JSX.Element }) {
+  const slots = createMemo(() => Math.max(1, ...props.rows.map((c) => c.windows.length)));
+  const headings = createMemo(() => {
+    const labels = props.rows.find((c) => c.windows.length === slots())?.windows.map((w) => w.label);
+    return labels && props.rows.every((c) => c.windows.every((w, i) => w.label === labels[i])) ? labels : [];
+  });
+  const [fits, setFits] = createSignal(false);
+  const measure = (el: HTMLDivElement) => {
+    const observer = new ResizeObserver(() => {
+      const first = el.firstElementChild;
+      setFits(!!first && first.getBoundingClientRect().top === el.lastElementChild?.getBoundingClientRect().top);
+    });
+    observer.observe(el);
+    onCleanup(() => observer.disconnect());
+  };
+  return (
+    <div class="account-list" classList={{ columned: headings().length > 0 && fits() }} style={{ '--limit-slots': slots() }}>
+      <Show when={headings().length}>
+        <div class="account-head">
+          <span>Account</span>
+          <div class="limits limits-heading" ref={measure}>
+            <For each={headings()}>{(label) => <span>{label} {settings().trayIcons.value}</span>}</For>
+          </div>
+        </div>
+      </Show>
+      {props.children}
+    </div>
+  );
+}
 
 /** One account in Theo's list: name, refresh and state, then limit bars. `forecastOf` gives a window's pool forecast; `onNotice` reports reset-credit outcomes. */
 export function AccountRow(props: {

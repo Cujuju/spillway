@@ -11,7 +11,7 @@ import { history, now, snapshot } from '../store';
 import { chartFrom } from './poolModel';
 import { PastWindows } from './PastWindows';
 import { QuotaChart, type QuotaSeries } from './QuotaChart';
-import { ProviderGlyph } from './ui';
+import { ProviderGlyph, Tabs } from './ui';
 
 const ICON_PX = 14;
 const FULL = 100;
@@ -21,7 +21,7 @@ const WHOLE_HISTORY = Number.NEGATIVE_INFINITY;
 const WHOLE_SHARE = { share: 1, cost: {} };
 /** The longest window takes the provider colour; shorter ones take these in turn. */
 const SHORTER_WINDOW_COLORS = ['var(--color-accent)', 'var(--color-amber)', 'var(--color-green)'];
-const TABS = ['remaining', 'past'] as const;
+const TABS = [{ value: 'remaining', label: 'Remaining quota' }, { value: 'past', label: 'Past windows' }] as const;
 
 /** Account-wide windows with data, longest first. */
 const accountWindows = (c: Credential) =>
@@ -29,7 +29,7 @@ const accountWindows = (c: Credential) =>
 
 /** One account's quota: a remaining line per window, and how its past windows ended. Replaces the pool chart while an account is picked. */
 export function AccountPanel(props: { credential: Credential; onClose: () => void }) {
-  const [tab, setTab] = persistedSignal('dashboard.accountTab', 'remaining', TABS);
+  const [tab, setTab] = persistedSignal('dashboard.accountTab', 'remaining', TABS.map((t) => t.value));
   const windows = createMemo(() => accountWindows(props.credential));
   const color = (i: number) => (i === 0 ? providerVar(props.credential.provider) : SHORTER_WINDOW_COLORS[(i - 1) % SHORTER_WINDOW_COLORS.length]!);
   const series = createMemo((): QuotaSeries[] => {
@@ -59,10 +59,7 @@ export function AccountPanel(props: { credential: Credential; onClose: () => voi
 
   return (
     <section class="summary" style={{ '--pool-color': providerVar(props.credential.provider) }}>
-      <div class="summary-tabs">
-        <button classList={{ active: tab() === 'remaining' }} onClick={() => setTab('remaining')}>Remaining quota</button>
-        <button classList={{ active: tab() === 'past' }} onClick={() => setTab('past')}>Past windows</button>
-        <span class="spacer" />
+      <Tabs class="summary-tabs" label="Account chart" value={tab()} options={TABS} onChange={setTab}>
         <div class="legend">
           <Show when={tab() === 'remaining'}>
             <For each={windows()}>{(w, i) => <span style={{ '--pool-color': color(i()) }}><span class="dot" />{w.label}</span>}</For>
@@ -75,7 +72,7 @@ export function AccountPanel(props: { credential: Credential; onClose: () => voi
             </button>
           </span>
         </div>
-      </div>
+      </Tabs>
       <Show when={windows().length} fallback={<div class="muted">No limit data for this account yet.</div>}>
         <Show
           when={tab() === 'remaining'}

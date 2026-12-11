@@ -47,7 +47,7 @@ export const ACCOUNTS: AccountSpec[] = [
     plan: null, models: ['gemini-3.5-pro'], userAgent: GEMINI_UA, windows: [],
     apiKey: { family: 'gemini', key: 'AIza-demo-not-a-real-key-7f3a', masked: 'AIza…7f3a' } },
   { id: 'antigravity-sam@example.net.json', authIndex: 'f6b8d0', provider: 'antigravity', email: 'sam@example.net', note: 'Antigravity', share: 0.05, canRefresh: true,
-    plan: null, models: ['gemini-3-flash'], userAgent: 'Antigravity/1.0.0', windows: [
+    plan: { tier: 'g1-pro-tier', type: 'g1-pro-tier', label: 'AI Pro', multiplier: null }, models: ['gemini-3-flash'], userAgent: 'Antigravity/1.0.0', windows: [
       { key: 'ag_gemini', label: 'Gemini', seconds: null, cadence: null, simulatedSeconds: FIVE_HOURS_S, scoped: true, cost: 4 },
       { key: 'ag_claude', label: 'Claude', seconds: null, cadence: null, simulatedSeconds: WEEK_S, scoped: true, cost: 0.8 },
     ] },

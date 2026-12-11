@@ -3,9 +3,9 @@ import { createComputed, createRoot } from 'solid-js';
 import { emptyCounts } from '@shared/activityCounts';
 import type { ActivityBucket, ActivityBucketSnapshot } from '@shared/types';
 import { summariesOf } from './lib/sessionValues.fixture';
-import { api, cred, store } from './store.fixture';
+import { api, cred, snap, store } from './store.fixture';
 
-const { activityBuckets, forecastBuckets, holdActivityDays, history, now, setHistory, setNow } = store;
+const { activityBuckets, forecastBuckets, holdActivityDays, history, now, sessionValues, setHistory, setNow, setSnapshot } = store;
 const { createPoolModel, poolRemaining } = await import('./components/poolModel');
 
 describe('forecast activity evidence', () => {
@@ -74,5 +74,30 @@ describe('forecast activity evidence', () => {
       expect(forecastBuckets()).toEqual(latest.forecast);
       expect(observed).toHaveLength(2);
     } finally { dispose(); holdActivityDays(31); await Promise.resolve(); }
+  });
+
+  it('refreshes Plans estimates when the account set changes or history is cleared', async () => {
+    const previousHistory = history();
+    api.activityPlanWindows.mockClear().mockResolvedValue(summariesOf([['a', '5h', 2]]));
+    try {
+      setSnapshot(snap(cred('a', 10)));
+      await Promise.resolve();
+      expect(api.activityPlanWindows).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(sessionValues().size).toBe(1);
+      setSnapshot(snap(cred('a', 20)));
+      expect(api.activityPlanWindows).toHaveBeenCalledTimes(1);
+      api.activityPlanWindows.mockResolvedValue([]);
+      setHistory([{ at: new Date(0).toISOString(), used: { a: { '5h': 0 } } }]);
+      setHistory([]);
+      expect(api.activityPlanWindows).toHaveBeenCalledTimes(3);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(sessionValues().size).toBe(0);
+    } finally {
+      api.activityPlanWindows.mockResolvedValue([]);
+      setSnapshot(null);
+      setHistory(previousHistory);
+    }
   });
 });

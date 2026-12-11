@@ -227,7 +227,7 @@ export function createActivityBucketStore(
 
   return {
     activityBuckets, setActivityBuckets, activityBucketStatus, liveActivityVersion, setLiveActivityVersion,
-    forecastBuckets, setForecastBuckets, sessionValues,
+    forecastBuckets, setForecastBuckets, sessionValues, refreshSessionValues: loadSessionValues,
     holdActivityDays, subscribeActivityBuckets, start, reload, reveal, tick, hide: clearBucketRetry,
   };
 }

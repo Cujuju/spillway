@@ -228,6 +228,15 @@ describe('measured session sizes', () => {
     expect(shares.get('b')!.share).toBeCloseTo(60 / 120);
     expect(shares.get('c')!.share).toBeCloseTo(40 / 120);
   });
+  it('sizes a scoped Antigravity group from its own 5-hour estimate', () => {
+    const group = (id: string, used: number): Credential => ({ ...account(id, null), provider: 'antigravity', windows: [
+      { ...account(id, null).windows[0]!, key: 'ag_summary:gemini-5h', usedPercent: 0 },
+      { ...account(id, null).windows[0]!, key: 'ag_summary:3p-5h', usedPercent: used, scoped: true },
+    ] });
+    const creds = [group('a', 25), group('b', 75)];
+    const shares = poolShares([], creds, 'ag_summary:3p-5h', valuesOf([['a', 'ag_summary:3p-5h', 4], ['b', 'ag_summary:3p-5h', 12]]));
+    expect(shares.get('b')!.share).toBeCloseTo(12 / 16);
+  });
   it('keeps the published multiple over a measurement', () => {
     const values = valuesOf([['max', 'five_hour', 200], ['pro', 'five_hour', 10]]);
     expect(poolShares([], [account('max', MAX_5X), account('pro', PRO)], 'five_hour', values).get('max')!.share).toBeCloseTo(5 / 6);

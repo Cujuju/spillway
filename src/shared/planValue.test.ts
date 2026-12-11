@@ -20,10 +20,11 @@ describe('isSubscriptionLogin', () => {
   };
   const plan = account('max').plan;
   it.each([
-    ['Vertex service account', { plan: null, windows: [] }, false],
-    ['Antigravity login with a quota window', { plan: null, windows: [quotaWindow] }, true],
-    ['login with a plan', { plan, windows: [] }, true],
-    ['API key with a plan and quota window', { apiKey: { masked: '***', success: 0, failed: 0 }, plan, windows: [quotaWindow] }, false],
+    ['Vertex service account', { provider: 'vertex', plan: null, windows: [] }, false],
+    ['Antigravity login before its first quota lookup', { provider: 'antigravity', plan: null, windows: [] }, true],
+    ['unlisted provider login with a quota window', { provider: 'kimi', plan: null, windows: [quotaWindow] }, true],
+    ['unlisted provider login with a plan', { provider: 'kimi', plan, windows: [] }, true],
+    ['API key with a plan and quota window', { apiKey: { masked: '***', success: 0, failed: 0 }, provider: 'claude', plan, windows: [quotaWindow] }, false],
   ])('classifies %s', (_label, credential, expected) => {
     expect(isSubscriptionLogin(credential)).toBe(expected);
   });

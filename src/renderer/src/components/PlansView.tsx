@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js';
 import { Gauge, Settings2 } from '@/lib/icons';
 import { PLAN_PRICES_CHECKED } from '@shared/planPrices';
-import type { PlanValueReport, PlanValueRow, PlanValueTotals } from '@shared/planValue';
+import type { PlanValueGroup, PlanValueReport, PlanValueRow, PlanValueTotals } from '@shared/planValue';
 import { MONTH_FROM_WEEK, type QuotaWindowEstimate } from '@shared/quotaValue';
 import { appLocale } from '@shared/timeFormat';
 import { providerLabel } from '@shared/trayValues';
@@ -18,6 +18,8 @@ const DOLLAR_DIGITS = 0;
 const MULTIPLE_DIGITS = 1;
 const SESSIONS_DIGITS = 1;
 const DASH = '—';
+/** A value multiple under 1× means paying the API per request would cost less than the plan. */
+const BREAK_EVEN = 1;
 const NO_ESTIMATE = 'Not enough clean history yet: the window must move a few percent while the proxy logs its requests.';
 
 const multiple = (v: number | null) => (v === null ? DASH : `${v.toLocaleString(appLocale(), { maximumFractionDigits: MULTIPLE_DIGITS })}×`);
@@ -73,9 +75,11 @@ function MonthCell(props: { v: PlanValueRow | PlanValueTotals }) {
         <HoverTip title="This month" rows={rows()} note={props.v.projectedMonthUsd === null ? 'Projection starts after the month’s first full day.' : undefined}>
           {dollars(props.v.projectedMonthUsd ?? props.v.monthToDateUsd)}
         </HoverTip>
-        <span class="plans-month-track" aria-hidden="true">
-          <span class="plans-month-fill" style={{ width: barWidth(props.v.projectedShare ?? 0) }} />
-        </span>
+        <Show when={props.v.projectedShare !== null}>
+          <span class="plans-month-track" aria-hidden="true">
+            <span class="plans-month-fill" style={{ width: barWidth(props.v.projectedShare!) }} />
+          </span>
+        </Show>
       </div>
     </td>
   );
@@ -96,11 +100,20 @@ function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | 
       </Show>
       <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : props.v.sessionsPerWeek.toLocaleString(appLocale(), { maximumFractionDigits: SESSIONS_DIGITS })}</td>
       <td class="tabular num">{dollars(props.v.monthlyCapacityUsd)}</td>
-      <td class="tabular num plans-multiple" title={'valued' in props.v ? coverage(props.v) : undefined}>{multiple(props.v.valueMultiple)}</td>
+      <td class="tabular num plans-multiple" classList={{ below: props.v.valueMultiple !== null && props.v.valueMultiple < BREAK_EVEN }}
+        title={('valued' in props.v ? coverage(props.v) : undefined) ?? (props.v.valueMultiple !== null && props.v.valueMultiple < BREAK_EVEN ? 'The API would cost less than this plan' : undefined)}>
+        {multiple(props.v.valueMultiple)}
+      </td>
       <MonthCell v={props.v} />
     </>
   );
 }
+
+function AccountCells(props: { a: PlanValueRow }) {
+  return <ValueCells v={props.a} price={props.a.price?.usdPerMonth ?? null} overridden={props.a.price?.source === 'override'} buckets={{ fiveHour: props.a.fiveHour, weekly: props.a.weekly }} />;
+}
+
+const planName = (g: PlanValueGroup) => `${providerLabel(g.provider)} ${g.planLabel ?? '(plan not reported)'}`;
 
 function Stat(props: { label: string; value: string; sub: string; title?: string; lead?: boolean }) {
   return (
@@ -167,24 +180,38 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
                   <For each={r().groups}>
                     {(g) => (
                       <>
-                        <tr class="group-row">
-                          <td>
-                            <div class="cell-name">
-                              <ProviderGlyph provider={g.provider} size="sm" />
-                              <span>{providerLabel(g.provider)} {g.planLabel ?? 'unknown plan'}</span>
-                              <span class="plans-count">{plural(g.total.accounts, 'account', 'accounts')}</span>
-                            </div>
-                          </td>
-                          <ValueCells v={g.total} price={g.total.priceUsd} />
-                        </tr>
-                        <For each={g.rows}>
-                          {(a) => (
-                            <tr class="child-row">
-                              <td class="fill" title={a.label}><div class="cell-name"><span>{a.label}</span></div></td>
-                              <ValueCells v={a} price={a.price?.usdPerMonth ?? null} overridden={a.price?.source === 'override'} buckets={{ fiveHour: a.fiveHour, weekly: a.weekly }} />
-                            </tr>
-                          )}
-                        </For>
+                        {/* A one-account plan is a single row: its subtotal would repeat the account. */}
+                        <Show when={g.rows.length > 1} fallback={
+                          <tr>
+                            <td class="fill" title={g.rows[0]!.label}>
+                              <div class="cell-name">
+                                <ProviderGlyph provider={g.provider} size="sm" />
+                                <span>{planName(g)}</span>
+                                <span class="plans-account">{g.rows[0]!.label}</span>
+                              </div>
+                            </td>
+                            <AccountCells a={g.rows[0]!} />
+                          </tr>
+                        }>
+                          <tr class="group-row">
+                            <td>
+                              <div class="cell-name">
+                                <ProviderGlyph provider={g.provider} size="sm" />
+                                <span>{planName(g)}</span>
+                                <span class="plans-account">{plural(g.total.accounts, 'account', 'accounts')}</span>
+                              </div>
+                            </td>
+                            <ValueCells v={g.total} price={g.total.priceUsd} />
+                          </tr>
+                          <For each={g.rows}>
+                            {(a) => (
+                              <tr class="child-row">
+                                <td class="fill" title={a.label}><div class="cell-name"><span>{a.label}</span></div></td>
+                                <AccountCells a={a} />
+                              </tr>
+                            )}
+                          </For>
+                        </Show>
                       </>
                     )}
                   </For>

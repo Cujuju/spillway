@@ -31,13 +31,17 @@
   flex: 1;
 }
 
-.plans-count {
+.plans-account {
   font-weight: 400;
   color: var(--color-text-muted);
 }
 
 .plans-multiple {
   font-weight: 600;
+}
+/* Under 1×: the API would cost less than the plan. */
+.plans-multiple.below {
+  color: var(--color-amber);
 }
 .plans-override {
   color: var(--color-text-muted);
@@ -86,4 +90,9 @@
 }
 .plans-empty p {
   margin: var(--spacing-1) 0 0;
+}
+
+/* Settings → Plan prices: the dated-source note under the provider groups. */
+.plan-prices-note {
+  margin: var(--spacing-1) var(--spacing-1) 0;
 }

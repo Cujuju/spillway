@@ -1,11 +1,11 @@
 import { localDay } from './activityCounts';
-import { planPrice, type PlanPrice } from './planPrices';
+import { SUBSCRIPTION_PROVIDERS, planPrice, type PlanPrice } from './planPrices';
 import { bestWindowPerAccount, monthlyFromWeekly, type QuotaWindowEstimate, type QuotaWindowSummary } from './quotaValue';
 import type { Credential, CredentialPlan } from './types';
 
-/** A subscription login: no API key, and the provider reports a plan or quota windows (usage-billed service accounts report neither). */
-export function isSubscriptionLogin(c: Pick<Credential, 'apiKey' | 'plan' | 'windows'>): boolean {
-  return !c.apiKey && (c.plan !== null || c.windows.length > 0);
+/** A subscription login: no API key, and a subscription provider, a reported plan or quota windows (usage-billed service accounts have none). */
+export function isSubscriptionLogin(c: Pick<Credential, 'apiKey' | 'provider' | 'plan' | 'windows'>): boolean {
+  return !c.apiKey && (SUBSCRIPTION_PROVIDERS.has(c.provider) || c.plan !== null || c.windows.length > 0);
 }
 
 export interface PlanAccountInput {

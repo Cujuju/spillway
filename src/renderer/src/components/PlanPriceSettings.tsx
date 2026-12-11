@@ -51,16 +51,14 @@ export function PlanPriceSettings() {
   });
   return (
     <>
-      <SettingsGroup>
-        <p class="list-row-help muted">Bundled prices are US monthly list prices, checked {dayLabel(PLAN_PRICES_CHECKED)}. Set your own when you pay something else: annual billing, a team seat, or another currency.</p>
-      </SettingsGroup>
-      <For each={byProvider()} fallback={<SettingsGroup><p class="list-row-help muted">No subscription accounts yet.</p></SettingsGroup>}>
+      <For each={byProvider()} fallback={<SettingsGroup><p class="list-row-help muted">No subscription logins yet. Add one on the Providers page.</p></SettingsGroup>}>
         {([provider, accounts]) => (
           <SettingsGroup title={providerLabel(provider)}>
             <For each={accounts}>{(a) => <PriceRow account={a} />}</For>
           </SettingsGroup>
         )}
       </For>
+      <p class="list-row-help muted plan-prices-note">Bundled prices are US monthly list prices, checked {dayLabel(PLAN_PRICES_CHECKED)}. Set your own for annual billing, a team seat, or another currency.</p>
     </>
   );
 }

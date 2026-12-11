@@ -228,14 +228,21 @@ describe('measured session sizes', () => {
     expect(shares.get('b')!.share).toBeCloseTo(60 / 120);
     expect(shares.get('c')!.share).toBeCloseTo(40 / 120);
   });
-  it('sizes a scoped Antigravity group from its own 5-hour estimate', () => {
+  it('sizes and caps a scoped Antigravity group only by its own windows', () => {
     const group = (id: string, used: number): Credential => ({ ...account(id, null), provider: 'antigravity', windows: [
       { ...account(id, null).windows[0]!, key: 'ag_summary:gemini-5h', usedPercent: 0 },
+      { ...account(id, null).windows[1]!, key: 'ag_summary:gemini-weekly', usedPercent: 95 },
       { ...account(id, null).windows[0]!, key: 'ag_summary:3p-5h', usedPercent: used, scoped: true },
     ] });
     const creds = [group('a', 25), group('b', 75)];
-    const shares = poolShares([], creds, 'ag_summary:3p-5h', valuesOf([['a', 'ag_summary:3p-5h', 4], ['b', 'ag_summary:3p-5h', 12]]));
+    // Gemini weekly moved alongside the third-party window; it must not cap that pool.
+    const samples = [
+      at(NOW - H, { a: { 'ag_summary:3p-5h': 5, 'ag_summary:gemini-weekly': 90 } }),
+      at(NOW, { a: { 'ag_summary:3p-5h': 25, 'ag_summary:gemini-weekly': 95 } }),
+    ];
+    const shares = poolShares(samples, creds, 'ag_summary:3p-5h', valuesOf([['a', 'ag_summary:3p-5h', 4], ['b', 'ag_summary:3p-5h', 12]]));
     expect(shares.get('b')!.share).toBeCloseTo(12 / 16);
+    expect(Object.keys(shares.get('a')!.cost)).toEqual(['ag_summary:3p-5h']);
   });
   it('keeps the published multiple over a measurement', () => {
     const values = valuesOf([['max', 'five_hour', 200], ['pro', 'five_hour', 10]]);

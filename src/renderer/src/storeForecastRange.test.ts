@@ -90,7 +90,9 @@ describe('forecast activity evidence', () => {
       api.activityPlanWindows.mockResolvedValue([]);
       setHistory([{ at: new Date(0).toISOString(), used: { a: { '5h': 0 } } }]);
       setHistory([]);
-      expect(api.activityPlanWindows).toHaveBeenCalledTimes(3);
+      // Same-tick changes share one scan.
+      await Promise.resolve();
+      expect(api.activityPlanWindows).toHaveBeenCalledTimes(2);
       await Promise.resolve();
       await Promise.resolve();
       expect(sessionValues().size).toBe(0);

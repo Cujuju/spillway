@@ -83,12 +83,18 @@ export function createActivityBucketStore(
   }
 
   let sessionValuesRequest = 0;
-  /** Loads with each forecast refresh; a failure keeps the previous values until the next one. */
+  let sessionValuesQueued = false;
+  /** Loads with each forecast refresh; same-tick requests share one scan, and a failure keeps the previous values. */
   function loadSessionValues(): void {
-    const request = ++sessionValuesRequest;
-    void api.activityPlanWindows().then((summaries) => {
-      if (request === sessionValuesRequest) setSessionValues(toSessionValues(summaries));
-    }, (err: unknown) => console.error('[activity] plan windows failed to load:', err));
+    if (sessionValuesQueued) return;
+    sessionValuesQueued = true;
+    queueMicrotask(() => {
+      sessionValuesQueued = false;
+      const request = ++sessionValuesRequest;
+      void api.activityPlanWindows().then((summaries) => {
+        if (request === sessionValuesRequest) setSessionValues(toSessionValues(summaries));
+      }, (err: unknown) => console.error('[activity] plan windows failed to load:', err));
+    });
   }
 
   const loadActivity = (wantsForecast: boolean, forceHeld = false) => {

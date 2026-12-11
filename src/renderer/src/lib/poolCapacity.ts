@@ -28,10 +28,15 @@ export interface PoolEvidence {
   consumed(id: string, key: string): number;
 }
 
+/** Windows that can bound `key`: its Antigravity group's pair, else every window. */
+function boundingWindows(c: Credential, key: string): LimitWindow[] {
+  const group = ANTIGRAVITY_GROUP.exec(key)?.[1];
+  return group === undefined ? c.windows : c.windows.filter((w) => w.key === `${group}-5h` || w.key === `${group}-weekly`);
+}
+
 /** The session window for `key`: its Antigravity group's 5-hour window, else the shortest account-wide window with a known length. */
 function sessionWindow(c: Credential, key: string): LimitWindow | null {
-  const group = ANTIGRAVITY_GROUP.exec(key)?.[1];
-  const grouped = group === undefined ? undefined : c.windows.find((w) => w.key === `${group}-5h` && w.durationMs !== null);
+  const grouped = ANTIGRAVITY_GROUP.test(key) ? boundingWindows(c, key).find((w) => w.key.endsWith('-5h') && w.durationMs !== null) : undefined;
   if (grouped) return grouped;
   let best: LimitWindow | null = null;
   for (const w of c.windows) {
@@ -144,7 +149,7 @@ export function poolShares(samples: HistorySample[], credentials: Credential[], 
   for (const c of accounts) {
     const session = sessionOf(c);
     const ratios = new Map<string, number>();
-    for (const w of c.windows) {
+    for (const w of boundingWindows(c, keys.get(c.id)!)) {
       const r = session && w.key !== session.key ? measuredRatio(evidence, c.id, session.key, w.key) : null;
       if (r !== null) ratios.set(w.key, r);
     }
@@ -163,7 +168,7 @@ export function poolShares(samples: HistorySample[], credentials: Credential[], 
   // Unknown ratios keep plan weighting; remaining quota cannot be converted, but exhaustion still blocks use.
   const sizes = new Map(accounts.map((c) => {
     const multiplier = session.get(c.id)!;
-    return [c.id, new Map(c.windows.map((w) => {
+    return [c.id, new Map(boundingWindows(c, keys.get(c.id)!).map((w) => {
       const ratio = ratioFor(c, w.key);
       return [w.key, { size: multiplier * (ratio ?? 1), known: ratio !== null }] as const;
     }))] as const;

@@ -51,6 +51,8 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
 /** Plans estimates scan every retained request; reuse them as long as the desktop's hourly forecast refresh does. */
 const SESSION_VALUES_MAX_AGE_MS = 3_600_000;
 let cachedValues: { key: string; at: number; values: Promise<SessionValues> } | undefined;
+// Clearing or importing Activity history changes every estimate.
+activityLog.on('reset', () => { cachedValues = undefined; });
 
 /** Session values for pool sizing, rebuilt when the account set changes or history is cleared. */
 function mobileSessionValues(): Promise<SessionValues> {

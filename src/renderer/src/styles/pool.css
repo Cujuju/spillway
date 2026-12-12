@@ -28,10 +28,7 @@
   padding: var(--pool-card-head-inset) calc(var(--pool-line-edge) + var(--pool-line-inset)) var(--pool-line-edge);
   border: var(--border-width) solid var(--glass-rim);
   border-radius: var(--radius-card);
-  background:
-    var(--glass-sheen),
-    linear-gradient(110deg, color-mix(in srgb, var(--pool-color, transparent) 13%, transparent), transparent 77%),
-    var(--glass-panel);
+  background: var(--glass-sheen), var(--pool-wash, none), var(--glass-panel);
   box-shadow: var(--glass-shadow);
   color: var(--color-text);
   font: inherit;
@@ -107,7 +104,6 @@
   border: 0;
   border-radius: var(--radius-btn);
   background: none;
-  color: var(--color-text-muted);
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
@@ -127,17 +123,22 @@
   font-weight: 600;
   font-size: var(--text-md);
 }
+.pool-card-more,
+.pool-card-empty,
+.pool-card-plans,
+.pool-card-rate,
+.pool-line {
+  color: var(--pool-secondary);
+}
 .pool-card-plans {
   min-width: 0;
   font-size: var(--text-body);
-  color: var(--color-text-secondary);
 }
-/* Same size and colour as the rows' run-out forecast. */
+/* Same size as the rows' run-out forecast. */
 .pool-card-rate {
   flex-shrink: 0;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
 }
 /*
  * Bleeds into the card padding so the highlight has room around the text, which stays aligned with
@@ -155,7 +156,6 @@
   border: 0;
   border-radius: var(--radius-btn);
   background: none;
-  color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   text-align: left;
@@ -193,7 +193,7 @@
   color: var(--color-text-secondary);
 }
 .pool-line.chosen .pool-line-pct {
-  color: color-mix(in srgb, var(--pool-color) 62%, var(--color-text));
+  color: var(--pool-selected-percent);
 }
 .pool-line-reset {
   text-align: right;
@@ -209,7 +209,7 @@
   height: var(--bar-height);
 }
 .pool-line:not(.chosen) .pool-segments {
-  opacity: 0.74;
+  opacity: 0.86;
 }
 .pool-segments > span {
   flex-basis: 0;

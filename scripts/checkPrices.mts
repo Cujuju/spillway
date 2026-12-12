@@ -112,16 +112,22 @@ export function parseAnthropic(md: string): Page {
   return page;
 }
 
+/** Flex is a subsection of the Batch pricing data, after the Batch table. */
+const FLEX = '#### Flex';
 const ULTRAFAST = '### Ultrafast pricing data';
-const ULTRAFAST_PROMOTION = '### Ultrafast promotion pricing data';
-const ULTRAFAST_LIST = '### Ultrafast list pricing data';
+/** "Promotional Ultrafast pricing for GPT-6.2 Astra and Sol ends February 28, 2027 (Pacific time)." */
+const PROMOTION_END = new RegExp(`Promotional Ultrafast pricing .*? ends (${MONTHS.join('|')}) (\\d{1,2}), (\\d{4}) \\(Pacific time\\)`);
+/** "Starting March 1, Ultrafast costs 6× the Standard rate for these models." */
+const LIST_MULTIPLIER = /Ultrafast costs (\d+(?:\.\d+)?)× the Standard rate/;
 
-/** The ISO day in "starting <Month D, YYYY> (Pacific time)". */
-function pacificStartDay(text: string): string {
-  const m = text.match(new RegExp(`starting (${MONTHS.join('|')}) (\\d{1,2}), (\\d{4}) \\(Pacific time\\)`));
-  if (!m) throw new Error('Ultrafast list start day not found');
-  return `${m[3]}-${String(MONTHS.indexOf(m[1]!) + 1).padStart(2, '0')}-${m[2]!.padStart(2, '0')}`;
+/** The ISO day after the promotion's last Pacific day, when list rates start. */
+function listStartDay(m: RegExpMatchArray): string {
+  return new Date(Date.UTC(Number(m[3]), MONTHS.indexOf(m[1]!), Number(m[2]) + 1)).toISOString().slice(0, 10);
 }
+
+const scaled = (rates: PageRates, k: number): PageRates => ({ input: rates.input * k, output: rates.output * k,
+  cacheRead: rates.cacheRead === null ? null : rates.cacheRead * k, cacheWrite: rates.cacheWrite === null ? null : rates.cacheWrite * k,
+  cacheWriteLong: rates.cacheWriteLong === null ? null : rates.cacheWriteLong * k });
 
 export function parseOpenAI(md: string): Page {
   const page = parseOpenAITables(section(md, '### Standard pricing data'));
@@ -130,21 +136,25 @@ export function parseOpenAI(md: string): Page {
     if (!entry) throw new Error(`OpenAI ${tier} model absent from standard table: ${id}`);
     return entry;
   };
-  for (const [tier, heading] of [['flex', '### Flex pricing data'], ['fast', '### Fast pricing data'], ['ultrafast', ULTRAFAST]] as const) {
+  for (const [tier, heading] of [['flex', FLEX], ['fast', '### Fast pricing data'], ['ultrafast', ULTRAFAST]] as const) {
     for (const [id, price] of parseOpenAITables(section(md, heading))) {
       const entry = listed(id, tier);
       entry.tiers = { ...entry.tiers, [tier]: price };
     }
   }
-  // A promotion is the Ultrafast price in effect; its list table starts on the day the Ultrafast section names.
-  const promotion = optionalSection(md, ULTRAFAST_PROMOTION);
-  if (promotion !== null) {
-    const from = pacificStartDay(section(md, ULTRAFAST));
-    for (const [id, price] of parseOpenAITables(promotion)) {
-      const entry = listed(id, 'ultrafast promotion');
-      entry.tiers = { ...entry.tiers, ultrafast: price };
+  // The Ultrafast table lists promotional rates in effect; models off the stated multiple move to it the day after the promotion ends.
+  const ultrafast = section(md, ULTRAFAST);
+  const end = ultrafast.match(PROMOTION_END);
+  if (end) {
+    const multiplier = ultrafast.match(LIST_MULTIPLIER);
+    if (!multiplier) throw new Error('Ultrafast list multiplier not found');
+    const k = Number(multiplier[1]);
+    const from = listStartDay(end);
+    for (const entry of page.values()) {
+      const current = entry.tiers?.ultrafast;
+      if (!current || Math.abs(current.rates.input - entry.rates.input * k) <= SAME_PRICE_EPSILON) continue;
+      entry.next = { from, tiers: { ultrafast: { rates: scaled(entry.rates, k), ...entry.long && { long: scaled(entry.long, k) } } } };
     }
-    for (const [id, price] of parseOpenAITables(section(md, ULTRAFAST_LIST))) listed(id, 'ultrafast list').next = { from, tiers: { ultrafast: price } };
   }
   return page;
 }

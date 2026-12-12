@@ -50,13 +50,13 @@ export function LimitBar(props: { window: LimitWindow; cappedBy?: LimitWindow | 
         </span>
       </div>
       <HoverTip title={props.window.label} rows={rows()} layout="block">
-        <div class="limit-bar">
-          <div style={{ width: `${Math.min(BAR_FULL, shown() ?? 0)}%`, 'background-color': quotaColor(used(), rejected()) }} />
+        <div class="limit-bar" style={{ '--quota-color': quotaColor(used(), rejected()) }}>
+          <div style={{ width: `${Math.min(BAR_FULL, shown() ?? 0)}%` }} />
           <Show when={used() !== null && props.forecast}>
             {(f) => {
               const from = () => Math.min(at(used()!), at(f().endsAtPercent));
               const to = () => Math.max(at(used()!), at(f().endsAtPercent));
-              return <span class="pace-forecast" classList={{ 'runs-out': runsOut() }} style={{ left: `${from()}%`, width: `${to() - from()}%` }} />;
+              return <span class="pace-forecast" classList={{ used: unit() === 'used' }} style={{ left: `${from()}%`, width: `${to() - from()}%` }} />;
             }}
           </Show>
           <Show when={pace()}>{(p) => <span class="pace-tick" style={{ left: `${at(p().elapsedPercent)}%` }} />}</Show>

@@ -162,7 +162,7 @@
 /* Visible overflow lets the pace tick stand proud of the bar. */
 .limit-bar {
   position: relative;
-  height: var(--bar-height);
+  height: var(--quota-bar-height);
   border-radius: var(--radius-pill);
   background: var(--color-surface-input);
   margin: var(--spacing-2) 0;
@@ -180,16 +180,16 @@
 }
 /* Forecast: striped span to the projected figure at reset. */
 .pace-forecast {
-  --pace-stripe: 3px;
-  --pace-stripe-color: color-mix(in srgb, var(--color-text) 45%, transparent);
+  --hatch-gap: 3px;
+  --hatch-width: 2px;
   position: absolute;
   top: 0;
   height: 100%;
-  background: repeating-linear-gradient(90deg, var(--pace-stripe-color) 0 var(--pace-stripe), transparent var(--pace-stripe) calc(2 * var(--pace-stripe)));
+  border-radius: inherit;
+  background: repeating-linear-gradient(
+    115deg, transparent 0 var(--hatch-gap), var(--quota-hatch) var(--hatch-gap) calc(var(--hatch-gap) + var(--hatch-width))
+  );
   transition: left var(--duration-bar) ease, width var(--duration-bar) ease;
-}
-.pace-forecast.runs-out {
-  --pace-stripe-color: var(--color-red);
 }
 /* Right of the reset caption, same row; truncates before the reset does. */
 .limit-forecast {
@@ -204,7 +204,7 @@
 }
 .limit-bar > div {
   height: 100%;
-  background-image: var(--glass-meter);
+  background: var(--quota-sheen), var(--quota-fill);
   border-radius: var(--radius-pill);
   transition: width var(--duration-bar) ease, background-color var(--duration-bar) ease;
 }

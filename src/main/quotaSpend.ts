@@ -1,81 +1,76 @@
-import { localDay } from '@shared/activityCounts';
-import { billingTier, tokenCost } from '@shared/modelPrices';
 import { isFableModel, windowAppliesToModel } from '@shared/quotaValue';
-import type { Db } from './activityDb';
-
-/** Allow one minute after a request finishes for quota telemetry to reflect its usage. */
-const QUOTA_REPORTING_LAG_MS = 60_000;
 
 export interface SpendEvent { atMs: number; settledAtMs: number; provider: string; model: string; costUsd: number | null }
 export type SpendFilter = 'all' | 'non-fable-only' | 'fable-only';
-interface RawRequestRow {
-  at: string | null; authIndex: string | null; provider: string | null; model: string | null;
-  latencyMs: number | null;
-  costUsd: number | null; inputTokens: number | null; outputTokens: number | null;
-  cachedTokens: number | null; cacheWriteTokens: number | null; cacheWrite1hTokens: number | null;
-  cacheWriteLongTokens: number | null; tier: string | null;
-}
+/** One account's spend in `[fromMs, toMs]`. `events` (sorted by start) may reach past the range; never mutated, so indexes keyed by it stay valid. */
+export interface AccountSpend { events: readonly SpendEvent[]; fromMs: number; toMs: number }
 
-/** First index with `events[i].atMs > targetMs` (upper bound). */
-function firstAfter(events: readonly SpendEvent[], targetMs: number): number {
-  let lo = 0, hi = events.length;
+/** First index whose item is not `before` the target; `list` is sorted so `before` holds for a prefix. */
+function firstIndex<T>(list: readonly T[], before: (item: T) => boolean): number {
+  let lo = 0, hi = list.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (events[mid]!.atMs <= targetMs) lo = mid + 1;
+    if (before(list[mid]!)) lo = mid + 1;
     else hi = mid;
   }
   return lo;
 }
+/** First index with `events[i].atMs > targetMs` (upper bound). */
+export const firstAfter = (events: readonly SpendEvent[], targetMs: number): number => firstIndex(events, (e) => e.atMs <= targetMs);
+/** First index with `events[i].atMs >= targetMs` (lower bound). */
+export const firstAtOrAfter = (events: readonly SpendEvent[], targetMs: number): number => firstIndex(events, (e) => e.atMs < targetMs);
 
-/** Loads retained request costs in `[fromMs, toMs]` indexed by `authIndex` and sorted by timestamp. */
-export function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndices: ReadonlySet<string>): Map<string, SpendEvent[]> {
-  const byAuth = new Map<string, SpendEvent[]>();
-  if (authIndices.size === 0 || fromMs > toMs) return byAuth;
-  const sql = `SELECT json_extract(event, '$.at') AS at, json_extract(event, '$.authIndex') AS authIndex,
-    json_extract(event, '$.provider') AS provider, coalesce(json_extract(event, '$.effectiveModel'), json_extract(event, '$.model')) AS model,
-    json_extract(event, '$.latencyMs') AS latencyMs,
-    json_extract(event, '$.costUsd') AS costUsd, json_extract(event, '$.inputTokens') AS inputTokens,
-    json_extract(event, '$.outputTokens') AS outputTokens, json_extract(event, '$.cachedTokens') AS cachedTokens,
-    json_extract(event, '$.cacheWriteTokens') AS cacheWriteTokens, json_extract(event, '$.cacheWrite1hTokens') AS cacheWrite1hTokens,
-    json_extract(event, '$.cacheWriteLongTokens') AS cacheWriteLongTokens, json_extract(event, '$.tier') AS tier
-    FROM requests WHERE day >= ? AND day <= ?`;
-  const rows = db.prepare(sql).all(localDay(fromMs), localDay(toMs)) as RawRequestRow[];
-  for (const r of rows) {
-    if (!r.authIndex || !authIndices.has(r.authIndex) || !r.at || !r.provider || !r.model) continue;
-    const atMs = Date.parse(r.at);
-    if (!Number.isFinite(atMs) || atMs < fromMs || atMs > toMs) continue;
-    const tier = billingTier(r.tier);
-    const costUsd = typeof r.costUsd === 'number' && Number.isFinite(r.costUsd)
-      ? r.costUsd
-      : tokenCost(r.provider, r.model, r.at, {
-          inputTokens: r.inputTokens ?? 0, outputTokens: r.outputTokens ?? 0, cachedTokens: r.cachedTokens ?? 0,
-          cacheWriteTokens: r.cacheWriteTokens ?? 0, cacheWrite1hTokens: r.cacheWrite1hTokens, cacheWriteLongTokens: r.cacheWriteLongTokens, tier,
-        })?.usd ?? null;
-    let list = byAuth.get(r.authIndex);
-    if (!list) { list = []; byAuth.set(r.authIndex, list); }
-    const durationMs = Number.isFinite(r.latencyMs) && r.latencyMs! > 0 ? r.latencyMs! : 0;
-    list.push({ atMs, settledAtMs: atMs + durationMs + QUOTA_REPORTING_LAG_MS, provider: r.provider, model: r.model, costUsd });
-  }
-  for (const list of byAuth.values()) list.sort((a, b) => a.atMs - b.atMs);
-  return byAuth;
+/** Tests each distinct model once: an account's requests repeat a few model names, mostly in runs. */
+function memoByModel(test: (model: string) => boolean): (model: string) => boolean {
+  const known = new Map<string, boolean>();
+  let lastModel: string | undefined, lastResult = false;
+  return (model) => {
+    if (model === lastModel) return lastResult;
+    let result = known.get(model);
+    if (result === undefined) { result = test(model); known.set(model, result); }
+    lastModel = model; lastResult = result;
+    return result;
+  };
 }
 
-/** Sums matching API spend in `(fromMs, toMs]`; splits Fable vs non-Fable when requested. */
-export function intervalSpend(
-  events: readonly SpendEvent[],
-  provider: string,
-  windowKey: string,
-  fromMs: number,
-  toMs: number,
-): { usd: number; fableUsd: number; nonFableUsd: number; unpriced: boolean } {
+type PricedEvent = SpendEvent & { costUsd: number };
+/** A window's events from one account list, and its pending-spend orders per filter. */
+interface WindowIndex {
+  events: SpendEvent[];
+  fable: (model: string) => boolean;
+  pending: Map<SpendFilter, { starts: PricedEvent[]; settlements: PricedEvent[] }>;
+}
+const windowIndexes = new WeakMap<readonly SpendEvent[], Map<string, WindowIndex>>();
+
+/** One quota window's spend: requests on its provider whose model draws from it, limited to `[fromMs, toMs]` by `lo`/`hi`. */
+export interface WindowSpend { index: WindowIndex; fromMs: number; toMs: number; lo: number; hi: number }
+
+export function windowSpend(spend: AccountSpend, provider: string, windowKey: string): WindowSpend {
+  let byWindow = windowIndexes.get(spend.events);
+  if (!byWindow) { byWindow = new Map(); windowIndexes.set(spend.events, byWindow); }
+  const key = JSON.stringify([provider, windowKey]);
+  let index = byWindow.get(key);
+  if (!index) {
+    const applies = memoByModel((model) => windowAppliesToModel(provider, windowKey, model));
+    // Only Claude splits Fable spend from the rest.
+    const fable = memoByModel((model) => provider === 'claude' && isFableModel(model));
+    index = { events: spend.events.filter((e) => e.provider === provider && applies(e.model)), fable, pending: new Map() };
+    byWindow.set(key, index);
+  }
+  const { fromMs, toMs } = spend;
+  return { index, fromMs, toMs, lo: firstAtOrAfter(index.events, fromMs), hi: firstAfter(index.events, toMs) };
+}
+
+/** Sums the window's API spend in `(fromMs, toMs]`, split into Fable and non-Fable. */
+export function intervalSpend(win: WindowSpend, fromMs: number, toMs: number): { usd: number; fableUsd: number; nonFableUsd: number; unpriced: boolean } {
+  const { events, fable } = win.index;
   let usd = 0, fableUsd = 0, nonFableUsd = 0;
   let unpriced = false;
-  for (let i = firstAfter(events, fromMs); i < events.length && events[i]!.atMs <= toMs; i++) {
+  for (let i = Math.max(win.lo, firstAfter(events, fromMs)); i < win.hi && events[i]!.atMs <= toMs; i++) {
     const e = events[i]!;
-    if (e.provider !== provider || !windowAppliesToModel(provider, windowKey, e.model)) continue;
     if (e.costUsd === null) { unpriced = true; continue; }
     usd += e.costUsd;
-    if (provider === 'claude' && isFableModel(e.model)) fableUsd += e.costUsd;
+    if (fable(e.model)) fableUsd += e.costUsd;
     else nonFableUsd += e.costUsd;
   }
   return { usd, fableUsd, nonFableUsd, unpriced };
@@ -89,17 +84,28 @@ export function matchedSpend(spend: ReturnType<typeof intervalSpend>, filter: Sp
 }
 
 /** Tracks local spend that may still be missing from a reading. Readings arrive in time order. */
-export function pendingSpend(events: readonly SpendEvent[], provider: string, key: string, filter: SpendFilter) {
-  const starts = events.filter((e): e is SpendEvent & { costUsd: number } => {
-    if (e.costUsd === null || e.costUsd <= 0 || e.provider !== provider || !windowAppliesToModel(provider, key, e.model)) return false;
-    const fable = provider === 'claude' && isFableModel(e.model);
-    return filter === 'all' || (filter === 'fable-only' ? fable : !fable);
-  });
-  const settlements = [...starts].sort((a, b) => a.settledAtMs - b.settledAtMs);
-  let start = 0, settlement = 0, pending = 0;
+export function pendingSpend(win: WindowSpend, filter: SpendFilter) {
+  const { index, fromMs, toMs } = win;
+  let order = index.pending.get(filter);
+  if (!order) {
+    const starts = index.events.filter((e): e is PricedEvent => {
+      if (e.costUsd === null || e.costUsd <= 0) return false;
+      const fable = index.fable(e.model);
+      return filter === 'all' || (filter === 'fable-only' ? fable : !fable);
+    });
+    order = { starts, settlements: [...starts].sort((a, b) => a.settledAtMs - b.settledAtMs) };
+    index.pending.set(filter, order);
+  }
+  const { starts, settlements } = order;
+  // A request in range settles after it starts, so none settles before `fromMs`.
+  let start = firstAtOrAfter(starts, fromMs), settlement = firstIndex(settlements, (e) => e.settledAtMs < fromMs), pending = 0;
+  const startEnd = firstAfter(starts, toMs);
   return (atMs: number) => {
-    while (start < starts.length && starts[start]!.atMs <= atMs) pending += starts[start++]!.costUsd;
-    while (settlement < settlements.length && settlements[settlement]!.settledAtMs <= atMs) pending -= settlements[settlement++]!.costUsd;
+    while (start < startEnd && starts[start]!.atMs <= atMs) pending += starts[start++]!.costUsd;
+    while (settlement < settlements.length && settlements[settlement]!.settledAtMs <= atMs) {
+      const e = settlements[settlement++]!;
+      if (e.atMs >= fromMs && e.atMs <= toMs) pending -= e.costUsd;
+    }
     return Math.max(0, pending);
   };
 }

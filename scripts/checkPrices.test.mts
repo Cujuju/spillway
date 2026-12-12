@@ -37,18 +37,6 @@ const OPENAI = `
 | --- | --- | --- | --- |
 | gpt-5.2-pro | $21.00 | $168.00 | - |
 
-### Batch pricing data
-
-| Model | Input | Output | Cached input |
-| --- | --- | --- | --- |
-| gpt-6.1-sol | $1.00 | $5.00 | $0.05 |
-
-### Flex pricing data
-
-| Model | Input | Output | Cached input |
-| --- | --- | --- | --- |
-| gpt-6.1-sol | $1.00 | $5.00 | $0.05 |
-
 ### Fast pricing data
 
 | Model | Input | Output | Cached input |
@@ -60,20 +48,31 @@ const OPENAI = `
 | Model | Input | Output | Cached input |
 | --- | --- | --- | --- |
 | gpt-6.1-sol | $12.00 | $60.00 | $0.60 |
-
-For GPT-6.2 Sol, Ultrafast costs 3 times the Standard rate through February 28, 2027, and 6 times the Standard rate starting March 1, 2027 (Pacific time).
-
-### Ultrafast promotion pricing data
-
-| Model | Input | Output | Cached input |
-| --- | --- | --- | --- |
 | gpt-6.2-sol | $6.00 | $30.00 | $0.30 |
 
-### Ultrafast list pricing data
+Promotional Ultrafast pricing for GPT-6.2 Sol ends February 28, 2027 (Pacific time). Starting March 1, Ultrafast costs 6× the Standard rate for these models.
+
+Batch
+
+### Batch pricing data
+
+#### Batch
 
 | Model | Input | Output | Cached input |
 | --- | --- | --- | --- |
-| gpt-6.2-sol | $12.00 | $60.00 | $0.60 |
+| gpt-6.1-sol | $1.00 | $5.00 | $0.05 |
+
+#### Flex
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-6.1-sol | $1.00 | $5.00 | $0.05 |
+
+### Grouped Pricing Table data
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-6.1-sol | $99.00 | $99.00 | $99.00 |
 `;
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -167,11 +166,11 @@ describe('compare', () => {
 
 describe('checkSource', () => {
   it('turns an unreadable page layout into a report line for the issue', () => {
-    const checked = checkSource({ ...openai, parse: parseOpenAI }, OPENAI.replace('### Flex pricing data', '#### Flex'), new Map());
+    const checked = checkSource({ ...openai, parse: parseOpenAI }, OPENAI.replace('#### Flex', '#### Flex processing'), new Map());
     expect(checked.failed).toBe(true);
     expect(checked.lines).toEqual([
       '### OpenAI ([page](https://o/pricing))',
-      '- **Check failed:** heading not found: ### Flex pricing data. Fix `scripts/checkPrices.mts` for the page\'s layout.',
+      '- **Check failed:** heading not found: #### Flex. Fix `scripts/checkPrices.mts` for the page\'s layout.',
     ]);
   });
 });
@@ -190,7 +189,7 @@ it('compares Claude 1-hour writes and fast cache multipliers', () => {
 
 it('reads and compares both OpenAI tier lifetime columns and long-context rates', () => {
   const table = OPENAI.split('### Standard pricing data')[1]!.split('| Model | Input')[0]!;
-  const page = parseOpenAI(OPENAI.replace(/### Flex pricing data[\s\S]*(?=### Ultrafast pricing data)/, `### Flex pricing data\n${table}\n### Fast pricing data\n${table}\n`));
+  const page = parseOpenAI(OPENAI.replace(/(?<=### Fast pricing data\n)[\s\S]*?(?=\n### Ultrafast)/, () => table).replace(/(?<=#### Flex\n)[\s\S]*?(?=\n### Grouped)/, () => table));
   const listed = page.get('gpt-6.1-sol')!;
   expect(listed.tiers!.flex!.rates.cacheWriteLong).toBe(5);
   expect(listed.tiers!.fast!.long!.cacheWrite).toBe(5);
@@ -206,17 +205,20 @@ it('reads and compares both OpenAI tier lifetime columns and long-context rates'
 describe('OpenAI Ultrafast', () => {
   const standard = { ...r(2, 2.5, 0.1, 10), cacheWriteLong: 5 };
   const x = (rates: typeof standard, k: number) => Object.fromEntries(Object.entries(rates).map(([f, v]) => [f, v * k])) as typeof standard;
-  /** Promotion in effect; list rates from midnight Pacific on the page's start day. */
+  /** Promotion in effect; list rates from midnight Pacific on the day after the promotion ends. */
   const long = { ...r(4, 5, 0.2, 15), cacheWriteLong: 10 };
   const ours = () => new Map([['gpt-6.2-sol', { rates: standard, long, tiers: { ultrafast: { rates: x(standard, 3) } },
-    next: { from: '2027-03-01T08:00:00Z', rates: standard, tiers: { ultrafast: { rates: x(standard, 6) } } } }]]);
+    next: { from: '2027-03-01T08:00:00Z', rates: standard, tiers: { ultrafast: { rates: x(standard, 6), long: x(long, 6) } } } }]]);
   const page = () => new Map([...parseOpenAI(OPENAI)].filter(([id]) => id === 'gpt-6.2-sol'));
 
-  it('reads the Ultrafast table, the promotion in effect, and the list rates with their Pacific start day', () => {
+  it('reads the Ultrafast table, and list rates at the stated multiple from the day after the promotion ends', () => {
     const parsed = parseOpenAI(OPENAI);
     expect(parsed.get('gpt-6.1-sol')!.tiers!.ultrafast!.rates).toEqual({ input: 12, output: 60, cacheRead: 0.6, cacheWrite: null, cacheWriteLong: null });
     expect(parsed.get('gpt-6.2-sol')!.tiers!.ultrafast!.rates.input).toBe(6);
-    expect(parsed.get('gpt-6.2-sol')!.next).toEqual({ from: '2027-03-01', tiers: { ultrafast: { rates: { input: 12, output: 60, cacheRead: 0.6, cacheWrite: null, cacheWriteLong: null } } } });
+    const next = parsed.get('gpt-6.2-sol')!.next!;
+    expect(next.from).toBe('2027-03-01');
+    expect(next.tiers.ultrafast!.rates).toMatchObject({ input: 12, output: 60, cacheWrite: 15, cacheWriteLong: 30 });
+    expect(next.tiers.ultrafast!.long!.input).toBe(24);
     expect(parsed.get('gpt-6.1-sol')!.next).toBeUndefined();
   });
   it('matches a table that holds the promotion and the dated list rates', () => {
@@ -237,16 +239,16 @@ describe('OpenAI Ultrafast', () => {
     mine.next.from = '2027-03-01';
     expect(compare(openai, page(), new Map([['gpt-6.2-sol', mine]])).join('\n')).toContain('scheduled rates start 2027-03-01, not midnight Pacific');
   });
-  it('reports scheduled rates the table lacks, and ones the page dropped', () => {
+  it('reports scheduled rates the table lacks, and ones the page dropped or reworded', () => {
     const { next: _, ...current } = ours().get('gpt-6.2-sol')!;
     expect(compare(openai, page(), new Map([['gpt-6.2-sol', current]])).join('\n')).toContain('scheduled rates from 2027-03-01 listed but not tracked');
-    const withoutPromo = OPENAI.replace(/### Ultrafast promotion pricing data[\s\S]*$/, '');
-    const dropped = new Map([...parseOpenAI(withoutPromo)].filter(([id]) => id === 'gpt-6.2-sol'));
-    expect(compare(openai, dropped, ours()).join('\n')).toContain('scheduled rates from 2027-03-01 tracked but not listed');
+    for (const edited of [OPENAI.replace(/Promotional Ultrafast pricing[^\n]*\n/, ''), OPENAI.replace('(Pacific time)', '(UTC)')]) {
+      const dropped = new Map([...parseOpenAI(edited)].filter(([id]) => id === 'gpt-6.2-sol'));
+      expect(compare(openai, dropped, ours()).join('\n')).toContain('scheduled rates from 2027-03-01 tracked but not listed');
+    }
   });
-  it('fails loudly when the promotion has no readable Pacific start day or list table', () => {
-    expect(() => parseOpenAI(OPENAI.replace('(Pacific time)', '(UTC)'))).toThrow('Ultrafast list start day not found');
-    expect(() => parseOpenAI(OPENAI.replace('### Ultrafast list pricing data', '#### List'))).toThrow('heading not found: ### Ultrafast list pricing data');
+  it('fails loudly when the promotion states no list multiple or the Ultrafast section is missing', () => {
+    expect(() => parseOpenAI(OPENAI.replace('6× the Standard rate', 'list price'))).toThrow('Ultrafast list multiplier not found');
     expect(() => parseOpenAI(OPENAI.replace('### Ultrafast pricing data', '#### Ultrafast'))).toThrow('heading not found: ### Ultrafast pricing data');
   });
 });

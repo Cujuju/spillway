@@ -236,4 +236,11 @@ describe('dated changes from the pricing pages', () => {
       expect(price.tiers!.ultrafast!.long!.cacheRead).toBeCloseTo(price.long!.cacheRead * 6);
     }
   });
+  it('prices GPT-6.3 Astra at Standard and Fast, long context included, with Ultrafast at Standard', () => {
+    const short = t(100_000, 100_000);
+    expect(tokenCost('codex', 'gpt-6.3-astra', AT, short)!.usd).toBeCloseTo(0.1 * (8 + 40));
+    expect(tokenCost('codex', 'gpt-6.3-astra', AT, { ...short, tier: 'fast' })!.usd).toBeCloseTo(0.1 * (16 + 80));
+    expect(tokenCost('codex', 'gpt-6.3-astra', AT, t(1_000_000, 0))!.usd).toBeCloseTo(16);
+    expect(tokenCost('codex', 'gpt-6.3-astra', AT, { ...short, tier: 'ultrafast' })).toEqual(tokenCost('codex', 'gpt-6.3-astra', AT, short));
+  });
 });

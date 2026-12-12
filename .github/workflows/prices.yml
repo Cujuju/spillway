@@ -2,9 +2,8 @@ name: prices
 
 on:
   schedule:
-    # Hourly UTC across 8 AM–6 PM Pacific in both PST and PDT; the gate job keeps the even Pacific hours.
-    # (A `timezone:` schedule never fired here.)
-    - cron: '0 0-2,15-23 * * *'
+    # Hourly, off the top of the hour: GitHub delays or drops scheduled runs under load, which peaks on the hour.
+    - cron: '23 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,18 +18,29 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions:
+      actions: read
     outputs:
-      run: ${{ steps.hour.outputs.run }}
+      run: ${{ steps.due.outputs.run }}
     steps:
-      # 8 AM, 10 AM, noon, 2, 4 and 6 PM Pacific; a run delayed past its hour waits for the next slot.
-      - id: hour
+      # GitHub delivers few scheduled runs, often hours late, so any delivered run checks unless one passed within the interval.
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECK_INTERVAL_HOURS: 12
         run: |
-          hour=$(TZ=America/Los_Angeles date +%-H)
-          if [ "${{ github.event_name }}" != schedule ] || { [ $((hour % 2)) -eq 0 ] && [ "$hour" -ge 8 ] && [ "$hour" -le 18 ]; }; then
-            echo run=true >> "$GITHUB_OUTPUT"
-          else
-            echo run=false >> "$GITHUB_OUTPUT"
+          run=true
+          if [ "${{ github.event_name }}" = schedule ]; then
+            since=$(date -u -d "-$CHECK_INTERVAL_HOURS hours" +%Y-%m-%dT%H:%M:%SZ)
+            for id in $(gh run list --workflow prices.yml --created ">=$since" --json databaseId --jq '.[].databaseId'); do
+              if gh run view "$id" --json jobs --jq '.jobs[] | select(.name == "check" and .conclusion == "success") | .name' | grep -q .; then
+                run=false
+                break
+              fi
+            done
           fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
   check:
     needs: gate

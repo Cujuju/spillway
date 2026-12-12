@@ -93,6 +93,7 @@
   /* Legend and tooltip colour dots; thin progress bars; square icon buttons; scrollbars. */
   --dot-size: 8px;
   --bar-height: 5px;
+  --quota-bar-height: 6px;
   --icon-btn-size: 32px;
   --scrollbar-size: 10px;
   /* Sidebar nav buttons: row height, and the square width when collapsed. */
@@ -173,11 +174,12 @@
   --light-right-strength: 44%;
   --light-base-strength: 26%;
   --light-low-strength: 15%;
+  --window-light-scale: 0.75;
   --window-light:
-    radial-gradient(ellipse 42% 48% at 4% -8%, color-mix(in srgb, var(--light-left) var(--light-left-strength), transparent), transparent),
-    radial-gradient(ellipse 55% 39% at 86% 2%, color-mix(in srgb, var(--light-right) var(--light-right-strength), transparent), transparent),
-    radial-gradient(ellipse 65% 66% at 28% 4%, color-mix(in srgb, var(--light-base) var(--light-base-strength), transparent), transparent),
-    radial-gradient(ellipse 25% 32% at 90% 94%, color-mix(in srgb, var(--light-low) var(--light-low-strength), transparent), transparent);
+    radial-gradient(ellipse 42% 48% at 4% -8%, color-mix(in srgb, var(--light-left) calc(var(--light-left-strength) * var(--window-light-scale)), transparent), transparent),
+    radial-gradient(ellipse 55% 39% at 86% 2%, color-mix(in srgb, var(--light-right) calc(var(--light-right-strength) * var(--window-light-scale)), transparent), transparent),
+    radial-gradient(ellipse 65% 66% at 28% 4%, color-mix(in srgb, var(--light-base) calc(var(--light-base-strength) * var(--window-light-scale)), transparent), transparent),
+    radial-gradient(ellipse 25% 32% at 90% 94%, color-mix(in srgb, var(--light-low) calc(var(--light-low-strength) * var(--window-light-scale)), transparent), transparent);
   --glass-rim: light-dark(rgb(255 255 255 / 36%), rgb(255 255 255 / 11%));
   --glass-edge: light-dark(rgb(255 255 255 / 15%), rgb(255 255 255 / 4%));
   --glass-sheen:
@@ -188,8 +190,18 @@
   --glass-shadow: inset 0 1px var(--glass-edge), 0 2px 5px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 12%));
   --glass-active: color-mix(in srgb, var(--color-accent) 36%, var(--color-surface));
   --glass-meter: linear-gradient(rgb(255 255 255 / 18%), transparent 60%, rgb(0 0 0 / 6%));
+  --quota-sheen: linear-gradient(rgb(255 255 255 / 40%), transparent 58%, rgb(255 255 255 / 12%));
   --glass-rule: color-mix(in srgb, var(--color-text) 10%, transparent);
   --glass-chrome: linear-gradient(150deg, var(--glass-edge), transparent 75%), color-mix(in srgb, var(--color-surface-sunken) 48%, transparent);
+}
+
+/* The projected span overlays the fill in remaining mode and the empty track in used mode. */
+.limit-bar {
+  --quota-fill: color-mix(in srgb, var(--quota-color) 83%, var(--color-background));
+  --quota-hatch: color-mix(in srgb, var(--color-background) 52%, transparent);
+}
+.pace-forecast.used {
+  --quota-hatch: color-mix(in srgb, var(--quota-color) 52%, transparent);
 }
 
 /* Midnight, Tonal and OLED share an accent. Keep their navy, graphite and black backgrounds distinct. */

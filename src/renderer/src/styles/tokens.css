@@ -174,11 +174,12 @@
   --light-right-strength: 44%;
   --light-base-strength: 26%;
   --light-low-strength: 15%;
+  --window-light-scale: 0.75;
   --window-light:
-    radial-gradient(ellipse 42% 48% at 4% -8%, color-mix(in srgb, var(--light-left) var(--light-left-strength), transparent), transparent),
-    radial-gradient(ellipse 55% 39% at 86% 2%, color-mix(in srgb, var(--light-right) var(--light-right-strength), transparent), transparent),
-    radial-gradient(ellipse 65% 66% at 28% 4%, color-mix(in srgb, var(--light-base) var(--light-base-strength), transparent), transparent),
-    radial-gradient(ellipse 25% 32% at 90% 94%, color-mix(in srgb, var(--light-low) var(--light-low-strength), transparent), transparent);
+    radial-gradient(ellipse 42% 48% at 4% -8%, color-mix(in srgb, var(--light-left) calc(var(--light-left-strength) * var(--window-light-scale)), transparent), transparent),
+    radial-gradient(ellipse 55% 39% at 86% 2%, color-mix(in srgb, var(--light-right) calc(var(--light-right-strength) * var(--window-light-scale)), transparent), transparent),
+    radial-gradient(ellipse 65% 66% at 28% 4%, color-mix(in srgb, var(--light-base) calc(var(--light-base-strength) * var(--window-light-scale)), transparent), transparent),
+    radial-gradient(ellipse 25% 32% at 90% 94%, color-mix(in srgb, var(--light-low) calc(var(--light-low-strength) * var(--window-light-scale)), transparent), transparent);
   --glass-rim: light-dark(rgb(255 255 255 / 36%), rgb(255 255 255 / 11%));
   --glass-edge: light-dark(rgb(255 255 255 / 15%), rgb(255 255 255 / 4%));
   --glass-sheen:

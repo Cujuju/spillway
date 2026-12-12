@@ -4,8 +4,14 @@
   gap: var(--spacing-2_5);
   margin-bottom: var(--spacing-3_5);
 }
+.toolbar h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
 .search {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   --search-height: 36px;
@@ -18,6 +24,7 @@
 }
 .search input {
   flex: 1;
+  min-width: 0;
   padding: 0 0 calc(2 * var(--control-text-lift, 0px));
   border: 0;
   background: transparent;
@@ -38,13 +45,61 @@
 .account-list > .empty-state {
   grid-column: 1 / -1;
 }
-.account-row {
+.account-row,
+.account-head {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: subgrid;
   align-items: center;
   padding: var(--spacing-3) var(--spacing-1);
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
+}
+.account-head {
+  position: sticky;
+  /* Cover the page's top padding as rows scroll underneath. */
+  top: calc(-1 * var(--page-pad));
+  z-index: var(--z-raised);
+  background: var(--color-background);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding-block: var(--spacing-1_5);
+}
+/* Measure the same wrapping grid as the rows even when its heading is clipped. */
+.limits-heading {
+  align-self: start;
+  overflow-wrap: anywhere;
+}
+.account-list:not(.columned) .account-head {
+  height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  visibility: hidden;
+  border: 0;
+}
+.columned .limit {
+  /* Reserve the same space for “On pace” and “100%” in every row so equal readings have equal lengths. */
+  --figures-width: 13ch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--figures-width);
+  column-gap: var(--spacing-2);
+  align-items: center;
+}
+.columned .limit-head {
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+.columned .limit-figures {
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.columned .limit-head .truncate {
+  display: none;
+}
+.columned .limit-foot {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 .account-row:last-child {
   border-bottom: 0;
@@ -149,6 +204,7 @@
 }
 .limit-bar > div {
   height: 100%;
+  background-image: var(--glass-meter);
   border-radius: var(--radius-pill);
   transition: width var(--duration-bar) ease, background-color var(--duration-bar) ease;
 }
@@ -157,7 +213,7 @@
   justify-content: space-between;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 .limit-foot.exhausted {
   color: var(--color-red-light);

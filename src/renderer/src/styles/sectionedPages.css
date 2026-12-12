@@ -123,12 +123,12 @@
   height: var(--mini-height);
   padding: var(--spacing-1_5);
   border-radius: var(--radius-btn);
-  background: var(--color-background);
+  background: var(--window-light), var(--color-background);
 }
 .theme-preview-side {
   width: var(--mini-side-width);
   border-radius: var(--radius-xs);
-  background: var(--color-surface-sunken);
+  background: var(--glass-chrome);
   flex-shrink: 0;
 }
 .theme-preview-card {
@@ -140,7 +140,7 @@
   padding: var(--mini-card-pad);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--glass-sheen), var(--glass-panel);
 }
 .theme-preview-line {
   height: var(--bar-height);

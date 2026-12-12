@@ -48,7 +48,7 @@ export function ProviderCards(props: CardsProps) {
           // A charted scoped line stays visible while folded.
           const shown = () => p.lines().filter((l) => !l.scoped || expanded() || l.id === props.chosenLine);
           return (
-            <div class="pool-card card-wash" classList={{ active: props.selected === p.id }} style={{ '--pool-color': providerVar(p.id) }} onClick={() => props.onSelect(p.id)}>
+            <div class="pool-card" classList={{ active: props.selected === p.id }} style={{ '--pool-color': providerVar(p.id) }} onClick={() => props.onSelect(p.id)}>
               <div class="pool-card-top">
                 {/* The card's keyboard target; its click bubbles to the card. */}
                 <HoverTip title={providerLabel(p.id)} layout="contents" rows={[
@@ -89,7 +89,7 @@ export function ProviderCards(props: CardsProps) {
                   </button>
                 </Show>
               </div>
-              <For each={shown()} fallback={<span class="pool-card-empty muted">{p.keysOnly() ? 'API keys report no quota' : 'Not loaded yet'}</span>}>
+              <For each={shown()} fallback={<span class="pool-card-empty secondary">{p.keysOnly() ? 'API keys report no quota' : 'Not loaded yet'}</span>}>
                 {(l) => <WindowLine line={l} chosen={l.id === props.chosenLine} onPick={() => props.onLine(l.id)} />}
               </For>
             </div>
@@ -131,7 +131,7 @@ function WindowLine(props: { line: PoolLine; chosen: boolean; onPick: () => void
           <For each={m().segments()}>
             {(s) => (
               <span style={{ 'flex-grow': s.share }}>
-                <span class="fill" style={{ width: `${Math.max(0, FULL - s.usedPercent)}%`, background: quotaColor(s.usedPercent, s.rejected) }} />
+                <span class="fill" style={{ width: `${Math.max(0, FULL - s.usedPercent)}%`, 'background-color': quotaColor(s.usedPercent, s.rejected) }} />
               </span>
             )}
           </For>

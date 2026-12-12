@@ -4,7 +4,11 @@ import { resolveTheme, SYSTEM_THEME, THEMES, themeTokens, type Theme } from '@sh
 /** Miniature of the app in a theme's own colours: sidebar, card, text lines, accent and status colours. */
 function Preview(props: { theme: Theme }) {
   return (
-    <div class="theme-scope theme-preview" style={themeTokens(props.theme)}>
+    <div
+      class="theme-scope theme-preview"
+      data-theme={props.theme.id}
+      style={{ ...themeTokens(props.theme), 'color-scheme': props.theme.scheme }}
+    >
       <div class="theme-preview-side" />
       <div class="theme-preview-card">
         <div class="theme-preview-line" />

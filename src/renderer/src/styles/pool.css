@@ -26,10 +26,13 @@
   align-content: start;
   gap: var(--spacing-1) var(--spacing-2);
   padding: var(--pool-card-head-inset) calc(var(--pool-line-edge) + var(--pool-line-inset)) var(--pool-line-edge);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-rim);
   border-radius: var(--radius-card);
-  --card-wash-hue: var(--pool-color);
-  background-color: var(--color-surface-sunken);
+  background:
+    var(--glass-sheen),
+    linear-gradient(110deg, color-mix(in srgb, var(--pool-color, transparent) 13%, transparent), transparent 77%),
+    var(--glass-panel);
+  box-shadow: var(--glass-shadow);
   color: var(--color-text);
   font: inherit;
   text-align: left;
@@ -39,8 +42,11 @@
   border-color: var(--color-border-strong);
 }
 .pool-card.active {
-  border-color: var(--color-text-secondary);
-  box-shadow: inset 0 0 0 var(--border-width) var(--color-text-secondary);
+  border-color: var(--color-accent-light);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-nav-active-ring), var(--glass-shadow);
+}
+.pool-card.all.active {
+  background: var(--glass-sheen), var(--glass-active);
 }
 .pool-card.all {
   flex: 0 0 auto;
@@ -51,7 +57,8 @@
   font-weight: 600;
   font-size: var(--text-md);
 }
-.pool-cards .count {
+.pool-cards .count,
+.toolbar .count {
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   font-weight: 400;
@@ -61,8 +68,8 @@
   height: var(--chip-height);
   padding: 0 var(--spacing-1_5);
   border-radius: calc(var(--chip-height) * var(--chip-radius-ratio));
-  background: var(--color-surface-input);
-  color: var(--color-text-secondary);
+  background: var(--glass-field);
+  color: var(--color-text);
   display: grid;
   place-items: center;
 }
@@ -130,7 +137,7 @@
   flex-shrink: 0;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 /*
  * Bleeds into the card padding so the highlight has room around the text, which stays aligned with
@@ -148,7 +155,7 @@
   border: 0;
   border-radius: var(--radius-btn);
   background: none;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   text-align: left;
@@ -168,8 +175,8 @@
   background: var(--color-row-hover);
 }
 .pool-line.chosen {
-  background: var(--color-accent-subtle);
-  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
+  color: var(--color-text);
 }
 .pool-line-label {
   font-weight: 600;
@@ -177,9 +184,6 @@
   text-overflow: ellipsis;
   /* Clips sideways only: the text box ends at the baseline, so descenders hang below it. */
   overflow-x: clip;
-}
-.pool-line.chosen .pool-line-label {
-  color: var(--color-accent-light);
 }
 .pool-line-pct {
   text-align: right;
@@ -189,7 +193,7 @@
   color: var(--color-text-secondary);
 }
 .pool-line.chosen .pool-line-pct {
-  color: var(--pool-color);
+  color: color-mix(in srgb, var(--pool-color) 62%, var(--color-text));
 }
 .pool-line-reset {
   text-align: right;
@@ -205,7 +209,7 @@
   height: var(--bar-height);
 }
 .pool-line:not(.chosen) .pool-segments {
-  opacity: var(--opacity-off);
+  opacity: 0.74;
 }
 .pool-segments > span {
   flex-basis: 0;
@@ -217,6 +221,7 @@
 .pool-segments .fill {
   display: block;
   height: 100%;
+  background-image: var(--glass-meter);
 }
 .quota-chart.pannable {
   cursor: grab;

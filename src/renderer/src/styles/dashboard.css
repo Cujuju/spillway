@@ -119,33 +119,45 @@
   margin-bottom: var(--spacing-3);
 }
 .summary-tabs {
-  --tab-color: var(--pool-color, var(--color-accent-light));
+  --tab-color: color-mix(in srgb, var(--pool-color, var(--color-accent-light)) 75%, var(--color-text));
+  flex-wrap: wrap;
+  row-gap: var(--spacing-2);
   margin: 0 0 var(--spacing-2);
+}
+.summary-tabs .tabs-end {
+  min-width: 0;
+}
+.summary-tabs .select-flyout,
+.toolbar .select-flyout {
+  background: var(--glass-field);
+  box-shadow: var(--glass-shadow);
 }
 .legend {
   padding-bottom: var(--spacing-2);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-4_5);
+  gap: var(--spacing-2) var(--spacing-4);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
 .legend .dot {
-  width: var(--dot-size);
-  height: var(--dot-size);
-  border-radius: 50%;
+  width: var(--spacing-4);
+  height: var(--border-width-strong);
+  border-radius: var(--radius-pill);
+  vertical-align: middle;
   background: var(--pool-color);
   display: inline-block;
   margin-right: var(--spacing-1_5);
 }
-/* A provider in view without the charted window: dimmed, hollow dot. */
+/* A provider in view without the charted window. */
 .legend .absent {
-  color: var(--color-text-disabled);
+  color: var(--color-text-muted);
   cursor: default;
 }
 .legend .absent .dot {
   background: none;
-  box-shadow: inset 0 0 0 var(--border-width) currentColor;
+  border-top: var(--border-width) dashed currentColor;
 }
 /* Dashes drawn close together so they read as one dashed line. */
 .legend .dash {
@@ -163,6 +175,22 @@
   position: relative;
   flex-grow: 1;
   min-height: var(--chart-min-height);
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(125deg, var(--glass-edge), transparent 27%),
+    color-mix(in srgb, var(--color-surface-sunken) 56%, transparent);
+  box-shadow: inset 0 0 0 var(--border-width) var(--glass-rule), var(--glass-shadow);
+}
+.quota-chart .chart text {
+  fill: var(--color-text-secondary);
+}
+.quota-projection {
+  fill: color-mix(in srgb, var(--color-accent-light) 6%, transparent);
+}
+.quota-now-point {
+  fill: currentColor;
+  stroke: var(--color-text);
+  filter: drop-shadow(0 0 3px currentColor);
 }
 /* Out of flow, so the svg's size never feeds back into the host it measures. */
 .quota-chart > .chart {

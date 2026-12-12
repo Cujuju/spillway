@@ -5,11 +5,12 @@ import { decimateSeries, valueAt } from '../lib/poolWindows';
 import { dayTime } from '../lib/format';
 import { ChartTip } from './ChartTip';
 
-const PAD = { left: 48, right: 12, top: 12, bottom: 26 };
+// Leave room for the centred end tick and the Now label above the plot.
+const PAD = { left: 48, right: 26, top: 22, bottom: 26 };
 const Y_TICKS = 4;
 /** Arrow keys move the readout by this share of the span. */
 const KEY_STEPS = 96;
-const HOVER_DOT_RADIUS = 4;
+const POINT_RADIUS = 4;
 
 export interface QuotaSeries {
   id: string;
@@ -109,6 +110,11 @@ export function QuotaChart(props: QuotaChartProps) {
     pts.length ? `${path(pts)}L${x(pts.at(-1)!.t).toFixed(1)},${y(0)}L${x(pts[0]!.t).toFixed(1)},${y(0)}Z` : '';
   // Overlapping fills muddy each other, so only a lone series gets one.
   const single = () => props.series.length === 1;
+  const forecastStart = () => Math.max(view().from, props.now);
+  const live = createMemo(() => props.series.flatMap((s) => {
+    const last = s.past.at(-1);
+    return last?.t === props.now ? [{ color: s.color, value: last.remaining }] : [];
+  }));
 
   const yTicks = createMemo(() => {
     const max = yMax();
@@ -212,6 +218,10 @@ export function QuotaChart(props: QuotaChartProps) {
             <rect x={PAD.left} y={0} width={Math.max(0, plotW())} height={height()} />
           </clipPath>
         </defs>
+        <Show when={view().to > forecastStart() && props.series.some((s) => s.future?.length)}>
+          <rect class="quota-projection" x={x(forecastStart())} y={PAD.top}
+            width={x(view().to) - x(forecastStart())} height={Math.max(0, plotH())} />
+        </Show>
         <For each={yTicks()}>
           {(v) => (
             <>
@@ -229,9 +239,9 @@ export function QuotaChart(props: QuotaChartProps) {
             return (
               <>
                 <Show when={single()}><path d={area(past())} fill={`url(#${gradientId})`} /></Show>
-                <path d={path(past())} fill="none" stroke={s.color} stroke-width="2" stroke-linejoin="round" />
+                <path d={path(past())} fill="none" stroke={`color-mix(in srgb, ${s.color} 82%, var(--color-text))`} stroke-width="2" stroke-linejoin="round" />
                 <Show when={future().length}>
-                  <path d={path(future())} fill="none" stroke={s.color} stroke-width="1.6" stroke-dasharray="5 4" opacity="0.75" />
+                  <path d={path(future())} fill="none" stroke={s.color} stroke-width="1.6" stroke-dasharray="5 4" opacity="0.9" />
                 </Show>
               </>
             );
@@ -249,12 +259,15 @@ export function QuotaChart(props: QuotaChartProps) {
         </g>
         <Show when={props.now >= view().from && props.now <= view().to}>
           <line x1={x(props.now)} x2={x(props.now)} y1={PAD.top} y2={y(0)} stroke="var(--color-text-muted)" stroke-dasharray="3 3" />
-          <text x={x(props.now)} y={PAD.top + 10} text-anchor="middle" style={{ fill: 'var(--color-text-secondary)' }}>Now</text>
+          <text x={x(props.now)} y={PAD.top - 6} text-anchor="middle">Now</text>
+          <For each={live()}>
+            {(point) => <circle class="quota-now-point" cx={x(props.now)} cy={y(point.value)} r={POINT_RADIUS} color={point.color} />}
+          </For>
         </Show>
         <Show when={hoverT() !== null}>
           <line x1={x(hoverT()!)} x2={x(hoverT()!)} y1={PAD.top} y2={y(0)} stroke="var(--color-text-secondary)" stroke-width="1" />
           <For each={readout()}>
-            {(r) => <circle cx={x(hoverT()!)} cy={y(r.v)} r={HOVER_DOT_RADIUS} fill={r.s.color} stroke="var(--color-surface)" stroke-width="2" />}
+            {(r) => <circle cx={x(hoverT()!)} cy={y(r.v)} r={POINT_RADIUS} fill={r.s.color} stroke="var(--color-surface)" stroke-width="2" />}
           </For>
         </Show>
       </svg>

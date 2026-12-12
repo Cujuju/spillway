@@ -7,7 +7,7 @@ import { providerLabel } from '@shared/trayValues';
 import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
 import { AccountPanel } from '../components/AccountPanel';
 import { HoverTip } from '../components/ChartTip';
-import { AccountRow } from '../components/AccountRow';
+import { AccountList, AccountRow } from '../components/AccountRow';
 import { KeyConsumptionPanel } from '../components/KeyConsumptionPanel';
 import { PoolPanel } from '../components/PoolPanel';
 import { createProviderPools } from '../components/poolModel';
@@ -276,6 +276,8 @@ export function Dashboard() {
         </Show>
 
         <div class="toolbar">
+          <h2>Accounts</h2>
+          <span class="count">{rows().length}</span>
           <label class="search">
             <Search size={ICON_PX} />
             <input placeholder="Search by name or email" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -283,12 +285,11 @@ export function Dashboard() {
           <Select label="Sort accounts" value={settings().dashboard.accountSort} options={ACCOUNT_SORTS}
             onChange={(v) => void updateSettings((d) => { d.dashboard.accountSort = v; })} />
         </div>
-        {/* Slots: the most limit bars any row shows, so the bars block is as wide as the fullest row. */}
-        <div class="account-list" style={{ '--limit-slots': Math.max(1, ...rows().map((c) => c.windows.length)) }}>
+        <AccountList rows={rows()}>
           <For each={rows()} fallback={<div class="empty-state">No accounts match “{query()}”.</div>}>
             {(c) => <AccountRow credential={c} selected={focused()?.id === c.id} onSelect={hasChart(c) ? () => toggleAccount(c.id) : undefined} forecastOf={(key) => forecastOf(c, key)} earlyResetOf={(key) => earlyResetOf(c, key)} onNotice={(tone, text) => setRowNotice({ tone, text })} />}
           </For>
-        </div>
+        </AccountList>
       </Show>
     </>
   );

@@ -30,7 +30,7 @@ const COLUMNS = `id, day, json_extract(event, '$.at') AS at, json_extract(event,
 /** Only `fromDay` reads every loaded day; the rest search the rowid. */
 export const RETAINED_SPEND_SQL = {
   fromDay: `SELECT ${COLUMNS} FROM requests WHERE day >= ?`,
-  // New rows take the next rowid, or an id freed by a delete, which the change log records.
+  // New rows take ids above the top rowid re-read at each refresh; an id freed and reused before then is in the change log.
   after: `SELECT ${COLUMNS} FROM requests WHERE id > ?`,
   byIds: `SELECT ${COLUMNS} FROM requests WHERE id IN (SELECT value FROM json_each(?))`,
   maxId: 'SELECT coalesce(max(id), 0) AS id FROM requests',

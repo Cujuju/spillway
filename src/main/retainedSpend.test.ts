@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { localDay } from '@shared/activityCounts';
+import { installCatalogPrices } from '@shared/modelPrices';
 import { openActivityDb, openKeyed, type Db } from './activityDb';
 import { firstAfter, firstAtOrAfter } from './quotaSpend';
 import { loadSpendByAuth } from './retainedSpend';
@@ -22,7 +23,7 @@ beforeEach(() => {
   file = path.join(dir, `${seq++}.db`);
   db = openActivityDb(file, KEY);
 });
-afterEach(() => db.close());
+afterEach(() => { db.close(); installCatalogPrices({}); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function insert(target: Db, minutes: number, authIndex: string, costUsd: number): number {
@@ -66,6 +67,27 @@ describe('loadSpendByAuth', () => {
     db.prepare('DELETE FROM requests WHERE id = ?').run(last);
     expect(insert(db, 30, 'b', 3)).toBe(last);
     expect(spend(db)).toEqual(uncached());
+  });
+
+  it('reads rowids reused after every row was deleted', () => {
+    insert(db, 10, 'a', 1);
+    insert(db, 20, 'a', 2);
+    insert(db, 30, 'a', 3);
+    expect(spend(db)).toEqual(uncached());
+    db.exec('DELETE FROM requests');
+    expect(spend(db)).toEqual({});
+    insert(db, 40, 'b', 4);
+    insert(db, 50, 'b', 5);
+    expect(spend(db)).toEqual(uncached());
+  });
+
+  it('reprices unpriced rows when the catalog changes', () => {
+    const at = new Date(BASE + 10 * MIN).toISOString();
+    const event = { at, provider: 'codex', model: 'gpt-9-test', authIndex: 'a', latencyMs: 10, inputTokens: 1_000_000, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 };
+    db.prepare('INSERT INTO requests (day, failed, event) VALUES (?, 0, ?)').run(localDay(Date.parse(at)), JSON.stringify(event));
+    expect(spend(db)).toEqual({ a: [[BASE + 10 * MIN, null]] });
+    installCatalogPrices({ 'gpt-9-test': [{ from: null, rates: { input: 1, output: 2, cacheRead: 1, cacheWrite: 1, cacheWriteLong: 1 } }] });
+    expect(spend(db)).toEqual({ a: [[BASE + 10 * MIN, 1]] });
   });
 
   it('reloads when a rollback removed its change log', () => {

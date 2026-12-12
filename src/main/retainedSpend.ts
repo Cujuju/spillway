@@ -1,5 +1,5 @@
 import { localDay } from '@shared/activityCounts';
-import { billingTier, tokenCost } from '@shared/modelPrices';
+import { billingTier, priceTableSnapshot, tokenCost } from '@shared/modelPrices';
 import type { Db } from './activityDb';
 import { connectionStatements } from './connectionStatements';
 import { firstAfter, firstAtOrAfter, type AccountSpend, type SpendEvent } from './quotaSpend';
@@ -75,6 +75,9 @@ class RetainedSpend {
   private maxId: number;
   private drain;
 
+  /** Rows stored without a cost are priced from this table. */
+  readonly prices = priceTableSnapshot();
+
   constructor(private db: Db, readonly fromDay: string, readonly version: number) {
     const s = statementsFor(db);
     this.drain = db.prepare(`DELETE FROM temp.${CHANGE_LOG} RETURNING id`);
@@ -98,7 +101,9 @@ class RetainedSpend {
     if (!changed.length && !added.length) return true;
     for (const id of changed) this.rows.delete(id);
     for (const r of replaced) this.add(r);
-    for (const r of added) { this.add(r); this.maxId = Math.max(this.maxId, r.id); }
+    for (const r of added) this.add(r);
+    // Deletes can lower the top rowid; later inserts reuse ids above it without a log entry.
+    this.maxId = (s.maxId.get() as { id: number }).id;
     this.byAuth = null;
     return true;
   }
@@ -125,7 +130,7 @@ function retainedSpend(db: Db, fromDay: string): RetainedSpend {
   const version = Number(db.pragma('data_version', { simple: true }));
   const logIntact = ensureChangeLog(db);
   const cached = held.get(db);
-  if (logIntact && cached?.fromDay === fromDay && cached.version === version && cached.refresh()) return cached;
+  if (logIntact && cached?.fromDay === fromDay && cached.version === version && cached.prices === priceTableSnapshot() && cached.refresh()) return cached;
   const next = new RetainedSpend(db, fromDay, version);
   held.set(db, next);
   return next;

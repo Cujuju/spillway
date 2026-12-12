@@ -2,7 +2,7 @@ import { localDay } from '@shared/activityCounts';
 import { FABLE_WEEKLY_SHARE_OF_SEVEN_DAY, type QuotaWindowEstimate } from '@shared/quotaValue';
 import type { HistorySample } from '@shared/types';
 import { resetBetween } from '@shared/usageWindows';
-import { intervalSpend, matchedSpend, pendingSpend, type SpendEvent, type SpendFilter } from './quotaSpend';
+import { intervalSpend, matchedSpend, pendingSpend, windowSpend, type AccountSpend, type SpendFilter } from './quotaSpend';
 import type { QuotaCredentialContext } from './quotaValue';
 import { summarizeIntervals, type CleanInterval, type QuotaEvidence } from './quotaWindowEvidence';
 
@@ -44,13 +44,14 @@ export function estimateWindow(
   samples: readonly DatedSample[],
   cred: QuotaCredentialContext,
   windowKey: string,
-  events: readonly SpendEvent[],
+  account: AccountSpend,
   oldestDay: string,
   spendFilter: SpendFilter = 'all',
 ): QuotaWindowEstimate | null {
   const integerTicks = cred.provider === 'claude' || cred.provider === 'codex';
   const tickPercent = integerTicks ? INTEGER_TICK_PERCENT : MIN_FRACTIONAL_INTERVAL_PERCENT;
-  const pendingUsd = pendingSpend(events, cred.provider, windowKey, spendFilter);
+  const win = windowSpend(account, cred.provider, windowKey);
+  const pendingUsd = pendingSpend(win, spendFilter);
   const evidence: QuotaEvidence[] = [];
   let anchor: QuotaReading | null = null;
   let previous: QuotaReading | null = null;
@@ -119,12 +120,12 @@ export function estimateWindow(
       }
       continue;
     }
-    const spend = advanced ? intervalSpend(events, cred.provider, windowKey, anchor.atMs, reading.atMs) : null;
+    const spend = advanced ? intervalSpend(win, anchor.atMs, reading.atMs) : null;
     if (prior) {
       // Only assert the sharing lower bound when both endpoints carry distinct provider observation timestamps.
       if (prior.obsMs !== null && reading.obsMs !== null && reading.obsMs > prior.obsMs && reading.obsMs >= lastPendingAtMs) {
         const pollDelta = used - prior.used;
-        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, windowKey, prior.obsMs, reading.obsMs);
+        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(win, prior.obsMs, reading.obsMs);
         const usd = matchedSpend(pollSpend, spendFilter);
         lastPendingAtMs = reading.obsMs;
         evidence.push(usd === null || usd < 0 ? null : { delta: pollDelta, usd, pendingUsd: pendingUsd(reading.obsMs) });
@@ -156,11 +157,12 @@ export function estimateWindow(
 export function estimateClaudeSevenDayNonFable(
   samples: readonly DatedSample[],
   cred: QuotaCredentialContext,
-  events: readonly SpendEvent[],
+  account: AccountSpend,
   oldestDay: string,
 ): QuotaWindowEstimate | null {
   const evidence: QuotaEvidence[] = [];
-  const pendingUsd = pendingSpend(events, cred.provider, 'seven_day', 'non-fable-only');
+  const win = windowSpend(account, cred.provider, 'seven_day');
+  const pendingUsd = pendingSpend(win, 'non-fable-only');
   let anchor: ClaudeWeeklyReading | null = null;
   let previous: ClaudeWeeklyReading | null = null;
   let peak7 = 0, peakF = 0, recovering = false;
@@ -238,7 +240,7 @@ export function estimateClaudeSevenDayNonFable(
       }
       continue;
     }
-    const spend = advanced ? intervalSpend(events, cred.provider, 'seven_day', anchor.atMs, reading.atMs) : null;
+    const spend = advanced ? intervalSpend(win, anchor.atMs, reading.atMs) : null;
     if (prior) {
       const unreliable = uF >= FULL_PERCENT
         || untrackedResetGap(prior, reading, cred.id, 'seven_day', prior.u7)
@@ -246,7 +248,7 @@ export function estimateClaudeSevenDayNonFable(
       if (unreliable || prior.obsMs === null || reading.obsMs === null || reading.obsMs <= prior.obsMs || reading.obsMs < lastPendingAtMs) {
         evidence.push(null);
       } else {
-        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(events, cred.provider, 'seven_day', prior.obsMs, reading.obsMs);
+        const pollSpend = (prior === anchor ? spend : null) ?? intervalSpend(win, prior.obsMs, reading.obsMs);
         const delta = u7 - prior.u7 - FABLE_WEEKLY_SHARE_OF_SEVEN_DAY * (uF - prior.uF);
         lastPendingAtMs = reading.obsMs;
         evidence.push(pollSpend.unpriced || pollSpend.nonFableUsd < 0 ? null

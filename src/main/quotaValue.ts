@@ -2,7 +2,7 @@ import { localDay } from '@shared/activityCounts';
 import { windowBucket, type QuotaWindowEstimate, type QuotaWindowSummary } from '@shared/quotaValue';
 import type { HistorySample } from '@shared/types';
 import type { Db } from './activityDb';
-import { loadSpendByAuth } from './quotaSpend';
+import { loadSpendByAuth } from './retainedSpend';
 import { oldestRetainedDay } from './requestPrune';
 import { estimateClaudeSevenDayNonFable, estimateWindow, FABLE_WEEKLY_KEY, type DatedSample } from './quotaWindowEstimate';
 
@@ -64,8 +64,8 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext): QuotaWindow
   const results: QuotaWindowSummary[] = [];
 
   for (const cred of context.credentials) {
-    const events = spendByAuth.get(cred.authIndex);
-    if (!events?.length) continue;
+    const account = spendByAuth.get(cred.authIndex);
+    if (!account) continue;
     const windows = windowsForCredential(cred, sortedSamples);
     const hasFableWindow = cred.provider === 'claude' && windows.some((w) => w.key === FABLE_WEEKLY_KEY);
     const push = (windowKey: string, bucket: 'fiveHour' | 'weekly', scoped: boolean, estimate: QuotaWindowEstimate | null) => {
@@ -75,18 +75,18 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext): QuotaWindow
       const bucket = windowBucket(cred.provider, w);
       if (!bucket) continue;
       if (cred.provider === 'claude' && w.key === 'seven_day' && hasFableWindow) {
-        const isolated = estimateClaudeSevenDayNonFable(sortedSamples, cred, events, oldestDay);
-        push(w.key, bucket, w.scoped, isolated ?? estimateWindow(sortedSamples, cred, w.key, events, oldestDay));
+        const isolated = estimateClaudeSevenDayNonFable(sortedSamples, cred, account, oldestDay);
+        push(w.key, bucket, w.scoped, isolated ?? estimateWindow(sortedSamples, cred, w.key, account, oldestDay));
         continue;
       }
       if (cred.provider === 'claude' && w.key === 'five_hour' && hasFableWindow) {
-        const nonFable = estimateWindow(sortedSamples, cred, w.key, events, oldestDay, 'non-fable-only');
-        push(w.key, bucket, w.scoped, nonFable ?? estimateWindow(sortedSamples, cred, w.key, events, oldestDay));
-        const fableOnly = estimateWindow(sortedSamples, cred, w.key, events, oldestDay, 'fable-only');
+        const nonFable = estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'non-fable-only');
+        push(w.key, bucket, w.scoped, nonFable ?? estimateWindow(sortedSamples, cred, w.key, account, oldestDay));
+        const fableOnly = estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'fable-only');
         push(FABLE_FIVE_HOUR_KEY, 'fiveHour', true, fableOnly);
         continue;
       }
-      push(w.key, bucket, w.scoped, estimateWindow(sortedSamples, cred, w.key, events, oldestDay));
+      push(w.key, bucket, w.scoped, estimateWindow(sortedSamples, cred, w.key, account, oldestDay));
     }
   }
   return results;

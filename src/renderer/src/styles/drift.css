@@ -24,19 +24,20 @@
   gap: var(--spacing-1_5);
   height: var(--control-height);
   padding: 0 var(--spacing-2_5);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
-  background: var(--color-surface);
+  background: var(--glass-field);
+  box-shadow: var(--glass-shadow);
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
   transition: border-color var(--duration-bar), background var(--duration-bar);
 }
-.drift-chip:hover { background: var(--color-surface-hover); color: var(--color-text); }
+.drift-chip:hover { background: var(--glass-sheen), var(--color-surface-hover); border-color: var(--color-border-strong); color: var(--color-text); }
 .drift-chip.selected {
-  border-color: var(--color-accent-border);
-  background: var(--color-accent-subtle);
+  border-color: var(--color-nav-active-ring);
+  background: var(--glass-sheen), var(--glass-active);
   color: var(--color-text);
 }
 .drift-chip:focus-visible { outline: var(--focus-ring-width) solid var(--color-accent); outline-offset: var(--focus-ring-offset); }
@@ -58,8 +59,8 @@
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: var(--spacing-3_5);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 10%, var(--color-surface)) 0%, var(--color-surface) 60%);
-  border-color: color-mix(in srgb, var(--tone) 30%, var(--color-border));
+  background: var(--glass-sheen), var(--wash-gradient), var(--glass-panel);
+  border-color: color-mix(in srgb, var(--tone) 34%, var(--glass-border));
 }
 .drift-verdict.steady { --tone: var(--color-green); --tone-wash: var(--color-green-subtle); }
 .drift-verdict.unusual { --tone: var(--color-amber); --tone-wash: var(--color-amber-subtle); }
@@ -101,7 +102,7 @@
   font-weight: 600;
   letter-spacing: var(--tracking-section);
   text-transform: uppercase;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 .drift-pill {
   margin-left: auto;
@@ -211,7 +212,7 @@
 .canary-legend { display: flex; flex-wrap: wrap; gap: var(--spacing-1) var(--spacing-3); font-weight: 400; color: var(--color-text-muted); }
 .canary-legend span { display: inline-flex; align-items: center; gap: var(--spacing-1); }
 .canary-legend i { width: var(--dot-size); height: var(--dot-size); border-radius: var(--radius-pill); }
-.canary-batch { margin-top: var(--spacing-4); border-top: var(--border-width) solid var(--color-divider); padding-top: var(--spacing-3); }
+.canary-batch { margin-top: var(--spacing-4); border-top: var(--border-width) solid var(--glass-rule); padding-top: var(--spacing-3); }
 .canary-outcome { display: inline-flex; align-items: center; gap: var(--spacing-1_5); font-variant-numeric: tabular-nums; }
 .canary-outcome.pass { color: var(--color-green); }
 .canary-outcome.fail { color: var(--color-red-light); }
@@ -226,8 +227,9 @@
   margin-bottom: var(--spacing-4);
   padding: var(--spacing-3_5);
   border-radius: var(--radius-btn);
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-divider);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
+  box-shadow: var(--glass-shadow);
 }
 .canary-setup-row { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); }
 .canary-setup-label { display: flex; flex-direction: column; gap: var(--spacing-0_5); font-size: var(--text-body); font-weight: 600; }

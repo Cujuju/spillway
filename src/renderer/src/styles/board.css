@@ -30,7 +30,7 @@
   --twm-accent-soft: var(--color-accent-subtle);
   --twm-danger: var(--color-red);
   --twm-danger-soft: var(--color-red-subtle);
-  --twm-border: var(--color-border);
+  --twm-border: var(--glass-border);
   --twm-border-strong: var(--color-border-strong);
   --twm-surface: var(--color-surface-raised);
   --twm-text: var(--color-text);
@@ -68,6 +68,7 @@
   padding: 0 var(--cujuju-select-flyout-chevron-room) 0 0;
   border: 0;
   background: transparent;
+  box-shadow: none;
   font-size: inherit;
   line-height: inherit;
   color: inherit;
@@ -140,7 +141,7 @@
   display: grid;
   place-items: center;
   height: 100%;
-  border: var(--border-width) dashed var(--color-border);
+  border: var(--border-width) dashed var(--glass-border);
   border-radius: var(--radius-card);
 }
 /* Share takes every pixel the other columns don't need; they shrink to their content. */

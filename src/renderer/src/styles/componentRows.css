@@ -6,7 +6,7 @@
   align-items: center;
   gap: var(--spacing-2) var(--spacing-4);
   padding: var(--spacing-2_5) 0;
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
 }
 .list-row:last-child {
   border-bottom: 0;
@@ -67,8 +67,8 @@
 .list-row-detail {
   grid-column: 1 / -1;
   padding: var(--spacing-2_5) var(--spacing-3);
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
   border-radius: var(--radius-btn);
 }
 .snippet {
@@ -84,9 +84,10 @@
   display: inline-flex;
   align-items: stretch;
   height: var(--control-height);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
-  background: var(--color-surface-sunken);
+  background: var(--glass-well);
+  box-shadow: var(--glass-shadow);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -99,8 +100,8 @@
   padding: 0 var(--spacing-2);
 }
 .chip-label {
-  color: var(--color-text-muted);
-  border-right: var(--border-width) solid var(--color-border);
+  color: var(--color-text-secondary);
+  border-right: var(--border-width) solid var(--glass-rule);
 }
 .chip-btn {
   display: flex;
@@ -110,7 +111,7 @@
   width: calc(var(--control-height) - 2 * var(--border-width));
   padding: 0;
   border: 0;
-  border-left: var(--border-width) solid var(--color-border);
+  border-left: var(--border-width) solid var(--glass-rule);
   background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -146,8 +147,8 @@ button.badge.copied,
 .code {
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
   border-radius: var(--radius-btn);
   padding: var(--spacing-2_5) var(--spacing-3);
   white-space: pre-wrap;

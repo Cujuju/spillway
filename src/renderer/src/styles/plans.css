@@ -50,7 +50,7 @@
 }
 
 .plans-table tr.plans-total td {
-  border-top: var(--border-width) solid var(--color-border);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 
 /* Figure columns shrink to their content plus one even gap; the capacity bar takes the width left after the account column. */
@@ -68,13 +68,13 @@
   position: relative;
   display: block;
   height: var(--plans-track-height);
-  border-radius: var(--radius-xs);
-  background: var(--color-surface-sunken);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-input);
 }
 .plans-track > span {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   transition: width var(--duration-bar), left var(--duration-bar);
 }
 .plans-track-capacity {
@@ -85,7 +85,7 @@
   background: var(--color-accent-border);
 }
 .plans-track-used {
-  background: var(--color-accent);
+  background: var(--glass-meter), var(--color-accent);
 }
 .plans-track-price {
   background: var(--color-text);

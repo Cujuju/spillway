@@ -7,41 +7,46 @@
   height: var(--control-height);
   padding: 0 var(--spacing-3);
   font-size: var(--text-xs);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
-  background: var(--color-surface-input);
+  background: var(--glass-field);
+  box-shadow: var(--glass-shadow);
   color: var(--color-text);
   cursor: pointer;
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
-  background: var(--color-surface-hover);
+  background: var(--glass-sheen), var(--color-surface-hover);
+  border-color: var(--color-border-strong);
 }
 .btn:disabled {
   opacity: var(--opacity-disabled);
   cursor: default;
 }
 .btn.primary {
-  background: var(--color-accent);
+  background: var(--glass-sheen), var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-on-accent);
 }
 .btn.primary:hover:not(:disabled) {
-  background: var(--color-accent-light);
+  background: var(--glass-sheen), var(--color-accent-light);
+  border-color: var(--color-accent-light);
 }
 .btn.danger {
   color: var(--color-red-light);
   border-color: var(--color-danger-border);
-  background: var(--color-red-subtle);
+  background: var(--glass-sheen), var(--color-red-subtle);
 }
 .btn.ghost {
   background: transparent;
   border-color: transparent;
+  box-shadow: none;
   color: var(--color-text-secondary);
 }
 .btn.ghost:hover:not(:disabled) {
   color: var(--color-text);
-  background: var(--color-surface-input);
+  border-color: transparent;
+  background: var(--color-nav-hover);
 }
 .icon-btn {
   width: var(--icon-btn-size);
@@ -54,26 +59,28 @@
   width: var(--toggle-width);
   height: var(--control-height);
   font-size: var(--text-xs);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
-  background: var(--color-surface-input);
+  background: var(--glass-field);
+  box-shadow: var(--glass-shadow);
   color: var(--color-text-secondary);
   cursor: pointer;
 }
 .toggle.on {
-  background: var(--color-accent-subtle);
-  border-color: var(--color-accent-border);
-  color: var(--color-accent-light);
+  background: var(--glass-sheen), var(--glass-active);
+  border-color: var(--color-nav-active-ring);
+  color: var(--color-text);
   font-weight: 600;
 }
 .toggle:disabled {
-  color: var(--color-text-disabled);
+  opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
 .seg {
   display: inline-flex;
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
+  box-shadow: var(--glass-shadow);
   overflow: hidden;
 }
 .seg button {
@@ -82,8 +89,8 @@
   padding: 0 var(--spacing-2_5);
   font-size: var(--text-xs);
   border: 0;
-  border-right: var(--border-width) solid var(--color-border);
-  background: var(--color-surface-input);
+  border-right: var(--border-width) solid var(--glass-rule);
+  background: var(--glass-field);
   color: var(--color-text-secondary);
   cursor: pointer;
   white-space: nowrap;
@@ -93,7 +100,7 @@
   border-right: 0;
 }
 .seg button.active {
-  background: var(--color-accent-subtle);
+  background: var(--glass-sheen), var(--glass-active);
   color: var(--color-text);
   font-weight: 600;
 }
@@ -102,7 +109,7 @@
 .tabs {
   display: flex;
   gap: var(--spacing-4);
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
 }
 .tabs-list {
   display: flex;
@@ -148,9 +155,10 @@
   height: var(--control-height);
   padding: 0 var(--spacing-2) calc(2 * var(--control-text-lift, 0px));
   font-size: var(--text-sm);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
-  background: var(--color-surface-input);
+  background: var(--glass-field);
+  box-shadow: var(--glass-shadow);
   color: var(--color-text);
   min-width: 0;
 }
@@ -167,6 +175,9 @@
 .select-flyout {
   --color-primary: var(--color-accent-border);
   --color-surface: var(--color-surface-input);
+  --color-border: var(--glass-border);
+  background: var(--glass-field);
+  box-shadow: var(--glass-shadow);
   min-width: 0;
   padding-bottom: calc(2 * var(--control-text-lift, 0px));
 }
@@ -174,6 +185,7 @@
   --color-primary: var(--color-accent-light);
   --color-primary-alpha-10: var(--color-accent-subtle);
   --color-surface: var(--color-surface-raised);
+  --color-border: var(--glass-border);
   --radius-md: var(--radius-btn);
 }
 /* A number with its unit inside the box: the label is the visible input, the inner input is bare. */

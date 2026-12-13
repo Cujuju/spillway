@@ -114,10 +114,6 @@
   --titlebar-btn-width: 46px;
   --titlebar-traffic-lights: 80px;
 
-  /* Card wash (StockApp's): hue share at a washed card's left edge, and the width fraction where it has faded out. */
-  --card-wash-pct: 0.08;
-  --card-wash-stop: 1;
-
   --shadow-floating: 0 2px 6px rgba(0, 0, 0, 0.5), 0 10px 24px rgba(0, 0, 0, 0.4);
 
   /* Behind dialogs. */
@@ -183,34 +179,54 @@
   --glass-rim: light-dark(rgb(255 255 255 / 36%), rgb(255 255 255 / 11%));
   --glass-edge: light-dark(rgb(255 255 255 / 15%), rgb(255 255 255 / 4%));
   --glass-panel: color-mix(in srgb, var(--color-surface) 78%, transparent);
+  --glass-well:
+    linear-gradient(125deg, var(--glass-edge), transparent 27%),
+    color-mix(in srgb, var(--color-surface-sunken) 56%, transparent);
   --glass-field: linear-gradient(175deg, var(--glass-rim), var(--glass-edge) 36%, transparent 72%), color-mix(in srgb, var(--color-surface-input) 70%, transparent);
   --glass-shadow: inset 0 1px var(--glass-edge), 0 2px 5px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 12%));
   --glass-active: color-mix(in srgb, var(--color-accent) 36%, var(--color-surface));
   --glass-meter: linear-gradient(rgb(255 255 255 / 18%), transparent 60%, rgb(0 0 0 / 6%));
   --quota-sheen: linear-gradient(rgb(255 255 255 / 40%), transparent 58%, rgb(255 255 255 / 12%));
   --glass-rule: color-mix(in srgb, var(--color-text) 10%, transparent);
+  --glass-border: light-dark(var(--glass-rule), var(--glass-rim));
   --glass-chrome: linear-gradient(150deg, var(--glass-edge), transparent 75%), color-mix(in srgb, var(--color-surface-sunken) 48%, transparent);
 }
 
 /* Cards catch a little more light than navigation and theme previews. */
-.pool-card {
+.pool-card,
+.card {
   --glass-streak: light-dark(rgb(255 255 255 / 34%), rgb(255 255 255 / 7%));
   --glass-top: rgb(255 255 255 / 10%);
+}
+.pool-card {
   --glass-active: color-mix(in srgb, var(--color-accent) 44%, var(--color-surface));
   --pool-secondary: color-mix(in srgb, var(--color-text-secondary) 60%, var(--color-text));
 }
-:root, .theme-scope, .pool-card {
+:root, .theme-scope, .pool-card, .card {
   --glass-sheen:
     linear-gradient(122deg, transparent 26%, var(--glass-streak, light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 5.5%))) 45%, transparent 60%),
     linear-gradient(172deg, var(--glass-top, rgb(255 255 255 / 8.5%)), transparent 58%);
 }
 .pool-card:not(.all) {
-  --pool-tone: light-dark(oklch(from var(--pool-color) l calc(c * 1.12) h), oklch(from var(--pool-color) calc(l + 0.035) calc(c * 1.2) h));
-  --pool-wash: linear-gradient(110deg,
-    color-mix(in srgb, var(--pool-tone) 31%, transparent),
-    color-mix(in srgb, var(--pool-tone) 15%, transparent) 52%,
-    color-mix(in srgb, var(--pool-tone) 4%, transparent));
+  --wash-source: var(--pool-color);
+  --pool-tone: var(--wash-tone);
+  --pool-wash: var(--wash-gradient);
   --pool-selected-percent: light-dark(color-mix(in srgb, var(--pool-color) 56%, var(--color-text)), color-mix(in srgb, var(--pool-tone) 70%, var(--color-text)));
+}
+.card-wash {
+  --wash-source: var(--card-wash-hue);
+}
+.drift-verdict {
+  --wash-source: var(--tone);
+}
+.pool-card:not(.all),
+.card-wash,
+.drift-verdict {
+  --wash-tone: light-dark(oklch(from var(--wash-source) l calc(c * 1.12) h), oklch(from var(--wash-source) calc(l + 0.035) calc(c * 1.2) h));
+  --wash-gradient: linear-gradient(110deg,
+    color-mix(in srgb, var(--wash-tone) 31%, transparent),
+    color-mix(in srgb, var(--wash-tone) 15%, transparent) 52%,
+    color-mix(in srgb, var(--wash-tone) 4%, transparent));
 }
 
 /* The projected span overlays the fill in remaining mode and the empty track in used mode. */

@@ -16,7 +16,7 @@
 /* The rule under the header; `ruled` keeps the tabbed title's gap above it (Providers). */
 .dash-header.tabbed,
 .dash-header.ruled {
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
 }
 .dash-header.tabbed .dash-title {
   margin-bottom: var(--header-rule-gap);
@@ -115,7 +115,7 @@
   display: flex;
   flex-direction: column;
   padding-bottom: var(--spacing-3);
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
   margin-bottom: var(--spacing-3);
 }
 .summary-tabs {
@@ -126,11 +126,6 @@
 }
 .summary-tabs .tabs-end {
   min-width: 0;
-}
-.summary-tabs .select-flyout,
-.toolbar .select-flyout {
-  background: var(--glass-field);
-  box-shadow: var(--glass-shadow);
 }
 .legend {
   padding-bottom: var(--spacing-2);
@@ -176,9 +171,7 @@
   flex-grow: 1;
   min-height: var(--chart-min-height);
   border-radius: var(--radius-card);
-  background:
-    linear-gradient(125deg, var(--glass-edge), transparent 27%),
-    color-mix(in srgb, var(--color-surface-sunken) 56%, transparent);
+  background: var(--glass-well);
   box-shadow: inset 0 0 0 var(--border-width) var(--glass-rule), var(--glass-shadow);
 }
 .quota-chart .chart text {

@@ -22,14 +22,15 @@
   gap: var(--spacing-3);
   padding: var(--spacing-3);
   text-align: left;
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-card);
-  background: var(--color-surface);
+  background: var(--glass-sheen), var(--glass-panel);
+  box-shadow: var(--glass-shadow);
   color: var(--color-text);
   cursor: pointer;
 }
 .provider-card:hover {
-  background: var(--color-surface-hover);
+  background: var(--glass-sheen), color-mix(in srgb, var(--color-surface-hover) 82%, transparent);
   border-color: var(--color-border-strong);
 }
 .provider-card > span:last-child {
@@ -71,13 +72,13 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: var(--tracking-label);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   padding: var(--spacing-2_5) var(--spacing-3_5);
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
 }
 .table td {
   padding: var(--spacing-2_5) var(--spacing-3_5);
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
   vertical-align: middle;
 }
 .table tr:last-child td {
@@ -125,6 +126,7 @@
   --inline-edit-inset: var(--spacing-1);
   background: transparent;
   border-color: transparent;
+  box-shadow: none;
   font-weight: 600;
   padding-left: var(--inline-edit-inset);
   /* Pulls the text (past padding and 1px border) into line with the row below; the hover border sits outside. */
@@ -151,11 +153,12 @@
   line-height: var(--leading-log);
   white-space: pre-wrap;
   word-break: break-all;
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
-  --corner-radius: var(--radius-btn);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
+  box-shadow: var(--glass-shadow);
+  --corner-radius: var(--radius-card);
   border-radius: var(--corner-radius);
-  padding: var(--spacing-2) var(--spacing-2_5);
+  padding: var(--spacing-2_5) var(--spacing-3);
 }
 .log-view > div {
   content-visibility: auto;

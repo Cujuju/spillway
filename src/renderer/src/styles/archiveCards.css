@@ -44,7 +44,8 @@
 /* ── Stats inside a card: the stat strip, framed ── */
 .stat-strip.inset {
   --stat-cell-min: 120px;
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
   border-radius: var(--radius-btn);
   margin-bottom: var(--spacing-4);
 }
@@ -96,7 +97,7 @@
 
 /* ── Rows of settings inside a card, and an action row ── */
 .inspect-rows {
-  border-top: var(--border-width) solid var(--color-divider);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .inspect-rows .list-row {
   padding-inline: 0;
@@ -139,7 +140,7 @@
   position: sticky;
   top: 0;
   z-index: var(--z-raised);
-  background: var(--color-surface);
+  background: color-mix(in srgb, var(--color-surface) 94%, var(--color-background));
 }
 /* Rows that open their exchange on click, Enter or Space. */
 .table tr.inspectable {

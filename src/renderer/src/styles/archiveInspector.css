@@ -7,8 +7,10 @@
   z-index: calc(var(--z-raised) + 1);
   width: min(var(--exchange-panel-width), 100%);
   overflow: auto;
-  background: var(--color-surface-raised);
+  background: var(--glass-sheen), color-mix(in srgb, var(--color-surface-raised) 92%, transparent);
+  border-left: var(--border-width) solid var(--glass-border);
   box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(16px);
 }
 .row-exchange > td {
   padding: var(--spacing-3) var(--card-pad);
@@ -42,8 +44,8 @@
   padding: var(--spacing-2_5) var(--spacing-3);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
   border-radius: var(--radius-btn);
 }
 .archive-bodies {
@@ -77,8 +79,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: var(--spacing-3);
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
   border-radius: var(--radius-btn);
   font-family: inherit;
   font-size: var(--text-xs);
@@ -94,8 +96,8 @@
 .exchange-messages {
   max-height: var(--body-view-max);
   overflow: auto;
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-well);
+  border: var(--border-width) solid var(--glass-rule);
   border-radius: var(--radius-btn);
   font-size: var(--text-xs);
   line-height: var(--leading-log);
@@ -110,7 +112,7 @@
   padding: var(--spacing-2_5) var(--spacing-3);
 }
 .exchange-message + .exchange-message {
-  border-top: var(--border-width) solid var(--color-border);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .exchange-role,
 .exchange-part-label {

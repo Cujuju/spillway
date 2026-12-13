@@ -16,7 +16,7 @@
   white-space: nowrap;
 }
 .table.dense tbody tr:hover td {
-  background: var(--color-surface-raised);
+  background: var(--color-row-hover);
 }
 .table th.num,
 .table td.num {
@@ -92,7 +92,7 @@
   color: var(--color-red);
 }
 .table tr.group-row td {
-  background: var(--color-surface-sunken);
+  background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
   font-weight: 600;
   color: var(--color-text);
 }
@@ -116,14 +116,15 @@
   --share-bar-height: 6px;
   min-width: var(--share-bar-min);
   height: var(--share-bar-height);
-  border-radius: var(--radius-xs);
-  background: var(--color-surface-sunken);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-input);
   overflow: hidden;
 }
 .share-bar span {
   display: block;
   height: 100%;
-  background: var(--color-accent);
+  border-radius: var(--radius-pill);
+  background: var(--glass-meter), var(--color-accent);
 }
 /* Sortable headers: the label is the button; an arrow marks the sorted column. */
 .sort-btn {
@@ -153,7 +154,7 @@ th[aria-sort] .sort-btn {
   overflow: clip;
   /* The frame is drawn outside the box, so the viewport's clip edge is the card's own edge, not a border's mid-pixel. */
   border: 0;
-  box-shadow: 0 0 0 var(--border-width) var(--color-border);
+  box-shadow: 0 0 0 var(--border-width) var(--glass-border), var(--glass-shadow);
 }
 .requests-scroll {
   flex: 1;
@@ -183,7 +184,7 @@ th[aria-sort] .sort-btn {
   height: var(--requests-head-height);
 }
 .requests-scroll thead th {
-  background: var(--color-surface);
+  background: color-mix(in srgb, var(--color-surface) 94%, var(--color-background));
 }
 .requests-scroll tr.day-row {
   position: sticky;

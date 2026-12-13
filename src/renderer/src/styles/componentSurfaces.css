@@ -2,8 +2,9 @@
 /* One inset on every side; a card title is trimmed to its capitals so the inset is the visible gap. */
 .card {
   --card-pad: var(--spacing-4);
-  background: var(--color-surface);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-sheen), var(--glass-panel);
+  border: var(--border-width) solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
   --corner-radius: var(--radius-card);
   border-radius: var(--corner-radius);
   padding: var(--card-pad);
@@ -40,7 +41,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: var(--tracking-section);
-  color: var(--color-text-disabled);
+  color: var(--color-text-secondary);
   margin: 0 0 var(--spacing-2_5);
 }
 /* Page-level notices and cards stack with one gap; .dash-header supplies the gap above the first. */
@@ -139,11 +140,12 @@
   width: min(var(--dialog-max-width), calc(100vw - 2 * var(--dialog-clearance-x)));
   max-height: calc(100vh - 2 * var(--dialog-clearance-y));
   overflow-y: auto;
-  background: var(--color-surface-raised);
-  border: var(--border-width) solid var(--color-border);
+  background: var(--glass-sheen), color-mix(in srgb, var(--color-surface-raised) 92%, transparent);
+  border: var(--border-width) solid var(--glass-border);
   --corner-radius: var(--radius-card);
   border-radius: var(--corner-radius);
-  box-shadow: var(--shadow-floating);
+  box-shadow: var(--glass-shadow), var(--shadow-floating);
+  backdrop-filter: blur(16px);
   /* The page inset. The title is trimmed to its caps, so the top inset is the visible gap. */
   padding: var(--page-pad);
 }

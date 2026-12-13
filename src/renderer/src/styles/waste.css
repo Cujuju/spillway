@@ -53,7 +53,7 @@
 .waste-bar-track {
   height: var(--waste-bar-height);
   border-radius: var(--radius-pill);
-  background: var(--color-surface-sunken);
+  background: var(--color-surface-input);
   overflow: hidden;
 }
 
@@ -61,13 +61,14 @@
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--color-accent);
+  background-color: var(--color-accent);
+  background-image: var(--glass-meter);
   transition: width var(--duration-bar);
 }
-.waste-bar-fill.amber { background: var(--color-amber); }
-.waste-bar-fill.red { background: var(--color-red); }
-.waste-bar-fill.green { background: var(--color-green); }
-.waste-bar-fill.series { background: var(--color-series-2); }
+.waste-bar-fill.amber { background-color: var(--color-amber); }
+.waste-bar-fill.red { background-color: var(--color-red); }
+.waste-bar-fill.green { background-color: var(--color-green); }
+.waste-bar-fill.series { background-color: var(--color-series-2); }
 
 .waste-bar-meta {
   display: inline-flex;
@@ -102,7 +103,7 @@
 .waste-ledger :is(dt, dd) {
   margin: 0;
   padding: var(--spacing-1_5) 0;
-  border-top: var(--border-width) solid var(--color-divider);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .waste-ledger dt {
   padding-right: var(--spacing-2_5);
@@ -148,8 +149,8 @@
   align-items: center;
   padding: var(--spacing-0_5) var(--spacing-1_5);
   border-radius: var(--radius-xs);
-  border: var(--border-width) solid var(--color-border);
-  background: var(--color-surface-sunken);
+  border: var(--border-width) solid var(--glass-border);
+  background: var(--glass-field);
   color: var(--color-text-secondary);
   font-size: var(--text-xxs);
   font-weight: 600;

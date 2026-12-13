@@ -40,7 +40,7 @@
 }
 .heat-cell {
   border-radius: var(--radius-xs);
-  background: var(--color-surface-sunken);
+  background: color-mix(in srgb, var(--color-surface-sunken) 56%, transparent);
 }
 .heat-cell:hover,
 .heat-cell:focus-visible {

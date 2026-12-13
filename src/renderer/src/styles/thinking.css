@@ -82,7 +82,7 @@
   gap: var(--spacing-1_5) var(--spacing-3);
   margin-top: auto;
   padding-top: var(--spacing-2);
-  border-top: var(--border-width) solid var(--color-divider);
+  border-top: var(--border-width) solid var(--glass-rule);
   font-size: var(--text-body);
   color: var(--color-text-secondary);
 }
@@ -143,7 +143,7 @@
   white-space: nowrap;
 }
 .think-table th small { display: block; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.think-table td, .think-mini td { font-size: var(--text-xs); border-top: var(--border-width) solid var(--color-divider); vertical-align: baseline; }
+.think-table td, .think-mini td { font-size: var(--text-xs); border-top: var(--border-width) solid var(--glass-rule); vertical-align: baseline; }
 .think-table .num, .think-mini .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .think-table td.name { font-weight: 600; white-space: nowrap; }
 .think-table td.name small { display: block; font-weight: 400; color: var(--color-text-muted); }

@@ -10,22 +10,20 @@
   --stat-cell-min: 112px;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(var(--stat-cell-min), 1fr));
-  gap: var(--border-width);
   padding: 0;
   overflow: hidden;
-  background: var(--color-border);
 }
 .stat-cell {
   padding: var(--spacing-2_5) var(--spacing-3_5);
-  background: var(--color-surface);
   min-width: 0;
+  box-shadow: calc(-1 * var(--border-width)) 0 0 var(--glass-rule), 0 calc(-1 * var(--border-width)) 0 var(--glass-rule);
 }
 .stat-label {
   font-size: var(--text-xxs);
   font-weight: 600;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 .stat-value {
   margin-top: var(--spacing-0_5);

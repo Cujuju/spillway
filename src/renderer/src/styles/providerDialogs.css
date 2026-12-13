@@ -52,9 +52,10 @@
 }
 .model-family {
   padding: var(--family-pad);
-  border: var(--border-width) solid var(--color-divider);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-card);
-  background-color: var(--color-surface-sunken);
+  background-color: color-mix(in srgb, var(--color-surface-sunken) 56%, transparent);
+  box-shadow: var(--glass-shadow);
 }
 /* Whole-pixel height: a fractional cap height makes stacked cards alternate a pixel in height. */
 .model-family-head {
@@ -156,14 +157,14 @@
   max-height: var(--plugin-store-max-height);
   overflow-y: auto;
   margin-top: var(--spacing-3);
-  border-top: var(--border-width) solid var(--color-divider);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .plugin-store-row {
   display: flex;
   align-items: center;
   gap: var(--spacing-3);
   padding: var(--spacing-3) 0;
-  border-bottom: var(--border-width) solid var(--color-divider);
+  border-bottom: var(--border-width) solid var(--glass-rule);
 }
 .plugin-store-text {
   flex: 1;

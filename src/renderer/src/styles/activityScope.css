@@ -41,7 +41,8 @@
 }
 /* A narrowed scope is highlighted; the default reads as underlined words. */
 .scope-chip.active {
-  background: var(--color-accent-subtle);
+  background: var(--glass-sheen), var(--glass-active);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-nav-active-ring), var(--glass-shadow);
 }
 .scope-chip-btn {
   display: inline-flex;
@@ -92,7 +93,7 @@
   gap: var(--spacing-1_5);
   margin-top: var(--spacing-1);
   padding: var(--spacing-2) var(--spacing-2) var(--spacing-1);
-  border-top: var(--border-width) solid var(--color-border);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .scope-dates .input {
   font-size: var(--text-body);
@@ -114,11 +115,12 @@
   max-height: min(var(--account-menu-max-height), calc(100vh - 2 * var(--page-pad)));
   overflow-y: auto;
   padding: var(--spacing-1);
-  background: var(--color-surface-raised);
+  background: var(--glass-sheen), color-mix(in srgb, var(--color-surface-raised) 92%, transparent);
   color: var(--color-text);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-btn);
-  box-shadow: var(--shadow-floating);
+  box-shadow: var(--glass-shadow), var(--shadow-floating);
+  backdrop-filter: blur(16px);
   font-size: var(--text-body);
 }
 .account-menu input[type='checkbox'] {
@@ -144,7 +146,7 @@
 .account-menu-group {
   margin-top: var(--spacing-1);
   padding-top: var(--spacing-1);
-  border-top: var(--border-width) solid var(--color-border);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .account-menu-account {
   padding-left: var(--spacing-6);

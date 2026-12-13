@@ -43,7 +43,7 @@
 .combo-ledger :is(dt, dd) {
   margin: 0;
   padding: var(--spacing-1) 0;
-  border-top: var(--border-width) solid var(--color-divider);
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .combo-ledger dt {
   padding-right: var(--spacing-2_5);
@@ -81,8 +81,8 @@
   position: sticky;
   left: 0;
   z-index: var(--z-raised);
-  background: var(--color-surface);
-  border-right: var(--border-width) solid var(--color-divider);
+  background: color-mix(in srgb, var(--color-surface) 94%, var(--color-background));
+  border-right: var(--border-width) solid var(--glass-rule);
 }
 /* The scrollport's width, for group headings that must wrap rather than run past it. */
 .board-tile-body:has(> .table.cmp) {
@@ -105,7 +105,7 @@
 }
 .table.cmp td {
   padding: var(--spacing-1) var(--spacing-2);
-  border-top: var(--border-width) solid var(--color-divider);
+  border-top: var(--border-width) solid var(--glass-rule);
   border-bottom: 0;
   vertical-align: baseline;
 }

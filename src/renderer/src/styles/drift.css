@@ -59,10 +59,7 @@
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: var(--spacing-3_5);
-  background:
-    var(--glass-sheen),
-    linear-gradient(110deg, color-mix(in srgb, var(--tone) 18%, transparent), transparent 60%),
-    var(--glass-panel);
+  background: var(--glass-sheen), var(--wash-gradient), var(--glass-panel);
   border-color: color-mix(in srgb, var(--tone) 34%, var(--glass-border));
 }
 .drift-verdict.steady { --tone: var(--color-green); --tone-wash: var(--color-green-subtle); }

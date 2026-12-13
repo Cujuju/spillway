@@ -114,10 +114,6 @@
   --titlebar-btn-width: 46px;
   --titlebar-traffic-lights: 80px;
 
-  /* Card wash (StockApp's): hue share at a washed card's left edge, and the width fraction where it has faded out. */
-  --card-wash-pct: 0.08;
-  --card-wash-stop: 1;
-
   --shadow-floating: 0 2px 6px rgba(0, 0, 0, 0.5), 0 10px 24px rgba(0, 0, 0, 0.4);
 
   /* Behind dialogs. */
@@ -197,24 +193,40 @@
 }
 
 /* Cards catch a little more light than navigation and theme previews. */
-.pool-card {
+.pool-card,
+.card {
   --glass-streak: light-dark(rgb(255 255 255 / 34%), rgb(255 255 255 / 7%));
   --glass-top: rgb(255 255 255 / 10%);
+}
+.pool-card {
   --glass-active: color-mix(in srgb, var(--color-accent) 44%, var(--color-surface));
   --pool-secondary: color-mix(in srgb, var(--color-text-secondary) 60%, var(--color-text));
 }
-:root, .theme-scope, .pool-card {
+:root, .theme-scope, .pool-card, .card {
   --glass-sheen:
     linear-gradient(122deg, transparent 26%, var(--glass-streak, light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 5.5%))) 45%, transparent 60%),
     linear-gradient(172deg, var(--glass-top, rgb(255 255 255 / 8.5%)), transparent 58%);
 }
 .pool-card:not(.all) {
-  --pool-tone: light-dark(oklch(from var(--pool-color) l calc(c * 1.12) h), oklch(from var(--pool-color) calc(l + 0.035) calc(c * 1.2) h));
-  --pool-wash: linear-gradient(110deg,
-    color-mix(in srgb, var(--pool-tone) 31%, transparent),
-    color-mix(in srgb, var(--pool-tone) 15%, transparent) 52%,
-    color-mix(in srgb, var(--pool-tone) 4%, transparent));
+  --wash-source: var(--pool-color);
+  --pool-tone: var(--wash-tone);
+  --pool-wash: var(--wash-gradient);
   --pool-selected-percent: light-dark(color-mix(in srgb, var(--pool-color) 56%, var(--color-text)), color-mix(in srgb, var(--pool-tone) 70%, var(--color-text)));
+}
+.card-wash {
+  --wash-source: var(--card-wash-hue);
+}
+.drift-verdict {
+  --wash-source: var(--tone);
+}
+.pool-card:not(.all),
+.card-wash,
+.drift-verdict {
+  --wash-tone: light-dark(oklch(from var(--wash-source) l calc(c * 1.12) h), oklch(from var(--wash-source) calc(l + 0.035) calc(c * 1.2) h));
+  --wash-gradient: linear-gradient(110deg,
+    color-mix(in srgb, var(--wash-tone) 31%, transparent),
+    color-mix(in srgb, var(--wash-tone) 15%, transparent) 52%,
+    color-mix(in srgb, var(--wash-tone) 4%, transparent));
 }
 
 /* The projected span overlays the fill in remaining mode and the empty track in used mode. */

@@ -39,21 +39,34 @@ const asLines = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).join
 // Exported `at` is UTC text without a zone suffix; the column is DateTime64(3, 'UTC').
 const atMs = (at: string) => Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(at) ? at : `${at.replace(' ', 'T')}Z`);
 
+const rawJsonField = (obj: Record<string, unknown>, key: string) => (Object.hasOwn(obj, key) ? JSON.stringify(obj[key]) : '');
+const strJsonField = (obj: Record<string, unknown>, key: string) => (typeof obj[key] === 'string' ? obj[key] : '');
+const numJsonField = (obj: Record<string, unknown>, key: string) => (typeof obj[key] === 'number' && Number.isFinite(obj[key]) ? obj[key] : null);
+
 function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHouseRow[]): string | undefined {
-  const plans = sql.startsWith('SELECT source_id, record_json, toUnixTimestamp64Milli(at) AS ms') && sql.includes('source_id != {local:String}');
+  const planRequests = sql.startsWith("SELECT source_id, toUnixTimestamp64Milli(at) AS ms,\n  JSONExtractString(record_json, 'source'),");
+  const planSamples = sql.startsWith("SELECT source_id, toUnixTimestamp64Milli(at) AS ms,\n  JSONExtractString(record_json, 'at'),\n  JSONExtractRaw(record_json, 'used'),");
+  const planLinks = sql.startsWith("SELECT DISTINCT source_id, JSONExtractRaw(record_json, 'accounts') AS accounts FROM (\n");
+  const compact = planRequests || planSamples;
   const group = sql.startsWith("SELECT formatDateTime(at, '%F', {zone:String}) AS day,") && sql.includes('GROUP BY day, authIndex, client, source, reasoningEffort, failed');
   const records = sql.startsWith('SELECT record_json FROM (\n') && sql.includes('ORDER BY at DESC, seq DESC, source_id, record_key');
   const exists = /^SELECT 1 AS present FROM `\w+`\.`\w+_facts`\n/.test(sql);
   const kind = params.get('param_kind');
   const from = Number(params.get('param_from')), to = Number(params.get('param_to')), limit = Number(params.get('param_limit'));
+  const suffix = compact ? 'LIMIT {limit:UInt64} FORMAT JSONCompactEachRow' : 'LIMIT {limit:UInt64} FORMAT JSONEachRow';
   if (!sql.includes('WHERE kind = {kind:String} AND at >= fromUnixTimestamp64Milli({from:Int64}) AND at < fromUnixTimestamp64Milli({to:Int64})')
-    || !sql.endsWith('LIMIT {limit:UInt64} FORMAT JSONEachRow') || !params.has('param_from') || !params.has('param_to')
+    || !sql.endsWith(suffix) || !params.has('param_from') || !params.has('param_to')
     || !Number.isFinite(from) || !Number.isFinite(to) || !Number.isSafeInteger(limit) || limit < 1
-    || (kind !== 'request' && !(records && kind === 'total') && !(plans && kind === 'usage-sample'))) return;
-  if (!exists && (!(group || records || plans) || !sql.includes(`ORDER BY seq DESC LIMIT 1 BY source_id, record_key${kind === 'request' ? ', at' : ''}\n`))) return;
+    || (kind !== 'request' && !(records && kind === 'total') && !((planSamples || planLinks) && kind === 'usage-sample'))) return;
+  if (!exists && (!(group || records || planRequests || planSamples || planLinks)
+    || !sql.includes(`ORDER BY seq DESC LIMIT 1 BY source_id, record_key${kind === 'request' ? ', at' : ''}\n`))) return;
+  const local = params.get('param_local');
+  const localOnly = planRequests && sql.includes('AND source_id = {local:String}');
+  const remoteOnly = (planRequests || planSamples || planLinks) && sql.includes('AND source_id != {local:String}');
   const matching = facts.filter((row) => {
     const at = atMs(row.at);
-    if (plans && row.source_id === params.get('param_local') && (kind !== 'request' || at < Number(params.get('param_history')) || at >= Number(params.get('param_cutoff')))) return false;
+    if (localOnly && row.source_id !== local) return false;
+    if (remoteOnly && row.source_id === local) return false;
     return row.kind === kind && at >= from && at < to;
   });
   if (exists) return asLines(matching.length ? [{ present: 1 }] : []);
@@ -63,11 +76,47 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
     const previous = newest.get(key);
     if (!previous || row.seq > previous.seq) newest.set(key, row);
   }
-  if (records || plans) {
+  if (planLinks) {
+    const seen = new Set<string>();
+    const links: { source_id: string; accounts: string }[] = [];
+    for (const row of newest.values()) {
+      const parsed = JSON.parse(row.record_json) as Record<string, unknown>;
+      if (!Object.hasOwn(parsed, 'accounts')) continue;
+      const accounts = JSON.stringify(parsed.accounts);
+      const dedupeKey = `${row.source_id}\0${accounts}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      links.push({ source_id: row.source_id, accounts });
+      if (links.length >= limit) break;
+    }
+    return asLines(links);
+  }
+  if (records || planRequests || planSamples) {
     const sorted = [...newest.values()].sort((a, b) => atMs(b.at) - atMs(a.at) || b.seq - a.seq
       || a.source_id.localeCompare(b.source_id) || a.record_key.localeCompare(b.record_key));
-    return asLines(sorted.slice(0, limit).map(({ record_json, source_id, at }) =>
-      plans ? { record_json, source_id, ms: String(atMs(at)) } : { record_json }));
+    if (records) return asLines(sorted.slice(0, limit).map(({ record_json }) => ({ record_json })));
+    if (planSamples) {
+      return asLines(sorted.slice(0, limit).map(({ record_json, source_id, at }) => {
+        const s = JSON.parse(record_json) as Record<string, unknown>;
+        return [source_id, String(atMs(at)), strJsonField(s, 'at'), rawJsonField(s, 'used'), rawJsonField(s, 'resets'), rawJsonField(s, 'observed')];
+      }));
+    }
+    const out: unknown[][] = [];
+    for (const { record_json, source_id, at } of sorted) {
+      const e = JSON.parse(record_json) as Record<string, unknown>;
+      const authIndex = strJsonField(e, 'authIndex'), provider = strJsonField(e, 'provider'), reqAt = strJsonField(e, 'at');
+      if (!authIndex || !provider || !reqAt) continue;
+      out.push([
+        source_id, String(atMs(at)), strJsonField(e, 'source'), reqAt, provider, strJsonField(e, 'requestId'),
+        authIndex, strJsonField(e, 'effectiveModel'), strJsonField(e, 'model'),
+        numJsonField(e, 'costUsd'), numJsonField(e, 'latencyMs'),
+        numJsonField(e, 'inputTokens'), numJsonField(e, 'outputTokens'), numJsonField(e, 'cachedTokens'),
+        numJsonField(e, 'cacheWriteTokens'), numJsonField(e, 'cacheWrite1hTokens'), numJsonField(e, 'cacheWriteLongTokens'),
+        strJsonField(e, 'tier'),
+      ]);
+      if (out.length >= limit) break;
+    }
+    return asLines(out);
   }
   const zone = params.get('param_zone');
   if (!zone) return;

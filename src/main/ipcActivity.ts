@@ -42,9 +42,17 @@ export const activityHandlers = {
     return activityLog.call('thinking', q, lists.flat());
   },
   activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
-  activityPlanMeasurements: async () => {
-    const remote = await clickhouseActivityReader.plans(Date.now());
-    return activityLog.call('planMeasurements', quotaContext(), planAccounts(usage.latest()?.credentials ?? []), remote);
+  activityPlanMeasurements: async (mode = 'full') => {
+    const safeMode = mode === 'fast' || mode === 'refresh' ? mode : 'full';
+    const remote = await clickhouseActivityReader.plans(Date.now(), safeMode);
+    const context = quotaContext();
+    const accounts = planAccounts(usage.latest()?.credentials ?? []);
+    if (remote.state === 'pending') {
+      const local = await activityLog.call('planMeasurements', context, accounts, { state: 'off' });
+      return { ...local, remotePending: true };
+    }
+    const result = await activityLog.call('planMeasurements', context, accounts, remote);
+    return { ...result, remotePending: false };
   },
   activityPlanWindows: () => activityLog.call('planWindows', quotaContext()),
   activityWaste: (q) => activityLog.call('waste', q),

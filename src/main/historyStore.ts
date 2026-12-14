@@ -25,7 +25,10 @@ export function toSample(snapshot: UsageSnapshot): HistorySample {
     for (const w of c.windows) {
       if (w.usedPercent === null) continue;
       (used[c.id] ??= {})[w.key] = w.usedPercent;
-      if (w.resetsAt) (resets[c.id] ??= {})[w.key] = Date.parse(w.resetsAt);
+      if (w.resetsAt) {
+        const resetAt = Date.parse(w.resetsAt);
+        if (Number.isFinite(resetAt)) (resets[c.id] ??= {})[w.key] = resetAt;
+      }
       const obsAt = w.observedAt ? Date.parse(w.observedAt) : credObsAt;
       if (Number.isFinite(obsAt)) (observed[c.id] ??= {})[w.key] = obsAt;
     }

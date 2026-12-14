@@ -30,7 +30,7 @@ export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
  * reports accept the WAL reader's lag. Excluded: sessionUsage (docs/agent-api.md freshness), capture ingest.
  */
 export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
-  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'archiveStatus', 'thinking', 'compare', 'planWindows',
+  'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'activityOlderBoundaries', 'archiveStatus', 'thinking', 'compare', 'planMeasurements', 'planWindows',
 ]);
 export type Request = { [K in Method]: { id: number; method: K; args: Parameters<(ActivityMethods & EvalMethods)[K]> } }[Method];
 export type Reply = { id: number; value?: unknown; error?: string };

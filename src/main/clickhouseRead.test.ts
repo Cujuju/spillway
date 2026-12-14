@@ -66,19 +66,134 @@ it('reads other machines and only pre-retention local requests for Plans, keepin
   const { sourceId } = mock.log!.activityOlderBoundaries();
   const earlier = start(1), recent = start() + 1;
   fake.addRows([
-    fact('request', earlier, 1, event(earlier, 'expired'), '1', sourceId),
-    fact('request', recent, 2, event(recent, 'retained'), '2', sourceId),
-    fact('request', recent, 3, event(recent, 'old'), '2'),
-    fact('request', recent, 4, event(recent, 'new'), '2'),
-    fact('usage-sample', recent, 5, { at: instant(recent), used: {} }),
-    fact('usage-sample', recent, 6, { at: instant(recent), used: {} }, '6', sourceId),
+    fact('request', earlier, 1, event(earlier, 'expired', { authIndex: 'acct' }), '1', sourceId),
+    fact('request', recent, 2, event(recent, 'retained', { authIndex: 'acct' }), '2', sourceId),
+    fact('request', recent, 3, event(recent, 'old', { authIndex: 'acct' }), '2'),
+    fact('request', recent, 4, event(recent, 'new', { authIndex: 'acct' }), '2'),
+    fact('request', recent, 5, event(recent, 'unattributed', { authIndex: null }), '3'),
+    fact('usage-sample', recent, 6, { at: instant(recent), used: {}, resets: { a: { seven_day: null } } }),
+    fact('usage-sample', recent, 7, { at: instant(recent), used: {} }, '7', sourceId),
   ]);
   const result = await reader().plans(now);
   expect(result).toMatchObject({ state: 'ok', localSource: sourceId, requests: [{ requestId: 'new' }, { requestId: 'expired' }],
     samples: [{ sourceId: 'first-source' }] });
   expect(await reader().plans(now)).toEqual(result);
-  expect(fake.requests).toHaveLength(2);
+  expect(fake.requests).toHaveLength(4);
   expect(fake.requests.every(r => r.sql.startsWith('SELECT'))).toBe(true);
+});
+
+it('skips querying the local source when local retention covers the 14-day quota window', async () => {
+  await mock.log!.setRetention(35);
+  enable();
+  const now = Date.now();
+  const result = await reader().plans(now);
+  expect(result).toMatchObject({ state: 'ok', requests: [], samples: [] });
+  expect(fake.requests).toHaveLength(3);
+  expect(fake.requests.every(r => r.sql.includes('source_id != {local:String}'))).toBe(true);
+});
+
+it('splits dense Plans ranges into disjoint slices without dropping or duplicating tied timestamps', async () => {
+  enable();
+  const now = Date.now();
+  const base = now - 6 * 3_600_000;
+  const rows: DemoClickHouseRow[] = [];
+  for (let i = 0; i < 12; i++) {
+    // Include pairs with identical timestamps to verify tie preservation across slice boundaries.
+    const at = base + Math.floor(i / 2) * 30 * 60_000;
+    rows.push(fact('request', at, i + 1, event(at, `req-${i}`, { authIndex: 'acct' }), `req-${i}`));
+  }
+  for (let i = 0; i < 6; i++) {
+    const at = base + i * 40 * 60_000;
+    rows.push(fact('usage-sample', at, 100 + i, { at: instant(at), used: { laptop: { secondary: i * 5 } } }, `s-${i}`));
+  }
+  fake.addRows(rows);
+  const result = await reader().plans(now, 'full', { request: 3, sample: 2 });
+  if (result.state !== 'ok') throw new Error(`Expected ok, got ${result.state}`);
+  expect(result.requests.map(r => r.requestId).sort()).toEqual(Array.from({ length: 12 }, (_, i) => `req-${i}`).sort());
+  expect(result.samples).toHaveLength(6);
+});
+
+it('returns pending immediately in fast mode, shares the in-flight fetch with full mode, and supports refresh', async () => {
+  enable();
+  const now = Date.now();
+  const recent = start() + 10;
+  fake.addRows([fact('request', recent, 1, event(recent, 'remote-1', { authIndex: 'acct' }), '1')]);
+  fake.behavior.delayMs = 40;
+  const fast = await reader().plans(now, 'fast');
+  expect(fast).toEqual({ state: 'pending' });
+  const full = await reader().plans(now, 'full');
+  expect(full).toMatchObject({ state: 'ok', requests: [{ requestId: 'remote-1' }] });
+  const countAfterFirst = fake.requests.length;
+  // Warm cache answers fast mode synchronously with no extra ClickHouse queries.
+  expect(await reader().plans(now, 'fast')).toEqual(full);
+  expect(fake.requests).toHaveLength(countAfterFirst);
+  // Explicit refresh bypasses the warm cache.
+  fake.behavior.delayMs = 0;
+  fake.addRows([fact('request', recent + 10, 2, event(recent + 10, 'remote-2', { authIndex: 'acct' }), '2')]);
+  const refreshed = await reader().plans(now, 'refresh');
+  expect(refreshed).toMatchObject({ state: 'ok' });
+  if (refreshed.state === 'ok') expect(refreshed.requests).toHaveLength(2);
+});
+
+it('hands off an immediate fast-mode failure to full mode without hitting an offline server twice', async () => {
+  enable();
+  fake.behavior.status = 500;
+  const now = Date.now();
+  expect(await reader().plans(now, 'fast')).toEqual({ state: 'pending' });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const queriesAfterFast = fake.requests.length;
+  expect(await reader().plans(now, 'full')).toMatchObject({ state: 'unavailable' });
+  expect(fake.requests).toHaveLength(queriesAfterFast);
+});
+
+it('subdivides dense sub-hour tails linearly without quadratic rescanning', async () => {
+  enable();
+  const now = Date.now();
+  const base = now - 30 * 60_000;
+  // 40 requests packed into a 20-minute window with page cap 4: quadratic scanning would need ~10 overlapping scans.
+  fake.addRows(Array.from({ length: 40 }, (_, i) => {
+    const at = base + i * 30_000;
+    return fact('request', at, i + 1, event(at, `dense-${i}`, { authIndex: 'acct' }), `dense-${i}`);
+  }));
+  const result = await reader().plans(now, 'full', { request: 4, sample: 4 });
+  if (result.state !== 'ok') throw new Error(`Expected ok, got ${result.state}`);
+  expect(result.requests).toHaveLength(40);
+  const requestQueries = fake.requests.filter(r => r.sql.includes("JSONExtractString(record_json, 'source')"));
+  // Verify the sub-hour tail split into disjoint windows instead of monotonically shrinking from the same start.
+  const froms = new Set(requestQueries.map(r => new URL(r.url, fake.endpoint).searchParams.get('param_from')));
+  expect(froms.size).toBeGreaterThan(2);
+});
+
+it('keeps valid remote requests when an exported failed request has an empty model', async () => {
+  enable();
+  const now = Date.now();
+  const at = start() + 100;
+  fake.addRows([
+    fact('request', at, 1, event(at, 'failed-no-model', { authIndex: 'acct', model: '', failed: true }), '1'),
+    fact('request', at + 10, 2, event(at + 10, 'good-req', { authIndex: 'acct' }), '2'),
+  ]);
+  const result = await reader().plans(now);
+  if (result.state !== 'ok') throw new Error(`Expected ok, got ${result.state}`);
+  expect(result.requests.map(r => r.requestId)).toEqual(['good-req', 'failed-no-model']);
+});
+
+it('aborts sibling slice reads immediately when another branch fails', async () => {
+  enable();
+  const now = Date.now();
+  const base = now - 4 * 3_600_000;
+  // Many samples force multi-slice paging while an invalid request row causes the request branch to fail on page 1.
+  fake.addRows([
+    fact('request', base + 10, 1, { ...event(base + 10, 'bad', { authIndex: 'acct' }), costUsd: -1 }, 'bad'),
+    ...Array.from({ length: 20 }, (_, i) => fact('usage-sample', base + i * 60_000, 10 + i, {
+      at: instant(base + i * 60_000), used: { laptop: { secondary: i } },
+    }, `s-${i}`)),
+  ]);
+  fake.behavior.delayMs = 20;
+  const result = await reader().plans(now, 'full', { request: 4, sample: 2 });
+  expect(result).toMatchObject({ state: 'unavailable' });
+  const afterFailure = fake.requests.length;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(fake.requests).toHaveLength(afterFailure);
 });
 
 it('prices token counts from two devices against one quota change without adding transferred requests twice', async () => {

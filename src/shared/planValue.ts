@@ -68,10 +68,14 @@ export interface PlanValueGroup {
 /** The quota history available to Plans and the usage charts. */
 export const QUOTA_HISTORY_DAYS = 14;
 
+export type PlanMeasurementsMode = 'fast' | 'full' | 'refresh';
+
 export interface PlanMeasurements {
   summaries: QuotaWindowSummary[];
   source: 'off' | 'ok' | 'unavailable' | 'partial';
   remoteSpend: { day: string; authIndex: string; costUsd: number }[];
+  /** True when local measurements returned immediately while ClickHouse history is loading in the background. */
+  remotePending?: boolean;
 }
 
 export interface PlanValueReport {

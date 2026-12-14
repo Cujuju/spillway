@@ -130,3 +130,6 @@
 .plans-empty p {
   margin: var(--spacing-1) 0 0;
 }
+.plans-notice-text {
+  flex: 1;
+}

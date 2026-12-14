@@ -121,10 +121,10 @@ it('sends priority calls right after the in-flight call, in their own order, and
   const rpc = new ActivityRpc(() => port);
   rpc.start();
   const append = (id: string) => rpc.call('append', { requestId: id } as import('@shared/types').ActivityEvent);
-  const calls = [append('head'), append('a'), rpc.call('archiveIngestBatch', []), append('b'), rpc.call('clickhouseClear'), rpc.call('thinking', {} as never, []), rpc.call('sessionUsage', {}), append('c')];
+  const calls = [append('head'), append('a'), rpc.call('archiveIngestBatch', []), append('b'), rpc.call('clickhouseClear'), rpc.call('thinking', {} as never, []), rpc.call('planMeasurements', {} as never, {}, { state: 'off' }), rpc.call('activityOlderBoundaries'), rpc.call('sessionUsage', {}), append('c')];
   for (let i = 0; i < calls.length; i++) port.ack();
   await Promise.all(calls);
-  expect(port.sent.map(label)).toEqual([['head'], 'clickhouseClear', 'thinking', ['a'], 'archiveIngestBatch', ['b'], 'sessionUsage', ['c']]);
+  expect(port.sent.map(label)).toEqual([['head'], 'clickhouseClear', 'thinking', 'planMeasurements', 'activityOlderBoundaries', ['a'], 'archiveIngestBatch', ['b'], 'sessionUsage', ['c']]);
 });
 
 it('keeps a failed append at the head ahead of a ClickHouse control', async () => {

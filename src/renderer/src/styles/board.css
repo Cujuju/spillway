@@ -160,3 +160,7 @@
 }
 .board-place-below:hover,
 .board-place-below:focus-visible { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
+/* A bleeding tile's body reaches its edges; the table's first and last columns carry the inset instead. */
+.board-tile.bleed .board-tile-body {
+  margin: 0 calc(-1 * var(--spacing-4)) calc(-1 * var(--spacing-3));
+}

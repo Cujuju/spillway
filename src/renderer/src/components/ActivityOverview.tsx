@@ -1,3 +1,4 @@
+import '../styles/compare.css';
 import { createMemo, Show, type JSX } from 'solid-js';
 import { STREAM_SPEED_HELP } from '@shared/decodeSpeed';
 import { pooledSpeed } from '../lib/streamSpeed';

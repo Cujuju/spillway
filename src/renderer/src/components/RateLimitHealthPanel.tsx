@@ -1,3 +1,4 @@
+import '../styles/activityHealth.css';
 import { For, Show } from 'solid-js';
 import type { AccountHealthRow, ModelHealthRow, RateLimitHealthReport } from '@shared/rateLimitHealth';
 import { msDuration, pct, tokPerSec } from '../lib/format';

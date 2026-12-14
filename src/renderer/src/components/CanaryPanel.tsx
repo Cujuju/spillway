@@ -1,6 +1,11 @@
 import { createMemo, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
-import { Check, Minus, Play, Settings2, TriangleAlert, X } from '@/lib/icons';
+import Check from 'lucide-solid/icons/check';
+import Minus from 'lucide-solid/icons/minus';
+import Play from 'lucide-solid/icons/play';
+import Settings2 from 'lucide-solid/icons/settings-2';
+import TriangleAlert from 'lucide-solid/icons/triangle-alert';
+import X from 'lucide-solid/icons/x';
 import { CANARY_PROBES, type CanaryStatus } from '@shared/canary';
 import { compactNumber, dateTime, dayLabel, msDuration, pct } from '../lib/format';
 import { canaryDaily, canaryTargets, latestBatch, rangeDays, targetLabel } from '../lib/canaryView';

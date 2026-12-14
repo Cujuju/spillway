@@ -1,5 +1,6 @@
 import { createMemo, For, Show } from 'solid-js';
-import { Package, SlidersHorizontal } from '@/lib/icons';
+import Package from 'lucide-solid/icons/package';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import type { DriftSeries } from '@shared/drift';
 import { dateTime } from '../lib/format';
 import { changeText } from '../lib/driftView';

@@ -18,7 +18,8 @@ import {
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { dateTime, quotaPercent } from '@/lib/format';
-import { ChartLine, ChevronUp } from '@/lib/icons';
+import ChartLine from 'lucide-solid/icons/chart-line';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
 import { isExhausted, quotaColor } from '@/lib/quotaColor';
 import { providerVar } from '@/lib/providers';
 import { dashboardProviders } from '@/lib/poolWindows';

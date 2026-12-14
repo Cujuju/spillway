@@ -1,4 +1,6 @@
-import { FolderInput, FolderOpen, RotateCcw } from '@/lib/icons';
+import FolderInput from 'lucide-solid/icons/folder-input';
+import FolderOpen from 'lucide-solid/icons/folder-open';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { setHistory, setObservedSpans, setWindowSummaries, settings, shownText, updateSettings } from '../store';
 import { Dialog, NumberField, SettingRow, SettingsGroup } from './ui';

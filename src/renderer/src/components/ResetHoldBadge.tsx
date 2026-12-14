@@ -1,6 +1,7 @@
 import { HoverTip, type TipRow } from './ChartTip';
 import { createSignal, Show } from 'solid-js';
-import { Lock, RotateCcw } from '@/lib/icons';
+import Lock from 'lucide-solid/icons/lock';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { HoldIndicator, useHoldAction } from '@cujuju/solidjs-hold-action';
 import { clockText, resetParts } from '@shared/resetTime';
 import { dateTime } from '../lib/format';

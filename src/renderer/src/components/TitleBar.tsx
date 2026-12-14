@@ -1,4 +1,7 @@
-import { Copy, Minus, Square, X } from '@/lib/icons';
+import Copy from 'lucide-solid/icons/copy';
+import Minus from 'lucide-solid/icons/minus';
+import Square from 'lucide-solid/icons/square';
+import X from 'lucide-solid/icons/x';
 import { APP_NAME } from '@shared/app';
 import { Show } from 'solid-js';
 import { maximized } from '../store';

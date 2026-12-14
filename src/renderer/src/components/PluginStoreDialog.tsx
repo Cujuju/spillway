@@ -1,4 +1,8 @@
-import { CheckCircle2, ExternalLink, LoaderCircle, RefreshCw, Search } from '@/lib/icons';
+import CheckCircle2 from 'lucide-solid/icons/circle-check';
+import ExternalLink from 'lucide-solid/icons/external-link';
+import LoaderCircle from 'lucide-solid/icons/loader-circle';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import Search from 'lucide-solid/icons/search';
 import { createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import type { PluginList, StorePlugin } from '@shared/plugins';
 import { Dialog, Notice } from './ui';

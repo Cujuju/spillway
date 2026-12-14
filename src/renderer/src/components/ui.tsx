@@ -1,6 +1,10 @@
 import { HoverTip, type TipRow } from './ChartTip';
 import { dateTime } from '../lib/format';
-import { Check, ChevronDown, ChevronUp, Copy, RotateCcw } from '@/lib/icons';
+import Check from 'lucide-solid/icons/check';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
+import Copy from 'lucide-solid/icons/copy';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { Flyout } from '@cujuju/solidjs-select-flyout';
 import { createSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js';
 import { resetParts } from '@shared/resetTime';

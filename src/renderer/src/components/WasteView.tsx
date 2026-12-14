@@ -1,5 +1,6 @@
+import '../styles/waste.css';
 import { For, Show } from 'solid-js';
-import { Flame } from '@/lib/icons';
+import Flame from 'lucide-solid/icons/flame';
 import type { PromptBucketId, TopWasteSession, WasteDriverTag, WasteReport } from '@shared/activityWaste';
 import { appLocale } from '@shared/timeFormat';
 import { modelName } from '../lib/comboSelection';

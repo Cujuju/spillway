@@ -1,4 +1,4 @@
-import { RefreshCw } from '@/lib/icons';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import { For, Show } from 'solid-js';
 import type { TraceCoverage, TraceNode } from '@shared/sessionTrace';
 import { shownText } from '../store';

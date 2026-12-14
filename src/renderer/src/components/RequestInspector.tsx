@@ -1,4 +1,11 @@
-import { ChevronDown, ChevronUp, FileArchive, FlaskConical, MessagesSquare, RefreshCw, Settings2, X } from '@/lib/icons';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
+import FileArchive from 'lucide-solid/icons/file-archive';
+import FlaskConical from 'lucide-solid/icons/flask-conical';
+import MessagesSquare from 'lucide-solid/icons/messages-square';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import Settings2 from 'lucide-solid/icons/settings-2';
+import X from 'lucide-solid/icons/x';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { ArchiveDetail, CaptureState } from '@shared/archive';
 import { openSettings, shownText } from '../store';

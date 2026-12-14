@@ -3,7 +3,7 @@ import { bundledPlanPrice, PLAN_PRICES_CHECKED } from '@shared/planPrices';
 import { isSubscriptionLogin } from '@shared/planValue';
 import type { Credential } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
-import { RotateCcw } from '@/lib/icons';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { dayLabel, usd } from '../lib/format';
 import { settings, snapshot, updateSettings } from '../store';
 import { NumberField, SettingRow, SettingsGroup } from './ui';

@@ -1,4 +1,4 @@
-import { X } from '@/lib/icons';
+import X from 'lucide-solid/icons/x';
 import { createMemo, Show } from 'solid-js';
 import { appLocale } from '@shared/timeFormat';
 import type { Credential } from '@shared/types';

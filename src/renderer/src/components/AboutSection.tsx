@@ -1,4 +1,5 @@
-import { ExternalLink } from '@/lib/icons';
+import '../styles/about.css';
+import ExternalLink from 'lucide-solid/icons/external-link';
 import { createResource, For, Show } from 'solid-js';
 import { APP_NAME, REPO_URL } from '@shared/app';
 import { ACKNOWLEDGEMENTS, CONTRIBUTORS, type Credit } from '../lib/credits';

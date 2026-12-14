@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp } from '@/lib/icons';
+import ArrowDown from 'lucide-solid/icons/arrow-down';
+import ArrowUp from 'lucide-solid/icons/arrow-up';
 import { For, Show } from 'solid-js';
 import { OLDER_DAYS_WINDOW } from '@shared/activityOlder';
 import { dayLabel } from '../lib/format';

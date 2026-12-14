@@ -1,4 +1,10 @@
-import { Eye, EyeOff, FilePen, Play, RefreshCw, RotateCw, Square } from '@/lib/icons';
+import Eye from 'lucide-solid/icons/eye';
+import EyeOff from 'lucide-solid/icons/eye-off';
+import FilePen from 'lucide-solid/icons/file-pen';
+import Play from 'lucide-solid/icons/play';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import RotateCw from 'lucide-solid/icons/rotate-cw';
+import Square from 'lucide-solid/icons/square';
 import { createResource, createSignal, Show } from 'solid-js';
 import { ClientSetup } from '../components/ClientSetup';
 import { ManagedPolicySetup } from '../components/ManagedPolicySetup';

@@ -1,4 +1,7 @@
-import { Download, Plus, RefreshCw, X } from '@/lib/icons';
+import Download from 'lucide-solid/icons/download';
+import Plus from 'lucide-solid/icons/plus';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import X from 'lucide-solid/icons/x';
 import { createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js';
 import { EVAL_ASSERTION_LIMITS, type EvalAnnotation, type EvalAssertion, type EvalCase, type EvalCaseSummary, type EvalExportPreview, type EvalReplayPreview, type EvalReplayResult } from '@shared/evalCase';
 import { shownText } from '../store';

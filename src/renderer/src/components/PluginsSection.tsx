@@ -1,4 +1,5 @@
-import { SlidersHorizontal, Trash2 } from '@/lib/icons';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
+import Trash2 from 'lucide-solid/icons/trash';
 import { createResource, createSignal, For, Show } from 'solid-js';
 import type { InstalledPlugin, PluginList } from '@shared/plugins';
 import { HoverTip } from './ChartTip';

@@ -2,7 +2,7 @@ import { For, Show, type JSX } from 'solid-js';
 import type { CompareReport, CompareRow, DaySpan } from '@shared/activityCompare';
 import { currentRates } from '@shared/modelPrices';
 import type { PlanReach, QuotaWindowEstimate } from '@shared/quotaValue';
-import { Check } from '@/lib/icons';
+import Check from 'lucide-solid/icons/check';
 import { comboRow, modelName } from '../lib/comboSelection';
 import { coverageStart, daysFraction, daysOf, money, multiple, points, share, spanText } from '../lib/compareFormat';
 import { compactNumber, pct, usd } from '../lib/format';

@@ -1,17 +1,23 @@
 import { createComputed, createEffect, Match, on, onCleanup, Show, Switch } from 'solid-js';
+import { lazyRetry } from './lib/lazyRetry';
 import { persistedSignal } from './lib/persisted';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { TrayIconSync } from './components/TrayIconSync';
 import { Notice } from './components/ui';
-import { Activity } from './pages/Activity';
-import { Dashboard } from './pages/Dashboard';
-import { Help } from './pages/Help';
-import { Logs } from './pages/Logs';
-import { Providers } from './pages/Providers';
-import { Proxy } from './pages/Proxy';
-import { Settings } from './pages/Settings';
 import { applyTheme, page, setSettingsError, settings, settingsError, type Page } from './store';
+
+let onRouteReady: ((target: Page) => void) | undefined;
+const lazyPage = (target: Page, loader: () => Promise<{ default: () => ReturnType<typeof Sidebar> }>) =>
+  lazyRetry(loader, { onReady: () => onRouteReady?.(target) });
+
+const Activity = lazyPage('activity', () => import('./pages/Activity').then((m) => ({ default: m.Activity })));
+const Dashboard = lazyPage('dashboard', () => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const Help = lazyPage('help', () => import('./pages/Help').then((m) => ({ default: m.Help })));
+const Logs = lazyPage('logs', () => import('./pages/Logs').then((m) => ({ default: m.Logs })));
+const Providers = lazyPage('providers', () => import('./pages/Providers').then((m) => ({ default: m.Providers })));
+const Proxy = lazyPage('proxy', () => import('./pages/Proxy').then((m) => ({ default: m.Proxy })));
+const Settings = lazyPage('settings', () => import('./pages/Settings').then((m) => ({ default: m.Settings })));
 
 /** Scroll saves wait for the scrolling to settle, so a fling writes storage once. */
 const SCROLL_SAVE_DEBOUNCE_MS = 250;
@@ -31,15 +37,24 @@ export function App() {
     pendingSave?.();
     pendingSave = undefined;
   };
-  // Swapping pages clamps scrollTop and fires scroll events; ignore them until the restore lands.
+  // Swapping pages clamps scrollTop and fires scroll events; ignore them until the lazy route renders and restores.
   let restoring = false;
-  createComputed(on(page, (p) => {
-    flushSave();
+  let restoreRaf = 0;
+  const restoreScroll = (target: Page) => {
+    cancelAnimationFrame(restoreRaf);
     restoring = true;
-    requestAnimationFrame(() => {
-      main.scrollTop = scrolls()[p] ?? 0;
+    restoreRaf = requestAnimationFrame(() => {
+      restoreRaf = 0;
+      if (page() === target) main.scrollTop = scrolls()[target] ?? 0;
       restoring = false;
     });
+  };
+  onRouteReady = restoreScroll;
+  createComputed(on(page, () => {
+    flushSave();
+    cancelAnimationFrame(restoreRaf);
+    restoreRaf = 0;
+    restoring = true;
   }));
   const onScroll = () => {
     if (restoring) return;
@@ -51,6 +66,8 @@ export function App() {
   };
   window.addEventListener('beforeunload', flushSave);
   onCleanup(() => {
+    cancelAnimationFrame(restoreRaf);
+    if (onRouteReady === restoreScroll) onRouteReady = undefined;
     window.removeEventListener('beforeunload', flushSave);
     flushSave();
   });

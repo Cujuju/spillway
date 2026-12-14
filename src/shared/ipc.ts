@@ -216,6 +216,8 @@ export interface DesktopApi {
   windowToggleMaximize(): void;
   windowClose(): void;
   quit(): void;
+  /** Signals main that the renderer entry script mounted Solid into #root. */
+  rendererMounted(): void;
   /** Signals main that initial startup data loaded and the UI is ready to reveal. */
   appReady(): void;
 

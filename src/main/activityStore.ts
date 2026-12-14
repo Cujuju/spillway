@@ -30,6 +30,9 @@ import type { ThinkingQuery } from '@shared/thinking';
 import { compareActivity } from './activityCompare';
 import { sessionSetReport } from './sessionUsage';
 import { wasteActivity } from './activityWaste';
+import { planMeasurements, type PlanHistory } from './planMeasurements';
+import type { PlanAccounts } from './planAccounts';
+import type { OlderRead } from '@shared/activityOlder';
 import { estimateQuotaWindows, type QuotaContext } from './quotaValue';
 import type { CompareQuery } from '@shared/activityCompare';
 import type { QuotaWindowSummary } from '@shared/quotaValue';
@@ -218,6 +221,9 @@ export class ActivityLog {
   thinking(q: ThinkingQuery, models: OfferedModel[]) { return thinkingActivity(this.db, q, models, this.retainedTurns); }
   /** Combination cards and Compare table for the Overview; null for a malformed query. */
   compare(q: CompareQuery, quota?: QuotaContext) { return this.retainedTurns.snapshot(this.db, (turns) => compareActivity(this.db, this.totalsCache.load().values(), q, Date.now(), quota, turns)); }
+  planMeasurements(quota: QuotaContext, accounts: PlanAccounts, history: OlderRead<PlanHistory>) {
+    return this.db.transaction(() => planMeasurements(this.db, quota, accounts, history))();
+  }
   planWindows(quota: QuotaContext): QuotaWindowSummary[] {
     if (!quota.samples.length || !quota.credentials.length) return [];
     return this.db.transaction(() => estimateQuotaWindows(this.db, quota))();
@@ -230,7 +236,9 @@ export class ActivityLog {
   totalsList(): ActivityDayTotal[] { return this.totalsCache.totalsList(); }
 
   /** First local day held by each Activity store. */
-  activityOlderBoundaries(): { totals: string | null; requests: string } { return this.totalsCache.activityOlderBoundaries(this.config.retentionDays); }
+  activityOlderBoundaries() {
+    return { ...this.totalsCache.activityOlderBoundaries(this.config.retentionDays), sourceId: this.clickhouse.sourceId() };
+  }
 
   /** Totals for the latest `days` local days; null returns all. */
   buckets(days: number | null): ActivityBucket[] { return this.totalsCache.buckets(days); }

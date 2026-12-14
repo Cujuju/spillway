@@ -46,6 +46,14 @@ Limits are 10,000 total rows per range, 5,000 request rows per day before filter
 
 Read-through runs only SELECTs and never imports data into the local database. Results distinguish disabled or unconfigured export (`off`) from a failed configured read (`unavailable`). Errors show status only.
 
+### Activity → Plans
+
+Plans measures each account over the last 14 days. It divides the API list-price cost of matched requests by the fraction of quota consumed across reliable intervals. For example, $20 matched to 10% of a weekly allowance implies $200 per week. Monthly capacity scales that rate by 30 ÷ 7. It skips reset crossings and assumes no extra resets. This month projects recorded usage through the end of the calendar month, including usage after resets.
+
+For coverage across machines, use the same ClickHouse database and prefix and enable Requests and Usage limits on each machine. Plans reads other sources’ usage samples and requests, plus this source’s requests before local retention. It reads back to the start of the month when needed for the projection. It checks request identities against local history and counts each shared quota movement once. Reads are cached for five minutes. Late exports appear on a subsequent refresh.
+
+New usage samples link each unique subscription login to its local auth index with a SHA-256 digest of the provider and normalized email. This lets installations with different login file paths match the same account. Older requests with a different index need a matching sample from the updated installation. Unmatched accounts are skipped with a warning. If the read fails, Plans labels the local-only result. A successful read cannot detect an installation that never exported its data.
+
 ## Facts and content references
 
 `attempt`, `capture`, `finalized` and backfill `snapshot` facts are appended transactionally with archive writes. The encrypted outbox stores metadata and immutable revision range references, never another body copy. Unacknowledged facts are never evicted by byte budget. The 1 GiB threshold only pauses further backfill; live capture references continue queuing. Facts have monotonically increasing sequence IDs. Enabling export or content, or changing destination, backfills retained entries in `(at,id)` order. Clear queue stops backfill; archive clear also clears the queue. Neither retracts remote data.

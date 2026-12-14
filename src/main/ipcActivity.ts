@@ -1,6 +1,7 @@
 import { activityLog, activityImportState, priceCatalog } from './activityService';
 import { clickhouseActivityReader, withClickHousePaused } from './clickhouseService';
 import { withEvalDeletion } from './evalService';
+import { planAccounts } from './planAccounts';
 import { history } from './historyStore';
 import { management } from './managementClient';
 import { clearThinkingTests } from './thinkingTestService';
@@ -41,6 +42,10 @@ export const activityHandlers = {
     return activityLog.call('thinking', q, lists.flat());
   },
   activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
+  activityPlanMeasurements: async () => {
+    const remote = await clickhouseActivityReader.plans(Date.now());
+    return activityLog.call('planMeasurements', quotaContext(), planAccounts(usage.latest()?.credentials ?? []), remote);
+  },
   activityPlanWindows: () => activityLog.call('planWindows', quotaContext()),
   activityWaste: (q) => activityLog.call('waste', q),
   activityHealth: (scope) => activityLog.call('health', scope),

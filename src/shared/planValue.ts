@@ -65,7 +65,17 @@ export interface PlanValueGroup {
   total: PlanValueTotals;
 }
 
+/** The quota history available to Plans and the usage charts. */
+export const QUOTA_HISTORY_DAYS = 14;
+
+export interface PlanMeasurements {
+  summaries: QuotaWindowSummary[];
+  source: 'off' | 'ok' | 'unavailable' | 'partial';
+  remoteSpend: { day: string; authIndex: string; costUsd: number }[];
+}
+
 export interface PlanValueReport {
+  source: PlanMeasurements['source'];
   groups: PlanValueGroup[];
   total: PlanValueTotals;
   month: { from: number; to: number };
@@ -138,6 +148,7 @@ function planTotals(rows: readonly PlanValueRow[]): PlanValueTotals {
 
 export function planValueReport(input: {
   summaries: readonly QuotaWindowSummary[];
+  source?: PlanMeasurements['source'];
   accounts: readonly PlanAccountInput[];
   spendByAuth: ReadonlyMap<string, number>;
   overrides: Readonly<Record<string, number>>;
@@ -203,5 +214,5 @@ export function planValueReport(input: {
     if (b.planLabel === null) return -1;
     return a.planLabel.localeCompare(b.planLabel);
   });
-  return { groups, total: planTotals(groups.flatMap((group) => group.rows)), month };
+  return { source: input.source ?? 'off', groups, total: planTotals(groups.flatMap((group) => group.rows)), month };
 }

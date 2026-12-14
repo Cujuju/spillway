@@ -3,6 +3,7 @@ import type { HistorySample, ObservedSpan, UsageSnapshot, WindowSummary } from '
 import { HISTORY_SAMPLE_SPACING_MS, missedReadingGapMs, resetBetween } from '@shared/usageWindows';
 import { activityStorage, appPaths } from './paths';
 import { getSettings, writeFileAtomic } from './settingsStore';
+import { planAccounts } from './planAccounts';
 import { HISTORY_RETENTION_MS } from './historyMerge';
 import { foldObserved, foldSample, pruneObserved, pruneSummaries } from './windowSummaries';
 
@@ -29,7 +30,10 @@ export function toSample(snapshot: UsageSnapshot): HistorySample {
       if (Number.isFinite(obsAt)) (observed[c.id] ??= {})[w.key] = obsAt;
     }
   }
-  return Object.keys(observed).length ? { at: snapshot.fetchedAt, used, resets, observed } : { at: snapshot.fetchedAt, used, resets };
+  const accounts = planAccounts(snapshot.credentials);
+  return { at: snapshot.fetchedAt, used, resets,
+    ...(Object.keys(observed).length ? { observed } : {}),
+    ...(Object.keys(accounts).length ? { accounts } : {}) };
 }
 
 /** True when any window dropped or passed its reset; both sides of it must be kept. */

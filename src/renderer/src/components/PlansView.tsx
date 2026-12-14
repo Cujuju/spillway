@@ -3,8 +3,8 @@ import { For, Show } from 'solid-js';
 import Gauge from 'lucide-solid/icons/gauge';
 import Settings2 from 'lucide-solid/icons/settings-2';
 import { PLAN_PRICES_CHECKED } from '@shared/planPrices';
-import type { PlanValueGroup, PlanValueReport, PlanValueRow, PlanValueTotals } from '@shared/planValue';
-import { MONTH_FROM_WEEK, type QuotaWindowEstimate } from '@shared/quotaValue';
+import { QUOTA_HISTORY_DAYS, type PlanValueGroup, type PlanValueReport, type PlanValueRow } from '@shared/planValue';
+import type { QuotaWindowEstimate } from '@shared/quotaValue';
 import { appLocale } from '@shared/timeFormat';
 import { providerLabel } from '@shared/trayValues';
 import { dayLabel, pct, usd } from '../lib/format';
@@ -24,7 +24,7 @@ const DASH = '—';
 const FIVE_HOUR = '5\u2011hour';
 /** A value multiple under 1× means paying the API per request would cost less than the plan. */
 const BREAK_EVEN = 1;
-const NO_ESTIMATE = 'Not enough clean history yet: the window must move a few percent while the proxy logs its requests.';
+const NO_ESTIMATE = 'Waiting for quota changes that match priced requests in Spillway.';
 
 const below = (v: number | null) => v !== null && v < BREAK_EVEN;
 const formatMultiple = (v: number, roundingMode: 'floor' | 'halfExpand') => v.toLocaleString(appLocale(), { maximumFractionDigits: MULTIPLE_DIGITS, roundingMode });
@@ -37,13 +37,9 @@ const multiple = (v: number | null) => {
 const dollars = (v: number | null) => (v === null ? DASH : usd(v, DOLLAR_DIGITS));
 const share = (v: number) => pct(v * PERCENT);
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString(appLocale())} ${n === 1 ? one : many}`;
-/** Says which accounts a total's value multiple covers when it isn't all of them. */
-const coverage = (t: PlanValueTotals): string | undefined => {
-  if (t.valued === t.accounts) return undefined;
-  return t.valued === 0 ? 'Needs a price and a measured week' : `Across ${t.valued} of ${plural(t.accounts, 'account', 'accounts')} with a price and a measured week`;
-};
+const sourceName = { off: 'This device', ok: 'ClickHouse + local', partial: 'Partial history', unavailable: 'This device' };
 const barWidth = (v: number) => `${Math.min(PERCENT, Math.max(0, v * PERCENT)).toFixed(1)}%`;
-const monthRows = (v: PlanValueRow | PlanValueTotals): TipRow[] => [
+const monthRows = (v: PlanValueRow): TipRow[] => [
   { label: 'So far', value: usd(v.monthToDateUsd) },
   { label: 'Projected', value: dollars(v.projectedMonthUsd) },
   ...(v.projectedShare === null ? [] : [{ label: 'Of capacity', value: share(v.projectedShare) }]),
@@ -54,7 +50,7 @@ const trackScale = (r: PlanValueReport): number =>
 
 function estimateRows(e: QuotaWindowEstimate): TipRow[] {
   const rows: TipRow[] = [
-    { label: 'Weighted', value: usd(e.usdPerFull, DOLLAR_DIGITS) },
+    { label: 'API value per 100%', value: usd(e.usdPerFull, DOLLAR_DIGITS) },
     { label: 'Median', value: usd(e.medianUsdPerFull, DOLLAR_DIGITS) },
     { label: 'Middle half', value: `${usd(e.iqr[0], DOLLAR_DIGITS)} – ${usd(e.iqr[1], DOLLAR_DIGITS)}` },
     { label: 'Clean intervals', value: e.intervals.toLocaleString(appLocale()) },
@@ -72,7 +68,7 @@ function BucketCell(props: { title: string; estimate: QuotaWindowEstimate | null
       <Show when={props.estimate} fallback={<span class="muted" title={NO_ESTIMATE}>{DASH}</span>}>
         {(e) => (
           <HoverTip title={props.title} rows={estimateRows(e())}
-            note={e().unmatchedIntervals > 0 ? 'Skipped jumps moved the window with no local spend, likely use on another machine or the web.' : undefined}>
+            note={e().unmatchedIntervals > 0 ? 'Skipped quota increases had no matching spend in Spillway.' : undefined}>
             {usd(e().usdPerFull, DOLLAR_DIGITS)}
           </HoverTip>
         )}
@@ -82,20 +78,20 @@ function BucketCell(props: { title: string; estimate: QuotaWindowEstimate | null
 }
 
 /** Projected API value this month; the tooltip splits it into spend so far and projection. */
-function MonthCell(props: { v: PlanValueRow | PlanValueTotals }) {
+function MonthCell(props: { v: PlanValueRow }) {
   return (
     <td class="tabular num">
-      <HoverTip title="This month" rows={monthRows(props.v)} note={props.v.projectedMonthUsd === null ? 'Projection starts after the month’s first full day.' : undefined}>
+      <HoverTip title="This month" rows={monthRows(props.v)} note={props.v.projectedMonthUsd === null ? 'Projection starts after the month’s first full day.' : 'Includes usage after early resets.'}>
         {dollars(props.v.projectedMonthUsd ?? props.v.monthToDateUsd)}
       </HoverTip>
     </td>
   );
 }
 
-/** Monthly capacity: a track cell, then the figure. Account rows draw it against the plan price and this month's use, on the table's shared scale. */
-function CapacityCells(props: { v: PlanValueRow | PlanValueTotals; price: number | null; scale?: number }) {
+/** The shared scale lets accounts be compared directly. */
+function CapacityCells(props: { v: PlanValueRow; price: number | null; scale: number }) {
   // A zero scale means every drawn value is zero: draw them at the origin.
-  const at = (usd: number) => barWidth(props.scale! > 0 ? usd / props.scale! : 0);
+  const at = (usd: number) => barWidth(props.scale > 0 ? usd / props.scale : 0);
   const rows = (): TipRow[] => [
     { label: 'Plan price', value: dollars(props.price) },
     { label: 'Monthly capacity', value: dollars(props.v.monthlyCapacityUsd) },
@@ -104,40 +100,36 @@ function CapacityCells(props: { v: PlanValueRow | PlanValueTotals; price: number
   return (
     <>
       <td class="plans-track-cell" classList={{ below: below(props.v.valueMultiple) }}>
-        <Show when={props.scale !== undefined}>
-          <HoverTip title="Capacity against price" rows={rows()} layout="block">
-            {/* Capacity draws over the use fills, so its outline shows even when use passes it. */}
-            <span class="plans-track" aria-hidden="true">
-              <Show when={props.v.projectedMonthUsd !== null}><span class="plans-track-projected" style={{ width: at(props.v.projectedMonthUsd!) }} /></Show>
-              <span class="plans-track-used" style={{ width: at(props.v.monthToDateUsd) }} />
-              <Show when={props.v.monthlyCapacityUsd !== null}><span class="plans-track-capacity" style={{ width: at(props.v.monthlyCapacityUsd!) }} /></Show>
-              <Show when={props.price !== null}><span class="plans-track-price" style={{ left: at(props.price!) }} /></Show>
-            </span>
-          </HoverTip>
-        </Show>
+        <HoverTip title="Capacity against price" rows={rows()} layout="block" note="Weekly API value × 30 ÷ 7. Assumes no extra resets.">
+          {/* Capacity draws over the use fills, so its outline shows even when use passes it. */}
+          <span class="plans-track" aria-hidden="true">
+            <Show when={props.v.projectedMonthUsd !== null}><span class="plans-track-projected" style={{ width: at(props.v.projectedMonthUsd!) }} /></Show>
+            <span class="plans-track-used" style={{ width: at(props.v.monthToDateUsd) }} />
+            <Show when={props.v.monthlyCapacityUsd !== null}><span class="plans-track-capacity" style={{ width: at(props.v.monthlyCapacityUsd!) }} /></Show>
+            <Show when={props.price !== null}><span class="plans-track-price" style={{ left: at(props.price!) }} /></Show>
+          </span>
+        </HoverTip>
       </td>
       <td class="tabular num">{dollars(props.v.monthlyCapacityUsd)}</td>
     </>
   );
 }
 
-/** Columns after the name; `buckets` is set on account rows, whose bucket cells explain their estimate and whose capacity draws a bar. */
-function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | null; overridden?: boolean; scale?: number; buckets?: { fiveHour: QuotaWindowEstimate | null; weekly: QuotaWindowEstimate | null } }) {
-  const totals = () => props.v as PlanValueTotals;
+function AccountCells(props: { v: PlanValueRow; scale: number }) {
+  const price = () => props.v.price?.usdPerMonth ?? null;
   return (
     <>
-      <Show when={props.buckets} fallback={<><td class="tabular num">{dollars(totals().fiveHourUsd)}</td><td class="tabular num">{dollars(totals().weeklyUsd)}</td></>}>
-        {(b) => <><BucketCell title="5-hour bucket" estimate={b().fiveHour} /><BucketCell title="Weekly bucket" estimate={b().weekly} /></>}
-      </Show>
+      <BucketCell title="5-hour bucket" estimate={props.v.fiveHour} />
+      <BucketCell title="Weekly bucket" estimate={props.v.weekly} />
       <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : props.v.sessionsPerWeek.toLocaleString(appLocale(), { maximumFractionDigits: SESSIONS_DIGITS })}</td>
-      <td class="tabular num" title={props.overridden ? 'Your price, from Settings → Plan prices' : undefined}>
-        <Show when={props.price !== null} fallback={<span class="muted" title="No bundled price. Set one in Settings → Plan prices.">{DASH}</span>}>
-          {usd(props.price!, DOLLAR_DIGITS)}<Show when={props.overridden}><span class="plans-override">*</span></Show>
+      <td class="tabular num" title={props.v.price?.source === 'override' ? 'Your price, from Settings → Plan prices' : undefined}>
+        <Show when={price() !== null} fallback={<span class="muted" title="No bundled price. Set one in Settings → Plan prices.">{DASH}</span>}>
+          {usd(price()!, DOLLAR_DIGITS)}<Show when={props.v.price?.source === 'override'}><span class="plans-override">*</span></Show>
         </Show>
       </td>
-      <CapacityCells v={props.v} price={props.price} scale={props.scale} />
+      <CapacityCells v={props.v} price={price()} scale={props.scale} />
       <td class="tabular num plans-multiple" classList={{ below: below(props.v.valueMultiple) }}
-        title={('valued' in props.v ? coverage(props.v) : undefined) ?? (below(props.v.valueMultiple) ? 'The API would cost less than this plan' : undefined)}>
+        title={below(props.v.valueMultiple) ? 'The API would cost less than this plan' : undefined}>
         {multiple(props.v.valueMultiple)}
       </td>
       <MonthCell v={props.v} />
@@ -145,15 +137,11 @@ function ValueCells(props: { v: PlanValueRow | PlanValueTotals; price: number | 
   );
 }
 
-function AccountCells(props: { a: PlanValueRow; scale: number }) {
-  return <ValueCells v={props.a} price={props.a.price?.usdPerMonth ?? null} overridden={props.a.price?.source === 'override'} scale={props.scale} buckets={{ fiveHour: props.a.fiveHour, weekly: props.a.weekly }} />;
-}
-
 const planName = (g: PlanValueGroup) => `${providerLabel(g.provider)} ${g.planLabel ?? '(plan not reported)'}`;
 
-function Stat(props: { label: string; value: string; sub: string; title?: string; lead?: boolean; below?: boolean }) {
+function Stat(props: { label: string; value: string; sub: string; title?: string }) {
   return (
-    <div class="stat-cell" classList={{ 'plans-lead': props.lead, below: props.below }} title={props.title}>
+    <div class="stat-cell" title={props.title}>
       <div class="stat-label">{props.label}</div>
       <div class="stat-value">{props.value}</div>
       <div class="stat-sub truncate">{props.sub}</div>
@@ -161,7 +149,7 @@ function Stat(props: { label: string; value: string; sub: string; title?: string
   );
 }
 
-/** Activity → Plans: the API value each subscription account, plan and provider holds, against what it costs. */
+/** Activity → Plans compares each subscription account's measured API value with its price. */
 export function PlansView(props: { report: PlanValueReport | null | undefined }) {
   const monthName = (r: PlanValueReport) => new Date(r.month.from).toLocaleDateString(appLocale(), { month: 'long' });
   return (
@@ -180,23 +168,24 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
               </div>
             </div>
           }>
+            <Show when={r().source === 'unavailable'}>
+              <Notice tone="warn">ClickHouse is unavailable. Estimates and usage cover this device only.</Notice>
+            </Show>
+            <Show when={r().source === 'partial'}>
+              <Notice tone="warn">Some ClickHouse requests could not be matched to an account and were left out.</Notice>
+            </Show>
             <div class="card stat-strip">
-              <Stat label="Value multiple" lead below={below(r().total.valueMultiple)} value={multiple(r().total.valueMultiple)}
-                sub={coverage(r().total) ?? 'Monthly capacity ÷ plan prices'}
-                title="API value a month of quota holds, per dollar the plans cost" />
-              <Stat label="Monthly capacity" value={dollars(r().total.monthlyCapacityUsd)}
-                sub={`${dollars(r().total.monthlyCapacityUsd === null ? null : r().total.monthlyCapacityUsd! / MONTH_FROM_WEEK)} a week · ${plural(r().total.accounts, 'account', 'accounts')}`}
-                title="Account-wide weekly buckets × 30 ÷ 7, at API list prices" />
+              <Stat label="Usage source" value={sourceName[r().source]} sub={`Matched spend · last ${QUOTA_HISTORY_DAYS} days`} />
               <Stat label="Plans cost" value={r().total.priceUsd === null ? DASH : `${usd(r().total.priceUsd!, DOLLAR_DIGITS)}/mo`}
                 sub={r().total.unpriced ? `${plural(r().total.unpriced, 'account', 'accounts')} unpriced` : `Prices checked ${dayLabel(PLAN_PRICES_CHECKED)}`} />
               <Stat label={`${monthName(r())} projected`} value={dollars(r().total.projectedMonthUsd)}
-                sub={`${usd(r().total.monthToDateUsd, DOLLAR_DIGITS)} so far${r().total.projectedShare === null ? '' : ` · ${share(r().total.projectedShare!)} of capacity`}`} />
+                sub={`${usd(r().total.monthToDateUsd, DOLLAR_DIGITS)} so far · includes resets`} />
             </div>
 
             <section class="card table-card">
               <div class="plans-table-head">
-                <h2 class="section-label">By plan</h2>
-                <span class="chart-head-note">API list-price value of each account’s quota</span>
+                <h2 class="section-label">By account</h2>
+                <span class="chart-head-note">30 days without extra resets</span>
                 <span class="plans-legend" aria-hidden="true">
                   <span><i class="plans-track-capacity" />Monthly capacity</span>
                   <span><i class="plans-track-used" />Used this month</span>
@@ -213,54 +202,30 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
                     <th class="num" title="API value of 100% of the weekly window">Weekly</th>
                     <th class="num" title="Full 5-hour sessions one week holds">Sessions/wk</th>
                     <th class="num" title="Subscription price per month">Price</th>
-                    <th class="num plans-capacity" colSpan={2} title="Weekly × 30 ÷ 7, drawn against the plan price and this month’s use">Monthly capacity</th>
+                    <th class="num plans-capacity" colSpan={2} title="Matched weekly API value × 30 ÷ 7, without extra resets">Monthly capacity</th>
                     <th class="num" title="Monthly capacity ÷ price">Value</th>
-                    <th class="num" title="API value used this month, projected to month end">This month</th>
+                    <th class="num" title="API value used this month, including resets, projected to month end">This month</th>
                   </tr>
                 </thead>
                 <tbody>
                   <For each={r().groups}>
                     {(g) => (
-                      <>
-                        {/* A one-account plan is a single row: its subtotal would repeat the account. */}
-                        <Show when={g.rows.length > 1} fallback={
+                      <For each={g.rows}>
+                        {(a) => (
                           <tr>
-                            <td class="fill" title={g.rows[0]!.label}>
+                            <td class="fill" title={a.label}>
                               <div class="cell-name">
                                 <ProviderGlyph provider={g.provider} size="sm" />
                                 <span>{planName(g)}</span>
-                                <span class="plans-account">{g.rows[0]!.label}</span>
+                                <span class="plans-account">{a.label}</span>
                               </div>
                             </td>
-                            <AccountCells a={g.rows[0]!} scale={trackScale(r())} />
+                            <AccountCells v={a} scale={trackScale(r())} />
                           </tr>
-                        }>
-                          <tr class="group-row">
-                            <td>
-                              <div class="cell-name">
-                                <ProviderGlyph provider={g.provider} size="sm" />
-                                <span>{planName(g)}</span>
-                                <span class="plans-account">{plural(g.total.accounts, 'account', 'accounts')}</span>
-                              </div>
-                            </td>
-                            <ValueCells v={g.total} price={g.total.priceUsd} />
-                          </tr>
-                          <For each={g.rows}>
-                            {(a) => (
-                              <tr class="child-row">
-                                <td class="fill" title={a.label}><div class="cell-name"><span>{a.label}</span></div></td>
-                                <AccountCells a={a} scale={trackScale(r())} />
-                              </tr>
-                            )}
-                          </For>
-                        </Show>
-                      </>
+                        )}
+                      </For>
                     )}
                   </For>
-                  <tr class="group-row plans-total">
-                    <td>All plans</td>
-                    <ValueCells v={r().total} price={r().total.priceUsd} />
-                  </tr>
                 </tbody>
               </table>
             </section>

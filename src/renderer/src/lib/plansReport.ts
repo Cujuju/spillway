@@ -15,7 +15,7 @@ export function createPlansReport(active: Accessor<boolean>): Accessor<PlanValue
   // Window estimates change only with a new quota reading; month-to-date spend changes with every request.
   const [windows] = createResource(
     () => active() ? { fetchedAt: fetchedAt(), resets: resets() } : false,
-    () => window.api.activityPlanWindows().catch(failed('windows')),
+    () => window.api.activityPlanMeasurements().catch(failed('windows')),
   );
   const [totals] = createResource(
     () => active() ? { revision: revision(), resets: resets() } : false,
@@ -31,17 +31,18 @@ export function createPlansReport(active: Accessor<boolean>): Accessor<PlanValue
   });
 
   return createMemo(() => {
-    const summaries = windows.latest, dayTotals = totals.latest;
-    if (summaries === null || dayTotals === null) return null;
-    if (!summaries || !dayTotals) return undefined;
+    const measurements = windows.latest, dayTotals = totals.latest;
+    if (measurements === null || dayTotals === null) return null;
+    if (!measurements || !dayTotals) return undefined;
     const accounts = (snapshot()?.credentials ?? []).filter(isSubscriptionLogin).map((c) => ({
       id: c.id, authIndex: c.authIndex, provider: c.provider, label: c.label, plan: c.plan,
     }));
     const currentTime = now();
     return planValueReport({
-      summaries,
+      summaries: measurements.summaries,
+      source: measurements.source,
       accounts,
-      spendByAuth: monthToDateByAuth(dayTotals, currentTime),
+      spendByAuth: monthToDateByAuth([...dayTotals, ...measurements.remoteSpend], currentTime),
       overrides: settings().activity.planPrices,
       now: currentTime,
     });

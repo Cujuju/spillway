@@ -40,6 +40,7 @@ const asLines = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).join
 const atMs = (at: string) => Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(at) ? at : `${at.replace(' ', 'T')}Z`);
 
 function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHouseRow[]): string | undefined {
+  const plans = sql.startsWith('SELECT source_id, record_json, toUnixTimestamp64Milli(at) AS ms') && sql.includes('source_id != {local:String}');
   const group = sql.startsWith("SELECT formatDateTime(at, '%F', {zone:String}) AS day,") && sql.includes('GROUP BY day, authIndex, client, source, reasoningEffort, failed');
   const records = sql.startsWith('SELECT record_json FROM (\n') && sql.includes('ORDER BY at DESC, seq DESC, source_id, record_key');
   const exists = /^SELECT 1 AS present FROM `\w+`\.`\w+_facts`\n/.test(sql);
@@ -48,10 +49,11 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
   if (!sql.includes('WHERE kind = {kind:String} AND at >= fromUnixTimestamp64Milli({from:Int64}) AND at < fromUnixTimestamp64Milli({to:Int64})')
     || !sql.endsWith('LIMIT {limit:UInt64} FORMAT JSONEachRow') || !params.has('param_from') || !params.has('param_to')
     || !Number.isFinite(from) || !Number.isFinite(to) || !Number.isSafeInteger(limit) || limit < 1
-    || (kind !== 'request' && !(records && kind === 'total'))) return;
-  if (!exists && (!(group || records) || !sql.includes(`ORDER BY seq DESC LIMIT 1 BY source_id, record_key${kind === 'request' ? ', at' : ''}\n`))) return;
+    || (kind !== 'request' && !(records && kind === 'total') && !(plans && kind === 'usage-sample'))) return;
+  if (!exists && (!(group || records || plans) || !sql.includes(`ORDER BY seq DESC LIMIT 1 BY source_id, record_key${kind === 'request' ? ', at' : ''}\n`))) return;
   const matching = facts.filter((row) => {
     const at = atMs(row.at);
+    if (plans && row.source_id === params.get('param_local') && (kind !== 'request' || at < Number(params.get('param_history')) || at >= Number(params.get('param_cutoff')))) return false;
     return row.kind === kind && at >= from && at < to;
   });
   if (exists) return asLines(matching.length ? [{ present: 1 }] : []);
@@ -61,10 +63,11 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
     const previous = newest.get(key);
     if (!previous || row.seq > previous.seq) newest.set(key, row);
   }
-  if (records) {
+  if (records || plans) {
     const sorted = [...newest.values()].sort((a, b) => atMs(b.at) - atMs(a.at) || b.seq - a.seq
       || a.source_id.localeCompare(b.source_id) || a.record_key.localeCompare(b.record_key));
-    return asLines(sorted.slice(0, limit).map(({ record_json }) => ({ record_json })));
+    return asLines(sorted.slice(0, limit).map(({ record_json, source_id, at }) =>
+      plans ? { record_json, source_id, ms: String(atMs(at)) } : { record_json }));
   }
   const zone = params.get('param_zone');
   if (!zone) return;

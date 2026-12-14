@@ -1,10 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-secrets-'));
 const secretsFile = path.join(dir, 'secrets.bin');
+const settingsFile = path.join(dir, 'settings.json');
 
 // Without OS encryption the file is plain JSON, which lets the test read it. `encrypting` stands in for Keychain, DPAPI or a keyring.
 const storage = vi.hoisted(() => ({ encrypting: false, failedDecrypts: 0 }));
@@ -17,14 +18,26 @@ vi.mock('electron', () => ({ safeStorage: {
     return { result: buf.toString().slice(CIPHER.length), shouldReEncrypt: false };
   },
 } }));
-vi.mock('./paths', () => ({ appPaths: { secretsFile } }));
+vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
 
-const { loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey } = await import('./settingsStore');
 
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
 afterEach(() => { clearDir(); storage.encrypting = false; storage.failedDecrypts = 0; });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+it('keeps the saved theme in memory when writing a new selection fails', () => {
+  const saved = setSettings({ general: { theme: 'dark' } });
+  const blocked = `${settingsFile}.tmp`;
+  mkdirSync(blocked);
+  try {
+    expect(() => setSettings({ general: { theme: 'light' } })).toThrow();
+    expect(getSettings()).toBe(saved);
+  } finally {
+    rmdirSync(blocked);
+  }
+});
 
 describe('secrets', () => {
   it('preserves main-only destination credentials across reload and concurrent key changes', async () => {

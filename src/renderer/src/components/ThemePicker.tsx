@@ -1,53 +1,88 @@
-import { For, type JSX } from 'solid-js';
-import { resolveTheme, SYSTEM_THEME, THEMES, themeTokens, type Theme } from '@shared/themes';
+import { For, Show } from 'solid-js';
+import { resolveTheme, SYSTEM_THEME, THEME_CHOICES, type Palette } from '@shared/themes';
+import { providerLabel, shownPercent } from '@shared/trayValues';
+import { quotaPercent } from '../lib/format';
+import { quotaColor } from '../lib/quotaColor';
+import { paintTheme } from '../lib/theme';
+import { ProviderGlyph } from './ui';
 
-/** Miniature of the app in a theme's own colours: sidebar, card, text lines, accent and status colours. */
-function Preview(props: { theme: Theme }) {
-  return (
-    <div
-      class="theme-scope theme-preview"
-      data-theme={props.theme.id}
-      style={{ ...themeTokens(props.theme), 'color-scheme': props.theme.scheme }}
-    >
-      <div class="theme-preview-side" />
-      <div class="theme-preview-card">
-        <div class="theme-preview-line" />
-        <div class="theme-preview-line short" />
-        <div class="theme-preview-dots">
-          <span class="theme-preview-accent" />
-          <span style={{ background: 'var(--color-green)' }} />
-          <span style={{ background: 'var(--color-amber)' }} />
-          <span style={{ background: 'var(--color-red)' }} />
-        </div>
-      </div>
-    </div>
-  );
-}
+const SYSTEM_LIGHT = resolveTheme(SYSTEM_THEME, false);
 
-function Card(props: { label: string; active: boolean; onSelect: () => void; children: JSX.Element }) {
+/** Fixed readings keep the same range of quota colours in every preview. */
+const SAMPLE_QUOTAS = [
+  { provider: 'claude', used: 9 },
+  { provider: 'codex', used: 48 },
+  { provider: 'kimi', used: 82 },
+];
+const SWATCHES = ['green', 'amber', 'red', 'redLight', 'accent', 'accentLight', 'muted', 'secondary', 'soft', 'text'] as const satisfies readonly (keyof Palette)[];
+
+function Sample(props: { palette: Palette }) {
   return (
-    <button type="button" class="theme-card" classList={{ active: props.active }} aria-pressed={props.active} onClick={() => props.onSelect()}>
-      {props.children}
-      <span class="theme-card-label">{props.label}</span>
-    </button>
+    <span class="theme-sample">
+      <span class="theme-sample-head">
+        Quota left
+        <span class="badge compact">5-hour</span>
+      </span>
+      <span class="theme-quotas">
+        <For each={SAMPLE_QUOTAS}>
+          {({ provider, used }) => {
+            const left = shownPercent(used, 'remaining');
+            return (
+              <>
+                <span class="row tight"><ProviderGlyph provider={provider} size="sm" />{providerLabel(provider)}</span>
+                <span class="pool-segments">
+                  <span class="spacer">
+                    <span class="fill" style={{ width: `${left}%`, 'background-color': quotaColor(used, false) }} />
+                  </span>
+                </span>
+                <span class="tabular">{quotaPercent(left)}</span>
+              </>
+            );
+          }}
+        </For>
+      </span>
+      <span class="theme-palette">
+        <For each={SWATCHES}>{(key) => <span style={{ background: props.palette[key] }} />}</For>
+      </span>
+    </span>
   );
 }
 
 export function ThemePicker(props: { value: string; onChange: (id: string) => void }) {
   return (
-    <div class="theme-grid">
-      <Card label="System" active={props.value === SYSTEM_THEME} onSelect={() => props.onChange(SYSTEM_THEME)}>
-        <div class="theme-split">
-          <Preview theme={resolveTheme(SYSTEM_THEME, true)} />
-          <Preview theme={resolveTheme(SYSTEM_THEME, false)} />
-        </div>
-      </Card>
-      <For each={THEMES}>
-        {(t) => (
-          <Card label={t.label} active={props.value === t.id} onSelect={() => props.onChange(t.id)}>
-            <Preview theme={t} />
-          </Card>
-        )}
+    <div class="theme-grid" role="radiogroup" aria-label="Theme">
+      <For each={THEME_CHOICES}>
+        {(id) => {
+          const theme = resolveTheme(id, true);
+          return (
+            <label class="theme-card">
+              <span class="theme-scope theme-preview" ref={(el) => paintTheme(el, theme)}>
+                <span class="theme-split" aria-hidden="true">
+                  <Sample palette={theme.palette} />
+                  <Show when={id === SYSTEM_THEME}>
+                    <span class="theme-scope" ref={(el) => paintTheme(el, SYSTEM_LIGHT)}>
+                      <Sample palette={SYSTEM_LIGHT.palette} />
+                    </span>
+                  </Show>
+                </span>
+                <span class="theme-card-label">
+                  {id === SYSTEM_THEME ? 'System' : theme.label}
+                  <input
+                    type="radio"
+                    name="theme"
+                    value={id}
+                    checked={props.value === id}
+                    onClick={(event) => {
+                      // Only a successful save changes the selection. A failed save leaves this choice available for retry.
+                      event.preventDefault();
+                      if (props.value !== id) props.onChange(id);
+                    }}
+                  />
+                </span>
+              </span>
+            </label>
+          );
+        }}
       </For>
     </div>
   );

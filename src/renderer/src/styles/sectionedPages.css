@@ -71,103 +71,107 @@
 /* ── Theme picker ── */
 .theme-grid {
   display: grid;
-  --theme-card-min: 132px;
-  grid-template-columns: repeat(auto-fill, minmax(var(--theme-card-min), 1fr));
-  gap: var(--card-gap);
   width: 100%;
+  gap: var(--card-gap);
+  /* Keep a readable bar between the provider and percentage, with at most three cards per row. */
+  --theme-card-min: 200px;
+  --theme-third: calc((100% - 2 * var(--card-gap)) / 3);
+  grid-template-columns: repeat(auto-fit, minmax(clamp(var(--theme-third), var(--theme-card-min), 100%), 1fr));
 }
+/* Only the outer edge follows the active theme. */
 .theme-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1_5);
-  padding: var(--spacing-1_5);
+  overflow: hidden;
   border: var(--border-width) solid var(--glass-border);
   border-radius: var(--radius-card);
-  background: var(--glass-sheen), var(--glass-panel);
-  box-shadow: var(--glass-shadow);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  text-align: left;
   cursor: pointer;
 }
 .theme-card:hover {
-  border-color: var(--color-border-strong);
-  color: var(--color-text);
+  border-color: var(--color-text-secondary);
 }
-.theme-card.active {
+.theme-card:has(:checked) {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 var(--border-width) var(--color-accent);
+}
+.theme-card:has(:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--color-text);
+  outline-offset: var(--focus-ring-offset);
+}
+.theme-preview {
+  display: block;
+  background: var(--color-background);
   color: var(--color-text);
+  font: var(--text-body) / var(--leading-tight) var(--font-text);
 }
-.theme-card-label {
-  padding: 0 var(--spacing-0_5);
-}
-/* System: the light preview overlays the dark one, clipped to the right half. */
+/* System overlays the light sample on the right half of the dark one. */
 .theme-split {
-  position: relative;
+  display: grid;
+  pointer-events: none;
 }
-.theme-split > .theme-preview + .theme-preview {
-  position: absolute;
-  inset: 0;
+.theme-split > * {
+  grid-area: 1 / 1;
+}
+.theme-split > .theme-scope {
   clip-path: inset(0 0 0 50%);
 }
-/* A miniature window: sidebar, card with text lines, accent dots. */
-.theme-preview {
-  --mini-height: 64px;
-  --mini-side-width: 14px;
-  --mini-card-gap: 5px;
-  --mini-card-pad: 7px;
-  --mini-line-long: 80%;
-  --mini-line-short: 50%;
-  --mini-accent-width: 18px;
-  display: flex;
-  gap: var(--spacing-1_5);
-  height: var(--mini-height);
-  padding: var(--spacing-1_5);
-  border-radius: var(--radius-btn);
+.theme-sample {
+  display: grid;
+  gap: var(--spacing-2);
+  padding-bottom: var(--spacing-2);
   background: var(--window-light), var(--color-background);
+  color: var(--color-text);
+  font-size: var(--text-xs);
 }
-.theme-preview-side {
-  width: var(--mini-side-width);
-  border-radius: var(--radius-xs);
-  background: var(--glass-chrome);
-  flex-shrink: 0;
-}
-.theme-preview-card {
-  flex: 1;
-  min-width: 0;
+.theme-sample-head,
+.theme-card-label {
   display: flex;
-  flex-direction: column;
-  gap: var(--mini-card-gap);
-  padding: var(--mini-card-pad);
-  border: var(--border-width) solid var(--glass-border);
-  border-radius: var(--radius-sm);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1_5) var(--spacing-2_5);
+  background: var(--glass-chrome);
+  font-weight: 600;
+}
+.theme-sample-head .badge {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.theme-quotas,
+.theme-palette {
+  margin-inline: var(--spacing-2);
+}
+.theme-quotas {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-1_5) var(--spacing-2);
+  padding: var(--spacing-2);
   background: var(--glass-sheen), var(--glass-panel);
+  border: var(--border-width) solid var(--glass-border);
+  border-radius: var(--radius-btn);
+  box-shadow: var(--glass-shadow);
 }
-.theme-preview-line {
-  height: var(--bar-height);
-  width: var(--mini-line-long);
-  border-radius: var(--radius-xs);
-  background: var(--color-text);
+.theme-quotas .tabular {
+  text-align: right;
+  font-weight: 600;
 }
-.theme-preview-line.short {
-  width: var(--mini-line-short);
-  background: var(--color-text-muted);
-}
-.theme-preview-dots {
+.theme-palette {
   display: flex;
   gap: var(--spacing-1);
-  margin-top: auto;
 }
-.theme-preview-dots span {
-  width: var(--dot-size);
-  height: var(--dot-size);
-  border-radius: 50%;
-}
-.theme-preview-dots .theme-preview-accent {
-  width: var(--mini-accent-width);
+.theme-palette > span {
+  flex: 1;
+  height: var(--quota-bar-height);
   border-radius: var(--radius-pill);
-  background: var(--color-accent);
+}
+.theme-card-label {
+  background: var(--color-surface);
+}
+.theme-card-label input {
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+  /* The whole card carries the focus outline. */
+  outline: none;
 }
 /* Settings → Plan prices: the dated-source note under the provider groups. */
 .plan-prices-note {

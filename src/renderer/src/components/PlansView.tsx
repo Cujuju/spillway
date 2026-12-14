@@ -1,5 +1,7 @@
+import '../styles/plans.css';
 import { For, Show } from 'solid-js';
-import { Gauge, Settings2 } from '@/lib/icons';
+import Gauge from 'lucide-solid/icons/gauge';
+import Settings2 from 'lucide-solid/icons/settings-2';
 import { PLAN_PRICES_CHECKED } from '@shared/planPrices';
 import type { PlanValueGroup, PlanValueReport, PlanValueRow, PlanValueTotals } from '@shared/planValue';
 import { MONTH_FROM_WEEK, type QuotaWindowEstimate } from '@shared/quotaValue';

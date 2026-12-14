@@ -1,4 +1,5 @@
-import { ChevronDown, X } from '@/lib/icons';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import X from 'lucide-solid/icons/x';
 import { createUniqueId, For, Show, type JSX } from 'solid-js';
 
 const ICON_PX = 12;

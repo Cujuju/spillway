@@ -1,5 +1,9 @@
 import { HoverTip } from './ChartTip';
-import { KeyRound, LogIn, Plus, Trash2, Upload } from '@/lib/icons';
+import KeyRound from 'lucide-solid/icons/key-round';
+import LogIn from 'lucide-solid/icons/log-in';
+import Plus from 'lucide-solid/icons/plus';
+import Trash2 from 'lucide-solid/icons/trash';
+import Upload from 'lucide-solid/icons/upload';
 import { createSignal, For, Show } from 'solid-js';
 import { accountState } from '@shared/accountState';
 import type { Credential } from '@shared/types';

@@ -1,4 +1,7 @@
-import { CornerLeftUp, FileArchive, FileDown, ListTree } from '@/lib/icons';
+import CornerLeftUp from 'lucide-solid/icons/corner-left-up';
+import FileArchive from 'lucide-solid/icons/file-archive';
+import FileDown from 'lucide-solid/icons/file-down';
+import ListTree from 'lucide-solid/icons/list-tree';
 import { For, Show, type JSX } from 'solid-js';
 import { pooledSpeed } from '../lib/streamSpeed';
 import { speedSamplesText } from './SpeedValue';

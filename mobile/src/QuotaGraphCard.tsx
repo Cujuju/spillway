@@ -1,7 +1,8 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { MobilePoolLineGraph, MobileQuotaGraphs } from '@shared/mobileCompanion';
 import { providerLabel } from '@shared/trayValues';
-import { ChevronDown, ChevronRight } from '@/lib/icons';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
 import { providerVar } from '@/lib/providers';
 import { MobileQuotaChart } from './MobileQuotaChart';
 import {

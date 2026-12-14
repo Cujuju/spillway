@@ -1,4 +1,4 @@
-import { Check } from '@/lib/icons';
+import Check from 'lucide-solid/icons/check';
 import { For, Show } from 'solid-js';
 import type { CredentialModel } from '@shared/types';
 import { familyName, groupModelFamilies, type ModelFamily } from '../lib/modelFamilies';

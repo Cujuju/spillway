@@ -1,7 +1,9 @@
+import '@cujuju/solidjs-tiling-window-manager/styles.css';
+import '../styles/board.css';
 import {
   normalize, tileIds, TilingWorkspace, type CollapseEdge, type Placing, type TileContext, type TileNode, type TileSize,
 } from '@cujuju/solidjs-tiling-window-manager';
-import { X } from '@/lib/icons';
+import X from 'lucide-solid/icons/x';
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
 import { appendRow } from '../lib/boardGrow';
 

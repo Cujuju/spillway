@@ -1,4 +1,6 @@
-import { Plus, RefreshCw, Search } from '@/lib/icons';
+import Plus from 'lucide-solid/icons/plus';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import Search from 'lucide-solid/icons/search';
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { AppSettings } from '@shared/settings';

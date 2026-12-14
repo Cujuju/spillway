@@ -1,4 +1,4 @@
-import { Info } from '@/lib/icons';
+import Info from 'lucide-solid/icons/info';
 import { For, Show, type JSX } from 'solid-js';
 import { KvTooltip, KvTooltipPanel, type KvTooltipAnchor } from '@cujuju/solidjs-kv-tooltip';
 

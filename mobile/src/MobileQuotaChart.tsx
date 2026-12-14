@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { panRange, timeTicks, wheelFactor, zoomRange, type TimeRange } from '@/lib/chartZoom';
 import { dayTime } from '@/lib/format';
-import { RotateCcw } from '@/lib/icons';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import type { SeriesPoint } from '@/lib/poolHistory';
 import { decimateSeries, valueAt } from '@/lib/poolWindows';
 import type { QuotaMarker, QuotaSeries } from '@/components/QuotaChart';

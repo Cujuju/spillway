@@ -60,13 +60,22 @@ export default defineConfig(({ command }) => {
       plugins: [solid(), bundledLicenses('renderer'), ...(isServe ? [devLaunchRendererPlugin()] : [])],
       define: devDefine,
       resolve: {
-        alias: { '@shared': resolve('src/shared'), '@': resolve('src/renderer/src') },
+        alias: [
+          { find: '@shared', replacement: resolve('src/shared') },
+          { find: '@', replacement: resolve('src/renderer/src') },
+          // lucide-solid's "solid" export ships raw JSX excluded from optimizeDeps; use its precompiled Solid ESM instead.
+          { find: /^lucide-solid\/icons\/(.+)$/, replacement: `${resolve('node_modules/lucide-solid/dist/esm/icons')}/$1.mjs` },
+        ],
         // Linked toolkit packages' peers resolve from here, not the toolkit's install.
         // One Solid runtime, or their signals never update ours; one hooks copy for shared drag state.
         dedupe: ['solid-js', '@cujuju/solidjs-hooks'],
       },
       // Bind IPv4 loopback explicitly so Vite never collides with IPv4-only apps via ::1/localhost split-brain.
-      server: { host: '127.0.0.1', fs: { allow: ['.', TOOLKIT_DIR] } },
+      server: {
+        host: '127.0.0.1',
+        fs: { allow: ['.', TOOLKIT_DIR] },
+        warmup: { clientFiles: ['./src/main.tsx', './src/notice/main.tsx'] },
+      },
       // The app window and the notification overlay window.
       build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), notice: resolve('src/renderer/notice.html') } } },
     },

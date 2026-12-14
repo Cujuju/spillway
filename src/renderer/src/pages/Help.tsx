@@ -1,3 +1,4 @@
+import '../styles/help.css';
 import { For, Show } from 'solid-js';
 import { SectionedPage, type NavGroup } from '../components/SectionedPage';
 import { persistedSignal } from '../lib/persisted';

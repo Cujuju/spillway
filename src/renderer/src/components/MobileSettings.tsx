@@ -1,4 +1,4 @@
-import { QrCode } from '@/lib/icons';
+import QrCode from 'lucide-solid/icons/qr-code';
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { MOBILE_TAILSCALE_PORT, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
 import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl } from '@shared/mobileQuotaActivity';

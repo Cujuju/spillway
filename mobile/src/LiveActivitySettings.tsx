@@ -9,7 +9,10 @@ import {
 } from '@shared/mobileQuotaActivity';
 import type { MobileSnapshot } from '@shared/mobileCompanion';
 import { providerLabel } from '@shared/trayValues';
-import { Activity, Check, ChevronLeft, ChevronRight } from '@/lib/icons';
+import Activity from 'lucide-solid/icons/activity';
+import Check from 'lucide-solid/icons/check';
+import ChevronLeft from 'lucide-solid/icons/chevron-left';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
 import { quotaColor } from '@/lib/quotaColor';
 import { desktop } from './desktop';
 import { ActivityMark, LiveActivityPreview, Percent, providerTitle, SolidBar } from './LiveActivityPreview';

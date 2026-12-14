@@ -1,4 +1,7 @@
-import { Download, KeyRound, ListTree, LogIn } from '@/lib/icons';
+import Download from 'lucide-solid/icons/download';
+import KeyRound from 'lucide-solid/icons/key-round';
+import ListTree from 'lucide-solid/icons/list-tree';
+import LogIn from 'lucide-solid/icons/log-in';
 import { createResource, createSignal, Show } from 'solid-js';
 import type { Credential, CredentialRenewResult } from '@shared/types';
 import { ModelFamilyList } from './ModelFamilyList';

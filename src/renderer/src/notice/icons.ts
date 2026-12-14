@@ -1,4 +1,9 @@
-import { ArrowLeftRight, Ban, Download, Power, RotateCcw, TriangleAlert } from '@/lib/icons';
+import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right';
+import Ban from 'lucide-solid/icons/ban';
+import Download from 'lucide-solid/icons/download';
+import Power from 'lucide-solid/icons/power';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
+import TriangleAlert from 'lucide-solid/icons/triangle-alert';
 import type { NoticeIcon } from '@cujuju/electron-notices/renderer';
 import type { SpillwayNoticeKind } from '@shared/notice';
 

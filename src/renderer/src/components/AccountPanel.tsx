@@ -1,4 +1,4 @@
-import { X } from '@/lib/icons';
+import X from 'lucide-solid/icons/x';
 import { createMemo, For, Show } from 'solid-js';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { Credential } from '@shared/types';

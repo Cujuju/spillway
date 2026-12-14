@@ -1,4 +1,7 @@
-import { ChevronDown, ChevronUp, Layers, RotateCcw } from '@/lib/icons';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
+import Layers from 'lucide-solid/icons/layers';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { For, Show } from 'solid-js';
 import { providerLabel } from '@shared/trayValues';
 import { compactDuration, dateTime, quotaPercent } from '../lib/format';

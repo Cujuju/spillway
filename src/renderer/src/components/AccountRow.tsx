@@ -1,4 +1,6 @@
-import { ChartLine, RefreshCw, Settings2 } from '@/lib/icons';
+import ChartLine from 'lucide-solid/icons/chart-line';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import Settings2 from 'lucide-solid/icons/settings-2';
 import { createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import { accountState } from '@shared/accountState';
 import type { Credential } from '@shared/types';

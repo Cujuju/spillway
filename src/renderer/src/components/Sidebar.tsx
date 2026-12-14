@@ -1,6 +1,13 @@
 import { HoverTip } from './ChartTip';
 import { importLabel, migrating, migrationLabel, MIGRATION_NOTE } from './ActivityImport';
-import { Activity as ActivityIcon, ChevronLeft, ChevronRight, CircleHelp, Gauge, Network, ScrollText, Settings as SettingsIcon } from '@/lib/icons';
+import ActivityIcon from 'lucide-solid/icons/activity';
+import ChevronLeft from 'lucide-solid/icons/chevron-left';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
+import CircleHelp from 'lucide-solid/icons/circle-question-mark';
+import Gauge from 'lucide-solid/icons/gauge';
+import Network from 'lucide-solid/icons/network';
+import ScrollText from 'lucide-solid/icons/scroll-text';
+import SettingsIcon from 'lucide-solid/icons/settings';
 import { For, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { activityImport, archiveMigration, page, setPage, settings, snapshot, updateSettings, type Page } from '../store';
 import { isMac } from '../lib/platform';

@@ -105,6 +105,7 @@ export const SEND = {
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',
   quit: 'app:quit',
+  rendererMounted: 'renderer:mounted',
   appReady: 'app:ready',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;
 

@@ -1,6 +1,10 @@
+import '../styles/drift.css';
 import { createMemo, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
-import { Activity, CircleAlert, CircleCheck, CircleDashed } from '@/lib/icons';
+import Activity from 'lucide-solid/icons/activity';
+import CircleAlert from 'lucide-solid/icons/circle-alert';
+import CircleCheck from 'lucide-solid/icons/circle-check';
+import CircleDashed from 'lucide-solid/icons/circle-dashed';
 import type { ActivityScope } from '@shared/activityScope';
 import type { DriftSeries } from '@shared/drift';
 import { dayLabel } from '../lib/format';

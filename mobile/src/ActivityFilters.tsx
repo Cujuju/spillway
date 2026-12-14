@@ -4,7 +4,9 @@ import { accountKey, type KeyScope } from '@shared/activityScope';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { accountGroups, setScopeKeys } from '@/lib/accountScope';
-import { Check, ChevronDown, SlidersHorizontal } from '@/lib/icons';
+import Check from 'lucide-solid/icons/check';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 
 const ICON_SIZE = 18;
 export const RANGE_LABEL: Record<MobileRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', '90d': '90 days' };

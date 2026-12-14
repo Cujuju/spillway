@@ -169,3 +169,7 @@
   border-radius: var(--radius-pill);
   background: var(--color-accent);
 }
+/* Settings → Plan prices: the dated-source note under the provider groups. */
+.plan-prices-note {
+  margin: var(--spacing-1) var(--spacing-1) 0;
+}

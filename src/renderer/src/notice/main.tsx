@@ -8,3 +8,4 @@ import { setHourCycle } from '@shared/timeFormat';
 setHourCycle(window.api.hourCycle);
 
 render(() => <NoticeOverlay bridge={window.notices} icons={NOTICE_ICONS} label="spillway" />, document.getElementById('root')!);
+window.api.rendererMounted();

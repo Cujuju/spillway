@@ -8,7 +8,11 @@ export default defineConfig({
   root: path('./'),
   plugins: [solid()],
   resolve: {
-    alias: { '@shared': path('../src/shared/'), '@': path('../src/renderer/src/') },
+    alias: [
+      { find: '@shared', replacement: path('../src/shared/') },
+      { find: '@', replacement: path('../src/renderer/src/') },
+      { find: /^lucide-solid\/icons\/(.+)$/, replacement: `${path('../node_modules/lucide-solid/dist/esm/icons/')}$1.mjs` },
+    ],
     conditions: ['cujuju-source', 'module', 'browser', 'development|production'],
     // The toolkit's peers, resolved from this app rather than the toolkit's own install.
     dedupe: ['solid-js', '@cujuju/solidjs-hooks'],

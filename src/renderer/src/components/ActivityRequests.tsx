@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight } from '@/lib/icons';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { localDay } from '@shared/activityCounts';
 import { inScope, type ActivityScope } from '@shared/activityScope';

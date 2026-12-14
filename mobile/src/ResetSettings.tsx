@@ -4,7 +4,10 @@ import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { dateTime } from '@/lib/format';
-import { ChevronLeft, ChevronRight, Lock, RotateCcw } from '@/lib/icons';
+import ChevronLeft from 'lucide-solid/icons/chevron-left';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
+import Lock from 'lucide-solid/icons/lock';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import {
   AWAITING_REFRESH_NOTE, createHoldBinding, groupGrants, hasResetCredits, isAwaitingRefresh, outcomeText, resetMode, restoresText, unusableNote, type GrantScope,
 } from '@/lib/resetGrants';

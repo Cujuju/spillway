@@ -1,15 +1,34 @@
 import { EventEmitter } from 'node:events';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { NOTICE_OVERLAY_ARG } from '@shared/ipc';
+import { NOTICE_OVERLAY_ARG, SEND } from '@shared/ipc';
 import { normalizeSettings } from '@shared/settings';
 import { HOUR_CYCLE_ARG } from '@shared/timeFormat';
+import { RENDERER_MOUNT_TIMEOUT_MS } from './rendererRecovery';
 
-const electron = vi.hoisted(() => ({ ready: false, windowStateFile: '' }));
+type WebRequestErrorListener = (details: { error: string; url: string; webContentsId?: number }) => void;
+
+const electron = vi.hoisted(() => ({
+  ready: false,
+  isPackaged: true,
+  windowStateFile: '',
+  nextWebContentsId: 1,
+  ipcHandlers: new Map<string, ((event: unknown, ...args: unknown[]) => void)[]>(),
+  webRequestErrorListener: null as WebRequestErrorListener | null,
+  webRequestFilter: null as { urls: string[] } | null,
+  sharedSession: {
+    webRequest: {
+      onErrorOccurred: (filter: { urls: string[] }, listener: WebRequestErrorListener) => {
+        electron.webRequestFilter = filter;
+        electron.webRequestErrorListener = listener;
+      },
+    },
+  },
+}));
 // Electron 45's own pre-ready behaviour (electron_api_app.cc): the system locale throws until ready.
 vi.mock('electron', () => ({
   app: {
-    isPackaged: true,
+    get isPackaged() { return electron.isPackaged; },
     isReady: () => electron.ready,
     getSystemLocale: () => {
       if (!electron.ready) throw new Error('app.getSystemLocale() can only be called after app is ready');
@@ -19,12 +38,16 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: class extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
+      id: electron.nextWebContentsId++,
+      session: electron.sharedSession,
       isCrashed: () => false,
       isLoading: () => false,
       send: vi.fn(),
       setWindowOpenHandler: vi.fn(),
     });
     loadFile = vi.fn().mockResolvedValue(undefined);
+    loadURL = vi.fn().mockResolvedValue(undefined);
+    destroy = vi.fn();
     show = vi.fn();
     maximize = vi.fn();
     focus = vi.fn();
@@ -33,7 +56,14 @@ vi.mock('electron', () => ({
     isMaximized = () => false;
     isMinimized = () => false;
   },
-  ipcMain: {}, nativeTheme: {}, Notification: {}, screen: {}, shell: {}, safeStorage: {},
+  ipcMain: {
+    on: (channel: string, listener: (event: unknown, ...args: unknown[]) => void) => {
+      const list = electron.ipcHandlers.get(channel) ?? [];
+      list.push(listener);
+      electron.ipcHandlers.set(channel, list);
+    },
+  },
+  nativeTheme: {}, Notification: {}, screen: {}, shell: {}, safeStorage: {},
 }));
 
 // `defaults` reports no clock toggle, so macOS falls through to the region locale whatever this host sets.
@@ -66,10 +96,16 @@ describe('main window renderer recovery', () => {
   const failed = (code: number, isMainFrame: boolean) => {
     mainWindow.webContents.emit('did-fail-load', {}, code, 'load failed', 'file:///index.html', isMainFrame);
   };
+  const emitMounted = (win: BrowserWindow = mainWindow, parentFrame: unknown = null) => {
+    for (const handler of electron.ipcHandlers.get(SEND.rendererMounted) ?? []) {
+      handler({ sender: win.webContents, senderFrame: { parent: parentFrame } });
+    }
+  };
   const exhaustReloads = () => {
     for (const delay of RELOAD_DELAYS_MS) {
       rendererGone();
       vi.advanceTimersByTime(delay);
+      emitMounted();
       mainWindow.webContents.emit('did-finish-load');
     }
     rendererGone();
@@ -80,11 +116,17 @@ describe('main window renderer recovery', () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     electron.ready = true;
+    electron.isPackaged = true;
+    electron.ipcHandlers.clear();
+    electron.webRequestErrorListener = null;
+    electron.webRequestFilter = null;
+    delete process.env.ELECTRON_RENDERER_URL;
     windowModule = await import('./window');
     mainWindow = windowModule.createMainWindow(false);
   });
 
   afterEach(() => {
+    delete process.env.ELECTRON_RENDERER_URL;
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -157,13 +199,21 @@ describe('main window renderer recovery', () => {
     expect(mainWindow.loadFile).toHaveBeenCalledTimes(3);
   });
 
-  it('delivers a show-and-send event to the reloaded page when shown during backoff', () => {
+  it('delivers a show-and-send event only after the recovered renderer mounts, never to a failed blank load', () => {
     rendererGone();
     windowModule.showWindowAndSend('channel', 'payload');
     expect(mainWindow.webContents.send).not.toHaveBeenCalledWith('channel', 'payload');
     vi.runAllTimers();
+    // A blank did-finish-load before renderer:mounted must not consume the queued navigation event.
     mainWindow.webContents.emit('did-finish-load');
+    expect(mainWindow.webContents.send).not.toHaveBeenCalledWith('channel', 'payload');
+    emitMounted(mainWindow, null);
     expect(mainWindow.webContents.send).toHaveBeenCalledWith('channel', 'payload');
+
+    // Once mounted, a follow-up navigation delivers immediately even while isLoading() is still true before load.
+    vi.spyOn(mainWindow.webContents, 'isLoading').mockReturnValue(true);
+    windowModule.showWindowAndSend('channel', 'second');
+    expect(mainWindow.webContents.send).toHaveBeenCalledWith('channel', 'second');
   });
 
   it('only recovers from a main-frame navigation failure that was not aborted', () => {
@@ -177,6 +227,91 @@ describe('main window renderer recovery', () => {
     vi.advanceTimersByTime(FIRST_RELOAD_DELAY_MS);
     expect(console.error).toHaveBeenCalledOnce();
     expect(mainWindow.loadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads when a page finishes loading without mounting its entry script, and ignores subframes', () => {
+    mainWindow.webContents.emit('did-finish-load');
+    // A subframe mount signal must not satisfy the top-level window contract.
+    emitMounted(mainWindow, {});
+    vi.advanceTimersByTime(RENDERER_MOUNT_TIMEOUT_MS - 1);
+    expect(mainWindow.loadFile).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(FIRST_RELOAD_DELAY_MS);
+    expect(mainWindow.loadFile).toHaveBeenCalledTimes(2);
+
+    // Once the top-level frame mounts, no further reload is scheduled.
+    emitMounted(mainWindow, null);
+    mainWindow.webContents.emit('did-finish-load');
+    vi.runAllTimers();
+    expect(mainWindow.loadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers immediately on dev-server subresource failures before mount and coalesces bursts', async () => {
+    vi.resetModules();
+    electron.isPackaged = false;
+    electron.ipcHandlers.clear();
+    electron.webRequestErrorListener = null;
+    process.env.ELECTRON_RENDERER_URL = 'http://127.0.0.1:5175';
+    windowModule = await import('./window');
+    mainWindow = windowModule.createMainWindow(false);
+    expect(electron.webRequestFilter).toEqual({ urls: ['http://127.0.0.1:5175/*'] });
+    expect(mainWindow.loadURL).toHaveBeenCalledWith('http://127.0.0.1:5175/index.html');
+
+    // Benign aborts never trigger recovery.
+    electron.webRequestErrorListener!({
+      error: 'net::ERR_ABORTED',
+      url: 'http://127.0.0.1:5175/src/main.tsx',
+      webContentsId: mainWindow.webContents.id,
+    });
+    vi.runAllTimers();
+    expect(mainWindow.loadURL).toHaveBeenCalledTimes(1);
+
+    // A burst of ERR_NETWORK_CHANGED across many static modules counts as one recovery attempt.
+    for (let i = 0; i < 60; i++) {
+      electron.webRequestErrorListener!({
+        error: 'net::ERR_NETWORK_CHANGED',
+        url: `http://127.0.0.1:5175/src/mod-${i}.ts`,
+        webContentsId: mainWindow.webContents.id,
+      });
+    }
+    mainWindow.webContents.emit('did-finish-load');
+    vi.advanceTimersByTime(FIRST_RELOAD_DELAY_MS);
+    expect(mainWindow.loadURL).toHaveBeenCalledTimes(2);
+    expect(console.error).toHaveBeenCalledOnce();
+
+    // Errors after mount do not trigger full-page reloads.
+    emitMounted(mainWindow, null);
+    mainWindow.webContents.emit('did-finish-load');
+    electron.webRequestErrorListener!({
+      error: 'net::ERR_NETWORK_CHANGED',
+      url: 'http://127.0.0.1:5175/src/late.ts',
+      webContentsId: mainWindow.webContents.id,
+    });
+    vi.runAllTimers();
+    expect(mainWindow.loadURL).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads an unmounted main window when shown, and also recovers notice.html windows', async () => {
+    // Main window finished loading without mounting: showing recovers it immediately.
+    mainWindow.webContents.emit('did-finish-load');
+    windowModule.showMainWindow();
+    expect(mainWindow.loadFile).toHaveBeenCalledTimes(2);
+
+    // Notice overlay loaded via loadRendererPage shares the same mount-timeout contract and destroys itself on cap.
+    const { BrowserWindow: MockBrowserWindow } = await import('electron');
+    const noticeWin = new MockBrowserWindow();
+    windowModule.loadRendererPage(noticeWin, 'notice.html');
+    expect(noticeWin.loadFile).toHaveBeenCalledTimes(1);
+    for (const delay of RELOAD_DELAYS_MS) {
+      noticeWin.webContents.emit('did-finish-load');
+      vi.advanceTimersByTime(RENDERER_MOUNT_TIMEOUT_MS + delay);
+    }
+    expect(noticeWin.loadFile).toHaveBeenCalledTimes(4);
+    expect(noticeWin.destroy).not.toHaveBeenCalled();
+    // Fourth unmounted load hits the cap and destroys the overlay so the next notice creates a fresh window.
+    noticeWin.webContents.emit('did-finish-load');
+    vi.advanceTimersByTime(RENDERER_MOUNT_TIMEOUT_MS);
+    expect(noticeWin.destroy).toHaveBeenCalledOnce();
   });
 
   it('defers saved maximize until the window is revealed so hidden boot never flashes', async () => {

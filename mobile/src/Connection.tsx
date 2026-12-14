@@ -1,6 +1,9 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { MobileTransport } from '@shared/mobileCompanion';
-import { ChevronDown, ChevronUp, Plus, X } from '@/lib/icons';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
+import Plus from 'lucide-solid/icons/plus';
+import X from 'lucide-solid/icons/x';
 import type { MobileDesktop, MobileDesktopState, MobileDesktops, MobilePendingPairing } from './desktop';
 
 const ICON_SIZE = 20;

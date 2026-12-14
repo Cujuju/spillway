@@ -1,4 +1,5 @@
-import { Eye, EyeOff } from '@/lib/icons';
+import Eye from 'lucide-solid/icons/eye';
+import EyeOff from 'lucide-solid/icons/eye-off';
 import { Show } from 'solid-js';
 import { settings, updateSettings } from '../store';
 import { HoverTip } from './ChartTip';

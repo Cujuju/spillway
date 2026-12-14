@@ -1,4 +1,5 @@
-import { Sunrise, Sunset } from '@/lib/icons';
+import Sunrise from 'lucide-solid/icons/sunrise';
+import Sunset from 'lucide-solid/icons/sunset';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { darkTheme, themeTokens, type Theme } from '@shared/themes';
 import type { ActivityBucket } from '@shared/types';

@@ -1,4 +1,5 @@
-import { Plus, X } from '@/lib/icons';
+import Plus from 'lucide-solid/icons/plus';
+import X from 'lucide-solid/icons/x';
 import { createSignal, createUniqueId, For, Index, onMount, Show, untrack } from 'solid-js';
 import {
   API_KEY_FAMILIES, CLAUDE_API_IDENTITY_DEFAULT, CLAUDE_API_IDENTITY_OPTIONS, FAMILY_INFO, MODEL_LISTS, validateDraft, type ClaudeApiIdentity, type ApiKeyFamily, type ApiModelAlias, type ApiProviderGroup, type ApiProviderTarget,

@@ -17,7 +17,11 @@ import {
 } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
-import { ChartLine, ChevronLeft, ChevronRight, Gauge, GripVertical } from '@/lib/icons';
+import ChartLine from 'lucide-solid/icons/chart-line';
+import ChevronLeft from 'lucide-solid/icons/chevron-left';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
+import Gauge from 'lucide-solid/icons/gauge';
+import GripVertical from 'lucide-solid/icons/grip-vertical';
 import { dashboardProviders } from '@/lib/poolWindows';
 import { desktop } from './desktop';
 import { durationLineId, FIVE_HOUR_MS, WEEK_MS } from './quotaGraphData';

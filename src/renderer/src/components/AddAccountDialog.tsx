@@ -1,4 +1,6 @@
-import { CheckCircle2, ExternalLink, LoaderCircle } from '@/lib/icons';
+import CheckCircle2 from 'lucide-solid/icons/circle-check';
+import ExternalLink from 'lucide-solid/icons/external-link';
+import LoaderCircle from 'lucide-solid/icons/loader-circle';
 import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import type { Credential, OAuthStart } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';

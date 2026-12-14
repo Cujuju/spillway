@@ -1,5 +1,5 @@
 import type { ProxyState } from '@shared/types';
-import { Server } from '@/lib/icons';
+import Server from 'lucide-solid/icons/server';
 import { compactDuration } from '../lib/format';
 import { now, proxyStatus } from '../store';
 

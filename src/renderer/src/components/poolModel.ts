@@ -3,6 +3,7 @@ import type { Credential } from '@shared/types';
 import { poolSummary, poolWindowKey, project } from '../lib/forecast';
 import { sustainedForecastRate } from '../lib/forecastRate';
 import { poolShares, preparePoolEvidence, type AccountShare } from '../lib/poolCapacity';
+import { emptySpans, joinEvents, pastResets, type PoolEvents } from '../lib/poolEvents';
 import { drainRatePerHour, drainSeries, pastSeries } from '../lib/poolHistory';
 import { appendLivePoint, keyForDuration, lengthLineId, nextResetAt, poolSegments, scopedChoices, scopedLineId, type WindowChoice } from '../lib/poolWindows';
 import { forecastBuckets, history, now, sessionValues, settings, windowSummaries } from '../store';
@@ -108,6 +109,14 @@ export function createPoolModel(
   const projection = createMemo(() =>
     key() ? project(pool().credentials, key()!, sustainedForecastRate(history(), windowSummaries(), pool().credentials, key()!, shares(), anchorKey(), anchorShares(), now(), settings().dashboard.drainLookbackHours, rhythm()) ?? 0, now(), settings().dashboard.forecastHours, strategy(), shares(), rhythm()) : null,
   );
+  /** Resets and empty stretches, recorded then projected, for the chart's provider lane. */
+  const events = createMemo((): PoolEvents => {
+    const k = key();
+    const p = projection();
+    if (!k || !p) return { resets: [], empty: [] };
+    const recorded = { resets: pastResets(history(), shares(), k, WHOLE_HISTORY), empty: emptySpans(past()) };
+    return joinEvents(recorded, p, now());
+  });
   /** Computed lazily only when the Drain rate tab reads it, avoiding eager history scans on the Remaining tab. */
   const drain = () => (key() ? drainSeries(history(), shares(), key()!, WHOLE_HISTORY) : []);
   const segments = createMemo(() => (key() ? poolSegments(pool().credentials, key()!, shares()) : []));
@@ -121,7 +130,7 @@ export function createPoolModel(
   return {
     /** Window key this model projects. */
     key,
-    forecast, provider: () => pool().provider, summary, rate, past, projection, drain, segments, resetAt, plans,
+    forecast, provider: () => pool().provider, summary, rate, past, projection, events, drain, segments, resetAt, plans,
   };
 }
 

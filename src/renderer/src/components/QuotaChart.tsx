@@ -4,6 +4,7 @@ import type { SeriesPoint } from '../lib/poolHistory';
 import { decimateSeries, valueAt } from '../lib/poolWindows';
 import { dayTime } from '../lib/format';
 import { ChartTip } from './ChartTip';
+import { laneBandHeight, QuotaLanes, type QuotaLane } from './QuotaLanes';
 
 // Leave room for the centred end tick and the Now label above the plot.
 const PAD = { left: 48, right: 26, top: 22, bottom: 26 };
@@ -32,6 +33,8 @@ export interface QuotaChartProps {
   series: QuotaSeries[];
   /** Optional vertical event markers (e.g., early provider resets). */
   markers?: QuotaMarker[];
+  /** Optional provider lanes under the plot, with reset and run-out times. */
+  lanes?: QuotaLane[];
   /** Default view; `to` is also the furthest the view reaches ahead. */
   from: number;
   to: number;
@@ -90,7 +93,8 @@ export function QuotaChart(props: QuotaChartProps) {
   });
 
   const plotW = () => width() - PAD.left - PAD.right;
-  const plotH = () => height() - PAD.top - PAD.bottom;
+  const laneBand = () => laneBandHeight(props.lanes?.length ?? 0);
+  const plotH = () => height() - PAD.top - PAD.bottom - laneBand();
   const span = () => Math.max(1, view().to - view().from);
   const x = (t: number) => PAD.left + ((t - view().from) / span()) * plotW();
   const tAt = (px: number) => view().from + ((px - PAD.left) / plotW()) * span();
@@ -200,6 +204,7 @@ export function QuotaChart(props: QuotaChartProps) {
       ref={host}
       class="quota-chart"
       classList={{ pannable: canPan(), panning: drag() !== null }}
+      style={{ '--lane-band': `${laneBand()}px` }}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
@@ -256,6 +261,9 @@ export function QuotaChart(props: QuotaChartProps) {
             </>
           )}
         </For>
+        <Show when={props.lanes?.length}>
+          <QuotaLanes lanes={props.lanes!} from={view().from} to={view().to} now={props.now} x={x} top={y(0)} />
+        </Show>
         </g>
         <Show when={props.now >= view().from && props.now <= view().to}>
           <line x1={x(props.now)} x2={x(props.now)} y1={PAD.top} y2={y(0)} stroke="var(--color-text-muted)" stroke-dasharray="3 3" />

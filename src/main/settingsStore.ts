@@ -70,8 +70,8 @@ export function getSettings(): AppSettings {
 export function setSettings(raw: unknown): AppSettings {
   const prev = getSettings();
   const next = normalizeSettings(raw);
-  current = next;
   writeFileAtomic(appPaths.settingsFile, JSON.stringify(next, null, 2));
+  current = next;
   for (const listener of listeners) listener(next, prev);
   return next;
 }

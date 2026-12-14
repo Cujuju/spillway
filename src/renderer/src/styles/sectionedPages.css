@@ -72,11 +72,10 @@
 .theme-grid {
   display: grid;
   width: 100%;
-  gap: var(--card-gap);
-  /* Keep a readable bar between the provider and percentage, with at most three cards per row. */
-  --theme-card-min: 200px;
-  --theme-third: calc((100% - 2 * var(--card-gap)) / 3);
-  grid-template-columns: repeat(auto-fit, minmax(clamp(var(--theme-third), var(--theme-card-min), 100%), 1fr));
+  /* Match StockApp's theme grid, letting a single card shrink on narrow pages. */
+  --theme-card-min: 13rem;
+  gap: var(--spacing-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--theme-card-min)), 1fr));
 }
 /* Only the outer edge follows the active theme. */
 .theme-card {

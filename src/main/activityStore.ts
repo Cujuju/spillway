@@ -235,9 +235,10 @@ export class ActivityLog {
 
   totalsList(): ActivityDayTotal[] { return this.totalsCache.totalsList(); }
 
-  /** First local day held by each Activity store. */
+  /** First local day held by each Activity store. Runs on the writer worker so live `setRetention` updates apply immediately. */
   activityOlderBoundaries() {
-    return { ...this.totalsCache.activityOlderBoundaries(this.config.retentionDays), sourceId: this.clickhouse.sourceId() };
+    const sourceId = (this.db.prepare('SELECT source_id FROM clickhouse_export').get() as { source_id: string } | undefined)?.source_id ?? '';
+    return { ...this.totalsCache.activityOlderBoundaries(this.config.retentionDays), sourceId };
   }
 
   /** Totals for the latest `days` local days; null returns all. */

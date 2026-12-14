@@ -2,21 +2,26 @@ import { localDay } from '@shared/activityCounts';
 import { inScope, normalizeScope } from '@shared/activityScope';
 import { OLDER_DAYS_WINDOW, type OlderBuckets, type OlderDays, type OlderDaysQuery, type OlderPage, type OlderPageQuery, type OlderRead } from '@shared/activityOlder';
 import { validateClickHouseConfig, type ClickHouseConfig, type ClickHouseCredentials } from '@shared/clickhouse';
-import { localMonth } from '@shared/planValue';
+import { localMonth, type PlanMeasurementsMode } from '@shared/planValue';
 import { HISTORY_SAMPLE_SPACING_MS } from '@shared/usageWindows';
 import { appLocale } from '@shared/timeFormat';
 import { ACTIVITY_PAGE_SIZE, type ActivityDaySummary } from '@shared/types';
 import { HISTORY_RETENTION_MS } from './historyMerge';
-import type { PlanHistory, PlanRequest } from './planMeasurements';
+import type { PlanHistory } from './planMeasurements';
 import { DAY_KEY } from './activityDb';
 import { toStored } from './activityRequestRow';
 import type { ActivityLog } from './activityStore';
 import { normalizeTotal, toBucket, type ActivityTotal } from './activityTotals';
 import { clickhouseRequest, clickhouseTable } from './clickhouseHttp';
+import { PlanReadFailure, readPlanHistory, type PlanQuery } from './clickhousePlansRead';
 
 const BUCKET_ROW_CAP = 10_000, DAY_GROUP_CAP = 10_000, REQUEST_ROW_CAP = 10 * ACTIVITY_PAGE_SIZE;
 // Allows roughly 1.6 KiB per bucket or 3.2 KiB per request at the row caps.
 const READ_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
+/** Bounds a multi-query Plans read so a slow server falls back to local data instead of stalling the tab. */
+const PLAN_READ_DEADLINE_MS = 25_000;
+/** Retains an immediate fast-path failure briefly so the follow-up full call reports it without hitting an offline server twice. */
+const FAILED_HANDOFF_MS = 5_000;
 const DATETIME64_MIN_MS = Date.parse('1900-01-01T00:00:00Z');
 const AT_RANGE = 'at >= fromUnixTimestamp64Milli({from:Int64}) AND at < fromUnixTimestamp64Milli({to:Int64})';
 const EMPTY_BUCKETS = { buckets: [], truncated: false };
@@ -28,7 +33,16 @@ type Params = Record<string, number | string>;
 type Row = Record<string, unknown>;
 type Query = <T>(sql: string, params: Params, decode: (row: Row) => T) => Promise<T[]>;
 type Boundaries = ReturnType<ActivityLog['activityOlderBoundaries']>;
+export type PlanHistoryRead = OlderRead<PlanHistory> | { state: 'pending' };
 class ReadFailure extends Error {}
+interface PlanCacheEntry {
+  key: string;
+  until: number;
+  result: Promise<PlanHistory>;
+  settled?: PlanHistory;
+  error?: unknown;
+  failedAt?: number;
+}
 
 function requireRow(value: unknown): Row {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid row');
@@ -82,63 +96,9 @@ function decodeDayGroup(row: Row) {
     source: requireString(row.source) || 'proxy', reasoningEffort: requireString(row.reasoningEffort) || null };
 }
 
-function planRequest(row: Row): PlanRequest {
-  const e = decodeRequest(row) as ReturnType<typeof decodeRequest> & { costUsd?: number };
-  if ((e.authIndex != null && typeof e.authIndex !== 'string') || (e.effectiveModel != null && typeof e.effectiveModel !== 'string')
-    || [e.inputTokens, e.outputTokens, e.cachedTokens, e.cacheWriteTokens, e.cacheWrite1hTokens, e.cacheWriteLongTokens,
-      e.costUsd].some(value => value != null && (!Number.isFinite(value) || value < 0))) throw new Error('Invalid plan request');
-  return {
-    sourceId: requireString(row.source_id), source: e.source, at: e.at, provider: e.provider, requestId: e.requestId,
-    authIndex: e.authIndex, model: e.effectiveModel ?? e.model, costUsd: e.costUsd ?? null, latencyMs: e.latencyMs,
-    inputTokens: e.inputTokens, outputTokens: e.outputTokens, cachedTokens: e.cachedTokens, cacheWriteTokens: e.cacheWriteTokens,
-    cacheWrite1hTokens: e.cacheWrite1hTokens ?? null, cacheWriteLongTokens: e.cacheWriteLongTokens ?? null, tier: e.tier ?? null,
-  };
-}
-
-function planSample(row: Row): PlanHistory['samples'][number] {
-  const s = requireRow(JSON.parse(requireString(row.record_json)));
-  if (!Number.isFinite(Date.parse(requireString(s.at)))) throw new Error('Invalid sample time');
-  for (const field of [s.used, s.resets ?? {}, s.observed ?? {}]) {
-    for (const values of Object.values(requireRow(field))) {
-      if (!Object.values(requireRow(values)).every(Number.isFinite)) throw new Error('Invalid quota reading');
-    }
-  }
-  for (const entry of Object.values(requireRow(s.accounts ?? {}))) {
-    const account = requireRow(entry);
-    requireString(account.provider);
-    if (account.key !== null) requireString(account.key);
-    requireString(account.authIndex);
-  }
-  return { sourceId: requireString(row.source_id), sample: s as unknown as PlanHistory['samples'][number]['sample'] };
-}
-
-/** Keep ties together at page boundaries. A partial page must never become a complete quota interval. */
-async function planRows<T>(query: Query, table: string, kind: 'request' | 'usage-sample', boundaries: Boundaries,
-  from: number, to: number, decode: (row: Row) => T): Promise<T[]> {
-  const own = kind === 'request' ? ' OR (at >= fromUnixTimestamp64Milli({history:Int64}) AND at < fromUnixTimestamp64Milli({cutoff:Int64}))' : '';
-  const sql = `SELECT source_id, record_json, toUnixTimestamp64Milli(at) AS ms FROM (
-${latest(table, kind, ` AND (source_id != {local:String}${own})`)}
-)
-ORDER BY at DESC LIMIT {limit:UInt64} FORMAT JSONEachRow`;
-  const historyStart = to - HISTORY_RETENTION_MS;
-  const rows: T[] = [];
-  while (from < to) {
-    const page = await query(sql, { kind, from, to, local: boundaries.sourceId, history: historyStart, cutoff: midnight(boundaries.requests),
-      limit: REQUEST_ROW_CAP + 1 }, row => ({ ms: Number(row.ms), value: decode(row) }));
-    const next = page.length > REQUEST_ROW_CAP ? page[REQUEST_ROW_CAP]!.ms : from - 1;
-    if (!Number.isSafeInteger(next) || (next >= to - 1 && page.length > REQUEST_ROW_CAP)) throw new ReadFailure('Too many simultaneous plan records');
-    for (const row of page) {
-      if (!Number.isSafeInteger(row.ms) || row.ms < from || row.ms >= to) throw new ReadFailure('Invalid plan record time');
-      if (row.ms > next) rows.push(row.value);
-    }
-    to = next + 1;
-  }
-  return rows;
-}
-
 export class ClickHouseActivityReader {
   private readonly abort = new AbortController();
-  private planCache?: { key: string; until: number; result: Promise<PlanHistory> };
+  private planCache?: PlanCacheEntry;
 
   constructor(
     private readonly status: () => Promise<{ config: ClickHouseConfig }>,
@@ -164,30 +124,84 @@ export class ClickHouseActivityReader {
       };
       return ok(await action(query, clickhouseTable(config), boundaries, config));
     } catch (error) {
-      return { state: 'unavailable', error: error instanceof ReadFailure ? error.message : 'ClickHouse read is unavailable' };
+      return { state: 'unavailable', error: error instanceof ReadFailure || error instanceof PlanReadFailure ? error.message : 'ClickHouse read is unavailable' };
     }
   }
 
-  /** Share remote reads across polls until the next settled history point. Local spend remains live. */
-  plans(now: number): Promise<OlderRead<PlanHistory>> {
-    return this.read(async (query, table, boundaries, config) => {
+  /** Share remote reads across polls until the next settled history point. `fast` returns `pending` while a cold read runs in the background. */
+  plans(now: number, mode?: 'full' | 'refresh', pageCaps?: { request?: number; sample?: number }): Promise<OlderRead<PlanHistory>>;
+  plans(now: number, mode: PlanMeasurementsMode, pageCaps?: { request?: number; sample?: number }): Promise<PlanHistoryRead>;
+  async plans(now: number, mode: PlanMeasurementsMode = 'full', pageCaps?: { request?: number; sample?: number }): Promise<PlanHistoryRead> {
+    try {
+      const { config: raw } = await this.status();
+      if (!raw.enabled || !raw.endpoint) return { state: 'off' };
+      const config = validateClickHouseConfig(raw);
+      const boundaries = await this.boundaries();
+      const credentials = this.credentials(config), shutdown = this.abort.signal;
       const month = localMonth(now).from;
-      const key = JSON.stringify([config, boundaries.sourceId, boundaries.requests, month]);
-      if (this.planCache?.key === key && now < this.planCache.until) return this.planCache.result;
+      const key = JSON.stringify([config.endpoint, config.database, config.tablePrefix, boundaries.sourceId, boundaries.requests, month]);
+      if (mode === 'refresh' && this.planCache && (this.planCache.settled !== undefined || this.planCache.error !== undefined)) {
+        this.planCache = undefined;
+      }
+      const cached = this.planCache;
+      if (cached?.key === key) {
+        if (cached.settled !== undefined && now < cached.until) return ok(cached.settled);
+        if (cached.error !== undefined) {
+          this.planCache = undefined;
+          if (mode === 'full' && now - (cached.failedAt ?? 0) < FAILED_HANDOFF_MS) throw cached.error;
+        } else if (now < cached.until) {
+          if (mode === 'fast') return { state: 'pending' };
+          try { return ok(await cached.result); }
+          catch (error) {
+            if (this.planCache === cached) this.planCache = undefined;
+            throw error;
+          }
+        }
+      }
       const from = now - HISTORY_RETENTION_MS;
       // Offline devices can have their only login link earlier this month than the quota history.
       const start = Math.min(from, month);
-      const result = Promise.all([
-        planRows(query, table, 'request', boundaries, start, now, planRequest),
-        planRows(query, table, 'usage-sample', boundaries, start, now, planSample),
-      ]).then(([requests, samples]) => ({ localSource: boundaries.sourceId, from, requests, samples }));
-      this.planCache = { key, until: now + HISTORY_SAMPLE_SPACING_MS, result };
-      try { return await result; }
+      const readAbort = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; readAbort.abort(); }, PLAN_READ_DEADLINE_MS);
+      const signal = AbortSignal.any([shutdown, readAbort.signal]);
+      const query: PlanQuery = async (sql, params, decode) => {
+        if (shutdown.aborted) throw new PlanReadFailure('ClickHouse read cancelled');
+        if (timedOut) throw new PlanReadFailure('ClickHouse plan read timed out');
+        if (readAbort.signal.aborted) throw new PlanReadFailure('ClickHouse read cancelled');
+        const body = await clickhouseRequest(config, credentials, sql, signal, { params, maxBytes: READ_RESPONSE_LIMIT_BYTES })
+          .catch((e: Error) => {
+            if (shutdown.aborted) throw new PlanReadFailure('ClickHouse read cancelled');
+            if (timedOut) throw new PlanReadFailure('ClickHouse plan read timed out');
+            if (readAbort.signal.aborted) throw new PlanReadFailure('ClickHouse read cancelled');
+            throw new PlanReadFailure(e.message, e.message.includes('response exceeded limit'));
+          });
+        try { return body.trim().split('\n').filter(Boolean).map((line) => decode(JSON.parse(line))); }
+        catch { throw new PlanReadFailure('ClickHouse read returned an unexpected response'); }
+      };
+      // Abort sibling slice loops immediately if any branch fails so cancelled reads never outlive the failure or overlap a retry.
+      const result = readPlanHistory(query, clickhouseTable(config), boundaries.sourceId, {
+        start, from, now, localCutoff: midnight(boundaries.requests), signal,
+        requestPageCap: pageCaps?.request, samplePageCap: pageCaps?.sample,
+      }).catch((error) => {
+        readAbort.abort();
+        throw error;
+      }).finally(() => clearTimeout(timer));
+      const entry: PlanCacheEntry = { key, until: now + HISTORY_SAMPLE_SPACING_MS, result };
+      void result.then(
+        (value) => { entry.settled = value; },
+        (error: unknown) => { entry.error = error; entry.failedAt = Date.now(); },
+      );
+      this.planCache = entry;
+      if (mode === 'fast') return { state: 'pending' };
+      try { return ok(await result); }
       catch (error) {
-        if (this.planCache?.result === result) this.planCache = undefined;
+        if (this.planCache === entry) this.planCache = undefined;
         throw error;
       }
-    });
+    } catch (error) {
+      return { state: 'unavailable', error: error instanceof ReadFailure || error instanceof PlanReadFailure ? error.message : 'ClickHouse read is unavailable' };
+    }
   }
 
   async buckets(span: { from: number; to: number } | undefined): Promise<OlderRead<OlderBuckets>> {

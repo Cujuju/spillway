@@ -127,3 +127,14 @@ it('never exports raw email or guesses a match for duplicate provider logins', (
   expect(JSON.stringify(accounts)).not.toContain('example.org');
   expect(planAccounts([account, laptop].map(c => ({ ...c, email: 'one@example.org' })))).toEqual({});
 });
+
+it('links remote samples and requests through separate accountLinks maps', () => {
+  const result = measure([], {
+    accountLinks: [{ sourceId: 'other', accounts: planAccounts([{ ...laptop, email: 'one@example.org' }]) }],
+    samples: [{ sourceId: 'other', sample: reading(0, 0, reset, laptop.id) }, { sourceId: 'other', sample: reading(5, 10, reset, laptop.id) }],
+    requests: [request(1, 10)],
+  });
+  expect(result.source).toBe('ok');
+  expect(result.summaries[0]!.estimate).toMatchObject({ usdPerFull: 100, observedUsd: 10, observedPercent: 10 });
+  expect(result.remoteSpend).toMatchObject([{ authIndex: 'local', costUsd: 10 }]);
+});

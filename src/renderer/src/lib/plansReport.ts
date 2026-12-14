@@ -1,50 +1,180 @@
-import { createEffect, createMemo, createResource, createSignal, onCleanup, type Accessor } from 'solid-js';
-import { isSubscriptionLogin, monthToDateByAuth, planValueReport, type PlanValueReport } from '@shared/planValue';
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
+import { isSubscriptionLogin, monthToDateByAuth, planValueReport, type PlanMeasurements, type PlanValueReport } from '@shared/planValue';
+import type { ActivityDayTotal } from '@shared/types';
 import { now, settings, snapshot } from '../store';
 import { createActivityReload } from './activityReload';
 
-const failed = (what: string) => (err: unknown) => {
-  console.error(`[activity] plans ${what} failed:`, err);
-  return null;
-};
+export interface PlansReportState {
+  report: Accessor<PlanValueReport | null | undefined>;
+  remotePending: Accessor<boolean>;
+  retry: () => void;
+}
 
-export function createPlansReport(active: Accessor<boolean>): Accessor<PlanValueReport | null | undefined> {
+const isHidden = () => typeof document !== 'undefined' && document.hidden;
+
+export function createPlansReport(active: Accessor<boolean>): PlansReportState {
   const fetchedAt = createMemo(() => snapshot()?.fetchedAt);
-  const [resets, setResets] = createSignal(0);
-  const [revision, setRevision] = createSignal(0);
-  // Window estimates change only with a new quota reading; month-to-date spend changes with every request.
-  const [windows] = createResource(
-    () => active() ? { fetchedAt: fetchedAt(), resets: resets() } : false,
-    () => window.api.activityPlanMeasurements().catch(failed('windows')),
-  );
-  const [totals] = createResource(
-    () => active() ? { revision: revision(), resets: resets() } : false,
-    () => window.api.activityTotals().catch(failed('totals')),
-  );
+  const [measurements, setMeasurements] = createSignal<PlanMeasurements | null | undefined>(undefined);
+  const [totals, setTotals] = createSignal<ActivityDayTotal[] | null | undefined>(undefined);
+  const [remotePending, setRemotePending] = createSignal(false);
 
-  const reload = createActivityReload(() => setRevision((value) => value + 1));
-  createEffect(() => {
-    if (!active()) return;
-    onCleanup(window.api.onActivity(reload.schedule));
-    onCleanup(window.api.onActivityReset(() => { reload.cancel(); setResets((value) => value + 1); }));
-    onCleanup(reload.cancel);
+  let disposed = false;
+  let measurementsInFlight = false;
+  let measurementsDirty = false;
+  let measurementsGen = 0;
+  let totalsInFlight = false;
+  let totalsDirty = false;
+  let totalsGen = 0;
+
+  onCleanup(() => {
+    disposed = true;
+    measurementsGen += 1;
+    totalsGen += 1;
   });
 
-  return createMemo(() => {
-    const measurements = windows.latest, dayTotals = totals.latest;
-    if (measurements === null || dayTotals === null) return null;
-    if (!measurements || !dayTotals) return undefined;
+  async function loadMeasurements(forceRefresh: boolean): Promise<void> {
+    if (disposed || !untrack(active)) return;
+    if (isHidden()) {
+      measurementsDirty = true;
+      return;
+    }
+    if (measurementsInFlight && !forceRefresh) {
+      measurementsDirty = true;
+      return;
+    }
+    const gen = ++measurementsGen;
+    measurementsInFlight = true;
+    measurementsDirty = false;
+    try {
+      const cold = untrack(measurements) == null;
+      if (forceRefresh) {
+        if (cold) setMeasurements(undefined);
+        else setRemotePending(true);
+        const result = await window.api.activityPlanMeasurements('refresh');
+        if (disposed || gen !== measurementsGen) return;
+        setMeasurements(result);
+        setRemotePending(false);
+        return;
+      }
+      if (cold) {
+        const fast = await window.api.activityPlanMeasurements('fast');
+        if (disposed || gen !== measurementsGen) return;
+        setMeasurements(fast);
+        setRemotePending(Boolean(fast.remotePending));
+        if (!fast.remotePending) return;
+        if (!untrack(active) || isHidden()) {
+          measurementsDirty = true;
+          return;
+        }
+        const full = await window.api.activityPlanMeasurements('full');
+        if (disposed || gen !== measurementsGen) return;
+        setMeasurements(full);
+        setRemotePending(false);
+        return;
+      }
+      const full = await window.api.activityPlanMeasurements('full');
+      if (disposed || gen !== measurementsGen) return;
+      setMeasurements(full);
+      setRemotePending(false);
+    } catch (err) {
+      if (disposed || gen !== measurementsGen) return;
+      console.error('[activity] plans windows failed:', err);
+      setRemotePending(false);
+      setMeasurements(null);
+    } finally {
+      if (gen === measurementsGen) {
+        measurementsInFlight = false;
+        if (!disposed && measurementsDirty && untrack(active) && !isHidden()) {
+          void loadMeasurements(false);
+        }
+      }
+    }
+  }
+
+  async function loadTotals(force = false): Promise<void> {
+    if (disposed || !untrack(active)) return;
+    if (isHidden()) {
+      totalsDirty = true;
+      return;
+    }
+    if (totalsInFlight && !force) {
+      totalsDirty = true;
+      return;
+    }
+    const gen = ++totalsGen;
+    totalsInFlight = true;
+    totalsDirty = false;
+    try {
+      const result = await window.api.activityTotals();
+      if (disposed || gen !== totalsGen) return;
+      setTotals(result);
+    } catch (err) {
+      if (disposed || gen !== totalsGen) return;
+      console.error('[activity] plans totals failed:', err);
+      setTotals(null);
+    } finally {
+      if (gen === totalsGen) {
+        totalsInFlight = false;
+        if (!disposed && totalsDirty && untrack(active) && !isHidden()) {
+          void loadTotals();
+        }
+      }
+    }
+  }
+
+  const reloadTotals = createActivityReload(() => { void loadTotals(); });
+
+  createEffect(() => {
+    if (!active()) {
+      reloadTotals.cancel();
+      return;
+    }
+    const onVisibility = () => {
+      if (isHidden()) return;
+      if (measurementsDirty) void loadMeasurements(false);
+      if (totalsDirty) void loadTotals();
+    };
+    const doc = typeof document === 'undefined' ? undefined : document;
+    doc?.addEventListener('visibilitychange', onVisibility);
+    onCleanup(() => doc?.removeEventListener('visibilitychange', onVisibility));
+    onCleanup(window.api.onActivity(reloadTotals.schedule));
+    onCleanup(window.api.onActivityReset(() => {
+      reloadTotals.cancel();
+      void loadMeasurements(false);
+      void loadTotals();
+    }));
+    onCleanup(reloadTotals.cancel);
+    void loadMeasurements(false);
+    void loadTotals();
+  });
+
+  // Refresh window estimates when a new quota reading lands, without discarding an in-flight load.
+  createEffect(on(fetchedAt, () => {
+    if (active()) void loadMeasurements(false);
+  }, { defer: true }));
+
+  const report = createMemo(() => {
+    const current = measurements(), dayTotals = totals();
+    if (current === null || dayTotals === null) return null;
+    if (!current || !dayTotals) return undefined;
     const accounts = (snapshot()?.credentials ?? []).filter(isSubscriptionLogin).map((c) => ({
       id: c.id, authIndex: c.authIndex, provider: c.provider, label: c.label, plan: c.plan,
     }));
     const currentTime = now();
     return planValueReport({
-      summaries: measurements.summaries,
-      source: measurements.source,
+      summaries: current.summaries,
+      source: current.source,
       accounts,
-      spendByAuth: monthToDateByAuth([...dayTotals, ...measurements.remoteSpend], currentTime),
+      spendByAuth: monthToDateByAuth([...dayTotals, ...current.remoteSpend], currentTime),
       overrides: settings().activity.planPrices,
       now: currentTime,
     });
   });
+
+  const retry = () => {
+    void loadMeasurements(true);
+    if (untrack(totals) == null) void loadTotals(true);
+  };
+
+  return { report, remotePending, retry };
 }

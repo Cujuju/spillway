@@ -150,7 +150,7 @@ export function Activity() {
       <Show when={view() === 'waste'}>
         <WasteView report={waste()} retentionDays={settings().activity.retentionDays} />
       </Show>
-      <Show when={view() === 'plans'}><PlansView report={plans()} /></Show>
+      <Show when={view() === 'plans'}><PlansView report={plans.report()} remotePending={plans.remotePending()} onRetry={plans.retry} /></Show>
       <Show when={view() === 'traces'}><SessionTraces account={accountName} source={source()} filters={traceFilters()} onFilters={filterTraces} onLimit={setTraceLimit} onEval={startEval} window={{ range: traceRange(), custom: traceCustom() }} /></Show>
       <Show when={view() === 'drift'}><DriftView scope={scope()} from={driftFrom()} to={driftTo()} account={accountName} /></Show>
       <Show when={view() === 'totals'}>

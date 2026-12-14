@@ -1,5 +1,5 @@
 import '../styles/plans.css';
-import { For, Show } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
 import Gauge from 'lucide-solid/icons/gauge';
 import Settings2 from 'lucide-solid/icons/settings-2';
 import { PLAN_PRICES_CHECKED } from '@shared/planPrices';
@@ -150,12 +150,25 @@ function Stat(props: { label: string; value: string; sub: string; title?: string
 }
 
 /** Activity → Plans compares each subscription account's measured API value with its price. */
-export function PlansView(props: { report: PlanValueReport | null | undefined }) {
+export function PlansView(props: { report: PlanValueReport | null | undefined; remotePending?: boolean; onRetry?: () => void }) {
   const monthName = (r: PlanValueReport) => new Date(r.month.from).toLocaleDateString(appLocale(), { month: 'long' });
+  const scale = createMemo(() => (props.report ? trackScale(props.report) : 0));
   return (
     <div class="plans">
+      <Show when={props.report === undefined}>
+        <div class="card plans-empty" role="status" aria-live="polite">
+          <Gauge size={EMPTY_ICON_PX} />
+          <div>
+            <h3>Loading plan values…</h3>
+            <p class="muted">Measuring subscription quota against matched Spillway spend.</p>
+          </div>
+        </div>
+      </Show>
       <Show when={props.report === null}>
-        <Notice tone="error">Couldn’t load plan values.</Notice>
+        <Notice tone="error">
+          <span class="plans-notice-text">Couldn’t load plan values.</span>
+          <Show when={props.onRetry}><button class="btn ghost" type="button" onClick={() => props.onRetry?.()}>Retry</button></Show>
+        </Notice>
       </Show>
       <Show when={props.report}>
         {(r) => (
@@ -169,13 +182,18 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
             </div>
           }>
             <Show when={r().source === 'unavailable'}>
-              <Notice tone="warn">ClickHouse is unavailable. Estimates and usage cover this device only.</Notice>
+              <Notice tone="warn">
+                <span class="plans-notice-text">ClickHouse is unavailable. Estimates and usage cover this device only.</span>
+                <Show when={props.onRetry}><button class="btn ghost" type="button" onClick={() => props.onRetry?.()}>Retry</button></Show>
+              </Notice>
             </Show>
             <Show when={r().source === 'partial'}>
               <Notice tone="warn">Some ClickHouse requests could not be matched to an account and were left out.</Notice>
             </Show>
             <div class="card stat-strip">
-              <Stat label="Usage source" value={sourceName[r().source]} sub={`Matched spend · last ${QUOTA_HISTORY_DAYS} days`} />
+              <Stat label="Usage source"
+                value={props.remotePending ? 'Syncing ClickHouse…' : sourceName[r().source]}
+                sub={`Matched spend · last ${QUOTA_HISTORY_DAYS} days`} />
               <Stat label="Plans cost" value={r().total.priceUsd === null ? DASH : `${usd(r().total.priceUsd!, DOLLAR_DIGITS)}/mo`}
                 sub={r().total.unpriced ? `${plural(r().total.unpriced, 'account', 'accounts')} unpriced` : `Prices checked ${dayLabel(PLAN_PRICES_CHECKED)}`} />
               <Stat label={`${monthName(r())} projected`} value={dollars(r().total.projectedMonthUsd)}
@@ -220,7 +238,7 @@ export function PlansView(props: { report: PlanValueReport | null | undefined })
                                 <span class="plans-account">{a.label}</span>
                               </div>
                             </td>
-                            <AccountCells v={a} scale={trackScale(r())} />
+                            <AccountCells v={a} scale={scale()} />
                           </tr>
                         )}
                       </For>

@@ -52,7 +52,7 @@ Plans measures each account over the last 14 days. It divides the API list-price
 
 For coverage across machines, use the same ClickHouse database and prefix and enable Requests and Usage limits on each machine. Plans reads other sources’ usage samples and requests, plus this source’s requests before local retention. It reads back to the start of the month when needed for the projection. It checks request identities against local history and counts each shared quota movement once. Reads are cached for five minutes. Late exports appear on a subsequent refresh.
 
-New usage samples link each unique subscription login to its local auth index with a SHA-256 digest of the provider and normalized email. This lets installations with different login file paths match the same account. Older requests with a different index need a matching sample from the updated installation. Unmatched accounts are skipped with a warning. If the read fails, Plans labels the local-only result. A successful read cannot detect an installation that never exported its data.
+New usage samples link each unique subscription login to its local auth index with a SHA-256 digest of the provider and normalized email. A null digest identifies API-key traffic to exclude. The lookup covers the full projection period, while only the last 14 days of readings contribute to quota estimates. This lets installations with different login file paths match the same account. Older requests with a different index need a matching sample from the updated installation. Unmatched accounts are skipped with a warning. If the read fails, Plans labels the local-only result. A successful read cannot detect an installation that never exported its data.
 
 ## Facts and content references
 

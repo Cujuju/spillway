@@ -104,6 +104,23 @@ it('prices token counts from two devices against one quota change without adding
   expect(result.remoteSpend).toMatchObject([{ authIndex: account.authIndex, costUsd: price }]);
 });
 
+it('uses early-month login links for the projection only when the remote machine has gone offline', async () => {
+  enable();
+  const now = new Date(2026, 10, 25).getTime(), start = new Date(2026, 10, 5).getTime();
+  const account = { provider: 'codex', id: 'desktop', email: 'person@example.org', authIndex: 'desk' };
+  const links = planAccounts([{ ...account, id: 'laptop', authIndex: 'mobile' }]);
+  const reading = (time: number, used: number) => ({ at: instant(time), accounts: links, used: { laptop: { secondary: used } } });
+  fake.addRows([
+    fact('usage-sample', start, 1, reading(start, 10)),
+    fact('request', start + 1, 2, { ...event(start + 1, 'early', { authIndex: 'mobile' }), costUsd: 5 }),
+    fact('usage-sample', start + 2, 3, reading(start + 2, 20)),
+  ]);
+  const result = mock.log!.planMeasurements({
+    credentials: [{ ...account, planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }], samples: [],
+  }, planAccounts([account]), await reader().plans(now));
+  expect(result).toMatchObject({ source: 'ok', summaries: [], remoteSpend: [{ authIndex: 'desk', costUsd: 5 }] });
+});
+
 it('leaves the destination untouched when export is off or a query is malformed', async () => {
   mock.log!.clickhouseConfigure({ ...DEFAULT_CLICKHOUSE_CONFIG, endpoint: fake.endpoint });
   expect(await reader().buckets({ from: 0, to: start() })).toEqual({ state: 'off' });

@@ -106,7 +106,7 @@ function planSample(row: Row): PlanHistory['samples'][number] {
   for (const entry of Object.values(requireRow(s.accounts ?? {}))) {
     const account = requireRow(entry);
     requireString(account.provider);
-    requireString(account.key);
+    if (account.key !== null) requireString(account.key);
     requireString(account.authIndex);
   }
   return { sourceId: requireString(row.source_id), sample: s as unknown as PlanHistory['samples'][number]['sample'] };
@@ -175,9 +175,11 @@ export class ClickHouseActivityReader {
       const key = JSON.stringify([config, boundaries.sourceId, boundaries.requests, month]);
       if (this.planCache?.key === key && now < this.planCache.until) return this.planCache.result;
       const from = now - HISTORY_RETENTION_MS;
+      // Offline devices can have their only login link earlier this month than the quota history.
+      const start = Math.min(from, month);
       const result = Promise.all([
-        planRows(query, table, 'request', boundaries, Math.min(from, month), now, planRequest),
-        planRows(query, table, 'usage-sample', boundaries, from, now, planSample),
+        planRows(query, table, 'request', boundaries, start, now, planRequest),
+        planRows(query, table, 'usage-sample', boundaries, start, now, planSample),
       ]).then(([requests, samples]) => ({ localSource: boundaries.sourceId, from, requests, samples }));
       this.planCache = { key, until: now + HISTORY_SAMPLE_SPACING_MS, result };
       try { return await result; }

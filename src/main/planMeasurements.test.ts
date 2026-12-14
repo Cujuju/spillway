@@ -72,6 +72,57 @@ it('can measure while the local device was offline and flags unlinked accounts',
   expect(result.remoteSpend).toMatchObject([{ authIndex: 'local', costUsd: 10 }]);
 });
 
+it('ignores idle Claude polls with two different stale observation times', () => {
+  const coupled = (min: number, used: number, id = account.id, weekly = min, fable = min) => sample(min,
+    { [id]: { seven_day: used, seven_day_fable: 10 } }, { [id]: { seven_day: reset, seven_day_fable: reset } },
+    { [id]: { seven_day: at(weekly), seven_day_fable: at(fable) } });
+  local(1, 125);
+  local(11, 10);
+  const stale = remote(10, 10);
+  Object.assign(stale.sample, coupled(10, 10, laptop.id, -5, -10));
+  const result = measure([coupled(0, 10), coupled(5, 35), coupled(15, 37)], { samples: [stale] });
+  expect(result.summaries[0]!.estimate).toMatchObject({ observedPercent: 27, observedUsd: 135, usdPerFull: 500 });
+});
+
+it('keeps the first post-reset interval when a stale poll reports the old reset', () => {
+  const boundary = at(10), next = boundary + WEEK_MS;
+  const rolled = { ...reading(11, 0, next), observed: { desktop: { seven_day: at(9) } } };
+  const stale = remote(12, 80);
+  Object.assign(stale.sample, reading(12, 80, boundary + 3000, laptop.id), { observed: { laptop: { seven_day: at(8) } } });
+  local(9, 20);
+  local(13, 5);
+  const result = measure([reading(0, 80, boundary), rolled, reading(15, 5, next)], { samples: [stale] });
+  expect(result.summaries[0]?.estimate).toMatchObject({ observedPercent: 5, observedUsd: 5 });
+});
+
+it('skips a partial interval that began before the precise ClickHouse cutoff', () => {
+  local(6, 15);
+  local(12, 5);
+  const cached = { ...reading(7, 20), observed: { desktop: { seven_day: at(0) } } };
+  const result = measure([cached, reading(10, 30), reading(15, 35)], { from: at(5) });
+  expect(result.summaries[0]!.estimate).toMatchObject({ observedPercent: 5, observedUsd: 5 });
+});
+
+it.each([null, 'remote', 'local'])('counts a client log with local attribution %s once for the active account', (authIndex) => {
+  const event = { ...request(1, 10), source: 'client-log' as const };
+  insertReq(1, { source: event.source, provider: account.provider, model, effectiveModel: model, requestId: event.requestId, authIndex, costUsd: 10 });
+  db.prepare('INSERT INTO usage_identities (key, event, row_id, source) VALUES (?, ?, ?, ?)')
+    .run('client-log:1', JSON.stringify({ authIndex }), 1, event.source);
+  const result = measure([reading(0, 0), reading(5, 10)], { samples: [remote(0, 0)], requests: [event] });
+  expect(result.summaries[0]?.estimate.observedUsd).toBe(10);
+  expect(result.remoteSpend).toHaveLength(authIndex === account.authIndex ? 0 : 1);
+});
+
+it('ignores other known logins and API keys when reporting coverage', () => {
+  const unrelated = remote(5, 10);
+  unrelated.sample.accounts = planAccounts([
+    { ...laptop, email: 'different@example.org' },
+    { ...laptop, id: 'service', authIndex: 'service', email: null, apiKey: { masked: '***', success: 0, failed: 0 } },
+  ]);
+  const result = measure([], { samples: [unrelated], requests: [request(1, 10), { ...request(2, 10), authIndex: 'service' }] });
+  expect(result).toMatchObject({ source: 'ok', remoteSpend: [], summaries: [] });
+});
+
 it('never exports raw email or guesses a match for duplicate provider logins', () => {
   expect(JSON.stringify(accounts)).not.toContain('example.org');
   expect(planAccounts([account, laptop].map(c => ({ ...c, email: 'one@example.org' })))).toEqual({});

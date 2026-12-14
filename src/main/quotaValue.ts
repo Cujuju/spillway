@@ -1,4 +1,3 @@
-import { localDay } from '@shared/activityCounts';
 import { windowBucket, type QuotaWindowEstimate, type QuotaWindowSummary } from '@shared/quotaValue';
 import type { HistorySample } from '@shared/types';
 import type { Db } from './activityDb';
@@ -38,16 +37,17 @@ function windowsForCredential(
 /** Computes implied API dollar values ($/100%) for every observed 5-hour and weekly credential window. */
 export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
   remote: ReadonlyMap<string, SpendEvent[]>;
-  oldestDay: string;
+  fromMs?: number;
 }): QuotaWindowSummary[] {
   const basis = plans ? 'matched' : 'adjusted';
   if (!context.samples.length || !context.credentials.length) return [];
   const retained = oldestRetainedDay(db);
-  const oldestDay = plans?.oldestDay ?? retained;
-  if (oldestDay === null) return [];
+  const localStart = retained === null ? null : Date.parse(`${retained}T00:00:00`);
+  const coverageStart = plans?.fromMs ?? localStart;
+  if (coverageStart === null) return [];
 
   const sortedSamples: DatedSample[] = context.samples
-    .map((sample) => { const atMs = Date.parse(sample.at); return { atMs, day: Number.isFinite(atMs) ? localDay(atMs) : '', sample }; })
+    .map((sample) => ({ atMs: Date.parse(sample.at), sample }))
     .filter((s) => Number.isFinite(s.atMs))
     .sort((a, b) => a.atMs - b.atMs);
   if (sortedSamples.length < 2) return [];
@@ -63,10 +63,11 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
       }
     }
   }
+  fromMs = Math.max(fromMs, coverageStart);
   if (fromMs >= toMs) return [];
 
   const authIndices = new Set(context.credentials.map((c) => c.authIndex));
-  const localFrom = plans && retained && localDay(fromMs) < retained ? Date.parse(`${retained}T00:00:00`) : fromMs;
+  const localFrom = Math.max(fromMs, localStart ?? fromMs);
   const spendByAuth = retained === null ? new Map<string, AccountSpend>() : loadSpendByAuth(db, localFrom, toMs, authIndices);
   // Retained spend lists back cached window indexes. Only sort fresh arrays.
   for (const [auth, remote] of plans?.remote ?? []) {
@@ -88,18 +89,18 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
       const bucket = windowBucket(cred.provider, w);
       if (!bucket) continue;
       if (cred.provider === 'claude' && w.key === 'seven_day' && hasFableWindow) {
-        const isolated = estimateClaudeSevenDayNonFable(sortedSamples, cred, account, oldestDay, basis);
-        push(w.key, bucket, w.scoped, isolated ?? estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'all', basis));
+        const isolated = estimateClaudeSevenDayNonFable(sortedSamples, cred, account, basis);
+        push(w.key, bucket, w.scoped, isolated ?? estimateWindow(sortedSamples, cred, w.key, account, 'all', basis));
         continue;
       }
       if (cred.provider === 'claude' && w.key === 'five_hour' && hasFableWindow) {
-        const nonFable = estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'non-fable-only', basis);
-        push(w.key, bucket, w.scoped, nonFable ?? estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'all', basis));
-        const fableOnly = estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'fable-only', basis);
+        const nonFable = estimateWindow(sortedSamples, cred, w.key, account, 'non-fable-only', basis);
+        push(w.key, bucket, w.scoped, nonFable ?? estimateWindow(sortedSamples, cred, w.key, account, 'all', basis));
+        const fableOnly = estimateWindow(sortedSamples, cred, w.key, account, 'fable-only', basis);
         push(FABLE_FIVE_HOUR_KEY, 'fiveHour', true, fableOnly);
         continue;
       }
-      push(w.key, bucket, w.scoped, estimateWindow(sortedSamples, cred, w.key, account, oldestDay, 'all', basis));
+      push(w.key, bucket, w.scoped, estimateWindow(sortedSamples, cred, w.key, account, 'all', basis));
     }
   }
   return results;

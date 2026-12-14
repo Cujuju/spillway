@@ -5,6 +5,7 @@ import { providerVar } from '../lib/providers';
 import { now, settings, updateSettings } from '../store';
 import { chartFrom, chartTo, type PoolModel } from './poolModel';
 import { QuotaChart, type QuotaMarker } from './QuotaChart';
+import { laneBandHeight } from './QuotaLanes';
 import type { TipRow } from './ChartTip';
 import { Seg, Select, Tabs } from './ui';
 
@@ -50,22 +51,29 @@ export function PoolPanel(props: {
   onLine: (id: string) => void;
 }) {
   const [tab, setTab] = persistedSignal('dashboard.poolTab', 'remaining', POOL_TABS);
-  /** How many labelled charts fit the chart area's height. */
-  const [room, setRoom] = createSignal(1);
+  /** The chart area's height and the parts of a stacked chart that do not depend on its lanes. */
+  const [area, setArea] = createSignal({ height: 0, item: 0, gap: 0 });
   const measure = (el: HTMLDivElement) => {
     const ro = new ResizeObserver(([e]) => {
       if (!e) return;
       const style = getComputedStyle(el);
-      const item = px(style, '--chart-min-height') + px(style, '--pool-label-height');
-      const gap = px(style, 'row-gap');
-      setRoom(Math.floor((e.contentRect.height + gap) / (item + gap)));
+      setArea({ height: e.contentRect.height, item: px(style, '--chart-min-height') + px(style, '--pool-label-height'), gap: px(style, 'row-gap') });
     });
     ro.observe(el);
     onCleanup(() => ro.disconnect());
   };
-  const stacked = () => props.windows.length > 1 && room() >= props.windows.length;
-  const lines = () => (stacked() ? props.windows.map((w) => w.value) : props.line ? [props.line] : []);
   const shownOf = (line: string) => props.modelsOf(line).filter((m) => m.summary());
+  /** Remaining charts carry a lane per charted provider. */
+  const lanesOf = (line: string) => (tab() === 'remaining' ? shownOf(line).length : 0);
+  /** Whether every window's chart, lanes included, fits the area at its minimum height. */
+  const fitsAll = createMemo(() => {
+    const { height, item, gap } = area();
+    let needed = gap * (props.windows.length - 1);
+    for (const w of props.windows) needed += item + laneBandHeight(lanesOf(w.value));
+    return item > 0 && needed <= height;
+  });
+  const stacked = () => props.windows.length > 1 && fitsAll();
+  const lines = () => (stacked() ? props.windows.map((w) => w.value) : props.line ? [props.line] : []);
   const shown = createMemo(() => lines().flatMap(shownOf));
   const charts = (id: string) => shown().some((m) => m.provider() === id);
   const single = () => new Set(shown().map((m) => m.provider())).size === 1;
@@ -83,7 +91,8 @@ export function PoolPanel(props: {
         future: m.projection()?.points,
       })),
     );
-    return <QuotaChart series={series()} markers={props.markersOf?.(p.line)} from={chartFrom()} to={chartTo()} now={now()} yMax={() => POOL_FULL} yLabel={(v) => `${Math.round(v)}%`} ariaLabel={`${labelOf(p.line)} remaining quota chart`} />;
+    const lanes = createMemo(() => shownOf(p.line).map((m) => ({ id: m.provider(), color: providerVar(m.provider()), ...m.events() })));
+    return <QuotaChart series={series()} lanes={lanes()} markers={props.markersOf?.(p.line)} from={chartFrom()} to={chartTo()} now={now()} yMax={() => POOL_FULL} yLabel={(v) => `${Math.round(v)}%`} ariaLabel={`${labelOf(p.line)} remaining quota chart`} />;
   };
   const DrainChart = (p: { line: string }) => {
     const series = createMemo(() =>

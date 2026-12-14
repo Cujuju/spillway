@@ -1,6 +1,7 @@
 import type { Credential } from '@shared/types';
 import { nextResetAfter } from '@shared/usageWindows';
 import type { AccountShare } from './poolCapacity';
+import type { EmptySpan } from './poolEvents';
 import type { SeriesPoint } from './poolHistory';
 import { accountsFor, remainingIn, remainingOf, roomIn, roomOf, stuckBlockers, type Account, type Win } from './forecastState';
 import { FLAT_RHYTHM, localHour, localOffset, nextLocalHour, type RhythmProfile, type TimezoneOffset } from './rhythmProfile';
@@ -188,6 +189,10 @@ export interface Projection {
   nextReset: { at: number; restores: number } | null;
   accounts: Map<string, AccountForecast>;
   stuck: PoolStuck | null;
+  /** Every projected reset that gives quota back, up to the forecast's end. */
+  resets: number[];
+  /** Projected stretches at 0% remaining that start by the forecast's end; one past the simulated span stays open. */
+  empty: EmptySpan[];
 }
 
 /** Projects hourly demand through the proxy router; account forecasts cover their current windows. */
@@ -205,6 +210,10 @@ export function project(
   const horizon = () => Math.min(limit, Math.max(now, ...[...deadlines.values()].map((v) => v ?? limit)));
   let nextReset: Projection['nextReset'] = null;
   let stuck: PoolStuck | null = null;
+  const resets: number[] = [];
+  const empty: EmptySpan[] = [];
+  let emptySince: EmptySpan | null = accounts.length && remainingOf(accounts) <= 0 ? { from: now, to: null } : null;
+  if (emptySince) empty.push(emptySince);
   const canUse = (t: number) => accounts.some((a) => roomOf(a) > 0 && (a.cooldownUntil === null || a.cooldownUntil <= t)
     && (strategy !== WEIGHTED_ROUND_ROBIN || a.weight > 0 || a.preferred));
   if (accounts.length && !canUse(now)) stuck = { at: now, until: null, blockers: stuckBlockers(accounts, now, strategy === WEIGHTED_ROUND_ROBIN) };
@@ -230,12 +239,21 @@ export function project(
       if (forecast.runsOutAt === null && a.windows[0]!.used >= FULL && next < (deadline ?? limit)) forecast.runsOutAt = next;
     }
     const exhausted = !canUse(t);
+    // Use up to `next` can empty the pool; resets due at `next` refill it.
+    if (!emptySince && next <= end && remainingOf(accounts) <= 0) empty.push((emptySince = { from: next, to: null }));
     const { restored, firstAt } = applyResets(accounts, next);
-    if (next <= end && restored > 0 && !nextReset) nextReset = { at: firstAt, restores: restored };
+    if (next <= end && restored > 0) {
+      if (!nextReset) nextReset = { at: firstAt, restores: restored };
+      resets.push(firstAt);
+    }
+    if (emptySince && remainingOf(accounts) > 0) {
+      emptySince.to = next;
+      emptySince = null;
+    }
     if (!stuck && next < horizon() && perHour > 0 && exhausted && !canUse(next)) stuck = { at: next, until: null, blockers: stuckBlockers(accounts, next, strategy === WEIGHTED_ROUND_ROBIN) };
     if (stuck && stuck.until === null && next <= limit && canUse(next)) stuck.until = next;
     if (next === chartStep && next <= end) points.push({ t: next, remaining: remainingOf(accounts) });
     t = next;
   }
-  return { points, nextReset, accounts: forecasts, stuck: credentials.every((c) => c.disabled || forecasts.has(c.id)) ? stuck : null };
+  return { points, nextReset, resets, empty, accounts: forecasts, stuck: credentials.every((c) => c.disabled || forecasts.has(c.id)) ? stuck : null };
 }

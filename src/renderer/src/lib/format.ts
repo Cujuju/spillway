@@ -24,6 +24,11 @@ export function dayTime(t: number): string {
   return formatDate(dateTimeFormat({ weekday: 'short', hour: 'numeric', minute: '2-digit' }), new Date(t));
 }
 
+/** Local time of day, "3:36 PM". */
+export function clockTime(t: number): string {
+  return formatDate(dateTimeFormat({ hour: 'numeric', minute: '2-digit' }), new Date(t));
+}
+
 /** "Sat, Oct 25" for a local YYYY-MM-DD day key. */
 export function dayLabel(day: string): string {
   const [y, m, d] = day.split('-').map(Number);

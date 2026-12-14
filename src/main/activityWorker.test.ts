@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ActivityBucket } from '@shared/types';
-const state = vi.hoisted(() => ({ postMessage: vi.fn(), prune: vi.fn(), start: vi.fn<typeof import('./clientLogSync').startClientLogSync>(() => () => Promise.resolve()), exportReset: vi.fn(), exportError: vi.fn(), archivePrune: vi.fn(), clickhouseCdcPrune: vi.fn(function* () {}), append: vi.fn(), revision: 0, buckets: [] as ActivityBucket[], watermark: 0 }));
+const state = vi.hoisted(() => ({ postMessage: vi.fn(), prune: vi.fn(), start: vi.fn<typeof import('./clientLogSync').startClientLogSync>(() => () => Promise.resolve()), exportReset: vi.fn(), exportError: vi.fn(), archivePruneBackground: vi.fn(() => Promise.resolve()), vacuumFreelist: vi.fn(() => Promise.resolve()), clickhouseCdcPrune: vi.fn(function* () {}), append: vi.fn(), revision: 0, buckets: [] as ActivityBucket[], watermark: 0 }));
 vi.mock('node:worker_threads', () => ({ parentPort: Object.assign(new EventEmitter(), { postMessage: state.postMessage, close: vi.fn() }), workerData: { catalogPrices: {} } }));
 vi.mock('./activityStore', () => ({ ActivityLog: class {
   prune = state.prune; archiveExportReset = state.exportReset; archiveExportStartupError = state.exportError;
-  archivePrune = state.archivePrune; append = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
+  archivePruneBackground = state.archivePruneBackground; vacuumFreelist = state.vacuumFreelist;
+  append = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
   clickhouseCdcPrune = state.clickhouseCdcPrune;
   get revision() { return state.revision; }
   get lastAppendBuckets() { return state.buckets; }
@@ -14,8 +15,12 @@ vi.mock('./activityStore', () => ({ ActivityLog: class {
 vi.mock('./clientLogSync', () => ({ startClientLogSync: state.start }));
 vi.mock('./titleExport', () => ({ startTitleExport: () => ({ stop: vi.fn() }) }));
 beforeEach(async () => {
+  await new Promise((resolve) => setImmediate(resolve));
   const { parentPort } = await import('node:worker_threads');
   parentPort!.removeAllListeners();
+  state.archivePruneBackground.mockClear();
+  state.vacuumFreelist.mockClear();
+  state.clickhouseCdcPrune.mockClear();
 });
 it('invalidates renderer after each initialization even when checkpointed scans change nothing', async () => {
   for (let boot = 0; boot < 2; boot++) {
@@ -25,6 +30,28 @@ it('invalidates renderer after each initialization even when checkpointed scans 
     expect(state.postMessage).toHaveBeenLastCalledWith({ event: 'reset' });
     expect(state.exportReset).toHaveBeenCalledTimes(boot + 1);
   }
+});
+
+it('defers startup archive pruning and freelist vacuum until after reset', async () => {
+  vi.resetModules();
+  state.postMessage.mockClear();
+  await import('./activityWorker');
+  expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ event: 'reset' });
+  expect(state.archivePruneBackground).not.toHaveBeenCalled();
+  expect(state.vacuumFreelist).not.toHaveBeenCalled();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(state.archivePruneBackground).toHaveBeenCalledExactlyOnceWith(true);
+  expect(state.vacuumFreelist).toHaveBeenCalledTimes(1);
+});
+
+it('skips deferred startup maintenance when closed before the first tick', async () => {
+  vi.resetModules();
+  await import('./activityWorker');
+  const { parentPort } = await import('node:worker_threads');
+  parentPort!.emit('message', { id: 1, method: 'close', args: [] });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(state.archivePruneBackground).not.toHaveBeenCalled();
+  expect(state.vacuumFreelist).not.toHaveBeenCalled();
 });
 
 it('emits bucket replacements on append, skips replay deltas, and prefers resets on revision changes', async () => {
@@ -77,11 +104,12 @@ it('runs periodic archive retention and stops it on close', async () => {
     const { parentPort } = await import('node:worker_threads');
     const hour = 60 * 60_000;
     await vi.advanceTimersByTimeAsync(hour);
-    expect(state.archivePrune).toHaveBeenCalledTimes(1);
+    // Startup tick (forced) + first hourly tick (unforced).
+    expect(state.archivePruneBackground.mock.calls).toEqual([[true], [false]]);
     expect(state.clickhouseCdcPrune).toHaveBeenCalledTimes(1);
     parentPort!.emit('message', { id: 1, method: 'close', args: [] });
     await vi.advanceTimersByTimeAsync(hour);
-    expect(state.archivePrune).toHaveBeenCalledTimes(1);
+    expect(state.archivePruneBackground).toHaveBeenCalledTimes(2);
     expect(state.postMessage).toHaveBeenLastCalledWith({ id: 1, value: undefined });
   } finally { vi.useRealTimers(); }
 });

@@ -179,6 +179,35 @@ it('compacts old identities without losing cross-restart matching or recorded to
 });
 
 
+it('backfills missing request source once and skips rescanning requests on later opens', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-source-backfill-'));
+  const file = path.join(dir, 'activity.db');
+  const key = 'ab'.repeat(32);
+  try {
+    let db = openActivityDb(file, key);
+    expect(db.prepare("SELECT 1 FROM meta WHERE key = 'request-source-backfilled-v1'").get()).toBeDefined();
+    // Simulate a legacy pre-backfill row and verify one open fixes it and records the guard.
+    db.exec("DELETE FROM meta WHERE key = 'request-source-backfilled-v1'");
+    db.prepare("INSERT INTO requests(day, failed, event) VALUES('2026-01-01', 0, ?)").run(JSON.stringify({ requestId: 'legacy-1', at: '2026-01-01T00:00:00.000Z' }));
+    db.close();
+
+    db = openActivityDb(file, key);
+    const first = JSON.parse((db.prepare('SELECT event FROM requests').get() as { event: string }).event) as Record<string, unknown>;
+    expect(first.source).toBe('proxy');
+    expect(first.upstreamId).toBeNull();
+    expect(db.prepare("SELECT 1 FROM meta WHERE key = 'request-source-backfilled-v1'").get()).toBeDefined();
+
+    // A subsequent open must skip the full-table UPDATE when the guard is already present.
+    db.prepare("INSERT INTO requests(day, failed, event) VALUES('2026-01-02', 0, ?)").run(JSON.stringify({ requestId: 'sentinel', at: '2026-01-02T00:00:00.000Z' }));
+    db.close();
+
+    db = openActivityDb(file, key);
+    const sentinel = JSON.parse((db.prepare("SELECT event FROM requests WHERE day = '2026-01-02'").get() as { event: string }).event) as Record<string, unknown>;
+    expect(sentinel.source).toBeUndefined();
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it('stores observed billing fields across reopening and counts the tier and lifetime split', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-billing-'));
   const log = new ActivityLog({ activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });

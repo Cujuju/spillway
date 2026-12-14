@@ -1,14 +1,17 @@
+import { setImmediate } from 'node:timers/promises';
 import type { ArchiveMigrationState } from '@shared/ipc';
 import { durableTransaction, type Db } from './activityDb';
 import { ARCHIVE_PAGE_SIZE, CAPTURE_BODY_LIMIT, normalizeArchivePolicy, type ArchiveDetail, type ArchiveEntry, type ArchivePage, type ArchivePolicy, type ArchiveQuery, type ArchiveStatus, type CapturePage, type CaptureCut } from '@shared/archive';
 import type { ActivityEvent } from '@shared/types';
 import { archiveProvenance, proxyProvenance } from '@shared/archiveExport';
-import { EVICTABLE_THREAD, PIECE_SCHEMA, migratePieces, upgradePieceColumns, storeBody, readBody, expireThread, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
+import { PIECE_SCHEMA, migratePieces, upgradePieceColumns, storeBody, readBody, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
+import { archivePruneStep, createArchivePruneState, evictOverBudgetInline, type ArchivePruneState } from './archivePrune';
 import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
 import { CLICKHOUSE_CDC_WIRE_VERSION } from './clickhouseWire';
 import { readArchiveMeta, writeArchiveMeta } from './archiveMeta';
-import { backfillArchiveOutcomes, readOutcomesBeforeDrop, writeOpenSocketOutcomes, writeOutcome } from './archiveOutcomes';
+import { readOutcomesBeforeDrop, writeOpenSocketOutcomes, writeOutcome } from './archiveOutcomes';
+import { requestVacuum } from './freelistVacuum';
 
 const ARCHIVE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS archive_entries (
@@ -73,13 +76,14 @@ const EMPTY_DETAIL = { request: '', response: '', requestType: '', responseType:
 export class ArchiveStore {
   private policy: ArchivePolicy;
   private lastPruned = 0;
+  private activePrune: ArchivePruneState | null = null;
+  private pruneRun: Promise<void> | null = null;
   /** Set once an ingested page shows the journal backlog is drained; missing-capture timeouts wait for it, since the durable journal may still hold the capture. */
   private caughtUp = false;
   constructor(private db: Db, private sink?: ArchiveFactSink, progress?: (state: ArchiveMigrationState) => void) {
     migratePieces(this.db, progress);
     this.policy = normalizeArchivePolicy(this.read('policy', {}));
     if (!this.policy.captureBodies) this.settle('capture-disabled');
-    this.prune(Date.now(), true);
   }
   private settle(reason: string, before?: string): void {
     this.db.transaction(() => {
@@ -96,7 +100,7 @@ export class ArchiveStore {
       this.policy = normalizeArchivePolicy(raw);
       this.write('policy', this.policy);
       if (!this.policy.captureBodies) this.settle('capture-disabled');
-      this.prune(Date.now(), true);
+      this.pruneBounded(Date.now(), true);
       return this.status();
     });
   }
@@ -130,7 +134,9 @@ export class ArchiveStore {
     }
     if (!validPages.length) return;
     const commit = (work: () => void) => durable ? durableTransaction(this.db, work) : this.db.transaction(work)();
+    let inlineDeleted = false;
     commit(() => {
+      let inlineMore = false;
       for (const page of validPages) {
         const previous = this.read<string | null>('epoch', null);
         let sequence = previous === page.epoch ? this.read('sequence', 0) : 0;
@@ -179,11 +185,10 @@ export class ArchiveStore {
             const existing = this.db.prepare('SELECT thread_id,session_id,model FROM archive_entries WHERE id=?').get(id) as { thread_id: string | null; session_id: string | null; model: string };
             const thread = existing.thread_id ?? JSON.stringify(existing.session_id ? [existing.session_id, existing.model] : [id]);
             refs = storeBody(this.db, id, captured);
-            while (refs && budgetedBytes(this.db) > this.policy.maxBytes) {
-              const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE id<>? AND ${EVICTABLE_THREAD} ORDER BY last_at,id LIMIT 1`).get(thread) as { id: string } | undefined;
-              if (!oldest) break;
-              readOutcomesBeforeDrop(this.db, 'thread_id=?', oldest.id);
-              expireThread(this.db, oldest.id);
+            if (refs) {
+              const evicted = evictOverBudgetInline(this.db, this.policy.maxBytes, thread);
+              inlineDeleted ||= evicted.deleted;
+              inlineMore ||= evicted.more;
             }
           } else {
             this.db.prepare('UPDATE archive_entries SET stored_bytes=0 WHERE id=?').run(id);
@@ -202,43 +207,61 @@ export class ArchiveStore {
       }
       const last = validPages.at(-1)!;
       this.caughtUp = !(last.version === 2 && (last.records.length === CAPTURE_PAGE_LIMIT || last.error === CAPTURE_READ_FAILED));
-      this.prune(Date.now());
+      this.pruneBounded(Date.now(), inlineMore);
     });
+    if (inlineDeleted) void requestVacuum(this.db);
+  }
+  /** Runs one bounded prune step; returns true while more work remains in the current sweep. */
+  pruneStep(now = Date.now(), force = false): boolean {
+    if (!force && !this.activePrune && now - this.lastPruned < PRUNE_INTERVAL_MS) return false;
+    if (force || !this.activePrune) this.activePrune = createArchivePruneState(now);
+    const { more, deleted } = archivePruneStep(this.db, this.activePrune, {
+      policy: this.policy,
+      maxMetadata: MAX_METADATA,
+      metadataTrimmedKey: METADATA_TRIMMED_THROUGH,
+      pendingTimeoutMs: CAPTURE_PENDING_TIMEOUT_MS,
+      settlePending: this.caughtUp ? (before) => this.settle('capture-unavailable-or-interrupted', before) : undefined,
+    });
+    if (deleted) void requestVacuum(this.db);
+    if (!more) {
+      this.lastPruned = this.activePrune.now;
+      this.activePrune = null;
+    }
+    return more;
+  }
+  /** Runs at most one bounded step synchronously and yields any remaining backlog to the background drainer. */
+  pruneBounded(now = Date.now(), force = false): void {
+    if (this.pruneStep(now, force)) void this.requestPrune();
+  }
+  /** Drains archive retention/budget/metadata pruning in bounded steps that yield to queued worker calls. */
+  requestPrune(now?: number, force = false): Promise<void> {
+    if (force) this.activePrune = createArchivePruneState(now ?? Date.now());
+    if (this.pruneRun) return this.pruneRun;
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        while (this.db.open) {
+          await setImmediate();
+          if (!this.db.open) break;
+          if (!this.pruneStep(now ?? Date.now(), false)) break;
+        }
+      } catch (error) {
+        console.error('[archive] prune step failed; the next prune retries:', error);
+      } finally {
+        if (this.pruneRun === run) this.pruneRun = null;
+      }
+    })();
+    this.pruneRun = run;
+    return run;
   }
   prune(now = Date.now(), force = false): void {
-    if (!force && now - this.lastPruned < PRUNE_INTERVAL_MS) return;
-    const cutoff = new Date(now - this.policy.retentionDays * 86_400_000).toISOString();
-    this.db.transaction(() => {
-      backfillArchiveOutcomes(this.db);
-      for (const r of this.db.prepare(`SELECT id FROM archive_threads WHERE last_at < ? AND ${EVICTABLE_THREAD}`).all(cutoff) as { id: string }[]) {
-        readOutcomesBeforeDrop(this.db, 'thread_id=?', r.id);
-        expireThread(this.db, r.id);
-      }
-      while (budgetedBytes(this.db) > this.policy.maxBytes) {
-        const oldest = this.db.prepare(`SELECT id FROM archive_threads WHERE ${EVICTABLE_THREAD} AND id<>(SELECT id FROM archive_threads ORDER BY last_at DESC,id DESC LIMIT 1) ORDER BY last_at,id LIMIT 1`).get() as { id: string } | undefined;
-        if (!oldest) break;
-        readOutcomesBeforeDrop(this.db, 'thread_id=?', oldest.id);
-        expireThread(this.db, oldest.id);
-      }
-      if (this.caughtUp) this.settle('capture-unavailable-or-interrupted', new Date(now - CAPTURE_PENDING_TIMEOUT_MS).toISOString());
-      const count = (this.db.prepare('SELECT count(*) AS n FROM archive_entries').get() as { n: number }).n;
-      const obsolete = count > MAX_METADATA ? this.db.prepare("SELECT id,trace_id,at,thread_id,stored_bytes,bytes FROM archive_entries WHERE state<>'pending' AND bytes=0 AND NOT EXISTS(SELECT 1 FROM clickhouse_export WHERE backfill_cursor IS NOT NULL AND json_extract(config,'$.includeBodies')=1) AND NOT EXISTS(SELECT 1 FROM clickhouse_outbox q WHERE q.trace_id=archive_entries.trace_id AND q.content IS NOT NULL) ORDER BY at,id LIMIT ?").all(count - MAX_METADATA) as { id: string; trace_id: string; at: string; thread_id: string | null; stored_bytes: number; bytes: number }[] : [];
-      for (const r of obsolete) {
-        readOutcomesBeforeDrop(this.db, 'id=?', r.id);
-        this.db.prepare('UPDATE archive_threads SET stored_bytes=stored_bytes-?,logical_bytes=logical_bytes-? WHERE id=?').run(r.stored_bytes, r.bytes, r.thread_id);
-        this.db.prepare('DELETE FROM archive_attempts WHERE trace_id=?').run(r.trace_id);
-        this.db.prepare('DELETE FROM archive_search WHERE rowid=(SELECT search_key FROM archive_entries WHERE id=?)').run(r.id);
-        this.db.prepare('DELETE FROM archive_entries WHERE id=?').run(r.id);
-        this.db.prepare('DELETE FROM archive_wire WHERE entry_id=?').run(r.id);
-        this.db.prepare('DELETE FROM archive_search_keys WHERE entry_id=?').run(r.id);
-      }
-      const trimmed = obsolete.reduce<string | null>((max, r) => (max === null || r.at > max ? r.at : max), this.read<string | null>(METADATA_TRIMMED_THROUGH, null));
-      if (obsolete.length) this.write(METADATA_TRIMMED_THROUGH, trimmed);
-    })();
-    this.lastPruned = now;
+    if (!force && !this.activePrune && now - this.lastPruned < PRUNE_INTERVAL_MS) return;
+    if (force || !this.activePrune) this.activePrune = createArchivePruneState(now);
+    let more = true;
+    while (more) more = this.pruneStep(now, false);
   }
   query(q: ArchiveQuery = {}, prune = true): ArchivePage {
-    if (prune) this.prune();
+    if (prune) this.pruneBounded();
     const clauses: string[] = [], args: string[] = [];
     for (const [key, col] of [['sessionId', 'session_id'], ['model', 'model'], ['provider', 'provider'], ['client', 'client'], ['state', 'state']] as const) {
       if (typeof q[key] === 'string' && q[key]) { clauses.push(`${col}=?`); args.push(q[key]!.slice(0, 256)); }
@@ -258,12 +281,12 @@ export class ArchiveStore {
   }
   /** Reads capture eligibility without reconstructing compressed body pieces. */
   captureMetadata(traceId: string): Pick<ArchiveDetail, 'state' | 'reason' | 'method' | 'path' | 'format' | 'bytes'> | null {
-    this.prune();
+    this.pruneBounded();
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
     return this.db.prepare("SELECT state,reason,method,path,bytes,coalesce(json_extract(detail, '$.format'),'http') AS format FROM archive_entries WHERE trace_id=?").get(traceId) as ReturnType<ArchiveStore['captureMetadata']> ?? null;
   }
   detail(traceId: string): ArchiveDetail | null {
-    this.prune();
+    this.pruneBounded();
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
     const r = this.db.prepare('SELECT * FROM archive_entries WHERE trace_id=?').get(traceId) as Row | undefined;
     if (!r) return null;
@@ -285,7 +308,9 @@ export class ArchiveStore {
       writeOpenSocketOutcomes(this.db);
       this.db.exec(ARCHIVE_CLEAR_SQL);
     });
+    this.activePrune = null;
     this.lastPruned = 0;
+    void requestVacuum(this.db);
   }
 }
 /** Read-only for the WAL reader; counts read covering partial indexes. A conversation is a session, else one capture, never a storage thread (one per v2 capture). */

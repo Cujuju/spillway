@@ -9,6 +9,7 @@ import { DEFAULT_EXPORT_LIMITS, EXPORT_PREVIEW_TTL_MS, type ExportLimits, PORTAB
 import type { Db } from './activityDb';
 import type { ArchiveStore } from './archiveStore';
 import { snapshotWire, wireDetail, wireSnapshot, WIRE_EXPORT_SCHEMA } from './archiveWireExport';
+import { requestVacuum } from './freelistVacuum';
 
 const STATES: CaptureState[] = ['unknown', 'missing', 'pending', 'partial', 'complete', 'expired'];
 const SNAPSHOT = 'portable_export_snapshot';
@@ -93,14 +94,19 @@ export class ArchiveExporter {
   private canceled = false;
   private initialized = false;
   cleanupWarning: string | null = null;
-  constructor(private db: Db, private archive: ArchiveStore, private limits: ExportLimits = DEFAULT_EXPORT_LIMITS) {
+  private readonly getArchive: () => ArchiveStore;
+  private get archive(): ArchiveStore { return this.getArchive(); }
+  constructor(private db: Db, archive: ArchiveStore | (() => ArchiveStore), private limits: ExportLimits = DEFAULT_EXPORT_LIMITS) {
+    this.getArchive = typeof archive === 'function' ? archive : () => archive;
     this.initialize();
   }
   private initialize(): void {
     try {
-      this.db.exec(`CREATE TABLE IF NOT EXISTS ${SNAPSHOT} (ordinal INTEGER PRIMARY KEY, entry TEXT NOT NULL, detail TEXT NOT NULL, attempts TEXT NOT NULL); DELETE FROM ${SNAPSHOT};`);
-      this.db.exec(`${WIRE_EXPORT_SCHEMA}; DELETE FROM portable_export_wire`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS ${SNAPSHOT} (ordinal INTEGER PRIMARY KEY, entry TEXT NOT NULL, detail TEXT NOT NULL, attempts TEXT NOT NULL)`);
+      this.db.exec(WIRE_EXPORT_SCHEMA);
       this.db.exec('CREATE TABLE IF NOT EXISTS portable_export_temp (path TEXT PRIMARY KEY)');
+      const deleted = this.db.prepare(`DELETE FROM ${SNAPSHOT}`).run().changes + this.db.prepare('DELETE FROM portable_export_wire').run().changes;
+      if (deleted > 0) void requestVacuum(this.db);
       this.initialized = true;
       this.recoverIncomplete();
     } catch (error) { this.cleanupWarning = `Portable export initialization failed: ${String(error)}`; }
@@ -134,7 +140,7 @@ export class ArchiveExporter {
     if (this.running) throw new Error('Cancel or finish the current export first');
     this.requireReady();
     this.discard(); this.current = null;
-    this.archive.prune();
+    this.archive.pruneBounded();
     const status = this.archive.status(), now = Date.now();
     const states = Object.fromEntries(STATES.map((s) => [s, 0])) as Record<CaptureState, number>;
     const wanted = selection.ids ? new Set(selection.ids) : null, found = new Set<string>();
@@ -221,7 +227,9 @@ export class ArchiveExporter {
   cancelCurrent(): void { if (this.current) this.cancel(this.current.id); }
   private discard(): void {
     if (this.timer) clearTimeout(this.timer); this.timer = null;
-    if (this.initialized) this.db.exec(`DELETE FROM ${SNAPSHOT}; DELETE FROM portable_export_wire`);
+    if (!this.initialized) return;
+    const deleted = this.db.prepare(`DELETE FROM ${SNAPSHOT}`).run().changes + this.db.prepare('DELETE FROM portable_export_wire').run().changes;
+    if (deleted > 0) void requestVacuum(this.db);
   }
   private async write(job: ArchiveExportJob, destination: string): Promise<void> {
     const temp = path.join(path.dirname(destination), `.spillway-export-${job.id}.partial`);

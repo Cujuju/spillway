@@ -48,6 +48,7 @@ import { toStored, type RequestRow } from './activityRequestRow';
 import { proxyCoverage, requestDay, requestDays, requestDaySummaries, requestPage } from './activityRequestReads';
 import { ActivityRequestWriter } from './activityRequestWriter';
 import { ActivityTotalsCache } from './activityTotalsCache';
+import { requestVacuum } from './freelistVacuum';
 import { PRUNING_BEFORE_KEY } from './requestPrune';
 export { scopeClause } from './activityRequestReads';
 
@@ -100,7 +101,7 @@ export class ActivityLog {
   private exportStartupWarning: string | null = null;
   archiveExportStartupError(message: string): void { this.exportStartupWarning = message; }
   private exporter: ArchiveExporter | null = null;
-  private get exports() { return this.exporter ??= new ArchiveExporter(this.db, this.archive); }
+  private get exports() { return this.exporter ??= new ArchiveExporter(this.db, () => this.archive); }
   archiveExportReset(): void { this.exports.cancelCurrent(); }
   archiveExportPrepare(options: ArchiveExportOptions) { return this.exports.prepare(options); }
   archiveExportStatus(id: string) { return this.exports.status(id); }
@@ -108,20 +109,24 @@ export class ActivityLog {
   archiveExportCancel(id: string) { return this.exports.cancel(id); }
   async archiveExportDispose(): Promise<void> { await this.exporter?.dispose(); }
   private archiveStore: ArchiveStore | null = null;
-  private get archive(): ArchiveStore { return this.archiveStore ??= new ArchiveStore(this.db, { append: (fact) => new ClickHouseStore(this.db, this.archiveStore!).append(fact), rawWireEnabled: () => this.clickhouse.rawWireEnabled(), cdcWireEnabled: () => this.clickhouse.cdcWireEnabled(), cdcExportMode: () => this.clickhouse.cdcExportMode() }, this.migrationProgress); }
+  private get archive(): ArchiveStore { return this.archiveStore ??= new ArchiveStore(this.db, { append: (fact) => new ClickHouseStore(this.db, () => this.archiveStore!).append(fact), rawWireEnabled: () => this.clickhouse.rawWireEnabled(), cdcWireEnabled: () => this.clickhouse.cdcWireEnabled(), cdcExportMode: () => this.clickhouse.cdcExportMode() }, this.migrationProgress); }
   archiveObserve(e: ActivityEvent): void { this.archive.observe(e); }
   archiveIngest(page: CapturePage): void { this.archive.ingest(page); }
   archiveIngestBatch(pages: CapturePage[]): void { this.archive.ingestBatch(pages); }
   archiveDetail(traceId: string) { return this.archive.detail(traceId); }
   archivePrune(): void { this.archive.prune(); }
-  archiveStatus() { this.archive.prune(); return { ...this.archive.status(), exportWarning: this.archiveExportWarning() }; }
+  /** Runs bounded archive pruning in yielding steps so startup and hourly maintenance never block the worker. */
+  archivePruneBackground(force = false): Promise<void> { return this.archive.requestPrune(undefined, force); }
+  /** Reclaims existing freelist pages in bounded yielding steps. */
+  vacuumFreelist(): Promise<void> { return requestVacuum(this.db); }
+  archiveStatus() { this.archive.pruneBounded(); return { ...this.archive.status(), exportWarning: this.archiveExportWarning() }; }
   /** Read-only: the WAL reader answers it without constructing the archive store. */
   archiveStorage(): ArchiveStatus { return readArchiveStatus(this.db); }
   archiveExportWarning(): string | null { return this.exporter ? this.exporter.cleanupWarning : this.exportStartupWarning; }
   archivePolicy(policy: ArchivePolicy) { return this.archive.setPolicy(policy); }
   archiveClear(): void { this.exporter?.cancelCurrent(); this.archive.clear(); }
   archiveClearAcknowledged(): void { this.archive.clearAcknowledged(); }
-  private get clickhouse(): ClickHouseStore { return new ClickHouseStore(this.db, this.archive); }
+  private get clickhouse(): ClickHouseStore { return new ClickHouseStore(this.db, () => this.archive); }
   clickhouseCdcPrune(): Generator<void> {
     const { policy } = this.archive.captureWindow();
     const cutoff = new Date(Date.now() - policy.retentionDays * MS_PER_DAY).toISOString();
@@ -261,6 +266,7 @@ export class ActivityLog {
     });
     this.totalsCache.clear();
     this.writer.clearRelinks();
+    void requestVacuum(this.db);
   }
 
   /** Drops the caches too: the next open may find another file (set aside, or imported). */

@@ -1,4 +1,4 @@
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
@@ -20,13 +20,20 @@ const titles = startTitleExport(log);
 const ARCHIVE_PRUNE_INTERVAL_MS = 60 * 60_000;
 let closing = false;
 let cdcPruning = false;
+function runArchiveMaintenance(force = false): void {
+  try {
+    void log.archivePruneBackground(force).catch((error) => console.error('[archive] maintenance failed:', error));
+  } catch (error) {
+    console.error('[archive] maintenance failed:', error);
+  }
+}
 async function pruneCdcChunks(): Promise<void> {
   if (cdcPruning) return;
   cdcPruning = true;
   try {
     // Checked after each yield: close() may have run while queued calls were served.
     for (const _ of log.clickhouseCdcPrune()) {
-      await setImmediate();
+      await yieldTurn();
       if (closing) break;
     }
   } catch (error) {
@@ -35,9 +42,19 @@ async function pruneCdcChunks(): Promise<void> {
     cdcPruning = false;
   }
 }
+// Deferred past reset() so the WAL reader spawns and serves UI calls immediately on large databases.
+const startupMaintenance = setImmediate(() => {
+  if (closing) return;
+  runArchiveMaintenance(true);
+  try {
+    void log.vacuumFreelist().catch((error) => console.error('[activity] startup vacuum failed:', error));
+  } catch (error) {
+    console.error('[activity] startup vacuum failed:', error);
+  }
+});
+startupMaintenance.unref();
 const archiveMaintenance = setInterval(() => {
-  try { log.archivePrune(); }
-  catch (error) { console.error('[archive] maintenance failed:', error); }
+  runArchiveMaintenance();
   void pruneCdcChunks();
 }, ARCHIVE_PRUNE_INTERVAL_MS).unref();
 const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(): Promise<void> } = {
@@ -96,6 +113,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   traceQuery: (q) => log.traceQuery(q), traceAttempts: (q) => log.traceAttempts(q),
   close: async () => {
     closing = true;
+    clearImmediate(startupMaintenance);
     clearInterval(archiveMaintenance);
     await titles.stop();
     await stop();

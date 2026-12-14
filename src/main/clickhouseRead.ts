@@ -2,8 +2,12 @@ import { localDay } from '@shared/activityCounts';
 import { inScope, normalizeScope } from '@shared/activityScope';
 import { OLDER_DAYS_WINDOW, type OlderBuckets, type OlderDays, type OlderDaysQuery, type OlderPage, type OlderPageQuery, type OlderRead } from '@shared/activityOlder';
 import { validateClickHouseConfig, type ClickHouseConfig, type ClickHouseCredentials } from '@shared/clickhouse';
+import { localMonth } from '@shared/planValue';
+import { HISTORY_SAMPLE_SPACING_MS } from '@shared/usageWindows';
 import { appLocale } from '@shared/timeFormat';
 import { ACTIVITY_PAGE_SIZE, type ActivityDaySummary } from '@shared/types';
+import { HISTORY_RETENTION_MS } from './historyMerge';
+import type { PlanHistory, PlanRequest } from './planMeasurements';
 import { DAY_KEY } from './activityDb';
 import { toStored } from './activityRequestRow';
 import type { ActivityLog } from './activityStore';
@@ -19,7 +23,7 @@ const EMPTY_BUCKETS = { buckets: [], truncated: false };
 const EMPTY_DAYS = { days: [], from: '', earlier: false };
 const EMPTY_PAGE = { events: [], more: false, truncated: false };
 
-type Kind = 'request' | 'total';
+type Kind = 'request' | 'total' | 'usage-sample';
 type Params = Record<string, number | string>;
 type Row = Record<string, unknown>;
 type Query = <T>(sql: string, params: Params, decode: (row: Row) => T) => Promise<T[]>;
@@ -46,9 +50,9 @@ const ok = <T>(value: T): OlderRead<T> => ({ state: 'ok', ...value });
 
 // A request keeps its `at` across re-exports, and a row id reused after Clear activity carries another.
 // A total's key already names its hour or day.
-const DEDUPE_KEY: Record<Kind, string> = { request: 'source_id, record_key, at', total: 'source_id, record_key' };
-const latest = (table: string, kind: Kind) => `SELECT at, seq, source_id, record_key, record_json FROM ${table}
-WHERE kind = {kind:String} AND ${AT_RANGE}
+const DEDUPE_KEY: Record<Kind, string> = { request: 'source_id, record_key, at', total: 'source_id, record_key', 'usage-sample': 'source_id, record_key' };
+const latest = (table: string, kind: Kind, predicate = '') => `SELECT at, seq, source_id, record_key, record_json FROM ${table}
+WHERE kind = {kind:String} AND ${AT_RANGE}${predicate}
 ORDER BY seq DESC LIMIT 1 BY ${DEDUPE_KEY[kind]}`;
 const records = (table: string, kind: Kind) => `SELECT record_json FROM (
 ${latest(table, kind)}
@@ -78,8 +82,63 @@ function decodeDayGroup(row: Row) {
     source: requireString(row.source) || 'proxy', reasoningEffort: requireString(row.reasoningEffort) || null };
 }
 
+function planRequest(row: Row): PlanRequest {
+  const e = decodeRequest(row) as ReturnType<typeof decodeRequest> & { costUsd?: number };
+  if ((e.authIndex != null && typeof e.authIndex !== 'string') || (e.effectiveModel != null && typeof e.effectiveModel !== 'string')
+    || [e.inputTokens, e.outputTokens, e.cachedTokens, e.cacheWriteTokens, e.cacheWrite1hTokens, e.cacheWriteLongTokens,
+      e.costUsd].some(value => value != null && (!Number.isFinite(value) || value < 0))) throw new Error('Invalid plan request');
+  return {
+    sourceId: requireString(row.source_id), source: e.source, at: e.at, provider: e.provider, requestId: e.requestId,
+    authIndex: e.authIndex, model: e.effectiveModel ?? e.model, costUsd: e.costUsd ?? null, latencyMs: e.latencyMs,
+    inputTokens: e.inputTokens, outputTokens: e.outputTokens, cachedTokens: e.cachedTokens, cacheWriteTokens: e.cacheWriteTokens,
+    cacheWrite1hTokens: e.cacheWrite1hTokens ?? null, cacheWriteLongTokens: e.cacheWriteLongTokens ?? null, tier: e.tier ?? null,
+  };
+}
+
+function planSample(row: Row): PlanHistory['samples'][number] {
+  const s = requireRow(JSON.parse(requireString(row.record_json)));
+  if (!Number.isFinite(Date.parse(requireString(s.at)))) throw new Error('Invalid sample time');
+  for (const field of [s.used, s.resets ?? {}, s.observed ?? {}]) {
+    for (const values of Object.values(requireRow(field))) {
+      if (!Object.values(requireRow(values)).every(Number.isFinite)) throw new Error('Invalid quota reading');
+    }
+  }
+  for (const entry of Object.values(requireRow(s.accounts ?? {}))) {
+    const account = requireRow(entry);
+    requireString(account.provider);
+    if (account.key !== null) requireString(account.key);
+    requireString(account.authIndex);
+  }
+  return { sourceId: requireString(row.source_id), sample: s as unknown as PlanHistory['samples'][number]['sample'] };
+}
+
+/** Keep ties together at page boundaries. A partial page must never become a complete quota interval. */
+async function planRows<T>(query: Query, table: string, kind: 'request' | 'usage-sample', boundaries: Boundaries,
+  from: number, to: number, decode: (row: Row) => T): Promise<T[]> {
+  const own = kind === 'request' ? ' OR (at >= fromUnixTimestamp64Milli({history:Int64}) AND at < fromUnixTimestamp64Milli({cutoff:Int64}))' : '';
+  const sql = `SELECT source_id, record_json, toUnixTimestamp64Milli(at) AS ms FROM (
+${latest(table, kind, ` AND (source_id != {local:String}${own})`)}
+)
+ORDER BY at DESC LIMIT {limit:UInt64} FORMAT JSONEachRow`;
+  const historyStart = to - HISTORY_RETENTION_MS;
+  const rows: T[] = [];
+  while (from < to) {
+    const page = await query(sql, { kind, from, to, local: boundaries.sourceId, history: historyStart, cutoff: midnight(boundaries.requests),
+      limit: REQUEST_ROW_CAP + 1 }, row => ({ ms: Number(row.ms), value: decode(row) }));
+    const next = page.length > REQUEST_ROW_CAP ? page[REQUEST_ROW_CAP]!.ms : from - 1;
+    if (!Number.isSafeInteger(next) || (next >= to - 1 && page.length > REQUEST_ROW_CAP)) throw new ReadFailure('Too many simultaneous plan records');
+    for (const row of page) {
+      if (!Number.isSafeInteger(row.ms) || row.ms < from || row.ms >= to) throw new ReadFailure('Invalid plan record time');
+      if (row.ms > next) rows.push(row.value);
+    }
+    to = next + 1;
+  }
+  return rows;
+}
+
 export class ClickHouseActivityReader {
   private readonly abort = new AbortController();
+  private planCache?: { key: string; until: number; result: Promise<PlanHistory> };
 
   constructor(
     private readonly status: () => Promise<{ config: ClickHouseConfig }>,
@@ -89,7 +148,7 @@ export class ClickHouseActivityReader {
 
   stop(): void { this.abort.abort(); }
 
-  private async read<T>(action: (query: Query, table: string, boundaries: Boundaries) => Promise<T>): Promise<OlderRead<T>> {
+  private async read<T>(action: (query: Query, table: string, boundaries: Boundaries, config: ClickHouseConfig) => Promise<T>): Promise<OlderRead<T>> {
     try {
       const { config: raw } = await this.status();
       if (!raw.enabled || !raw.endpoint) return { state: 'off' };
@@ -103,10 +162,32 @@ export class ClickHouseActivityReader {
         try { return body.trim().split('\n').filter(Boolean).map((line) => decode(requireRow(JSON.parse(line)))); }
         catch { throw new ReadFailure('ClickHouse read returned an unexpected response'); }
       };
-      return ok(await action(query, clickhouseTable(config), boundaries));
+      return ok(await action(query, clickhouseTable(config), boundaries, config));
     } catch (error) {
       return { state: 'unavailable', error: error instanceof ReadFailure ? error.message : 'ClickHouse read is unavailable' };
     }
+  }
+
+  /** Share remote reads across polls until the next settled history point. Local spend remains live. */
+  plans(now: number): Promise<OlderRead<PlanHistory>> {
+    return this.read(async (query, table, boundaries, config) => {
+      const month = localMonth(now).from;
+      const key = JSON.stringify([config, boundaries.sourceId, boundaries.requests, month]);
+      if (this.planCache?.key === key && now < this.planCache.until) return this.planCache.result;
+      const from = now - HISTORY_RETENTION_MS;
+      // Offline devices can have their only login link earlier this month than the quota history.
+      const start = Math.min(from, month);
+      const result = Promise.all([
+        planRows(query, table, 'request', boundaries, start, now, planRequest),
+        planRows(query, table, 'usage-sample', boundaries, start, now, planSample),
+      ]).then(([requests, samples]) => ({ localSource: boundaries.sourceId, from, requests, samples }));
+      this.planCache = { key, until: now + HISTORY_SAMPLE_SPACING_MS, result };
+      try { return await result; }
+      catch (error) {
+        if (this.planCache?.result === result) this.planCache = undefined;
+        throw error;
+      }
+    });
   }
 
   async buckets(span: { from: number; to: number } | undefined): Promise<OlderRead<OlderBuckets>> {

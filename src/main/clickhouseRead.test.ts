@@ -6,10 +6,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { localDay } from '@shared/activityCounts';
 import { OLDER_DAYS_WINDOW } from '@shared/activityOlder';
 import { EVERY_REQUEST, inScope, type ActivityScope } from '@shared/activityScope';
+import { tokenCost } from '@shared/modelPrices';
+import { WEEK_MS } from '@shared/quotaValue';
 import { DEFAULT_CLICKHOUSE_CONFIG } from '@shared/clickhouse';
 import { ACTIVITY_PAGE_SIZE, type ActivityEvent } from '@shared/types';
 import { startDemoClickHouse, type DemoClickHouseRow } from '../../scripts/demo/clickhouse.mts';
 import { ActivityLog, oldestKeptDay } from './activityStore';
+import { planAccounts } from './planAccounts';
 import { parseActivityEvent } from './sse';
 
 const mock = vi.hoisted(() => ({ log: null as ActivityLog | null }));
@@ -55,6 +58,68 @@ function total(at: number, seq: number, requests: number, key = String(seq)): De
   return fact('total', at, seq, { key, total: { day: localDay(at), start: at, provider: 'codex', model: 'gpt-6.1-sol', authIndex: null, requests } }, key);
 }
 const pageOf = (day: string) => ({ day, scope: EVERY_REQUEST, failedOnly: false, offset: 0, whole: false });
+
+it('reads other machines and only pre-retention local requests for Plans, keeping the latest export', async () => {
+  const now = Date.now();
+  expect(await reader().plans(now)).toEqual({ state: 'off' });
+  enable();
+  const { sourceId } = mock.log!.activityOlderBoundaries();
+  const earlier = start(1), recent = start() + 1;
+  fake.addRows([
+    fact('request', earlier, 1, event(earlier, 'expired'), '1', sourceId),
+    fact('request', recent, 2, event(recent, 'retained'), '2', sourceId),
+    fact('request', recent, 3, event(recent, 'old'), '2'),
+    fact('request', recent, 4, event(recent, 'new'), '2'),
+    fact('usage-sample', recent, 5, { at: instant(recent), used: {} }),
+    fact('usage-sample', recent, 6, { at: instant(recent), used: {} }, '6', sourceId),
+  ]);
+  const result = await reader().plans(now);
+  expect(result).toMatchObject({ state: 'ok', localSource: sourceId, requests: [{ requestId: 'new' }, { requestId: 'expired' }],
+    samples: [{ sourceId: 'first-source' }] });
+  expect(await reader().plans(now)).toEqual(result);
+  expect(fake.requests).toHaveLength(2);
+  expect(fake.requests.every(r => r.sql.startsWith('SELECT'))).toBe(true);
+});
+
+it('prices token counts from two devices against one quota change without adding transferred requests twice', async () => {
+  enable();
+  const now = Date.now(), from = now - 60_000;
+  const account = { provider: 'codex', id: 'desktop', email: 'person@example.org', authIndex: 'desktop-auth' };
+  const other = { ...account, id: 'laptop', authIndex: 'laptop-auth' };
+  const model = 'gpt-5.4';
+  const tokens = { inputTokens: 10000, outputTokens: 5000, cachedTokens: 1000, cacheWriteTokens: 0 };
+  const one = event(from + 10, 'one', { authIndex: account.authIndex, effectiveModel: model, ...tokens });
+  const two = event(from + 20, 'two', { authIndex: other.authIndex, effectiveModel: model, ...tokens });
+  mock.log!.append(one);
+  const sample = { at: instant(from), used: { laptop: { secondary: 20 } }, accounts: planAccounts([other]) };
+  fake.addRows([fact('usage-sample', from, 1, sample), fact('request', from + 10, 2, one), fact('request', from + 20, 3, two)]);
+  const history = await reader().plans(now);
+  const result = mock.log!.planMeasurements({
+    credentials: [{ ...account, planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }],
+    samples: [{ at: instant(now), used: { desktop: { secondary: 30 } } }],
+  }, planAccounts([account]), history);
+  const price = tokenCost('codex', model, one.at, tokens)!.usd;
+  expect(price).toBeGreaterThan(0);
+  expect(result.summaries[0]!.estimate.usdPerFull).toBeCloseTo(2 * price * 100 / 10);
+  expect(result.remoteSpend).toMatchObject([{ authIndex: account.authIndex, costUsd: price }]);
+});
+
+it('uses early-month login links for the projection only when the remote machine has gone offline', async () => {
+  enable();
+  const now = new Date(2026, 10, 25).getTime(), start = new Date(2026, 10, 5).getTime();
+  const account = { provider: 'codex', id: 'desktop', email: 'person@example.org', authIndex: 'desk' };
+  const links = planAccounts([{ ...account, id: 'laptop', authIndex: 'mobile' }]);
+  const reading = (time: number, used: number) => ({ at: instant(time), accounts: links, used: { laptop: { secondary: used } } });
+  fake.addRows([
+    fact('usage-sample', start, 1, reading(start, 10)),
+    fact('request', start + 1, 2, { ...event(start + 1, 'early', { authIndex: 'mobile' }), costUsd: 5 }),
+    fact('usage-sample', start + 2, 3, reading(start + 2, 20)),
+  ]);
+  const result = mock.log!.planMeasurements({
+    credentials: [{ ...account, planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }], samples: [],
+  }, planAccounts([account]), await reader().plans(now));
+  expect(result).toMatchObject({ source: 'ok', summaries: [], remoteSpend: [{ authIndex: 'desk', costUsd: 5 }] });
+});
 
 it('leaves the destination untouched when export is off or a query is malformed', async () => {
   mock.log!.clickhouseConfigure({ ...DEFAULT_CLICKHOUSE_CONFIG, endpoint: fake.endpoint });

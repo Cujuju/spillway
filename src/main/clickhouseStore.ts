@@ -54,6 +54,7 @@ type State = { source_id: string; config: string; record_cursors: string; acknow
 export class ClickHouseStore implements ArchiveFactSink {
   constructor(private db: Db, private archive: ArchiveStore) {}
   private state(): State { return this.db.prepare('SELECT * FROM clickhouse_export').get() as State; }
+  sourceId(): string { return this.state().source_id; }
   config(): ClickHouseConfig { return validateClickHouseConfig(JSON.parse(this.state().config)); }
   rawWireEnabled(): boolean { return this.config().rawWire; }
   cdcWireEnabled(): boolean { return this.config().cdcWire; }

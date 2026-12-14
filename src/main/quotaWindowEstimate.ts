@@ -1,4 +1,3 @@
-import { localDay } from '@shared/activityCounts';
 import { FABLE_WEEKLY_SHARE_OF_SEVEN_DAY, type QuotaWindowEstimate } from '@shared/quotaValue';
 import type { HistorySample } from '@shared/types';
 import { resetBetween } from '@shared/usageWindows';
@@ -22,7 +21,9 @@ const CREDIT_RESET_MIN_DROP_PERCENT = 20;
 const INTEGER_TICK_PERCENT = 1;
 export const FABLE_WEEKLY_KEY = 'seven_day_fable';
 
-export interface DatedSample { atMs: number; day: string; sample: HistorySample }
+export interface DatedSample { atMs: number; sample: HistorySample }
+/** Plans values only spend matched to quota. Forecasting can additionally infer the effect of shared usage. */
+export type EstimateBasis = 'matched' | 'adjusted';
 type QuotaReading = DatedSample & { used: number; obsMs: number | null };
 type ClaudeWeeklyReading = DatedSample & { u7: number; uF: number; obsMs: number | null };
 
@@ -36,7 +37,7 @@ function observedAtMs(sample: HistorySample, credId: string, windowKey: string):
 }
 
 function readingAt(entry: DatedSample, obsMs: number | null): DatedSample & { obsMs: number | null } {
-  return obsMs !== null ? { ...entry, atMs: obsMs, day: localDay(obsMs), obsMs } : { ...entry, obsMs: null };
+  return obsMs !== null ? { ...entry, atMs: obsMs, obsMs } : { ...entry, obsMs: null };
 }
 
 /** Estimates one credential window's $/100% from clean, no-reset transitions, ignoring transient poll dips. */
@@ -45,13 +46,13 @@ export function estimateWindow(
   cred: QuotaCredentialContext,
   windowKey: string,
   account: AccountSpend,
-  oldestDay: string,
   spendFilter: SpendFilter = 'all',
+  basis: EstimateBasis = 'adjusted',
 ): QuotaWindowEstimate | null {
   const integerTicks = cred.provider === 'claude' || cred.provider === 'codex';
   const tickPercent = integerTicks ? INTEGER_TICK_PERCENT : MIN_FRACTIONAL_INTERVAL_PERCENT;
   const win = windowSpend(account, cred.provider, windowKey);
-  const pendingUsd = pendingSpend(win, spendFilter);
+  const pendingUsd = basis === 'adjusted' ? pendingSpend(win, spendFilter) : null;
   const evidence: QuotaEvidence[] = [];
   let anchor: QuotaReading | null = null;
   let previous: QuotaReading | null = null;
@@ -73,15 +74,16 @@ export function estimateWindow(
     const hardReset = anchor !== null && resetBetween(anchor.sample, entry.sample, cred.id, windowKey);
     const prevResetAt = hardReset ? anchor!.sample.resets?.[cred.id]?.[windowKey] : undefined;
     // Rolled synthetic zeros keep a pre-reset observation; anchor them at the reset boundary instead.
-    const rolledSynthetic = hardReset && rawObsMs !== null
-      && ((prevResetAt !== undefined && rawObsMs < prevResetAt) || (anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs));
-    const preAnchorObs = !hardReset && anchor !== null && rawObsMs !== null && rawObsMs < anchor.atMs;
+    const rolledSynthetic = hardReset && prevResetAt !== undefined && prevResetAt <= entry.atMs && rawObsMs !== null
+      && (rawObsMs < prevResetAt || (anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs));
+    const preAnchorObs = (basis === 'matched' || !hardReset) && anchor !== null && rawObsMs !== null && rawObsMs < anchor.atMs;
     const staleObs = rolledSynthetic || preAnchorObs
       || (rawObsMs !== null && previous !== null && previous.obsMs !== null && rawObsMs < previous.obsMs);
+    if (basis === 'matched' && staleObs && !rolledSynthetic) continue;
     const obsMs = staleObs ? null : rawObsMs;
-    const syntheticAtMs = rolledSynthetic && prevResetAt !== undefined ? Math.max(prevResetAt, anchor!.atMs) : null;
+    const syntheticAtMs = rolledSynthetic ? Math.max(prevResetAt, anchor!.atMs) : null;
     const reading: QuotaReading = syntheticAtMs !== null
-      ? { ...entry, atMs: syntheticAtMs, day: localDay(syntheticAtMs), obsMs: null, used }
+      ? { ...entry, atMs: syntheticAtMs, obsMs: null, used }
       : { ...readingAt(entry, obsMs), used };
     if (!anchor) { anchor = reading; previous = reading; peakUsed = used; continue; }
 
@@ -112,7 +114,7 @@ export function estimateWindow(
     }
     const delta = used - anchor.used;
     const advanced = delta >= MIN_ATOMIC_DELTA_PERCENT;
-    if (anchor.day < oldestDay || used >= FULL_PERCENT) {
+    if (anchor.atMs < account.fromMs || used >= FULL_PERCENT) {
       evidence.push(null);
       if (advanced) {
         flushRun(MIN_FRACTIONAL_INTERVAL_PERCENT);
@@ -121,7 +123,7 @@ export function estimateWindow(
       continue;
     }
     const spend = advanced ? intervalSpend(win, anchor.atMs, reading.atMs) : null;
-    if (prior) {
+    if (prior && pendingUsd) {
       // Only assert the sharing lower bound when both endpoints carry distinct provider observation timestamps.
       if (prior.obsMs !== null && reading.obsMs !== null && reading.obsMs > prior.obsMs && reading.obsMs >= lastPendingAtMs) {
         const pollDelta = used - prior.used;
@@ -158,11 +160,11 @@ export function estimateClaudeSevenDayNonFable(
   samples: readonly DatedSample[],
   cred: QuotaCredentialContext,
   account: AccountSpend,
-  oldestDay: string,
+  basis: EstimateBasis = 'adjusted',
 ): QuotaWindowEstimate | null {
   const evidence: QuotaEvidence[] = [];
   const win = windowSpend(account, cred.provider, 'seven_day');
-  const pendingUsd = pendingSpend(win, 'non-fable-only');
+  const pendingUsd = basis === 'adjusted' ? pendingSpend(win, 'non-fable-only') : null;
   let anchor: ClaudeWeeklyReading | null = null;
   let previous: ClaudeWeeklyReading | null = null;
   let peak7 = 0, peakF = 0, recovering = false;
@@ -191,16 +193,20 @@ export function estimateClaudeSevenDayNonFable(
     const prevResetF = resetF ? anchor!.sample.resets?.[cred.id]?.[FABLE_WEEKLY_KEY] : undefined;
     const prevResetAt = prevReset7 !== undefined && prevResetF !== undefined
       ? Math.max(prevReset7, prevResetF) : (prevReset7 ?? prevResetF);
-    const rolledSynthetic = hardReset && ((prevReset7 !== undefined && rawObs7 !== null && rawObs7 < prevReset7)
+    const rolledSynthetic = hardReset && prevResetAt !== undefined && prevResetAt <= entry.atMs
+      && ((prevReset7 !== undefined && rawObs7 !== null && rawObs7 < prevReset7)
       || (prevResetF !== undefined && rawObsF !== null && rawObsF < prevResetF)
       || (rawObsMs !== null && anchor!.obsMs !== null && rawObsMs <= anchor!.obsMs));
-    const preAnchorObs = !hardReset && anchor !== null && rawObsMs !== null && rawObsMs < anchor.atMs;
+    // Different provider times cannot measure a coupled delta. Reuse the general window if no paired history remains.
+    if (basis === 'matched' && !rolledSynthetic && rawObs7 !== rawObsF) continue;
+    const preAnchorObs = (basis === 'matched' || !hardReset) && anchor !== null && rawObsMs !== null && rawObsMs < anchor.atMs;
     const staleObs = rolledSynthetic || preAnchorObs
       || (rawObsMs !== null && previous !== null && previous.obsMs !== null && rawObsMs < previous.obsMs);
+    if (basis === 'matched' && staleObs && !rolledSynthetic) continue;
     const obsMs = staleObs ? null : rawObsMs;
-    const syntheticAtMs = rolledSynthetic && prevResetAt !== undefined ? Math.max(prevResetAt, anchor!.atMs) : null;
+    const syntheticAtMs = rolledSynthetic ? Math.max(prevResetAt, anchor!.atMs) : null;
     const reading: ClaudeWeeklyReading = syntheticAtMs !== null
-      ? { ...entry, atMs: syntheticAtMs, day: localDay(syntheticAtMs), obsMs: null, u7, uF }
+      ? { ...entry, atMs: syntheticAtMs, obsMs: null, u7, uF }
       : { ...readingAt(entry, obsMs), u7, uF };
     if (!anchor) { anchor = reading; previous = reading; peak7 = u7; peakF = uF; continue; }
 
@@ -209,7 +215,8 @@ export function estimateClaudeSevenDayNonFable(
 
     const prior = previous;
     previous = reading;
-    if (hardReset) {
+    if (hardReset || (basis === 'matched' && (untrackedResetGap(anchor, reading, cred.id, 'seven_day', anchor.u7)
+      || untrackedResetGap(anchor, reading, cred.id, FABLE_WEEKLY_KEY, anchor.uF)))) {
       evidence.push(null);
       flushRun(MIN_INTEGER_INTERVAL_PERCENT);
       anchor = reading; peak7 = u7; peakF = uF; recovering = false;
@@ -232,7 +239,7 @@ export function estimateClaudeSevenDayNonFable(
     const dF = uF - anchor.uF;
     const advanced = d7 >= MIN_ATOMIC_DELTA_PERCENT || dF >= MIN_ATOMIC_DELTA_PERCENT;
     const fableCapped = anchor.uF < FULL_PERCENT && uF >= FULL_PERCENT;
-    if (anchor.day < oldestDay || u7 >= FULL_PERCENT || fableCapped) {
+    if (anchor.atMs < account.fromMs || u7 >= FULL_PERCENT || fableCapped) {
       evidence.push(null);
       if (advanced) {
         flushRun(MIN_INTEGER_INTERVAL_PERCENT);
@@ -241,7 +248,7 @@ export function estimateClaudeSevenDayNonFable(
       continue;
     }
     const spend = advanced ? intervalSpend(win, anchor.atMs, reading.atMs) : null;
-    if (prior) {
+    if (prior && pendingUsd) {
       const unreliable = uF >= FULL_PERCENT
         || untrackedResetGap(prior, reading, cred.id, 'seven_day', prior.u7)
         || untrackedResetGap(prior, reading, cred.id, FABLE_WEEKLY_KEY, prior.uF);

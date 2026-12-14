@@ -1,9 +1,10 @@
+import { QUOTA_HISTORY_DAYS } from '@shared/planValue';
 import type { HistorySample, ObservedSpan, WindowSummary } from '@shared/types';
 import { sameReset } from '@shared/usageWindows';
 import { pruneObserved, pruneSummaries } from './windowSummaries';
 
 /** Sample retention: longest forecast lookback plus the chart's past range. */
-export const HISTORY_RETENTION_MS = 14 * 24 * 60 * 60_000;
+export const HISTORY_RETENTION_MS = QUOTA_HISTORY_DAYS * 24 * 60 * 60_000;
 export interface TransferHistory { samples: HistorySample[]; summaries: WindowSummary[]; observed: ObservedSpan[] }
 const earliest = (a: number | null, b: number | null): number | null => a === null ? b : b === null ? a : Math.min(a, b);
 const pairKey = (s: { credentialId: string; key: string }) => JSON.stringify([s.credentialId, s.key]);
@@ -19,7 +20,9 @@ export function mergeHistory(a: TransferHistory, b: TransferHistory, now = Date.
       }
       return out;
     };
-    byTime.set(s.at, { at: s.at, used: mergeReadings(prev?.used ?? {}, s.used),
+    byTime.set(s.at, { at: s.at,
+      ...((prev?.accounts || s.accounts) ? { accounts: { ...prev?.accounts, ...s.accounts } } : {}),
+      used: mergeReadings(prev?.used ?? {}, s.used),
       ...((prev?.resets || s.resets) ? { resets: mergeReadings(prev?.resets ?? {}, s.resets ?? {}) } : {}),
       ...((prev?.observed || s.observed) ? { observed: mergeReadings(prev?.observed ?? {}, s.observed ?? {}) } : {}) });
   }

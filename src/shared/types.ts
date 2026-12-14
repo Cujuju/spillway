@@ -129,6 +129,8 @@ export interface ProxyStatus {
 /** One stored point of the usage history used for drain rate and the chart. */
 export interface HistorySample {
   at: string;
+  /** Per-source login links for matching exported requests across machines. A null key identifies excluded API traffic. */
+  accounts?: Record<string, { authIndex: string; key: string | null; provider: string }>;
   /** credential id → window key → used percent. */
   used: Record<string, Record<string, number>>;
   /** credential id → window key → reset time (epoch ms), when known. Absent in samples saved before resets were stored. */

@@ -38,7 +38,7 @@ export const RETAINED_SPEND_SQL = {
 };
 const statementsFor = connectionStatements(RETAINED_SPEND_SQL);
 
-function decode(r: RawRequestRow): SpendRow | null {
+export function decodeSpend(r: Omit<RawRequestRow, 'id' | 'day'>): SpendRow | null {
   if (!r.authIndex || !r.at || !r.provider || !r.model) return null;
   const atMs = Date.parse(r.at);
   if (!Number.isFinite(atMs)) return null;
@@ -87,7 +87,7 @@ class RetainedSpend {
   }
 
   private add(r: RawRequestRow): void {
-    const row = r.day >= this.fromDay ? decode(r) : null;
+    const row = r.day >= this.fromDay ? decodeSpend(r) : null;
     if (row) this.rows.set(r.id, row);
   }
 

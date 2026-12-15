@@ -4,7 +4,7 @@ import { durableTransaction, type Db } from './activityDb';
 import { ARCHIVE_PAGE_SIZE, CAPTURE_BODY_LIMIT, normalizeArchivePolicy, type ArchiveDetail, type ArchiveEntry, type ArchivePage, type ArchivePolicy, type ArchiveQuery, type ArchiveStatus, type CapturePage, type CaptureCut } from '@shared/archive';
 import type { ActivityEvent } from '@shared/types';
 import { archiveProvenance, proxyProvenance } from '@shared/archiveExport';
-import { PIECE_SCHEMA, migratePieces, upgradePieceColumns, storeBody, readBody, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
+import { PIECE_SCHEMA, migratePieces, upgradePieceColumns, storeBody, readBody, readLegacyBodyMetadata, storedBytes, budgetedBytes, refreshThread } from './archivePieces';
 import { archivePruneStep, createArchivePruneState, evictOverBudgetInline, type ArchivePruneState } from './archivePrune';
 import { WIRE_SCHEMA, ingestWire, wireThread } from './archiveStreams';
 import { emitCdcCaptureChunks } from './clickhouseCdc';
@@ -36,7 +36,8 @@ export function installArchiveSchema(db: Db): void {
   upgradePieceColumns(db);
 }
 export interface ArchiveFactSink { append(fact: ArchiveFact): void; rawWireEnabled?(): boolean; cdcWireEnabled?(): boolean; cdcExportMode?(): 'off' | 'metadata' | 'bodies' }
-export type ArchiveFact = { kind: 'attempt' | 'capture' | 'finalized' | 'snapshot' | 'capture-start' | 'capture-chunk' | 'capture-end'; traceId: string; at: string; captureState: string; record: object; content: object | null };
+export type ArchiveSyncState = Pick<ArchiveStatus, 'epoch' | 'sequence'> & { clearPending: boolean; captureBodies: boolean };
+export type ArchiveFact ={ kind: 'attempt' | 'capture' | 'finalized' | 'snapshot' | 'capture-start' | 'capture-chunk' | 'capture-end'; traceId: string; at: string; captureState: string; record: object; content: object | null };
 type Row = { id: string; trace_id: string; at: string; state: ArchiveEntry['state']; reason: string; session_id: string | null; model: string; provider: string; client: string | null; capture_id: string | null; capture_epoch: string | null; capture_sequence: number | null; method: string; path: string; status: number; bytes: number; detail: string };
 const ENTRY_COLUMNS = 'id,trace_id,at,state,reason,session_id,model,provider,client,capture_id,capture_epoch,capture_sequence,method,path,status,bytes';
 const entry = (r: Row): ArchiveEntry => ({ schemaVersion: 1, captureEpoch: r.capture_epoch, captureSequence: r.capture_sequence, id: r.id, traceId: r.trace_id, at: r.at, state: r.state, reason: r.reason, sessionId: r.session_id, model: r.model, provider: r.provider, client: r.client, captureId: r.capture_id, method: r.method, path: r.path, status: r.status, bytes: r.bytes });
@@ -285,7 +286,15 @@ export class ArchiveStore {
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
     return this.db.prepare("SELECT state,reason,method,path,bytes,coalesce(json_extract(detail, '$.format'),'http') AS format FROM archive_entries WHERE trace_id=?").get(traceId) as ReturnType<ArchiveStore['captureMetadata']> ?? null;
   }
-  detail(traceId: string): ArchiveDetail | null {
+  detail(traceId: string): ArchiveDetail | null { return this.readDetail(traceId, (text) => readBody(this.db, text)); }
+  /** `detail` without request, response and frames, reading no body pieces. Legacy entries only: a v2 wire entry's metadata comes from its stream. */
+  legacyDetailMetadata(traceId: string): Omit<ArchiveDetail, 'request' | 'response' | 'frames'> | null {
+    const detail = this.readDetail(traceId, readLegacyBodyMetadata);
+    if (!detail) return null;
+    const { request: _request, response: _response, frames: _frames, ...metadata } = detail;
+    return metadata;
+  }
+  private readDetail<T extends Partial<ArchiveDetail>>(traceId: string, body: (text: string) => T) {
     this.pruneBounded();
     if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
     const r = this.db.prepare('SELECT * FROM archive_entries WHERE trace_id=?').get(traceId) as Row | undefined;
@@ -294,9 +303,13 @@ export class ArchiveStore {
       const link = JSON.parse(a.detail) as ArchiveDetail['attempts'][number];
       return { ...link, provenance: archiveProvenance(link.provenance) ?? undefined };
     });
-    return { ...entry(r), ...EMPTY_DETAIL, ...readBody(this.db, r.detail), attempts };
+    return { ...entry(r), ...EMPTY_DETAIL, ...body(r.detail), attempts };
   }
   status(): ArchiveStatus { return readArchiveStatus(this.db); }
+  /** What each capture poll needs, from archive_meta keys alone; `status` also aggregates every entry. */
+  syncState(): ArchiveSyncState {
+    return { clearPending: this.read('proxyClearPending', false), captureBodies: normalizeArchivePolicy(this.read('policy', {})).captureBodies, epoch: this.read<string | null>('epoch', null), sequence: this.read('sequence', 0) };
+  }
   /** Capture policy and the metadata-cap cutoff. A lookup can prune, so read this after the lookup it explains. */
   captureWindow(): { policy: ArchivePolicy; trimmedThrough: string | null } {
     return { policy: this.policy, trimmedThrough: this.read<string | null>(METADATA_TRIMMED_THROUGH, null) };

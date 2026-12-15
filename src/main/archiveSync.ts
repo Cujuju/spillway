@@ -82,15 +82,15 @@ export class ArchiveSync extends EventEmitter {
     let delay = POLL_IDLE_MS;
     let warning: string | null = null;
     try {
-      const status = await activityLog.call('archiveStatus');
+      const status = await activityLog.call('archiveSyncState');
       if (gen !== this.generation) return;
       if (status.clearPending) {
         await management.captureLease(false); await management.clearCaptures();
         await activityLog.call('archiveClearAcknowledged'); this.leased = undefined;
       }
-      if (this.leased !== status.policy.captureBodies || status.policy.captureBodies && Date.now() >= this.renewAt) {
-        await management.captureLease(status.policy.captureBodies);
-        this.leased = status.policy.captureBodies; this.renewAt = Date.now() + LEASE_RENEW_MS;
+      if (this.leased !== status.captureBodies || status.captureBodies && Date.now() >= this.renewAt) {
+        await management.captureLease(status.captureBodies);
+        this.leased = status.captureBodies; this.renewAt = Date.now() + LEASE_RENEW_MS;
       }
       let cursor = status.sequence, epoch = status.epoch;
       let batch: CapturePage[] = [];
@@ -115,7 +115,7 @@ export class ArchiveSync extends EventEmitter {
           if (gen !== this.generation) return;
           epoch = page.epoch;
         }
-        if (!status.policy.captureBodies && page.version === 1) break;
+        if (!status.captureBodies && page.version === 1) break;
         if (page.error) warning = page.error;
         lastPage = page;
         const idleAcked = pages === 0 && !epochChanged && !page.records.length && !page.dropped && !page.error

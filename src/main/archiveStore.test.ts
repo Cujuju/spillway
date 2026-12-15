@@ -206,3 +206,27 @@ it('caps only body-less metadata, keeping bodies inside retention and budget, an
   store.clear();
   expect(store.captureWindow().trimmedThrough).toBeNull();
 });
+it('reads capture polling state from archive metadata alone, matching status', () => {
+  const { db, store } = setup();
+  const fromStatus = () => { const s = store.status(); return { clearPending: s.clearPending ?? false, captureBodies: s.policy.captureBodies, epoch: s.epoch, sequence: s.sequence }; };
+  expect(store.syncState()).toEqual(fromStatus());
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); observe(store);
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] });
+  expect(store.syncState()).toEqual({ ...fromStatus(), captureBodies: true, epoch: 'epoch-a', sequence: 1 });
+  store.clear();
+  expect(store.syncState()).toEqual({ ...fromStatus(), clearPending: true });
+  const prepare = vi.spyOn(db, 'prepare');
+  store.syncState();
+  expect(prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql !== 'SELECT value FROM archive_meta WHERE key = ?')).toEqual([]);
+});
+it('reads legacy snapshot metadata without reading body pieces', () => {
+  const { db, store } = setup();
+  store.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); observe(store);
+  store.ingest({ version: 1, epoch: 'epoch-a', dropped: 0, records: [record()] });
+  const { request: _request, response: _response, frames: _frames, ...expected } = store.detail('inbound-full-1')!;
+  // Unreadable pieces: a body read would throw.
+  db.exec("UPDATE archive_pieces SET bytes = x'00'");
+  expect(() => store.detail('inbound-full-1')).toThrow();
+  expect(JSON.stringify(store.legacyDetailMetadata('inbound-full-1'))).toBe(JSON.stringify(expected));
+  expect(store.legacyDetailMetadata('unknown-id')).toBeNull();
+});

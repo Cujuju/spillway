@@ -125,3 +125,51 @@ describe('Antigravity migration, account backfill, covering indexes and WAL read
     } finally { reader.close(); }
   });
 });
+
+describe('all-days proxy pages and Antigravity attribution read through indexes', () => {
+  beforeEach(() => activityLog.clear());
+
+  it('pages proxy requests newest-first from the proxy index without sorting them', async () => {
+    const { openActivityDb, PROXY_PAGE_INDEX } = await import('./activityDb');
+    const { requestPage } = await import('./activityRequestReads');
+    const { queryPlan, traceActivitySql } = await import('./activitySql.fixture');
+    activityLog.append(event(daysAgo(0, 9), { requestId: 'p1' }));
+    activityLog.append(event(daysAgo(0, 10), { requestId: 'p2', failed: true }));
+    // Recorded last on an earlier day: pages follow recording order.
+    activityLog.append(event(daysAgo(2), { requestId: 'p3' }));
+    activityLog.importBatch(path.join(dir, 'client.jsonl'), 'done', [event(daysAgo(0, 11), { requestId: 'c1', source: 'client-log' })]);
+    const scope = { ...EVERY_REQUEST, source: 'proxy' as const };
+    const ids = (failedOnly: boolean) => activityLog.page({ day: null, failedOnly, scope, before: null }).events.map((e) => e.requestId);
+    expect(ids(false)).toEqual(['p3', 'p2', 'p1']);
+    expect(ids(true)).toEqual(['p2']);
+
+    activityLog.close();
+    const db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      for (const failedOnly of [false, true]) for (const before of [null, Number.MAX_SAFE_INTEGER]) {
+        const { reads } = traceActivitySql(db, secrets.databaseKey, (traced) => { requestPage(() => traced, { day: null, failedOnly, scope, before }); });
+        const plan = queryPlan(db, reads.find((sql) => sql.includes('FROM requests'))!).join('\n');
+        expect(plan).toContain(`USING INDEX ${PROXY_PAGE_INDEX}`);
+        expect(plan).not.toContain('TEMP B-TREE');
+      }
+    } finally { db.close(); }
+  });
+
+  it('finds unattributed Antigravity requests without scanning every request', async () => {
+    const { openActivityDb } = await import('./activityDb');
+    const { relinkAntigravityAccounts, unattributedAntigravityCheckpoints } = await import('./activityRelink');
+    const { queryPlan, traceActivitySql } = await import('./activitySql.fixture');
+    activityLog.append(event(daysAgo(0)));
+    activityLog.close();
+    const db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      const { reads } = traceActivitySql(db, secrets.databaseKey, (traced) => {
+        unattributedAntigravityCheckpoints(traced);
+        relinkAntigravityAccounts(traced, new Map([['agy:session', 'cred-ag']]), () => 0);
+      });
+      const requestReads = reads.filter((sql) => /\bFROM requests\b/.test(sql));
+      expect(requestReads).toHaveLength(2);
+      for (const sql of requestReads) expect(queryPlan(db, sql).join('\n')).toContain('USING INDEX requests_by_account');
+    } finally { db.close(); }
+  });
+});

@@ -173,6 +173,13 @@ it('backfills retained content when enabled and when content export turns on', (
   const content = store.prepare()!; expect(content.pieces).toContain('private-content'); store.acknowledge(content.token, content.destination);
   archive.prune(Date.now() + 8 * 86_400_000, true); expect(store.status().queued).toBe(0);
 });
+it('backfills legacy snapshots without reading body pieces', () => {
+  const { archive, store, db } = setup(); archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); observe(archive); ingest(archive);
+  // Unreadable pieces: a body read would throw.
+  db.exec("UPDATE archive_pieces SET bytes = x'00'");
+  store.configure(config);
+  expect(lines(store.prepare()!.facts)[0]).toMatchObject({ kind: 'snapshot', trace_id: 'full-trace-0001' });
+});
 it('retains queued content during an outage until delivery is acknowledged', () => {
   const { archive, store } = setup(); archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true }); store.configure({ ...config, includeBodies: true }); store.prepare(); ingest(archive);
   store.prepare(); archive.prune(Date.now() + 8 * 86_400_000, true);

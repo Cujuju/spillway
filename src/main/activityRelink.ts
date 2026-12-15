@@ -1,4 +1,5 @@
-import type { Db } from './activityDb';
+import { NO_ACCOUNT_KEY } from '@shared/activityScope';
+import { ACCOUNT_KEY_SQL, SOURCE_KEY_SQL, type Db } from './activityDb';
 import type { RequestRow } from './activityRequestRow';
 import { CHECKPOINT_SESSION_SUFFIX } from './clientLogAntigravity';
 import { identityEvent, relabelIdentities, type IdentityRow } from './usageLedger';
@@ -50,8 +51,14 @@ export function relinkRequestParents(openDb: () => Db, knownParents: Map<string,
   return changed;
 }
 
+/**
+ * Unattributed local Antigravity requests, via the account and source indexes (authIndex is never empty).
+ * Built at call time: activityDb imports this module, so its constants are unset at load.
+ */
+const unattributedAntigravitySql = () => `${ACCOUNT_KEY_SQL} = '${NO_ACCOUNT_KEY}' AND ${SOURCE_KEY_SQL} = 'client-log' AND json_extract(event, '$.provider') = 'antigravity'`;
+
 export function unattributedAntigravityCheckpoints(db: Db): { path: string }[] {
-  const missing = db.prepare("SELECT 1 FROM requests WHERE json_extract(event, '$.provider') = 'antigravity' AND json_extract(event, '$.source') = 'client-log' AND json_extract(event, '$.authIndex') IS NULL LIMIT 1").get()
+  const missing = db.prepare(`SELECT 1 FROM requests WHERE ${unattributedAntigravitySql()} LIMIT 1`).get()
     ?? db.prepare("SELECT 1 FROM usage_identities WHERE provider = 'antigravity' AND source = 'client-log' AND json_extract(event, '$.authIndex') IS NULL LIMIT 1").get();
   return missing ? db.prepare('SELECT path FROM client_log_checkpoints').all() as { path: string }[] : [];
 }
@@ -62,7 +69,7 @@ export function relinkAntigravityAccounts(db: Db, bySession: ReadonlyMap<string,
   return db.transaction(() => {
     let updated = false;
     const updateReq = db.prepare('UPDATE requests SET event = ? WHERE id = ?');
-    for (const row of db.prepare("SELECT id, event FROM requests WHERE json_extract(event, '$.provider') = 'antigravity' AND json_extract(event, '$.source') = 'client-log' AND json_extract(event, '$.authIndex') IS NULL").all() as { id: number; event: string }[]) {
+    for (const row of db.prepare(`SELECT id, event FROM requests WHERE ${unattributedAntigravitySql()}`).all() as RequestRow[]) {
       const e = JSON.parse(row.event) as Record<string, unknown>;
       const authIndex = accountOf(e.sessionId);
       if (!authIndex) continue;

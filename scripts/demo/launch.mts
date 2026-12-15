@@ -10,7 +10,6 @@ import { ACCOUNTS, generate, userConfigYaml, type DemoData } from './fixtures.mt
 import { startDemoProxy, type DemoProxy } from './server.mts';
 import { startDemoClickHouse, type DemoClickHouseRow } from './clickhouse.mts';
 import { OLDER_DAYS_WINDOW } from '../../src/shared/activityOlder.ts';
-import { MOBILE_INPUT_DEADLINE_MS } from '../../src/shared/mobileCompanion.ts';
 import type { ActivityEvent } from '../../src/shared/types.ts';
 import { CONVERSATION_STEPS, TRANSCRIPT_LINES, writeConversationDb } from '../../src/main/antigravityConversation.fixture.ts';
 
@@ -63,7 +62,6 @@ export interface DemoOptions {
   /** Chrome DevTools Protocol port for scripted control (screenshots). */
   debuggingPort?: number;
   clickhouse?: boolean;
-  slowClickHouse?: boolean;
   mobile?: boolean;
   activityDays?: number;
 }
@@ -143,9 +141,7 @@ function olderFacts(data: DemoData): DemoClickHouseRow[] {
 const SCRATCH_RM_RETRIES = 10;
 const SCRATCH_RM_RETRY_DELAY_MS = 100;
 
-export async function launchDemo({
-  theme = DARK_THEME, debuggingPort, mobile, activityDays, clickhouse: withClickHouse, slowClickHouse,
-}: DemoOptions = {}): Promise<DemoApp> {
+export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, activityDays, clickhouse: withClickHouse }: DemoOptions = {}): Promise<DemoApp> {
   const data = generate(Date.now(), activityDays);
   const scratch = mkdtempSync(path.join(tmpdir(), 'spillway-demo-'));
   const profile = path.join(scratch, 'profile');
@@ -156,7 +152,6 @@ export async function launchDemo({
   writeAntigravityDemo(home, data.now);
   const proxy = await startDemoProxy(data, path.join(profile, 'proxy', 'config.user.yaml'));
   const clickhouse = withClickHouse ? await startDemoClickHouse() : undefined;
-  if (clickhouse && slowClickHouse) clickhouse.behavior.delayMs = 2 * MOBILE_INPUT_DEADLINE_MS;
   clickhouse?.addRows(olderFacts(data));
 
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };

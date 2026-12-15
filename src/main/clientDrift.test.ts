@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientSetupState } from '@shared/types';
+import { OS_FILE_EVENT_TIMEOUT_MS, osFileEventTestTimeout } from './osFileEvents.fixture';
 
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
@@ -158,7 +159,7 @@ async function waitForWatcher(...dirs: string[]) {
   await vi.waitFor(() => {
     for (const dir of dirs) writeFileSync(path.join(dir, 'watch-probe'), '');
     expect(event).toHaveBeenCalledWith(expect.any(String), 'watch-probe');
-  });
+  }, { timeout: OS_FILE_EVENT_TIMEOUT_MS });
 }
 
 it('watches the new directory after a config symlink is retargeted', async () => {
@@ -182,9 +183,9 @@ it('watches the new directory after a config symlink is retargeted', async () =>
     await waitForWatcher(original, replacement);
     f.state('out-of-date');
     writeFileSync(target.file, 'drift');
-    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledWith('claude'));
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledWith('claude'), { timeout: OS_FILE_EVENT_TIMEOUT_MS });
   } finally { f.monitor.stop(); }
-});
+}, osFileEventTestTimeout(3));
 
 it('watches parent directories through file replacement and deletion', async () => {
   const f = fixture();
@@ -198,8 +199,8 @@ it('watches parent directories through file replacement and deletion', async () 
     await waitForWatcher(path.dirname(file));
     writeFileSync(`${file}.new`, 'drift');
     renameSync(`${file}.new`, file);
-    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(1), { timeout: OS_FILE_EVENT_TIMEOUT_MS });
     rmSync(file);
-    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(2), { timeout: OS_FILE_EVENT_TIMEOUT_MS });
   } finally { monitor.stop(); }
-});
+}, osFileEventTestTimeout(3));

@@ -56,6 +56,7 @@ const ANTIGRAVITY_CONVERSATION_BACKFILL = 'antigravity-conversation-db-backfill-
 const ANTIGRAVITY_CHECKPOINT_SESSIONS = 'antigravity-checkpoint-agent-sessions-v1';
 /** Aggregated timing is proxy-only (aggregatesTiming); clears the client-log timing totals and identities gained before that. */
 const CLIENT_LOG_TIMING_CLEARED = 'client-log-timing-cleared-v1';
+const REQUEST_SOURCE_BACKFILLED = 'request-source-backfilled-v1';
 const ZERO_TIMING = "'$.latencyCount', 0, '$.latencySumMs', 0, '$.ttftCount', 0, '$.ttftSumMs', 0";
 const INCREMENTAL_VACUUM = 'incremental-vacuum-enabled';
 
@@ -219,7 +220,10 @@ export function openActivityDb(file: string, hexKey: string): Db {
         CREATE INDEX IF NOT EXISTS usage_coverage_groups ON usage_identities (source, provider, client, at, matched);`);
       if (!db.prepare("SELECT 1 FROM meta WHERE key = 'first-matchable-proxy'").get()) db.exec(`INSERT OR IGNORE INTO meta SELECT 'first-matchable-proxy', min(at) FROM usage_identities
         WHERE source = 'proxy' AND (upstream_id IS NOT NULL OR json_extract(event, '$.sessionId') IS NOT NULL) HAVING min(at) IS NOT NULL;`);
-      db.exec(`UPDATE requests SET event = json_set(event, '$.source', 'proxy', '$.upstreamId', null) WHERE json_extract(event, '$.source') IS NULL;`);
+      if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(REQUEST_SOURCE_BACKFILLED)) {
+        db.exec(`UPDATE requests SET event = json_set(event, '$.source', 'proxy', '$.upstreamId', null) WHERE json_extract(event, '$.source') IS NULL;`);
+        db.prepare('INSERT INTO meta VALUES (?, ?)').run(REQUEST_SOURCE_BACKFILLED, '1');
+      }
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'day_totals'").get()) {
         db.exec('INSERT OR IGNORE INTO activity_totals SELECT * FROM day_totals; DROP TABLE day_totals;');
       }

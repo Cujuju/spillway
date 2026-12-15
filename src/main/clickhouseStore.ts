@@ -10,6 +10,7 @@ import { CLICKHOUSE_DISK_FULL_ERROR } from './clickhouseHttp';
 import { CLICKHOUSE_BASE64_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, CLICKHOUSE_RAW_WIRE_VERSION, encodeCdcPiece, encodeRawPiece, isCdcWireContent, isWireContent, wireContent, type ClickHouseWireVersion, type QueuedPieceContent } from './clickhouseWire';
 import { encodeClickHouseLine, encodeRecordLine, outboxBytes, type OutboxRow } from './clickhouseLine';
 import { backfillRecords, mirrorRecords, recordSpec, resolveRecord, restartRecordCursors, syncRecordTriggers, type MirrorPrune, type MirrorRecord } from './clickhouseRecords';
+import { requestVacuum } from './freelistVacuum';
 
 const RETRY_INITIAL_MS = 1_000, RETRY_MAX_MS = 300_000, RETRY_MAX_EXPONENT = 9;
 const RETRY_JITTER_FRACTION = 0.5;
@@ -52,7 +53,11 @@ export const clickhouseDestination = (c: ClickHouseConfig): string => createHash
 type State = { source_id: string; config: string; record_cursors: string; acknowledged: number; discarded: number; content_expired: number; last_ack: string | null; error: string | null; attempts: number; next_attempt: number; backfill_cursor: string | null };
 
 export class ClickHouseStore implements ArchiveFactSink {
-  constructor(private db: Db, private archive: ArchiveStore) {}
+  private readonly getArchive: () => ArchiveStore;
+  private get archive(): ArchiveStore { return this.getArchive(); }
+  constructor(private db: Db, archive: ArchiveStore | (() => ArchiveStore)) {
+    this.getArchive = typeof archive === 'function' ? archive : () => archive;
+  }
   private state(): State { return this.db.prepare('SELECT * FROM clickhouse_export').get() as State; }
   sourceId(): string { return this.state().source_id; }
   config(): ClickHouseConfig { return validateClickHouseConfig(JSON.parse(this.state().config)); }
@@ -84,6 +89,7 @@ export class ClickHouseStore implements ArchiveFactSink {
   private discard(reason: ClickHouseDiscardReason, n: number): void { if (n) this.db.prepare('UPDATE clickhouse_discards SET n=n+? WHERE reason=?').run(n, reason); }
   configure(raw: ClickHouseConfig): void {
     const next = validateClickHouseConfig(raw), prev = this.config();
+    let freed = false;
     this.db.transaction(() => {
       const destination = clickhouseDestination(next);
       const changed = destination !== clickhouseDestination(prev);
@@ -91,7 +97,9 @@ export class ClickHouseStore implements ArchiveFactSink {
         // Queued rows belong to the old destination; backfill below re-sends everything still stored locally.
         this.discard('destination', this.totals().n);
         this.db.exec('UPDATE clickhouse_export SET attempts=0,next_attempt=0');
-        this.db.exec('DELETE FROM clickhouse_outbox; UPDATE archive_pieces SET sent=0, sent_raw=0; DELETE FROM clickhouse_cdc_chunks');
+        freed = this.db.prepare('DELETE FROM clickhouse_outbox').run().changes > 0;
+        this.db.exec('UPDATE archive_pieces SET sent=0, sent_raw=0');
+        freed ||= this.db.prepare('DELETE FROM clickhouse_cdc_chunks').run().changes > 0;
         this.bindRawDelivery(destination);
         this.bindCdcDelivery(destination);
       }
@@ -102,6 +110,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       if (next.enabled) restartRecordCursors(this.db, prev, next, everything);
       syncRecordTriggers(this.db, next);
     })();
+    if (freed) void requestVacuum(this.db);
   }
   append(fact: ArchiveFact): void {
     const config = this.config();
@@ -182,7 +191,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       const destination = clickhouseDestination(initialConfig);
       this.bindRawDelivery(destination);
       this.bindCdcDelivery(destination);
-      this.archive.prune(); this.backfill(); backfillRecords(this.db, initialConfig);
+      this.archive.pruneBounded(); this.backfill(); backfillRecords(this.db, initialConfig);
       const config = this.config(), state = this.state();
       const content = config.includeBodies ? 'content' : 'NULL AS content';
       const pending = this.db.prepare(`SELECT seq,kind,record_key,trace_id,at,capture_state,record,expired,thread_id,${content} FROM clickhouse_outbox ORDER BY seq LIMIT ?`).iterate(CLICKHOUSE_BATCH_ROWS) as IterableIterator<OutboxRow>;
@@ -257,16 +266,20 @@ export class ClickHouseStore implements ArchiveFactSink {
   acknowledge(token: string, destination: string): void {
     const [fingerprint, rawSeq, sent, sentRaw, sentCdc] = token.split(':'), seq = Number(rawSeq);
     if (fingerprint !== destination || destination !== clickhouseDestination(this.config()) || !Number.isSafeInteger(seq) || seq < 0) return;
-    this.db.transaction(() => {
+    const freed = this.db.transaction(() => {
       for (const id of localPieceIds(sent)) this.db.prepare('UPDATE archive_pieces SET sent=1 WHERE id=?').run(id);
       for (const id of localPieceIds(sentRaw)) this.db.prepare('UPDATE archive_pieces SET sent_raw=1 WHERE id=?').run(id);
-      for (const id of localPieceIds(sentCdc)) this.db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id=?').run(id);
+      const cdcIds = localPieceIds(sentCdc);
+      for (const id of cdcIds) this.db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id=?').run(id);
       const deleted = this.db.prepare('DELETE FROM clickhouse_outbox WHERE seq<=?').run(seq).changes;
+      let clearedCdc = 0;
       if (!this.db.prepare('SELECT 1 FROM clickhouse_outbox WHERE content IS NOT NULL LIMIT 1').get()) {
-        this.db.exec('DELETE FROM clickhouse_cdc_chunks WHERE sent=0');
+        clearedCdc = this.db.prepare('DELETE FROM clickhouse_cdc_chunks WHERE sent=0').run().changes;
       }
       this.db.prepare('UPDATE clickhouse_export SET acknowledged=acknowledged+?,last_ack=?,error=NULL,attempts=0,next_attempt=0').run(deleted, new Date().toISOString());
+      return deleted > 0 || cdcIds.length > 0 || clearedCdc > 0;
     })();
+    if (freed) void requestVacuum(this.db);
   }
   fail(token: string, now: number, error: string): void {
     const config = this.config();
@@ -289,11 +302,12 @@ export class ClickHouseStore implements ArchiveFactSink {
     }
   }
   clear(): void {
-    this.db.transaction(() => {
+    const freed = this.db.transaction(() => {
       this.discard('queueCleared', this.totals().n);
       this.db.exec("UPDATE clickhouse_export SET error=NULL,backfill_cursor=NULL,record_cursors='{}'");
-      this.db.exec('DELETE FROM clickhouse_outbox; DELETE FROM clickhouse_cdc_chunks WHERE sent=0');
+      return this.db.prepare('DELETE FROM clickhouse_outbox').run().changes + this.db.prepare('DELETE FROM clickhouse_cdc_chunks WHERE sent=0').run().changes > 0;
     })();
+    if (freed) void requestVacuum(this.db);
   }
   status(): Omit<ClickHouseStatus, 'hasCredentials' | 'running' | 'paused'> {
     const r = this.state(), totals = this.totals();

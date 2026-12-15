@@ -245,10 +245,13 @@ function startNormalApp(): void {
     }
 
     app.off('before-quit', onEarlyQuit);
+    /** Set once the drain below finishes; only then may a quit exit the process. */
+    let shutdownDone = false;
     app.on('before-quit', (e) => {
-      if (isQuitting()) return;
-      // Stop or hand off the proxy gracefully before the process exits.
+      if (shutdownDone) return;
+      // Stop or hand off the proxy gracefully before the process exits; a repeated quit waits for it too.
       e.preventDefault();
+      if (isQuitting()) return;
       if (confirmsSystemQuit()) return void requestQuit();
       markQuitting();
       closeSplashWindow();
@@ -292,6 +295,7 @@ function startNormalApp(): void {
       }).finally(() => {
         destroyTrays();
         noticeOverlay.destroy();
+        shutdownDone = true;
         app.quit();
       });
     });

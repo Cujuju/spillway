@@ -3,10 +3,12 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
+import { configureFseventsHost, stopNativeClientLogHost } from './nativeClientLogWatcher';
 import { startTitleExport } from './titleExport';
 import type { ActivityMethods, AppendBatchResult, EvalMethods, Request, WorkerConfig } from './activityProtocol';
 const port = parentPort!;
 installCatalogPrices((workerData as WorkerConfig).catalogPrices);
+configureFseventsHost((workerData as WorkerConfig).fseventsHostPath);
 const log = new ActivityLog(workerData as WorkerConfig, (value) => port.postMessage({ event: 'migration', value }));
 const reset = () => port.postMessage({ event: 'reset' });
 void log.prune();
@@ -118,6 +120,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
     clearInterval(archiveMaintenance);
     await titles.stop();
     await stop();
+    stopNativeClientLogHost();
     await log.archiveExportDispose();
     log.close();
   },

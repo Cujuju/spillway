@@ -2,9 +2,13 @@ import { mkdtemp, mkdir, writeFile, appendFile, rename, rm, symlink } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { expect, it, vi, type Mock } from 'vitest';
+import { afterAll, expect, it, vi, type Mock } from 'vitest';
 import { ClientLogWatcher } from './clientLogWatcher';
+import { configureFseventsHost, stopNativeClientLogHost } from './nativeClientLogWatcher';
 import { osFileEventTestTimeout } from './osFileEvents.fixture';
+
+configureFseventsHost(path.join(import.meta.dirname, 'fseventsHost.ts'));
+afterAll(stopNativeClientLogHost);
 
 /** Resolves on the first call with exactly these arguments (any call when none): waits on the event, not a poll. */
 function nextCall(fn: Mock, ...args: unknown[]): Promise<void> {

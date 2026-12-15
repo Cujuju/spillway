@@ -40,4 +40,4 @@ export type Request = { [K in keyof WorkerMethods]: { id: number; method: K; arg
 export type Reply = { id: number; value?: unknown; error?: string };
 export type WorkerMessage = Reply | { event: 'progress'; value: ActivityImportState } | { event: 'migration'; value: ArchiveMigrationState } | { event: 'reset' } | { event: 'buckets'; value: ActivityBucketDelta };
 /** Each worker installs the main process's price catalog before it prices anything. */
-export type WorkerConfig = ActivityConfig & { catalogPrices: CatalogPrices };
+export type WorkerConfig = ActivityConfig & { catalogPrices: CatalogPrices; fseventsHostPath: string };

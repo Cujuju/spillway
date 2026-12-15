@@ -1,11 +1,10 @@
-import { registerHooks } from 'node:module';
 import { zstdCompressSync } from 'node:zlib';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { nativeHandles, native, handles, dir, log, stop, line, progress, waitIdle, file, start, poll, nativeRoot, mkdir, writeFile, appendFile, rm, stat, readdir, rename, CLIENT_LOG_POLL_MS, CLIENT_LOG_RECONCILE_MS, clientLogRoots, ClientLogWatcher, CLIENT_LOG_WATCH_RETRY_MS, loadNativeClientLogEvents, onPlatform } from './clientLogWatcher.fixture';
+import { nativeHandles, native, handles, dir, log, stop, line, progress, waitIdle, file, start, poll, nativeRoot, mkdir, writeFile, appendFile, rm, stat, readdir, rename, CLIENT_LOG_POLL_MS, CLIENT_LOG_RECONCILE_MS, clientLogRoots, ClientLogWatcher, CLIENT_LOG_WATCH_RETRY_MS, loadNativeClientLogEvents } from './clientLogWatcher.fixture';
 
 it('uses native events for appends and stays idle beyond the old reconciliation interval', async () => {
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   await writeFile(file(), line('first')); await start();
   vi.mocked(stat).mockClear(); vi.mocked(readdir).mockClear();
   for (let n = 0; n < 2 * CLIENT_LOG_RECONCILE_MS / CLIENT_LOG_POLL_MS; n++) await poll();
@@ -21,7 +20,7 @@ it('uses native events for appends and stays idle beyond the old reconciliation 
 
 // Every rescan flag shares one mask; UserDropped is also covered by the recovery-retry test below.
 it('recovers missed native events on MustScanSubDirs, including flags outside the client subtree', async () => {
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   await start(); await writeFile(file(), line('missed'));
   const old = nativeRoot();
   const done = waitIdle(); old.emit(old.dir, native.constants.MustScanSubDirs); await done;
@@ -33,7 +32,7 @@ it('recovers missed native events on MustScanSubDirs, including flags outside th
 });
 
 it('finds populated native directory moves without descendant notifications', async () => {
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   await start();
   const nested = path.join(dir, 'projects', 'archive.jsonl', 'nested');
   await mkdir(nested, { recursive: true }); await writeFile(path.join(nested, 'child.jsonl'), line('moved'));
@@ -46,7 +45,7 @@ it('finds populated native directory moves without descendant notifications', as
 });
 
 it('ignores unrelated native paths and follows missing ancestors and root replacement', async () => {
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   await rm(path.join(dir, 'projects'), { recursive: true });
   await start(); vi.mocked(readdir).mockClear();
   nativeRoot().emit(path.join(nativeRoot().dir, 'unrelated.jsonl'), 0);
@@ -63,23 +62,30 @@ it('ignores unrelated native paths and follows missing ancestors and root replac
 });
 
 it('uses the Node watcher when the optional fsevents module is missing', async () => {
-  const loader = await vi.importActual<typeof import('./nativeClientLogWatcher')>('./nativeClientLogWatcher');
-  const hooks = registerHooks({ resolve(id, context, next) {
-    if (id === 'fsevents') throw Object.assign(new Error("Cannot find module 'fsevents'"), { code: 'MODULE_NOT_FOUND' });
-    return next(id, context);
-  } });
-  const restore = onPlatform('darwin');
-  try { expect(loader.loadNativeClientLogEvents()).toBeNull(); }
-  finally { restore(); hooks.deregister(); }
+  const { configureFseventsHost, startFseventsHost } = await vi.importActual<typeof import('./nativeClientLogWatcher')>('./nativeClientLogWatcher');
+  configureFseventsHost(path.join(import.meta.dirname, 'fseventsHost.ts'));
+  // Runs in the host process: make its fsevents require fail as an uninstalled optional dependency does.
+  const missing = `import { registerHooks } from 'node:module';
+    registerHooks({ resolve(id, context, next) {
+      if (id === 'fsevents') throw Object.assign(new Error("Cannot find module 'fsevents'"), { code: 'MODULE_NOT_FOUND' });
+      return next(id, context);
+    } });`;
+  await expect(startFseventsHost(['--import', `data:text/javascript,${encodeURIComponent(missing)}`])).resolves.toBeNull();
 });
 
-it.each(['load', 'watch'])('polls when native %s fails, then retries and returns to event-only mode', async (failure) => {
+it.each(['load', 'watch', 'stream'])('polls when native %s fails, then retries and returns to event-only mode', async (failure) => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  if (failure === 'load') vi.mocked(loadNativeClientLogEvents).mockImplementation(() => { throw new Error('addon initialization failed'); });
-  else vi.mocked(loadNativeClientLogEvents).mockReturnValue({ ...native, watch: () => { throw new Error('stream unavailable'); } });
-  await start(); await writeFile(file(), line('fallback')); await poll();
+  if (failure === 'load') vi.mocked(loadNativeClientLogEvents).mockRejectedValue(new Error('host failed to start'));
+  else if (failure === 'watch') vi.mocked(loadNativeClientLogEvents).mockResolvedValue({ ...native, watch: () => { throw new Error('stream unavailable'); } });
+  else vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
+  await start();
+  if (failure === 'stream') {
+    for (const handle of nativeHandles.splice(0)) handle.failed(new Error('fsevents host exited'));
+    vi.mocked(loadNativeClientLogEvents).mockRejectedValue(new Error('host still down'));
+  }
+  await writeFile(file(), line('fallback')); await poll();
   expect(log.totalsList()).toHaveLength(1);
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   for (let n = 0; n < CLIENT_LOG_WATCH_RETRY_MS / CLIENT_LOG_POLL_MS; n++) await poll();
   expect(nativeHandles).toHaveLength(clientLogRoots().length);
   vi.mocked(readdir).mockClear();
@@ -88,7 +94,7 @@ it.each(['load', 'watch'])('polls when native %s fails, then retries and returns
 });
 
 it('retries a failed native recovery scan without requiring another event or a periodic sweep', async () => {
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   await start(); await writeFile(file(), line('missed'));
   vi.mocked(readdir).mockRejectedValueOnce(new Error('temporarily unavailable'));
   const done = waitIdle();
@@ -101,7 +107,7 @@ it('retries a failed native recovery scan without requiring another event or a p
 });
 
 it.each(['Node', 'native'])('ignores Antigravity artifact events and imports bare transcripts with %s watches', async (transport) => {
-  if (transport === 'native') vi.mocked(loadNativeClientLogEvents).mockReturnValue(native);
+  if (transport === 'native') vi.mocked(loadNativeClientLogEvents).mockResolvedValue(native);
   await start();
   const brain = path.join(dir, 'gemini', 'antigravity', 'brain');
   const send = (file: string, directory: boolean) => {

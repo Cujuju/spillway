@@ -54,11 +54,13 @@ export class ClientLogWatcher {
         this.unreadable.delete(folder);
       }
       if (this.closed) return;
-      const native = loadNativeClientLogEvents();
+      const native = await loadNativeClientLogEvents();
       if (native) {
+        const current = () => !this.closed && generation === this.generation;
         const stop = await watchNativeClientLogs(native, parent, this.dir,
-          (file) => { if (!this.closed && generation === this.generation) this.dirty(file); },
-          () => { if (!this.closed && generation === this.generation) this.reconcile(); },
+          (file) => { if (current()) this.dirty(file); },
+          () => { if (current()) this.reconcile(); },
+          (e) => { if (current()) this.lost(e); },
           this.match, this.skip);
         if (this.closed || generation !== this.generation) { await stop(); return; }
         this.nativeStop = stop;
@@ -114,11 +116,18 @@ export class ClientLogWatcher {
       if (recursive && this.excludeDenied(e)) {
         this.handles.splice(this.handles.indexOf(handle), 1);
         handle.close();
-        try { this.watchRoot(); return; }
-        catch (failure) { this.fail(failure); }
-      } else this.fail(e);
-      if (!this.reconciledFailure) { this.reconciledFailure = true; this.reconcile(); }
+        try { this.watchRoot(); }
+        catch (failure) { this.lost(failure); }
+        return;
+      }
+      this.lost(e);
     });
+  }
+
+  /** A live watch failed: poll until the retry window, reconciling once for changes it may have missed. */
+  private lost(e: unknown): void {
+    this.fail(e);
+    if (!this.reconciledFailure) { this.reconciledFailure = true; this.reconcile(); }
   }
 
   private fail(e: unknown): void {

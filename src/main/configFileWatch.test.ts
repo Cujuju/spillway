@@ -1,11 +1,11 @@
-import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, globSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CONFIG_FILE_POLL_MS, watchConfigFile } from './configFileWatch';
 
-/** One baseline poll, two waits of up to five polls, and two polls after stop. */
-const POLLING_TEST_MS = 15 * CONFIG_FILE_POLL_MS;
+/** One baseline poll, four waits of up to five polls, and two polls after stop. */
+const POLLING_TEST_MS = 25 * CONFIG_FILE_POLL_MS;
 /** Allowed fs.watch users: the client log watcher runs on the activity worker; the proxy log tailer watches one file (kqueue). */
 const FS_WATCH_ALLOWED = new Set(['clientLogWatcher.ts', 'proxyLogTailer.ts']);
 const dirs: string[] = [];
@@ -18,7 +18,7 @@ it('is the main process way to follow a file: no other module calls fs.watch', (
   expect(offenders).toEqual([]);
 });
 
-it('reports creation and edits of a file, and nothing after stop', async () => {
+it('reports creation, edits, permission changes and mtime-preserving rewrites, and nothing after stop', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-config-watch-'));
   dirs.push(dir);
   const file = path.join(dir, 'config.yaml');
@@ -31,8 +31,15 @@ it('reports creation and edits of a file, and nothing after stop', async () => {
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 5 * CONFIG_FILE_POLL_MS });
     writeFileSync(file, 'longer two');
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2), { timeout: 5 * CONFIG_FILE_POLL_MS });
+    chmodSync(file, 0o600);
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(3), { timeout: 5 * CONFIG_FILE_POLL_MS });
+    // Same size, mtime restored (cp -p, rsync -a): only ctime moves.
+    const { mtime } = statSync(file);
+    writeFileSync(file, 'longer 2wo');
+    utimesSync(file, mtime, mtime);
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(4), { timeout: 5 * CONFIG_FILE_POLL_MS });
   } finally { stop(); }
   writeFileSync(file, 'after stop, three');
   await new Promise((resolve) => setTimeout(resolve, 2 * CONFIG_FILE_POLL_MS));
-  expect(onChange).toHaveBeenCalledTimes(2);
+  expect(onChange).toHaveBeenCalledTimes(4);
 }, POLLING_TEST_MS);

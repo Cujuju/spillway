@@ -8,9 +8,8 @@ export const CONFIG_FILE_POLL_MS = 1_000;
  * fs.watch is a subtree FSEvents stream whose close blocks the main thread for seconds.
  */
 export function watchConfigFile(file: string, onChange: () => void): () => void {
-  const listener = (curr: Stats, prev: Stats) => {
-    if (curr.mtimeMs !== prev.mtimeMs || curr.ino !== prev.ino || curr.size !== prev.size || curr.nlink !== prev.nlink) onChange();
-  };
+  // libuv reports only real stat changes, plus one first call for a missing file (both stats zeroed, nlink 0).
+  const listener = (curr: Stats, prev: Stats) => { if (curr.nlink || prev.nlink) onChange(); };
   watchFile(file, { interval: CONFIG_FILE_POLL_MS, persistent: false }, listener);
   return () => unwatchFile(file, listener);
 }

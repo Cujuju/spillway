@@ -8,7 +8,7 @@ import type { ActivityImportState } from '@shared/ipc';
 vi.doMock('node:fs', async (original) => ({ ...await original<typeof import('node:fs')>(), watch: vi.fn() }));
 vi.doMock('node:fs/promises', { spy: true });
 vi.doMock('./nativeClientLogWatcher', async (original) => ({
-  ...await original<typeof import('./nativeClientLogWatcher')>(), loadNativeClientLogEvents: vi.fn(() => null),
+  ...await original<typeof import('./nativeClientLogWatcher')>(), loadNativeClientLogEvents: vi.fn(async () => null),
 }));
 
 const { watch, existsSync } = await import('node:fs');
@@ -18,13 +18,13 @@ const { CLIENT_LOG_POLL_MS, CLIENT_LOG_RECONCILE_MS, CLIENT_LOG_RECONCILE_DEBOUN
 const { ClientLogWatcher, CLIENT_LOG_WATCH_RETRY_MS } = await import('./clientLogWatcher');
 const { ActivityLog } = await import('./activityStore');
 
-const nativeHandles: { dir: string; emit: (file: string, flags: number) => void; stop: ReturnType<typeof vi.fn> }[] = [];
+const nativeHandles: { dir: string; emit: (file: string, flags: number) => void; failed: (e: Error) => void; stop: ReturnType<typeof vi.fn> }[] = [];
 const native: NativeClientLogEvents = {
   constants: { MustScanSubDirs: 1, UserDropped: 2, KernelDropped: 4, EventIdsWrapped: 8, RootChanged: 32,
     Mount: 64, Unmount: 128, ItemCreated: 256, ItemRemoved: 512, ItemRenamed: 2048, ItemIsDir: 131072 },
-  watch: (dir, emit) => {
+  watch: async (dir, emit, failed) => {
     const stop = vi.fn(() => Promise.resolve());
-    nativeHandles.push({ dir, emit, stop });
+    nativeHandles.push({ dir, emit, failed, stop });
     return stop;
   },
 };
@@ -44,7 +44,7 @@ beforeEach(async () => {
   vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));
   handles.length = 0;
   nativeHandles.length = 0;
-  vi.mocked(loadNativeClientLogEvents).mockReturnValue(null);
+  vi.mocked(loadNativeClientLogEvents).mockResolvedValue(null);
   changed.mockClear(); progress.mockClear();
   vi.mocked(watch).mockImplementation(((root: string, options: unknown, listener?: (event: string, filename: string | null) => void) => {
     if (!existsSync(root)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });

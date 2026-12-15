@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads';
 import workerPath from './activityWorker?modulePath';
 import readWorkerPath from './activityReadWorker?modulePath';
 import namesWorkerPath from './conversationNamesWorker?modulePath';
+import fseventsHostPath from './fseventsHost?modulePath';
 import { ActivityRpc } from './activityRpc';
 import { ActivityRouter } from './activityRouter';
 import { activityStorage, appPaths } from './paths';
@@ -22,7 +23,7 @@ const workerConfig = (): WorkerConfig => {
   return {
     activityDb: appPaths.activityDb, legacyActivityDir: appPaths.legacyActivityDir,
     databaseKey: getSecrets().databaseKey, retentionDays: getSettings().activity.retentionDays,
-    catalogPrices: priceCatalog.prices(),
+    catalogPrices: priceCatalog.prices(), fseventsHostPath,
   };
 };
 

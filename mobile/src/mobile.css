@@ -436,7 +436,6 @@ h3 { font-size: .94rem; }
   font-weight: 650;
 }
 .desktop-details-panel { grid-column: 1 / -1; display: grid; gap: var(--spacing-2); padding: 0 8px 2px 0; }
-.desktop-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .state-dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--color-text-secondary); }
 .state-dot[data-state="connected"] { background: var(--color-green); }
 .state-dot[data-state="unreachable"] { background: var(--color-amber); }

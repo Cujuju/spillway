@@ -360,6 +360,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             let ready = PairedDesktop(id: previous.id, pairing: pendingPairing.confirmed)
             desktops[index] = ready
             try PairingStore.save(desktops)
+            DesktopStatusStore.remove(ready.id)
             let payload = try? await overview(ready, range: Self.defaultRange).1
             guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
             return (ready, payload ?? "null")
@@ -383,6 +384,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         if let index = desktops.firstIndex(where: { $0.id == pending.id }) { desktops[index] = pending }
         else { desktops.append(pending) }
         try PairingStore.save(desktops)
+        if previous != nil { DesktopStatusStore.remove(pending.id) }
         if let payload {
             results[pending.id] = .success
             DesktopStatusStore.reached(pending.id, payload: payload)

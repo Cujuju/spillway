@@ -368,12 +368,19 @@ func send(ctx context.Context, transport *http.Transport, origin, token string, 
 	if err != nil {
 		return Reply{}, err
 	}
+	return readReply(res)
+}
+
+func readReply(res *http.Response) (Reply, error) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return Reply{Status: res.StatusCode}, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxSnapshotBytes+1))
-	if err != nil || len(body) > maxSnapshotBytes || !json.Valid(body) {
+	if err != nil {
+		return Reply{}, err
+	}
+	if len(body) > maxSnapshotBytes || !json.Valid(body) {
 		return Reply{}, errInvalidReply
 	}
 	return Reply{Status: res.StatusCode, Body: string(body)}, nil

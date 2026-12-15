@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+func TestReplyBodyTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	res, err := (&http.Client{Timeout: time.Second}).Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = readReply(res)
+	if got := FailureKind(err); got != FailureTimeout {
+		t.Fatalf("FailureKind(%v) = %q, want %q", err, got, FailureTimeout)
+	}
+}
+
 func TestFailureKind(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(50 * time.Millisecond)

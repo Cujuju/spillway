@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, it, vi, type Mock } from 'vitest';
 import { ClientLogWatcher } from './clientLogWatcher';
+import { osFileEventTestTimeout } from './osFileEvents.fixture';
 
 /** Resolves on the first call with exactly these arguments (any call when none): waits on the event, not a poll. */
 function nextCall(fn: Mock, ...args: unknown[]): Promise<void> {
@@ -37,7 +38,7 @@ it.skipIf(process.platform !== 'darwin')('receives real native appends, populate
     await mkdir(dir);
     await nextCall(reconcile);
   } finally { await watcher.close(); await rm(base, { recursive: true, force: true }); }
-});
+}, osFileEventTestTimeout(4));
 
 it.skipIf(process.platform !== 'darwin')('watches a symlinked root and reports paths under the configured root', async () => {
   const base = await mkdtemp(path.join(tmpdir(), 'spillway-native-link-'));
@@ -54,4 +55,4 @@ it.skipIf(process.platform !== 'darwin')('watches a symlinked root and reports p
     await appendFile(path.join(target, 'a.jsonl'), 'append\n');
     await nextCall(dirty, path.join(dir, 'a.jsonl'));
   } finally { await watcher.close(); await rm(base, { recursive: true, force: true }); }
-});
+}, osFileEventTestTimeout(1));

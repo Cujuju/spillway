@@ -7,6 +7,7 @@ import { normalizeSettings, type AppSettings } from '@shared/settings';
 const quit = vi.fn();
 const relaunch = vi.fn();
 let settings: AppSettings;
+let quitting = false;
 let tempDir = '';
 let devControlFile = '';
 
@@ -23,6 +24,7 @@ vi.mock('electron', () => ({
 vi.mock('./paths', () => ({
   appPaths: { get devControlFile() { return devControlFile; } },
 }));
+vi.mock('./window', () => ({ isQuitting: () => quitting }));
 vi.mock('./quitReason', () => ({ takeQuitReason: () => 'quit' }));
 vi.mock('./settingsStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./settingsStore')>()),
@@ -35,6 +37,7 @@ const { startDevControl, stopDevControl } = await import('./devControl');
 beforeEach(() => {
   vi.clearAllMocks();
   disarmProxyHandoff();
+  quitting = false;
   settings = normalizeSettings({ general: { confirmQuit: false } });
   tempDir = mkdtempSync(path.join(tmpdir(), 'spillway-quit-test-'));
   devControlFile = path.join(tempDir, 'dev-control.json');
@@ -59,6 +62,17 @@ describe('quit handoff intent and devControl auth', () => {
 
     // Storage move explicitly disables handoff even with relaunch: true.
     await requestQuit({ relaunch: true, confirmed: true, handoffProxy: false });
+    expect(consumeProxyHandoffIntent()).toBe(false);
+  });
+
+  it('ignores a Quit or Restart once shutdown has begun', async () => {
+    settings = normalizeSettings({ general: { confirmQuit: true } });
+    const { dialog } = await import('electron');
+    quitting = true;
+    await requestQuit({ relaunch: true });
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(relaunch).not.toHaveBeenCalled();
+    expect(quit).not.toHaveBeenCalled();
     expect(consumeProxyHandoffIntent()).toBe(false);
   });
 

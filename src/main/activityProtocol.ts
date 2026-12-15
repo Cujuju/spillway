@@ -8,7 +8,8 @@ import type { AccountedActivityEvent } from './usageLedger';
 /** Stored results for the batch's leading appends, in order; `error` is the first append that failed, which ends the batch. */
 export type AppendBatchResult = { stored: (StoredActivityEvent | null)[]; error?: string };
 export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'planMeasurements' | 'planWindows' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archiveSyncState' | 'archiveStorage' | 'databaseSpace' | 'archiveExportWarning' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
-  names: typeof conversationNames.names;
+  /** No abort signal: it cannot cross the worker boundary. */
+  names(sessionIds: unknown): ReturnType<typeof conversationNames.names>;
   /** Replies once expired requests are hidden; bounded steps delete them after the reply. */
   prune(): void;
   setRetention(days: number): void;

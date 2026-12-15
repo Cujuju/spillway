@@ -120,12 +120,14 @@ class ConversationNames {
   private claudeProjectDirs: string[] = [];
   private claudeDirsReadAt = 0;
 
-  async names(sessionIds: unknown): Promise<Record<string, string>> {
+  /** `signal` ends the lookup between sessions; an aborted call returns the names found so far. */
+  async names(sessionIds: unknown, signal?: AbortSignal): Promise<Record<string, string>> {
     if (!Array.isArray(sessionIds)) return {};
     const ids = sessionIds.filter((x): x is string => typeof x === 'string').slice(0, MAX_IDS_PER_CALL);
     await this.refreshTitles();
     const out: Record<string, string> = {};
     for (const sessionId of ids) {
+      if (signal?.aborted) break;
       const native = nativeConversationId(sessionId);
       if (!native) continue;
       const title = this.titles.get(native.id) ?? (native.client === 'claude' ? await this.claudeTitle(native.id) : null);

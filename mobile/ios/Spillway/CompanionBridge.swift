@@ -286,8 +286,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case .unreachable: "unreachable"
             case .success, nil: desktop.id == activeID ? "connected" : "standby"
             }
+            let status = DesktopStatusStore.status(desktop.id)
+            let details = DesktopList.Details(address: desktop.pairing.shownAddress, reachedAt: status?.reachedAt,
+                                              failure: status?.failure, about: status?.about)
             return DesktopList.Desktop(id: desktop.id, name: desktop.pairing.displayName, transport: desktop.pairing.transport,
-                                       state: state, local: localAddresses.contains(desktop.pairing.address))
+                                       state: state, local: localAddresses.contains(desktop.pairing.address), details: details)
         }
         defer { startPairing = false }
         return try json(DesktopList(desktops: list, canPair: page == bundledPage, startPairing: startPairing))
@@ -301,6 +304,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         let desktop = desktops.remove(at: index)
         try PairingStore.save(desktops)
         DesktopUICache.remove(desktop.id)
+        DesktopStatusStore.remove(desktop.id)
         // Best effort: stops the removed desktop restarting Live Activities on this phone.
         Task { [weak self] in
             _ = try? await self?.request(desktop.pairing, operation: .registerActivity(QuotaActivityController.optOut))
@@ -381,6 +385,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         try PairingStore.save(desktops)
         if let payload {
             results[pending.id] = .success
+            DesktopStatusStore.reached(pending.id, payload: payload)
             return (pending, payload)
         }
         let previousResult = results[pending.id]
@@ -429,10 +434,12 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
             learnLanRoute(Self.lanRoute(payload), address: ready.pairing.address)
             results[ready.id] = .success
+            DesktopStatusStore.reached(ready.id, payload: payload)
             return (ready, payload)
         } catch {
             if try PairingStore.desktop(ready.id) == ready {
                 results[ready.id] = (error as? CompanionError) == .rejected ? .rejected : .unreachable
+                DesktopStatusStore.failed(ready.id, error)
             }
             throw error
         }
@@ -482,6 +489,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 } catch CompanionError.rejected {
                     if (try? PairingStore.desktop(desktop.id)) == desktop {
                         results[desktop.id] = .rejected
+                        DesktopStatusStore.failed(desktop.id, CompanionError.rejected)
                     }
                 } catch {
                     continue
@@ -579,11 +587,15 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             break
         }
         request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw CompanionError.unavailable }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch let error as URLError where error.code != .cancelled { throw TransportFailure(error) }
+        guard let response = response as? HTTPURLResponse else { throw TransportFailure.invalid }
         if response.statusCode == 401 { throw CompanionError.rejected }
-        guard response.statusCode == 200, response.mimeType == "application/json",
-              let payload = String(data: data, encoding: .utf8) else { throw CompanionError.unavailable }
+        guard response.statusCode == 200 else { throw TransportFailure.status(response.statusCode) }
+        guard response.mimeType == "application/json", let payload = String(data: data, encoding: .utf8) else {
+            throw TransportFailure.invalid
+        }
         return payload
     }
 

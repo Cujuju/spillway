@@ -104,9 +104,9 @@ final class LocalNetwork {
                 }
             }
         }
-        guard let reply, reply.unsent != true else {
+        guard let reply, reply.unsent != true, reply.error == nil else {
             if generation == started { failed.insert(key(route, endpoint)) }
-            if reply == nil, operation.method != "GET" { throw CompanionError.unavailable }
+            if reply?.unsent != true, operation.method != "GET" { throw CompanionError.unavailable }
             return nil
         }
         if reply.status == 401 { throw CompanionError.rejected }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
+import { MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileDesktopInfo, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
 import { startMobileServer } from './mobileServer';
 
 const versionPattern = /^[0-9a-f]{64}$/;
@@ -158,5 +158,25 @@ describe('startMobileServer reset credits', () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'Pair with Spillway again.' });
     expect(spendReset).not.toHaveBeenCalled();
+  });
+});
+
+describe('startMobileServer desktop info', () => {
+  it('describes the desktop to each phone with its own pairing date', async () => {
+    const phones: Record<string, string> = { 'Bearer a': 'phone-a', 'Bearer b': 'phone-b' };
+    const pairedAt: Record<string, number> = { 'phone-a': 1, 'phone-b': 2 };
+    const about = (phoneId: string | null): MobileDesktopInfo => ({
+      app: 'Spillway Dev', dev: true, version: '0.1.2', build: 'abc1234', modified: false, machine: 'AMD', pairedAt: phoneId ? pairedAt[phoneId]! : null,
+    });
+    const callers = { authorize: (header: string) => phones[header] ?? false, confirm: async () => true };
+    const server = await startMobileServer(0, callers, async () => ({ fetchedAt: 0 }) as MobileSnapshot, undefined, undefined, undefined, about);
+    try {
+      const read = async (authorization: string) =>
+        (await (await fetch(`${server.url}${MOBILE_PATH}`, { headers: { authorization } })).json() as MobileSnapshot).desktop;
+      expect(await read('Bearer a')).toEqual(about('phone-a'));
+      expect(await read('Bearer b')).toEqual(about('phone-b'));
+    } finally {
+      await server.close();
+    }
   });
 });

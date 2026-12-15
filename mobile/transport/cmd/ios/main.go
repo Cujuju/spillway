@@ -90,7 +90,7 @@ func SpillwayTailcatForget(address *C.char) { tunnels.Forget(C.GoString(address)
 
 func encode(reply transport.Reply, err error) *C.char {
 	if err != nil {
-		return nil
+		reply = transport.Reply{Error: transport.FailureKind(err)}
 	}
 	output, _ := json.Marshal(reply)
 	return C.CString(string(output))

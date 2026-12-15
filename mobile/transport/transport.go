@@ -226,6 +226,29 @@ func validAddress(address string) error {
 type Reply struct {
 	Status int    `json:"status"`
 	Body   string `json:"body"`
+	// Error is a Failure* kind when no usable reply arrived; the phone shows it in connection details.
+	Error string `json:"error,omitempty"`
+}
+
+const (
+	FailureTimeout     = "timeout"
+	FailureUnreachable = "unreachable"
+	FailureInvalid     = "invalid"
+)
+
+var errInvalidReply = errors.New("invalid snapshot response")
+
+// FailureKind classifies a request error: a timeout, a reply that broke the protocol, or no connection.
+func FailureKind(err error) string {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, errInvalidReply):
+		return FailureInvalid
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return FailureTimeout
+	default:
+		return FailureUnreachable
+	}
 }
 
 // Operation is one companion API request, shared by every route to the desktop.
@@ -351,7 +374,7 @@ func send(ctx context.Context, transport *http.Transport, origin, token string, 
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxSnapshotBytes+1))
 	if err != nil || len(body) > maxSnapshotBytes || !json.Valid(body) {
-		return Reply{}, errors.New("invalid snapshot response")
+		return Reply{}, errInvalidReply
 	}
 	return Reply{Status: res.StatusCode, Body: string(body)}, nil
 }

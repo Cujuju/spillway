@@ -76,7 +76,7 @@ function startNormalApp(): void {
       { stopHistory, updateHistoryPrices },
       { exportUsage },
       { emailAccountMap, planAccounts },
-      { drainActivity },
+      { drainActivity, QUIT_DEADLINE_MS, settleWithin },
       { registerIpc, requestedStorageDestination },
       { restoreMobileAccess, stopMobileAccess },
       { startAgentApiService, stopAgentApiService },
@@ -254,6 +254,16 @@ function startNormalApp(): void {
       if (isQuitting()) return;
       if (confirmsSystemQuit()) return void requestQuit();
       markQuitting();
+      // Async so a throw in any step still reaches app.quit() below.
+      void shutDown().catch(console.error).finally(() => {
+        destroyTrays();
+        noticeOverlay.destroy();
+        shutdownDone = true;
+        app.quit();
+      });
+    });
+
+    async function shutDown(): Promise<void> {
       closeSplashWindow();
       stopAgentApiService();
       stopDevControl();
@@ -280,25 +290,20 @@ function startNormalApp(): void {
         stopDiagnosticExport(),
         stopMobileAccess(),
       ]);
-      void closing.then(async (results) => {
-        for (const result of results) if (result.status === 'rejected') console.error(result.reason);
-        const destination = requestedStorageDestination();
-        if (!destination) return;
-        const [drained] = results;
-        try {
-          if (drained.status !== 'fulfilled' || !drained.value || proxy.getStatus().pid !== null) {
-            throw new Error('Spillway could not close the activity database or proxy in time. Try moving the folder again after the restart.');
-          }
-          history.flush();
-          await activityStorage().schedule(destination);
-        } catch (error) { dialog.showErrorBox('Spillway could not move activity storage', String(error)); }
-      }).finally(() => {
-        destroyTrays();
-        noticeOverlay.destroy();
-        shutdownDone = true;
-        app.quit();
-      });
-    });
+      const results = await settleWithin(closing, QUIT_DEADLINE_MS);
+      if (!results) console.error('[quit] Shutdown deadline reached; exiting before every step finished.');
+      for (const result of results ?? []) if (result.status === 'rejected') console.error(result.reason);
+      const destination = requestedStorageDestination();
+      if (!destination) return;
+      const drained = results?.[0];
+      try {
+        if (drained?.status !== 'fulfilled' || !drained.value || proxy.getStatus().pid !== null) {
+          throw new Error('Spillway could not close the activity database or proxy in time. Try moving the folder again after the restart.');
+        }
+        history.flush();
+        await activityStorage().schedule(destination);
+      } catch (error) { dialog.showErrorBox('Spillway could not move activity storage', String(error)); }
+    }
 
     setHourCycle(systemHourCycle());
     let storageWarning: string | undefined;

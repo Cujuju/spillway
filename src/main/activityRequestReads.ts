@@ -142,8 +142,26 @@ export function requestPage(openDb: () => Db, query: ActivityPageQuery, shared =
   return { events: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: rows.length > ACTIVITY_PAGE_SIZE };
 }
 
+function mergeDaySummary(byDay: Map<string, DaySummaryRow>, day: string, requests: number, failed: number, newestId: number): void {
+  const existing = byDay.get(day);
+  if (existing) {
+    existing.requests += requests;
+    existing.failed += failed;
+    if (newestId > existing.newestId) existing.newestId = newestId;
+  } else byDay.set(day, { day, requests, failed, newestId });
+}
+
 function readDaySummaryRows(db: Db, scope: ActivityScope): DaySummaryRow[] {
-  const drive = !tempRequestsViewFor(db).exists.get() ? keyDrive(scope) : null;
+  if (tempRequestsViewFor(db).exists.get()) {
+    // Shared UNION ALL view cannot satisfy GROUP BY day from an index; stream and aggregate in JS.
+    const clause = scopeClause(scope);
+    const byDay = new Map<string, DaySummaryRow>();
+    const rows = db.prepare(`SELECT day, failed, id FROM requests WHERE ${retainedDaySql()}${clause ? ` AND ${clause.sql}` : ''}`)
+      .iterate(...(clause?.params ?? [])) as Iterable<{ day: string; failed: number; id: number }>;
+    for (const r of rows) mergeDaySummary(byDay, r.day, 1, r.failed, r.id);
+    return [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+  }
+  const drive = keyDrive(scope);
   if (drive) {
     // Per-key GROUP BY follows the index's day order; multi-key IN(...) would build a temp B-tree over every matching row.
     const rest = scopeClause(drive.rest);
@@ -155,14 +173,7 @@ function readDaySummaryRows(db: Db, scope: ActivityScope): DaySummaryRow[] {
     if (drive.keys.length === 1) return stmt.all(drive.keys[0]!, ...restParams) as DaySummaryRow[];
     const byDay = new Map<string, DaySummaryRow>();
     for (const key of drive.keys) {
-      for (const r of stmt.all(key, ...restParams) as DaySummaryRow[]) {
-        const existing = byDay.get(r.day);
-        if (existing) {
-          existing.requests += r.requests;
-          existing.failed += r.failed;
-          if (r.newestId > existing.newestId) existing.newestId = r.newestId;
-        } else byDay.set(r.day, { ...r });
-      }
+      for (const r of stmt.all(key, ...restParams) as DaySummaryRow[]) mergeDaySummary(byDay, r.day, r.requests, r.failed, r.newestId);
     }
     return [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   }

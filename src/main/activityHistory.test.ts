@@ -234,3 +234,39 @@ it('continues past tied timestamps and combines canaries, tests, coverage and re
   expect(history.coverage().clients).toMatchObject([{ requests: 1, viaProxy: 1 }]);
   expect(history.evalList()).toMatchObject([{ remote: true, annotation, replay: { comparison: 'pass' } }]);
 });
+
+it('aggregates shared daySummaries across local and remote rows without temp B-trees', async () => {
+  const { history, local, fake } = await pair();
+  const base = new Date(at);
+  const prevMs = new Date(base.getFullYear(), base.getMonth(), base.getDate() - 1, 12).getTime(), prevDay = localDay(prevMs);
+  local.append({ ...event('l1'), authIndex: 'a1' });
+  local.append({ ...event('l2', prevMs), authIndex: 'a2', failed: true });
+  fake.addRows([
+    row('request', 1, { ...event('r1'), authIndex: 'a2', failed: true }),
+    row('request', 2, { ...event('r2', prevMs), authIndex: 'a1' }),
+  ]);
+  await history.sync({}, []);
+  const db = history.log.db;
+  const origPrepare = db.prepare.bind(db);
+  const plans: string[] = [];
+  db.prepare = ((sql: string) => {
+    const stmt = origPrepare(sql);
+    if (/\bFROM requests\b/.test(sql)) {
+      const origIter = stmt.iterate.bind(stmt);
+      stmt.iterate = ((...args: unknown[]) => {
+        plans.push((origPrepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map((r) => r.detail).join('\n'));
+        return origIter(...args);
+      }) as typeof stmt.iterate;
+    }
+    return stmt;
+  }) as typeof db.prepare;
+  try {
+    for (const s of [scope, { accounts: ['a1', 'a2'], clients: null }]) {
+      expect(history.log.daySummaries(s).map((d) => [d.day, d.requests, d.failed])).toEqual([
+        [day, 2, 1], [prevDay, 2, 1],
+      ]);
+    }
+  } finally { db.prepare = origPrepare; }
+  expect(plans).toHaveLength(2);
+  for (const plan of plans) expect(plan).not.toContain('TEMP B-TREE');
+});

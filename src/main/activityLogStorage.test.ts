@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { dir, dbFile, legacyDir, secrets, localDay, activityLog, event, storedCount, summary, daysAgo } from './activityLog.fixture';
 
@@ -278,7 +278,8 @@ describe('all-days proxy pages and Antigravity attribution read through indexes'
     } finally { db.close(); }
   });
 
-  it('uses in-memory temp_store on keyed connections, preserves cache_size, and restores it after VACUUM', async () => {
+  it('uses in-memory temp_store on keyed connections, switches to FILE during VACUUM, and restores MEMORY even on failure', async () => {
+    const Database = (await import('better-sqlite3-multiple-ciphers')).default;
     const { openActivityDb, openKeyed } = await import('./activityDb');
     activityLog.append(event(daysAgo(0), { requestId: 'temp-store-check' }));
     activityLog.close();
@@ -288,13 +289,31 @@ describe('all-days proxy pages and Antigravity attribution read through indexes'
       expect(db.pragma('cache_size', { simple: true })).toBe(-16000);
       db.prepare("DELETE FROM meta WHERE key = 'incremental-vacuum-enabled'").run();
     } finally { db.close(); }
-    const migrated = openActivityDb(dbFile, secrets.databaseKey);
-    const reader = openKeyed(dbFile, secrets.databaseKey, { readonly: true });
+    const origExec = Database.prototype.exec;
+    const duringVacuum: unknown[] = [];
+    const execSpy = vi.spyOn(Database.prototype, 'exec').mockImplementation(function (this: typeof db, sql: string) {
+      if (sql === 'VACUUM') {
+        duringVacuum.push(this.pragma('temp_store', { simple: true }));
+        if (duringVacuum.length === 1) throw new Error('injected vacuum failure');
+      }
+      return origExec.call(this, sql);
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      expect(migrated.pragma('temp_store', { simple: true })).toBe(2);
-      expect(migrated.pragma('auto_vacuum', { simple: true })).toBe(2);
-      expect(reader.pragma('temp_store', { simple: true })).toBe(2);
-      expect(reader.pragma('cache_size', { simple: true })).toBe(-16000);
-    } finally { reader.close(); migrated.close(); }
+      const failed = openActivityDb(dbFile, secrets.databaseKey);
+      try {
+        expect(failed.pragma('temp_store', { simple: true })).toBe(2);
+        expect(failed.prepare("SELECT 1 FROM meta WHERE key = 'incremental-vacuum-enabled'").get()).toBeUndefined();
+      } finally { failed.close(); }
+      const migrated = openActivityDb(dbFile, secrets.databaseKey);
+      const reader = openKeyed(dbFile, secrets.databaseKey, { readonly: true });
+      try {
+        expect(duringVacuum).toEqual([1, 1]);
+        expect(migrated.pragma('temp_store', { simple: true })).toBe(2);
+        expect(migrated.pragma('auto_vacuum', { simple: true })).toBe(2);
+        expect(reader.pragma('temp_store', { simple: true })).toBe(2);
+        expect(reader.pragma('cache_size', { simple: true })).toBe(-16000);
+      } finally { reader.close(); migrated.close(); }
+    } finally { execSpy.mockRestore(); errSpy.mockRestore(); }
   });
 });

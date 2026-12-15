@@ -14,6 +14,7 @@ const isHidden = () => typeof document !== 'undefined' && document.hidden;
 
 export function createPlansReport(active: Accessor<boolean>): PlansReportState {
   const fetchedAt = createMemo(() => snapshot()?.fetchedAt);
+  const aliasesKey = createMemo(() => JSON.stringify(settings().activity.planAccountAliases));
   const [measurements, setMeasurements] = createSignal<PlanMeasurements | null | undefined>(undefined);
   const [totals, setTotals] = createSignal<ActivityDayTotal[] | null | undefined>(undefined);
   const [remotePending, setRemotePending] = createSignal(false);
@@ -148,8 +149,8 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     void loadTotals();
   });
 
-  // Refresh window estimates when a new quota reading lands, without discarding an in-flight load.
-  createEffect(on(fetchedAt, () => {
+  // Refresh window estimates when a new quota reading or manual account alias lands, without discarding an in-flight load.
+  createEffect(on([fetchedAt, aliasesKey], () => {
     if (active()) void loadMeasurements(false);
   }, { defer: true }));
 
@@ -164,6 +165,8 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     return planValueReport({
       summaries: current.summaries,
       source: current.source,
+      unmatched: current.unmatched,
+      sourceLabels: current.sourceLabels,
       accounts,
       spendByAuth: monthToDateByAuth([...dayTotals, ...current.remoteSpend], currentTime),
       overrides: settings().activity.planPrices,

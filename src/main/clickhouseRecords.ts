@@ -20,6 +20,7 @@ export const RECORD_SPECS: readonly RecordSpec[] = [
     record: "json_object('source',{r}.source,'provider',{r}.provider,'client',{r}.client,'matched',{r}.matched,'matchable',json_extract({r}.event,'$.sessionId') IS NOT NULL OR {r}.upstream_id IS NOT NULL)" },
   { kind: 'eval-replay', store: 'evals', table: 'eval_replays', key: '{r}.id', at: '{r}.at', trace: "''", record: '{r}.summary' },
   { kind: 'request-settings', store: 'requests', table: 'request_settings', key: '{r}.hash', at: '{r}.first_at', trace: "''", record: `json_object('hash',{r}.hash,'firstAt',{r}.first_at,'settings',${jsonOrText('{r}.settings')})` },
+  { kind: 'account-link', store: 'requests', table: 'account_links', key: '{r}.key', at: '{r}.updated_at', trace: "''", record: "json_object('provider',{r}.provider,'authIndex',{r}.auth_index,'credentialIdHash',{r}.credential_id,'accountKey',{r}.account_key)" },
   { kind: 'total', store: 'totals', table: 'activity_totals', key: '{r}.key', at: TOTAL_AT, trace: "''", record: `json_object('key',{r}.key,'total',json({r}.total))` },
   { kind: 'canary', store: 'drift', table: 'canary_results', key: '{r}.id', at: "json_extract({r}.result,'$.at')", trace: "''", record: '{r}.result' },
   { kind: 'thinking-test', store: 'evals', table: 'thinking_test_runs', key: '{r}.id', at: "json_extract({r}.test,'$.startedAt')", trace: "''", record: `json_object('id',{r}.id,'settingKey',{r}.setting_key,'test',json({r}.test))` },

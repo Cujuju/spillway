@@ -11,6 +11,7 @@ import { antigravityLogContext, antigravityOAuthTokenPath, clientLogKey, type Cl
 import { readAntigravityOAuthEmail } from './clientLogSync';
 import { connectionStatements } from './connectionStatements';
 import { matchLegacyUsage } from './legacyUsage';
+import { accountLinkKey, API_KEY_ACCOUNT, credentialIdHash, type PlanAccounts } from './planAccounts';
 import { markExpired, requestPrune } from './requestPrune';
 import { identityKey, reconcileUsage, rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { relinkRequestParents, relinkAntigravityAccounts, unattributedAntigravityCheckpoints } from './activityRelink';
@@ -18,6 +19,10 @@ import { relinkRequestParents, relinkAntigravityAccounts, unattributedAntigravit
 const conversationKey = (e: ActivityEvent) => `${e.sessionId}|${e.model}`;
 const statementsFor = connectionStatements({
   saveSettings: 'INSERT OR IGNORE INTO request_settings VALUES (?, ?, ?)',
+  upsertAccountLink: `INSERT INTO account_links (key, provider, auth_index, credential_id, account_key, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET credential_id = excluded.credential_id, account_key = excluded.account_key, updated_at = excluded.updated_at
+    WHERE credential_id IS NOT excluded.credential_id OR account_key IS NOT excluded.account_key`,
   checkpoint: 'SELECT state FROM client_log_checkpoints WHERE path = ?',
   changes: 'SELECT total_changes() AS n',
   saveCheckpoint: 'INSERT OR REPLACE INTO client_log_checkpoints VALUES (?, ?)',
@@ -44,6 +49,8 @@ export class ActivityRequestWriter {
   private conversationAccounts = new Map<string, string | null>();
   /** Maps `provider:email` (lowercased) to proxy credential `authIndex` for local-log attribution. */
   private accounts = new Map<string, string>();
+  /** Current live snapshot's unambiguous `accountLinkKey(provider, authIndex)` → stamped `accountKey`. Never uses stale history. */
+  private currentAuthLinks = new Map<string, string>();
   /** Child→parent links discovered from summary DBs; applied on append and backfilled once per new link. */
   private knownParents = new Map<string, string>();
 
@@ -67,8 +74,26 @@ export class ActivityRequestWriter {
     return changed;
   }
 
-  async setAccountMap(accounts: Record<string, string>, resolveAccount: (email: string) => string | null): Promise<boolean> {
+  private lookupAccountKey(provider: string, authIndex: string | null): string | undefined {
+    return authIndex ? this.currentAuthLinks.get(accountLinkKey(provider, authIndex)) : undefined;
+  }
+
+  async setAccountMap(accounts: Record<string, string>, resolveAccount: (email: string) => string | null, links?: PlanAccounts): Promise<boolean> {
     this.accounts = new Map(Object.entries(accounts).map(([k, v]) => [k.toLowerCase(), v]));
+    if (links) {
+      const now = new Date().toISOString();
+      const nextCurrent = new Map<string, string>();
+      this.db.transaction(() => {
+        for (const [id, entry] of Object.entries(links)) {
+          const key = accountLinkKey(entry.provider, entry.authIndex);
+          // Store only a SHA-256 digest of `id` so raw emails in auth filenames never enter ClickHouse.
+          const idHash = entry.key === null ? null : credentialIdHash(id);
+          this.statements.upsertAccountLink.run(key, entry.provider, entry.authIndex, idHash, entry.key, now);
+          nextCurrent.set(key, entry.key ?? API_KEY_ACCOUNT);
+        }
+      }).immediate();
+      this.currentAuthLinks = nextCurrent;
+    }
     if (![...this.accounts.keys()].some((k) => k.startsWith('antigravity:'))) return false;
     const bySession = new Map<string, string>();
     const checkpoints = unattributedAntigravityCheckpoints(this.db);
@@ -81,7 +106,10 @@ export class ActivityRequestWriter {
       if (authIndex) bySession.set(`agy:${session}`, authIndex);
     }
     if (bySession.size === 0) return false;
-    const changed = relinkAntigravityAccounts(this.db, bySession, () => this.totalsCache.bumpBucketWatermark());
+    const changed = relinkAntigravityAccounts(
+      this.db, bySession, () => this.totalsCache.bumpBucketWatermark(),
+      (authIndex) => this.lookupAccountKey('antigravity', authIndex),
+    );
     if (changed) {
       this.totalsCache.invalidate();
       this.conversationAccounts.clear();
@@ -158,7 +186,8 @@ export class ActivityRequestWriter {
     const { costUsd, uncachedCostUsd, requestSettings, ...details } = event;
     if (event.settingsHash && requestSettings) this.statements.saveSettings.run(event.settingsHash, JSON.stringify(requestSettings), event.at);
     const knownParent = !event.parentSessionId && event.sessionId ? this.knownParents.get(event.sessionId) ?? null : null;
-    const e = { ...details, ...normalizeTransport(event), effectiveModel: event.effectiveModel ?? null, reasoningEffort: event.reasoningEffort ?? null,
+    const accountKey = event.accountKey ?? this.lookupAccountKey(event.provider, event.authIndex);
+    const e = { ...details, ...(accountKey ? { accountKey } : {}), ...normalizeTransport(event), effectiveModel: event.effectiveModel ?? null, reasoningEffort: event.reasoningEffort ?? null,
       parentSessionId: event.parentSessionId ?? knownParent, sessionKind: knownParent ? 'subagent' : event.sessionKind ?? null,
       // Client logs carry timing only when the client measured it (Antigravity's step timestamps).
       latencyMs: event.latencyMs ?? null, ttftMs: event.ttftMs ?? null,
@@ -261,6 +290,7 @@ export class ActivityRequestWriter {
   close(): void {
     this.clearRelinks();
     this.checkpoints.clear();
+    this.currentAuthLinks.clear();
     // The next open may hold an unfinished prune or another file; its first append prunes again.
     this.prunedOn = '';
   }

@@ -2,9 +2,10 @@ import { activityRead, syncHistory, stopHistory, historyNames } from './historyS
 import { activityLog, activityImportState, priceCatalog } from './activityService';
 import { clickhouseActivityReader, withClickHousePaused } from './clickhouseService';
 import { withEvalDeletion } from './evalService';
-import { planAccounts } from './planAccounts';
+import { ambiguousPlanAccountKeys, planAccounts } from './planAccounts';
 import { history } from './historyStore';
 import { management } from './managementClient';
+import { getSettings } from './settingsStore';
 import { clearThinkingTests } from './thinkingTestService';
 import { usage } from './usagePoller';
 import type { QuotaContext } from './quotaValue';
@@ -44,13 +45,16 @@ export const activityHandlers = {
   activityPlanMeasurements: async (mode = 'full') => {
     const safeMode = mode === 'fast' || mode === 'refresh' ? mode : 'full';
     const remote = await clickhouseActivityReader.plans(Date.now(), safeMode);
+    const credentials = usage.latest()?.credentials ?? [];
     const context = quotaContext();
-    const accounts = planAccounts(usage.latest()?.credentials ?? []);
+    const accounts = planAccounts(credentials);
+    const ambiguousKeys = ambiguousPlanAccountKeys(credentials);
+    const aliases = getSettings().activity.planAccountAliases;
     if (remote.state === 'pending') {
-      const local = await activityLog.call('planMeasurements', context, accounts, { state: 'off' });
+      const local = await activityLog.call('planMeasurements', context, accounts, { state: 'off' }, aliases, ambiguousKeys);
       return { ...local, remotePending: true };
     }
-    const result = await activityLog.call('planMeasurements', context, accounts, remote);
+    const result = await activityLog.call('planMeasurements', context, accounts, remote, aliases, ambiguousKeys);
     return { ...result, remotePending: false };
   },
   activityPlanWindows: () => activityLog.call('planWindows', quotaContext()),

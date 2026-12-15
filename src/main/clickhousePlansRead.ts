@@ -1,6 +1,6 @@
 import type { HistorySample } from '@shared/types';
-import type { PlanAccounts } from './planAccounts';
-import type { PlanHistory, PlanRequest } from './planMeasurements';
+import { credentialIdHash, type PlanAccounts } from './planAccounts';
+import type { PlanAccountLinkRow, PlanHistory, PlanRequest } from './planMeasurements';
 
 /** Compact request rows are ~130 B each; 20k fits well below the 16 MiB response cap so most reads finish in one query. */
 export const PLAN_REQUEST_PAGE_CAP = 20_000;
@@ -82,7 +82,7 @@ function decodeWindowMap(raw: string, strict: boolean): HistorySample['used'] | 
 }
 
 function decodePlanRequest(parsed: unknown): TimedRow<PlanRequest> {
-  const row = requireArray(parsed, 18);
+  const row = requireArray(parsed, 20);
   const sourceId = requireString(row[0]);
   const ms = Number(row[1]);
   const rawSource = requireString(row[2]);
@@ -94,12 +94,17 @@ function decodePlanRequest(parsed: unknown): TimedRow<PlanRequest> {
   const model = effectiveModel || requireString(row[8]);
   if (!Number.isFinite(Date.parse(at)) || !provider || !authIndex) throw new Error('Invalid plan request');
   const tier = requireString(row[17]);
+  const sourceLabel = requireString(row[18]);
+  const accountKey = requireString(row[19]);
   return {
     ms,
     value: {
       sourceId,
+      sourceLabel: sourceLabel || null,
       source: rawSource === 'client-log' ? 'client-log' : 'proxy',
-      at, provider, requestId, authIndex, model,
+      at, provider, requestId, authIndex,
+      ...(accountKey ? { accountKey } : {}),
+      model,
       costUsd: optionalNonNegNumber(row[9]),
       latencyMs: optionalFiniteNumber(row[10]),
       inputTokens: optionalNonNegNumber(row[11]),
@@ -142,6 +147,22 @@ function decodeAccountLink(parsed: unknown): { sourceId: string; accounts: PlanA
   return accounts ? { sourceId, accounts } : null;
 }
 
+function decodeAccountLinkRecord(parsed: unknown): PlanAccountLinkRow | null {
+  const row = requireRow(parsed);
+  const sourceId = requireString(row.source_id);
+  const raw = requireString(row.record_json);
+  if (!raw) return null;
+  const record = requireRow(JSON.parse(raw));
+  const provider = requireString(record.provider);
+  const authIndex = requireString(record.authIndex);
+  if (!provider || !authIndex) return null;
+  const key = record.accountKey === null || record.accountKey === undefined ? null : requireString(record.accountKey);
+  const rawHash = typeof record.credentialIdHash === 'string' && record.credentialIdHash ? record.credentialIdHash : null;
+  const legacyId = typeof record.credentialId === 'string' && record.credentialId ? record.credentialId : null;
+  const idHash = rawHash ?? (legacyId ? credentialIdHash(legacyId) : null);
+  return { sourceId, provider, authIndex, key, credentialIdHash: idHash };
+}
+
 const requestSql = (table: string, sourcePredicate: string) => `SELECT source_id, toUnixTimestamp64Milli(at) AS ms,
   JSONExtractString(record_json, 'source'),
   JSONExtractString(record_json, 'at'),
@@ -158,9 +179,11 @@ const requestSql = (table: string, sourcePredicate: string) => `SELECT source_id
   JSONExtract(record_json, 'cacheWriteTokens', 'Nullable(Float64)'),
   JSONExtract(record_json, 'cacheWrite1hTokens', 'Nullable(Float64)'),
   JSONExtract(record_json, 'cacheWriteLongTokens', 'Nullable(Float64)'),
-  JSONExtractString(record_json, 'tier')
+  JSONExtractString(record_json, 'tier'),
+  source_label,
+  JSONExtractString(record_json, 'accountKey')
 FROM (
-SELECT at, seq, source_id, record_key, record_json FROM ${table}
+SELECT at, seq, source_id, source_label, record_key, record_json FROM ${table}
 WHERE kind = {kind:String} AND ${AT_RANGE} AND ${sourcePredicate}
 ORDER BY seq DESC LIMIT 1 BY source_id, record_key, at
 )
@@ -179,12 +202,20 @@ ORDER BY seq DESC LIMIT 1 BY source_id, record_key
 )
 ORDER BY at DESC LIMIT {limit:UInt64} FORMAT JSONCompactEachRow`;
 
-const linkSql = (table: string) => `SELECT DISTINCT source_id, JSONExtractRaw(record_json, 'accounts') AS accounts FROM (
+const linkSql = (table: string, sourceFilter: string) => `SELECT DISTINCT source_id, JSONExtractRaw(record_json, 'accounts') AS accounts FROM (
 SELECT at, seq, source_id, record_key, record_json FROM ${table}
-WHERE kind = {kind:String} AND ${AT_RANGE} AND source_id != {local:String}
+WHERE kind = {kind:String} AND ${AT_RANGE}${sourceFilter}
 ORDER BY seq DESC LIMIT 1 BY source_id, record_key
 )
 WHERE JSONHas(record_json, 'accounts')
+LIMIT {limit:UInt64} FORMAT JSONEachRow`;
+
+/** Durable account links exported under the requests store: keeps the active link before `start` plus any in-window changes. */
+const accountLinkSql = (table: string, sourceFilter: string) => `SELECT DISTINCT source_id, record_json FROM (
+SELECT at, seq, source_id, record_key, record_json FROM ${table}
+WHERE kind = {kind:String} AND at < fromUnixTimestamp64Milli({to:Int64})${sourceFilter}
+ORDER BY seq DESC LIMIT 1 BY source_id, record_key, if(at >= fromUnixTimestamp64Milli({start:Int64}), seq, toUInt64(0))
+)
 LIMIT {limit:UInt64} FORMAT JSONEachRow`;
 
 /** Splits a dense range into disjoint sub-intervals so ClickHouse scans each granule once instead of O(N²). */
@@ -258,23 +289,32 @@ export async function readPlanHistory(
   const remoteRequestSql = requestSql(table, 'source_id != {local:String}');
   const localRequestSql = requestSql(table, 'source_id = {local:String}');
   const samplesQuery = sampleSql(table);
-  const linksQuery = linkSql(table);
   const localExpiredTo = Math.min(localCutoff, now);
+  // Cover expired local requests back to `start` (month start or 14d cutoff) so relinked earlier-month local spend is not missed.
+  const needsLocalExpired = localExpiredTo > start;
+  const linkSourceFilter = needsLocalExpired ? '' : ' AND source_id != {local:String}';
+  const linksQuery = linkSql(table, linkSourceFilter);
+  const accountLinksQuery = accountLinkSql(table, linkSourceFilter);
+  const linkSourceParams: Record<string, string | number> = needsLocalExpired ? {} : { local: localSource };
 
-  const [remoteRequests, localRequests, samples, rawLinks] = await Promise.all([
+  const [remoteRequests, localRequests, samples, rawSampleLinks, rawAccountLinks] = await Promise.all([
     readPlanRange(start, now, requestCap, budget, signal, (sliceFrom, sliceTo, limit) =>
       query(remoteRequestSql, { kind: 'request', from: sliceFrom, to: sliceTo, local: localSource, limit }, decodePlanRequest)),
-    localExpiredTo > from
-      ? readPlanRange(from, localExpiredTo, requestCap, budget, signal, (sliceFrom, sliceTo, limit) =>
+    needsLocalExpired
+      ? readPlanRange(start, localExpiredTo, requestCap, budget, signal, (sliceFrom, sliceTo, limit) =>
           query(localRequestSql, { kind: 'request', from: sliceFrom, to: sliceTo, local: localSource, limit }, decodePlanRequest))
       : Promise.resolve<PlanRequest[]>([]),
     readPlanRange(from, now, sampleCap, budget, signal, (sliceFrom, sliceTo, limit) =>
       query(samplesQuery, { kind: 'usage-sample', from: sliceFrom, to: sliceTo, local: localSource, limit }, decodePlanSample)),
-    query(linksQuery, { kind: 'usage-sample', from: start, to: now, local: localSource, limit: PLAN_LINK_CAP + 1 }, decodeAccountLink),
+    query(linksQuery, { kind: 'usage-sample', from: start, to: now, ...linkSourceParams, limit: PLAN_LINK_CAP + 1 }, decodeAccountLink),
+    query(accountLinksQuery, { kind: 'account-link', start, to: now, ...linkSourceParams, limit: PLAN_LINK_CAP + 1 }, decodeAccountLinkRecord),
   ]);
 
-  if (rawLinks.length > PLAN_LINK_CAP) throw new PlanReadFailure('Too many remote account mappings');
-  const accountLinks = rawLinks.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  if (rawSampleLinks.length > PLAN_LINK_CAP || rawAccountLinks.length > PLAN_LINK_CAP) {
+    throw new PlanReadFailure('Too many remote account mappings');
+  }
+  const accountLinks = rawSampleLinks.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  const accountLinkRows = rawAccountLinks.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   const requests = localRequests.length ? [...remoteRequests, ...localRequests] : remoteRequests;
-  return { localSource, from, requests, samples, accountLinks };
+  return { localSource, from, requests, samples, accountLinks, accountLinkRows };
 }

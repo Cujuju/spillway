@@ -64,7 +64,12 @@ export function unattributedAntigravityCheckpoints(db: Db): { path: string }[] {
 }
 
 /** `bySession` maps `agy:<conversation>` to its login's account; `:agent:` child sessions (compaction) share their conversation's. */
-export function relinkAntigravityAccounts(db: Db, bySession: ReadonlyMap<string, string>, bumpBucketWatermark: () => number): boolean {
+export function relinkAntigravityAccounts(
+  db: Db,
+  bySession: ReadonlyMap<string, string>,
+  bumpBucketWatermark: () => number,
+  accountKeyOf?: (authIndex: string) => string | undefined,
+): boolean {
   const accountOf = (sessionId: unknown) => typeof sessionId === 'string' ? bySession.get(normalizedSession(sessionId)!) : undefined;
   return db.transaction(() => {
     let updated = false;
@@ -73,7 +78,8 @@ export function relinkAntigravityAccounts(db: Db, bySession: ReadonlyMap<string,
       const e = JSON.parse(row.event) as Record<string, unknown>;
       const authIndex = accountOf(e.sessionId);
       if (!authIndex) continue;
-      updateReq.run(JSON.stringify({ ...e, authIndex }), row.id);
+      const accountKey = typeof e.accountKey === 'string' ? e.accountKey : accountKeyOf?.(authIndex);
+      updateReq.run(JSON.stringify({ ...e, authIndex, ...(accountKey ? { accountKey } : {}) }), row.id);
       updated = true;
     }
     const identityRows = db.prepare("SELECT * FROM usage_identities WHERE provider = 'antigravity' AND source = 'client-log' AND json_extract(event, '$.authIndex') IS NULL").all() as IdentityRow[];

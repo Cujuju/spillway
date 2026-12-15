@@ -12,7 +12,7 @@ import { DEFAULT_CLICKHOUSE_CONFIG } from '@shared/clickhouse';
 import { ACTIVITY_PAGE_SIZE, type ActivityEvent } from '@shared/types';
 import { startDemoClickHouse, type DemoClickHouseRow } from '../../scripts/demo/clickhouse.mts';
 import { ActivityLog, oldestKeptDay } from './activityStore';
-import { planAccounts } from './planAccounts';
+import { credentialIdHash, planAccounts } from './planAccounts';
 import { parseActivityEvent } from './sse';
 
 const mock = vi.hoisted(() => ({ log: null as ActivityLog | null }));
@@ -78,7 +78,7 @@ it('reads other machines and only pre-retention local requests for Plans, keepin
   expect(result).toMatchObject({ state: 'ok', localSource: sourceId, requests: [{ requestId: 'new' }, { requestId: 'expired' }],
     samples: [{ sourceId: 'first-source' }] });
   expect(await reader().plans(now)).toEqual(result);
-  expect(fake.requests).toHaveLength(4);
+  expect(fake.requests).toHaveLength(5);
   expect(fake.requests.every(r => r.sql.startsWith('SELECT'))).toBe(true);
 });
 
@@ -88,7 +88,7 @@ it('skips querying the local source when local retention covers the 14-day quota
   const now = Date.now();
   const result = await reader().plans(now);
   expect(result).toMatchObject({ state: 'ok', requests: [], samples: [] });
-  expect(fake.requests).toHaveLength(3);
+  expect(fake.requests).toHaveLength(4);
   expect(fake.requests.every(r => r.sql.includes('source_id != {local:String}'))).toBe(true);
 });
 
@@ -234,6 +234,47 @@ it('uses early-month login links for the projection only when the remote machine
     credentials: [{ ...account, planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }], samples: [],
   }, planAccounts([account]), await reader().plans(now));
   expect(result).toMatchObject({ source: 'ok', summaries: [], remoteSpend: [{ authIndex: 'desk', costUsd: 5 }] });
+});
+
+it('matches remote requests and legacy usage samples through earlier durable account-link records and stamped accountKey', async () => {
+  enable();
+  const now = new Date(2026, 10, 25).getTime();
+  const earlierMonth = new Date(2026, 9, 10).getTime();
+  const recent = now - 60_000;
+  const account = { provider: 'codex', id: 'desktop', email: 'person@example.org', authIndex: 'desk' };
+  const remoteLink = planAccounts([{ ...account, id: 'laptop', authIndex: 'mobile' }])['laptop']!;
+  fake.addRows([
+    fact('account-link', earlierMonth, 1, { provider: 'codex', authIndex: 'mobile', credentialIdHash: credentialIdHash('laptop'), accountKey: remoteLink.key }, '["codex","mobile"]'),
+    fact('usage-sample', recent - 30_000, 2, { at: instant(recent - 30_000), used: { laptop: { secondary: 10 } } }, 's1'),
+    fact('usage-sample', recent, 3, { at: instant(recent), used: { laptop: { secondary: 20 } } }, 's2'),
+    { ...fact('request', recent - 15_000, 4, { ...event(recent - 15_000, 'via-link', { authIndex: 'mobile' }), costUsd: 10 }, 'r1'), source_label: 'Work Mac' },
+    { ...fact('request', recent - 10_000, 5, { ...event(recent - 10_000, 'via-stamp', { authIndex: 'stamped-only', accountKey: remoteLink.key! }), costUsd: 5 }, 'r2'), source_label: 'Work Mac' },
+  ]);
+  const history = await reader().plans(now);
+  expect(history).toMatchObject({ state: 'ok' });
+  if (history.state === 'ok') {
+    expect(history.requests.find((r) => r.requestId === 'via-link')?.sourceLabel).toBe('Work Mac');
+    expect(history.requests.find((r) => r.requestId === 'via-stamp')?.accountKey).toBe(remoteLink.key);
+  }
+  const result = mock.log!.planMeasurements({
+    credentials: [{ ...account, planLabel: 'Pro', windows: [{ key: 'secondary', durationMs: WEEK_MS, scoped: false }] }],
+    samples: [],
+  }, planAccounts([account]), history);
+  expect(result).toMatchObject({ source: 'ok', unmatched: [], remoteSpend: [{ authIndex: 'desk', costUsd: 15 }] });
+  expect(result.summaries[0]!.estimate).toMatchObject({ usdPerFull: 150, observedUsd: 15, observedPercent: 10 });
+});
+
+it('reads expired local requests earlier in the month than the 14-day quota cutoff', async () => {
+  await mock.log!.setRetention(14);
+  enable();
+  const { sourceId } = mock.log!.activityOlderBoundaries();
+  const now = new Date(2026, 10, 25, 12, 0, 0).getTime();
+  const earlyMonth = new Date(2026, 10, 3, 12, 0, 0).getTime();
+  fake.addRows([
+    fact('request', earlyMonth, 1, { ...event(earlyMonth, 'early-local', { authIndex: 'old-local' }), costUsd: 17 }, 'e1', sourceId),
+  ]);
+  const history = await reader().plans(now);
+  expect(history).toMatchObject({ state: 'ok', requests: [expect.objectContaining({ requestId: 'early-local', sourceId })] });
 });
 
 it('leaves the destination untouched when export is off or a query is malformed', async () => {

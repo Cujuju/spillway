@@ -2,6 +2,7 @@
 import { normalizeCanary } from './canary';
 import { normalizeActivityBoard } from './activityBoard';
 import { normalizeThinkingBoard } from './thinkingBoard';
+import { parsePlanAccountAliasKey } from './planValue';
 import { DEFAULT_NOTICE_CONFIG, normalizeNoticeConfig } from '@cujuju/electron-notices';
 import { THEME_CHOICES } from './themes';
 import { UPDATE_CHANNELS } from './updateFeed';
@@ -56,6 +57,9 @@ const stringRecord = (v: unknown): Record<string, string> =>
 const normalizePlanPrices = (v: unknown): Record<string, number> =>
   Object.fromEntries(Object.entries(obj(v)).filter((e): e is [string, number] =>
     typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] >= 0));
+const normalizePlanAccountAliases = (v: unknown): Record<string, string> =>
+  Object.fromEntries(Object.entries(obj(v)).filter((e): e is [string, string] =>
+    typeof e[1] === 'string' && e[1].length > 0 && parsePlanAccountAliasKey(e[0]) !== null));
 
 function normalizeTrayItem(v: unknown): TrayIconSpec | null {
   const o = obj(v);
@@ -150,6 +154,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       compareBaseline: typeof a.compareBaseline === 'string' ? a.compareBaseline : null,
       thinkingBoard: normalizeThinkingBoard(a.thinkingBoard),
       planPrices: normalizePlanPrices(a.planPrices),
+      planAccountAliases: normalizePlanAccountAliases(a.planAccountAliases),
     },
     mobile: {
       activityRelayUrl: normalizeActivityRelayUrl(m.activityRelayUrl) ?? d.mobile.activityRelayUrl,

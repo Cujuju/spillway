@@ -5,7 +5,7 @@ import { zstdDecompressSync } from 'node:zlib';
 // DESCRIBE types as ClickHouse 26 prints them: named tuples span lines.
 const CLICKHOUSE_COLUMNS = { schema_version: 'UInt16', source_id: 'String', source_label: 'LowCardinality(String)', seq: 'UInt64', kind: 'LowCardinality(String)', record_key: 'String', trace_id: 'String', thread_id: 'String', at: "DateTime64(3, 'UTC')", capture_state: 'LowCardinality(String)', content_policy: 'LowCardinality(String)', request_pieces: 'Array(Tuple(\n    piece_seq UInt64,\n    offset UInt32,\n    length UInt32))', response: 'String', frames_json: 'String', record_json: 'String' };
 const CLICKHOUSE_PIECE_COLUMNS = { source_id: 'String', thread_id: 'String', seq: 'UInt64', at: "DateTime64(3, 'UTC')", bytes: 'String' };
-export interface DemoClickHouseRow { source_id: string; seq: number; kind: string; at: string; record_key: string; trace_id?: string; record_json: string; capture_state?: string; content_policy?: string; schema_version?: number; request_pieces?: { piece_seq: string | number; offset: number; length: number }[] }
+export interface DemoClickHouseRow { source_id: string; source_label?: string; seq: number; kind: string; at: string; record_key: string; trace_id?: string; record_json: string; capture_state?: string; content_policy?: string; schema_version?: number; request_pieces?: { piece_seq: string | number; offset: number; length: number }[] }
 interface DemoClickHousePiece { source_id: string; thread_id: string; seq: number | string; at: string; bytes: string | Buffer }
 
 function readRawPieces(body: Buffer): DemoClickHousePiece[] {
@@ -69,13 +69,42 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
   const planRequests = sql.startsWith("SELECT source_id, toUnixTimestamp64Milli(at) AS ms,\n  JSONExtractString(record_json, 'source'),");
   const planSamples = sql.startsWith("SELECT source_id, toUnixTimestamp64Milli(at) AS ms,\n  JSONExtractString(record_json, 'at'),\n  JSONExtractRaw(record_json, 'used'),");
   const planLinks = sql.startsWith("SELECT DISTINCT source_id, JSONExtractRaw(record_json, 'accounts') AS accounts FROM (\n");
+  const planAccountLinks = sql.startsWith('SELECT DISTINCT source_id, record_json FROM (\n');
   const compact = planRequests || planSamples;
   const group = sql.startsWith("SELECT formatDateTime(at, '%F', {zone:String}) AS day,") && sql.includes('GROUP BY day, authIndex, client, source, reasoningEffort, failed');
   const records = sql.startsWith('SELECT record_json FROM (\n') && sql.includes('ORDER BY at DESC, seq DESC, source_id, record_key');
   const exists = /^SELECT 1 AS present FROM `\w+`\.`\w+_facts`\n/.test(sql);
   const kind = params.get('param_kind');
-  const from = Number(params.get('param_from')), to = Number(params.get('param_to')), limit = Number(params.get('param_limit'));
+  const limit = Number(params.get('param_limit'));
   const suffix = compact ? 'LIMIT {limit:UInt64} FORMAT JSONCompactEachRow' : 'LIMIT {limit:UInt64} FORMAT JSONEachRow';
+  if (planAccountLinks) {
+    const start = Number(params.get('param_start')), to = Number(params.get('param_to'));
+    const remoteOnly = sql.includes('AND source_id != {local:String}');
+    const local = params.get('param_local');
+    if (kind !== 'account-link' || !sql.endsWith(suffix) || !Number.isFinite(start) || !Number.isFinite(to) || !Number.isSafeInteger(limit) || limit < 1) return;
+    const latest = new Map<string, DemoClickHouseRow>();
+    for (const row of facts) {
+      if (row.kind !== 'account-link') continue;
+      if (remoteOnly && row.source_id === local) continue;
+      const ms = atMs(row.at);
+      if (ms >= to) continue;
+      const bucket = ms >= start ? row.seq : 0;
+      const key = JSON.stringify([row.source_id, row.record_key, bucket]);
+      const prev = latest.get(key);
+      if (!prev || row.seq > prev.seq) latest.set(key, row);
+    }
+    const seen = new Set<string>();
+    const out: { source_id: string; record_json: string }[] = [];
+    for (const row of latest.values()) {
+      const dedupeKey = `${row.source_id}\0${row.record_json}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      out.push({ source_id: row.source_id, record_json: row.record_json });
+      if (out.length >= limit) break;
+    }
+    return asLines(out);
+  }
+  const from = Number(params.get('param_from')), to = Number(params.get('param_to'));
   if (!sql.includes('WHERE kind = {kind:String} AND at >= fromUnixTimestamp64Milli({from:Int64}) AND at < fromUnixTimestamp64Milli({to:Int64})')
     || !sql.endsWith(suffix) || !params.has('param_from') || !params.has('param_to')
     || !Number.isFinite(from) || !Number.isFinite(to) || !Number.isSafeInteger(limit) || limit < 1
@@ -124,7 +153,7 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
       }));
     }
     const out: unknown[][] = [];
-    for (const { record_json, source_id, at } of sorted) {
+    for (const { record_json, source_id, source_label, at } of sorted) {
       const e = JSON.parse(record_json) as Record<string, unknown>;
       const authIndex = strJsonField(e, 'authIndex'), provider = strJsonField(e, 'provider'), reqAt = strJsonField(e, 'at');
       if (!authIndex || !provider || !reqAt) continue;
@@ -135,6 +164,8 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
         numJsonField(e, 'inputTokens'), numJsonField(e, 'outputTokens'), numJsonField(e, 'cachedTokens'),
         numJsonField(e, 'cacheWriteTokens'), numJsonField(e, 'cacheWrite1hTokens'), numJsonField(e, 'cacheWriteLongTokens'),
         strJsonField(e, 'tier'),
+        source_label ?? '',
+        strJsonField(e, 'accountKey'),
       ]);
       if (out.length >= limit) break;
     }

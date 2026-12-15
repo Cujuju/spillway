@@ -70,10 +70,49 @@ export const QUOTA_HISTORY_DAYS = 14;
 
 export type PlanMeasurementsMode = 'fast' | 'full' | 'refresh';
 
+/** Sentinel alias target: exclude this remote (source, provider, authIndex) from Plans without warning. */
+export const PLAN_ALIAS_IGNORE = '__ignore__';
+/** Key for manual ClickHouse account aliases: uniquely identifies one remote credential slot (or one stamped digest within a reused slot). */
+export const planAccountAliasKey = (sourceId: string, provider: string, authIndex: string, accountKey?: string): string =>
+  accountKey ? JSON.stringify([sourceId, provider, authIndex, accountKey]) : JSON.stringify([sourceId, provider, authIndex]);
+
+export function parsePlanAccountAliasKey(key: string): { sourceId: string; provider: string; authIndex: string; accountKey?: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (!Array.isArray(parsed) || (parsed.length !== 3 && parsed.length !== 4)) return null;
+    const [sourceId, provider, authIndex, accountKey] = parsed;
+    if (typeof sourceId !== 'string' || typeof provider !== 'string' || typeof authIndex !== 'string' || !sourceId || !provider || !authIndex) return null;
+    if (parsed.length === 4 && (typeof accountKey !== 'string' || !accountKey)) return null;
+    return parsed.length === 4 ? { sourceId, provider, authIndex, accountKey: accountKey as string } : { sourceId, provider, authIndex };
+  } catch {
+    return null;
+  }
+}
+
+export type UnmatchedAccountReason = 'no-links' | 'unlisted-auth' | 'ambiguous';
+
+export interface UnmatchedPlanAccount {
+  sourceId: string;
+  sourceLabel: string | null;
+  provider: string;
+  authIndex: string;
+  /** Present when matching failed on a specific stamped digest within a reused slot. */
+  accountKey?: string;
+  requests: number;
+  lastSeenAt: string;
+  reason: UnmatchedAccountReason;
+  /** When set (stamped duplicate local login), manual aliases are restricted to these local credential IDs or ignore. */
+  allowedAccountIds?: string[];
+}
+
 export interface PlanMeasurements {
   summaries: QuotaWindowSummary[];
   source: 'off' | 'ok' | 'unavailable' | 'partial';
   remoteSpend: { day: string; authIndex: string; costUsd: number }[];
+  /** ClickHouse request groups that could not be matched to a local subscription account. */
+  unmatched?: UnmatchedPlanAccount[];
+  /** Human-readable source labels observed in ClickHouse, keyed by sourceId. */
+  sourceLabels?: Record<string, string>;
   /** True when local measurements returned immediately while ClickHouse history is loading in the background. */
   remotePending?: boolean;
 }
@@ -83,6 +122,8 @@ export interface PlanValueReport {
   groups: PlanValueGroup[];
   total: PlanValueTotals;
   month: { from: number; to: number };
+  unmatched: UnmatchedPlanAccount[];
+  sourceLabels: Record<string, string>;
 }
 
 /** A full day of spend before extrapolating, so the month's first hours don't project wildly. */
@@ -153,6 +194,8 @@ function planTotals(rows: readonly PlanValueRow[]): PlanValueTotals {
 export function planValueReport(input: {
   summaries: readonly QuotaWindowSummary[];
   source?: PlanMeasurements['source'];
+  unmatched?: readonly UnmatchedPlanAccount[];
+  sourceLabels?: Readonly<Record<string, string>>;
   accounts: readonly PlanAccountInput[];
   spendByAuth: ReadonlyMap<string, number>;
   overrides: Readonly<Record<string, number>>;
@@ -218,5 +261,12 @@ export function planValueReport(input: {
     if (b.planLabel === null) return -1;
     return a.planLabel.localeCompare(b.planLabel);
   });
-  return { source: input.source ?? 'off', groups, total: planTotals(groups.flatMap((group) => group.rows)), month };
+  return {
+    source: input.source ?? 'off',
+    groups,
+    total: planTotals(groups.flatMap((group) => group.rows)),
+    month,
+    unmatched: [...(input.unmatched ?? [])],
+    sourceLabels: { ...(input.sourceLabels ?? {}) },
+  };
 }

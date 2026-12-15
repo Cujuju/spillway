@@ -7,7 +7,7 @@
   "jsPlugins": [{ "name": "budget", "specifier": "eslint-plugin-comment-budget" }],
   "options": { "typeAware": true },
   // Mirrors .comment-budget.json "ignore".
-  "ignorePatterns": ["**/node_modules/**", "**/out/**", "**/dist/**", "**/release/**", "**/*.d.ts", "**/.*/**", "**/.*", "resources/**"],
+  "ignorePatterns": ["**/node_modules/**", "**/out/**", "**/dist/**", "**/release/**", "**/*.d.ts", "**/.*/**", "**/.*", "resources/**", "solidjs-toolkit/**"],
   "overrides": [
     {
       // Comment budget: 30 words a block (.comment-budget.json).

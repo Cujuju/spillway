@@ -287,9 +287,9 @@ export class ClickHouseStore implements ArchiveFactSink {
     if (fingerprint !== destination || destination !== clickhouseDestination(this.config()) || !Number.isSafeInteger(seq) || seq < 0) return;
     const freed = this.db.transaction(() => {
       const s = statementsFor(this.db), cdcIds = localPieceIds(sentCdc);
-      s.markSent.run(JSON.stringify(localPieceIds(sent)));
-      s.markSentRaw.run(JSON.stringify(localPieceIds(sentRaw)));
-      s.markCdcSent.run(JSON.stringify(cdcIds));
+      for (const [mark, ids] of [[s.markSent, localPieceIds(sent)], [s.markSentRaw, localPieceIds(sentRaw)], [s.markCdcSent, cdcIds]] as const) {
+        if (ids.length) mark.run(JSON.stringify(ids));
+      }
       const deleted = this.db.prepare('DELETE FROM clickhouse_outbox WHERE seq<=?').run(seq).changes;
       let clearedCdc = 0;
       if (!this.db.prepare('SELECT 1 FROM clickhouse_outbox WHERE content IS NOT NULL LIMIT 1').get()) {

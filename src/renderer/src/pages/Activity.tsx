@@ -1,6 +1,8 @@
 import '../styles/activityScope.css';
+import { addCounts } from '@shared/activityCounts';
+import { bucketKey } from '../activityBucketStore';
 import { ActivityImport } from '../components/ActivityImport';
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
 import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, type TimeFrame } from '../components/ActivityScopeLine';
 import { DEFAULT_TRACE_FILTERS, TraceLimitNote, type TraceFilters } from '../components/TraceScopeParts';
@@ -53,7 +55,47 @@ const DEFAULT_DRIFT_CUSTOM_DAYS = 45;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const lastDays = (days: number): CustomRange => ({ from: dayText(Date.now() - (days - 1) * DAY_MS), to: dayText(Date.now()) });
 
+// Match the live report cadence. The worker only requests new sequences after the first read.
+const HISTORY_REFRESH_MS = 60_000;
+
 export function Activity() {
+  const [history, setHistory] = createSignal<Awaited<ReturnType<typeof window.api.activityHistory>>>();
+  const buckets = createMemo(() => {
+    const read = history();
+    const local = activityBuckets();
+    if (read?.state !== 'ok' || !read.buckets.length) return local;
+    const combined = new Map(local.map(b => [bucketKey(b), b]));
+    for (const remote of read.buckets) {
+      const key = bucketKey(remote), previous = combined.get(key);
+      const next = previous ? { ...previous } : remote;
+      if (previous) addCounts(next, remote);
+      if (next.requests > 0) combined.set(key, next);
+      else combined.delete(key);
+    }
+    return [...combined.values()];
+  });
+  onMount(() => {
+    let loading = false, disposed = false;
+    const sync = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const read = await window.api.activityHistory();
+        if (!disposed) setHistory(read);
+      } catch {
+        if (!disposed) setHistory({ state: 'unavailable', error: 'Could not refresh activity history.' });
+      } finally { loading = false; }
+    };
+    const refresh = () => void sync();
+    refresh();
+    const timer = setInterval(refresh, HISTORY_REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    onCleanup(() => {
+      disposed = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    });
+  });
   const [view, setView] = persistedSignal('activity.view', 'overview', VIEWS.map((v) => v.value));
   const [filter, setFilter] = persistedSignal<RequestFilter>('activity.filter', 'all', FILTERS);
   const [accounts, setAccounts] = persistedSignal<AccountScope>('activity.accounts', null, isKeyScope);
@@ -80,12 +122,12 @@ export function Activity() {
   const [placingThinking, setPlacingThinking] = createSignal<PendingThinkingTile | null>(null);
   onCleanup(subscribeActivityBuckets());
   const scope = createMemo<ActivityScope>(() => ({ accounts: accounts(), clients: clients(), source: source(), efforts: effort() === ANY_EFFORT ? null : [effort()] }));
-  const earliest = createMemo(() => activityBuckets().reduce<number | null>((min, r) => (min === null || r.start < min ? r.start : min), null));
+  const earliest = createMemo(() => buckets().reduce<number | null>((min, r) => (min === null || r.start < min ? r.start : min), null));
   const overviewSpan = createMemo(() => rangeSpan(range(), now(), custom(), earliest()));
   createEffect(() => holdActivityDays(daysToFetch(range(), overviewSpan(), now())));
   // Reports compute the span at emit time so live refreshes include requests after the last minute tick.
   const currentOverviewSpan = () => rangeSpan(range(), Date.now(), custom(), earliest());
-  const baseRangeKey = createMemo(() => (range() === 'custom' ? `custom:${custom().from}:${custom().to}` : range()));
+  const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state]));
   const overviewRangeKey = createMemo(() => (range() === 'all' ? `all:${earliest() ?? ''}` : baseRangeKey()));
   const compare = createCompareReport(() => view() === 'overview', scope, currentOverviewSpan, overviewRangeKey);
   // Waste uses `from: null` in All mode, so earliest-bucket arrival never changes its range selection.
@@ -93,7 +135,7 @@ export function Activity() {
   // Plans covers every account and all retained history, so it shows no scope row.
   const plans = createPlansReport(() => view() === 'plans');
   const thinking = createThinkingReport(() => view() === 'thinking', scope, currentOverviewSpan, overviewRangeKey);
-  const efforts = createMemo(() => [...new Set([...activityBuckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort());
+  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort());
   const days = createDaySummaries(() => view() === 'requests', scope);
   // The stored and failed totals ride on the filter it switches between.
   const filterOptions = createMemo(() => [
@@ -104,8 +146,8 @@ export function Activity() {
   // snapshot() is already masked when "Show emails" is off.
   const accountNames = createMemo(() => new Map((snapshot()?.credentials ?? []).map((c) => [c.authIndex, c.label])));
   const accountName = (authIndex: string | null) => (authIndex ? (accountNames().get(authIndex) ?? authIndex) : 'Unknown account');
-  const groups = createMemo(() => accountGroups(snapshot()?.credentials ?? [], activityBuckets(), accounts()));
-  const clientChoices = createMemo(() => clientOptions(activityBuckets(), clients()));
+  const groups = createMemo(() => accountGroups(snapshot()?.credentials ?? [], buckets(), accounts()));
+  const clientChoices = createMemo(() => clientOptions(buckets(), clients()));
   const timeFrame = (): TimeFrame | undefined => {
     if (view() === 'overview' || view() === 'waste' || view() === 'thinking') return { range: range(), custom: custom(), today: dayText(now()), onRange: setRange, onCustom: setCustom };
     if (view() === 'traces') return { range: traceRange(), custom: traceCustom(), today: dayText(now()), onRange: setTraceRange, onCustom: setTraceCustom, ranges: TRACE_RANGES, maxDays: TRACE_MAX_DAYS };
@@ -140,12 +182,15 @@ export function Activity() {
         <span class="header-status"><ActivityImport /></span>
       </PageHeader>
 
+      <Show when={history()?.state === 'unavailable' && view() !== 'plans'}>
+        <Notice tone="warn">ClickHouse history is unavailable. Showing this device only.</Notice>
+      </Show>
       <Show when={proxyStatus()?.state !== 'running'}>
         <Notice>Proxy activity appears while the proxy is running. Local usage syncs automatically.</Notice>
       </Show>
 
       <Show when={view() === 'overview'}>
-        <ActivityOverview scope={scope()} account={accountName} span={overviewSpan()} compare={compare()} placing={placing()} onPlacingEnd={() => setPlacing(null)} />
+        <ActivityOverview buckets={buckets()} scope={scope()} account={accountName} span={overviewSpan()} compare={compare()} placing={placing()} onPlacingEnd={() => setPlacing(null)} />
       </Show>
       <Show when={view() === 'waste'}>
         <WasteView report={waste()} retentionDays={settings().activity.retentionDays} />

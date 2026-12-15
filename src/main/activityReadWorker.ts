@@ -1,31 +1,41 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { ActivityHistory } from './activityHistory';
+import type { HistorySource } from './clickhouseHistory';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
 import type { Request, WorkerConfig } from './activityProtocol';
 
 const port = parentPort!;
 installCatalogPrices((workerData as WorkerConfig).catalogPrices);
-const log = new ActivityLog({ ...(workerData as WorkerConfig), readonly: true });
+const config = workerData as WorkerConfig & { history?: HistorySource };
+const history = config.history ? new ActivityHistory(config, config.history) : undefined;
+const log = history?.log ?? new ActivityLog({ ...config, readonly: true });
 
 const methods = {
-  setPrices: (prices: CatalogPrices) => log.setPrices(prices),
-  page: (q: Parameters<ActivityLog['page']>[0]) => log.page(q),
-  day: (...args: Parameters<ActivityLog['day']>) => log.day(...args),
+  historySync: history?.sync.bind(history),
+  names: history?.names.bind(history),
+  evalList: history?.evalList.bind(history),
+  compare: history?.compare.bind(history),
+  thinking: (...args: Parameters<ActivityLog['thinking']>) => log.db.transaction(() => log.thinking(...args))(),
+  setPrices: (prices: CatalogPrices) => (history ?? log).setPrices(prices),
+  page: (q: Parameters<ActivityLog['page']>[0]) => history ? history.page(q) : log.page(q),
+  day: (...args: Parameters<ActivityLog['day']>) => (history ?? log).day(...args),
   days: () => log.days(),
   daySummaries: (scope: Parameters<ActivityLog['daySummaries']>[0]) => log.daySummaries(scope),
   totalsList: () => log.totalsList(),
   buckets: (days: Parameters<ActivityLog['buckets']>[0]) => log.buckets(days),
   bucketSnapshot: (...args: Parameters<ActivityLog['bucketSnapshot']>) => log.bucketSnapshot(...args),
   waste: (q: Parameters<ActivityLog['waste']>[0]) => log.waste(q),
+  canaryResults: (q: Parameters<ActivityLog['canaryResults']>[0]) => log.canaryResults(q),
   driftQuery: (q: Parameters<ActivityLog['driftQuery']>[0]) => log.driftQuery(q),
   health: (scope: Parameters<ActivityLog['health']>[0]) => log.health(scope),
-  coverage: () => log.coverage(),
+  coverage: () => history ? history.coverage() : log.coverage(),
   thinkingTests: () => log.thinkingTests(),
   traceQuery: (q: Parameters<ActivityLog['traceQuery']>[0]) => log.traceQuery(q),
   traceAttempts: (q: Parameters<ActivityLog['traceAttempts']>[0]) => log.traceAttempts(q),
   archiveStorage: () => log.archiveStorage(),
   close: () => { log.close(); },
-};
+} satisfies Record<import('./historyService').ReadMethod, unknown> & Record<string, unknown>;
 
 let queue = Promise.resolve();
 port.on('message', (request: Request) => {

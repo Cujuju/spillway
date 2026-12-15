@@ -1,0 +1,236 @@
+import { afterEach, expect, it } from 'vitest';
+import { localDay } from '@shared/activityCounts';
+import { EVERY_REQUEST as scope } from '@shared/activityScope';
+import { CLICKHOUSE_BATCH_ROWS } from '@shared/clickhouse';
+import { DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
+import { annotation, captureRecord } from './test/evalFixtures';
+import { randomUUID } from 'node:crypto';
+import { identityKey, identityKeySql } from './usageLedger';
+import { addToTotals } from './activityTotals';
+import { ActivityHistory } from './activityHistory';
+import { ActivityLog } from './activityStore';
+import { config, lines, server, setup } from './clickhouse.fixture';
+import { parseActivityEvent } from './sse';
+import type { DemoClickHouseRow } from '../../scripts/demo/clickhouse.mts';
+
+const close: ActivityLog[] = [];
+afterEach(() => { for (const log of close.splice(0)) log.close(); });
+const at = Date.now() - 60_000;
+const iso = new Date(at).toISOString();
+const day = localDay(at);
+const event = (id: string, time = at) => parseActivityEvent(JSON.stringify({
+  at: new Date(time).toISOString(), request_id: id, model: 'gpt-6.1-sol', provider: 'codex', session_id: id, turn_key: id,
+  input_tokens: 100, output_tokens: 20, reasoning_effort: 'high',
+}))!;
+const row = (kind: string, seq: number, data: unknown, key = String(seq), source = 'other'): DemoClickHouseRow =>
+  ({ kind, seq, source_id: source, record_key: key, record_json: JSON.stringify(data), at: iso });
+
+async function pair() {
+  const { file, dir } = setup();
+  const fake = await server();
+  const opts = { activityDb: file, legacyActivityDir: dir + '/legacy', databaseKey: 'ab'.repeat(32), retentionDays: 7 };
+  const local = new ActivityLog(opts);
+  const target = { ...config, endpoint: fake.endpoint };
+  local.clickhouseConfigure(target);
+  const source = local.activityOlderBoundaries().sourceId;
+  const history = new ActivityHistory(opts, { config: target, local: source });
+  close.push(history.log, local);
+  const send = () => {
+    for (let batch = local.clickhousePrepare(); batch; batch = local.clickhousePrepare()) {
+      fake.addRows(lines(batch.facts));
+      local.clickhouseAcknowledge(batch.token, batch.destination);
+    }
+  };
+  return { local, history, fake, source, send };
+}
+
+it('combines concurrent devices once across Activity without writing local rows', async () => {
+  const { history, local, fake, send } = await pair();
+  const a = event('a'), b = event('b');
+  local.append(a);
+  send();
+  fake.addRows([row('request', 1, a), row('request', 2, b), row('request', 3, b, '2'),
+    row('conversation-title', 4, { sessionId: 'b', title: 'Remote' }, 'b')]);
+  const read = await history.sync({}, []);
+  expect(read.buckets.map(b => b.requests)).toEqual([1]);
+  const log = history.log;
+  expect(log.totalsList().map(t => t.requests)).toEqual([2]);
+  expect(log.daySummaries(scope)).toMatchObject([{ requests: 2 }]);
+  expect(log.day(day).map(e => e.requestId)).toEqual(['a','b']);
+  expect(history.page({ day, before: null, failedOnly: false, scope }).events).toHaveLength(2);
+  const q = { from: at - 3_600_000, to: Date.now(), scope };
+  expect(log.waste(q)?.requests).toBe(2);
+  expect(history.compare(q)?.combos[0]?.whole.requests).toBe(2);
+  expect(log.thinking(q, [])?.coveredDays).toBe(1);
+  expect(log.driftQuery({ from: day, to: day, scope }).series).toHaveLength(1);
+  expect(log.health(scope).models.length).toBeGreaterThan(0);
+  expect(log.traceQuery({}).nodes).toHaveLength(2);
+  expect(history.names(['b'])).toEqual({ b: 'Remote' });
+  expect(local.day(day)).toHaveLength(1);
+  expect(local.clickhouseStatus().queued).toBe(0);
+  expect((await history.sync({}, [])).changed).toBe(false);
+  fake.addRows([row('request', 5, { ...b, failed: true }, '2')]);
+  await history.sync({}, []);
+  expect(log.day(day, true).map(e => e.requestId)).toEqual(['b']);
+  fake.behavior.status = 503;
+  await expect(history.sync({}, [])).rejects.toThrow('503');
+});
+
+it.each(['proxy','client-log'] as const)('matches local %s usage against a remote counterpart before local export', async source => {
+  const { history, local, fake } = await pair();
+  const proxy = { ...event('proxy'), upstreamId: 'shared' };
+  const client = { ...event('client'), source: 'client-log' as const, upstreamId: 'shared', client: 'Codex' };
+  local.append(source === 'proxy' ? proxy : client);
+  fake.addRows([row('request', 1, source === 'proxy' ? client : proxy)]);
+  await history.sync({}, []);
+  expect(history.log.day(day).map(e => e.requestId)).toEqual(['proxy']);
+  expect(history.log.totalsList()).toMatchObject([{ requests: 1, source: 'proxy' }]);
+  expect(local.day(day)).toHaveLength(1);
+});
+
+it('restores exported details after local retention changes with no new ClickHouse rows', async () => {
+  const { history, local, send } = await pair();
+  const old = event('old', at - 20 * 86_400_000);
+  await local.setRetention(30);
+  local.importEvents([old]);
+  send();
+  await history.sync({}, []);
+  expect(history.log.daySummaries(scope)).toMatchObject([{ requests: 1 }]);
+  await local.setRetention(7);
+  await local.prune();
+  expect(local.days()).toEqual([]);
+  await history.sync({}, []);
+  expect(history.log.daySummaries(scope)).toMatchObject([{ requests: 1 }]);
+});
+
+it('preserves pre-retention uploads through pruning and local row ID reuse', async () => {
+  const { history, local, send } = await pair();
+  const old = event('old', at - 20 * 86_400_000);
+  local.importEvents([old]);
+  await local.prune();
+  expect(local.days()).toEqual([]);
+  local.append(event('new'));
+  send();
+  await local.setRetention(30);
+  const result = await history.sync({}, []);
+  expect(result.buckets).toEqual([]);
+  expect(history.log.days()).toEqual([day, localDay(Date.parse(old.at))]);
+  expect(history.log.totalsList().map(t => t.requests)).toEqual([1, 1]);
+  expect(local.clickhouseStatus().discarded).toBe(0);
+});
+
+it('paginates overlapping local and remote days in time order', async () => {
+  const { local, history, fake } = await pair();
+  const noon = Date.parse(day + 'T12:00:00');
+  local.append(event('local', noon));
+  fake.addRows([row('request', 1, event('later', noon + 1000)), row('request', 1, event('earlier', noon - 1000), 'x', 'third')]);
+  await history.sync({}, []);
+  const events = history.day(day);
+  expect(events.map(e => e.requestId)).toEqual(['later', 'local', 'earlier']);
+  expect(history.page({ day, before: events[0]!.id, failedOnly: false, scope }).events).toEqual(events.slice(1));
+  expect(history.page({ day, before: events[1]!.id, failedOnly: false, scope }).events).toEqual(events.slice(2));
+});
+
+it('applies old account links after reconciling totals in each source account and time zone', async () => {
+  const { history, fake } = await pair();
+  const account = { provider: 'codex', key: 'same-login', authIndex: 'local' };
+  const old = new Date(at - 30 * 86_400_000).toISOString();
+  const accounts = { a: { ...account, authIndex: 'first' }, b: { ...account, authIndex: 'second' } };
+  const a = { ...event('a'), authIndex: 'first' }, b = { ...event('b'), authIndex: 'second' };
+  const first = addToTotals(new Map(), a), second = addToTotals(new Map(), b);
+  // The first device recorded a half-hour-offset bucket. Both devices retained fewer details than totals.
+  const halfHour = 30 * 60_000;
+  const start = Math.floor((at - halfHour) / (2 * halfHour)) * 2 * halfHour + halfHour;
+  fake.addRows([{ ...row('usage-sample', 1, { at: old, used: {}, accounts }), at: old },
+    row('request', 2, a), row('request', 3, b),
+    row('total', 4, { key: 'a', total: { ...first, start, requests: 3 } }),
+    row('total', 5, { key: 'b', total: { ...second, requests: 10 } })]);
+  const { buckets } = await history.sync({ desktop: account }, [{ ...account, id: 'desktop', planLabel: null, windows: [] }]);
+  expect(buckets.reduce((n, b) => n + b.requests, 0)).toBe(13);
+  expect(history.day(day).map(e => e.authIndex)).toEqual(['local', 'local']);
+});
+
+it('preserves daily baselines and residual spend after source-side reconciliation', async () => {
+  const { history, fake } = await pair();
+  const a = { ...event('a'), source: 'client-log' as const }, b = { ...event('b'), source: 'client-log' as const };
+  const daily = addToTotals(new Map(), a);
+  delete daily.start;
+  fake.addRows([row('request', 1, a), row('request', 2, b), row('request', 3, b),
+    row('coverage', 4, { source: 'client-log', matched: 1 }, identityKey(a)),
+    { ...row('total', 5, { key: 'daily', total: { ...daily, requests: 5 } }), at: new Date(day + 'T00:00:00').toISOString() }]);
+  await history.sync({}, []);
+  expect(history.day(day).map(e => e.requestId)).toEqual(['b']);
+  expect(history.log.totalsList()).toMatchObject([{ requests: 5 }]);
+});
+
+it('uses remote coverage for a local transcript and reserves a matched proxy against heuristic reuse', async () => {
+  const { history, local, fake } = await pair();
+  const proxy = event('p'), client = { ...proxy, source: 'client-log' as const, client: 'Codex', requestId: 'c' };
+  local.append(client);
+  const coverage = { provider: 'codex', client: 'Codex', matched: 1, matchable: 1 };
+  fake.addRows([row('coverage', 1, { ...coverage, source: 'proxy' }, identityKey(proxy)),
+    row('coverage', 2, { ...coverage, source: 'client-log' }, identityKey(client))]);
+  await history.sync({}, []);
+  expect(history.coverage().clients).toMatchObject([{ requests: 1, viaProxy: 1 }]);
+  local.append({ ...client, requestId: 'retry' });
+  fake.addRows([row('request', 3, proxy)]);
+  await history.sync({}, []);
+  expect(history.day(day).map(e => e.requestId).sort()).toEqual(['p', 'retry']);
+});
+
+it('looks up trace attempts through indexed identities on both sides of the union', async () => {
+  const { history } = await pair();
+  const plan = history.log.db.prepare(`EXPLAIN QUERY PLAN SELECT identity FROM archive_attempts aa
+    WHERE NOT EXISTS(SELECT 1 FROM requests WHERE ${identityKeySql('event')}=aa.identity)`).all() as { detail: string }[];
+  const steps = plan.map(p => p.detail).join('\n');
+  for (const index of ['extra_identity', 'requests_trace_identity', 'requests_by_trace', 'extra_trace']) {
+    expect(steps).toContain('SEARCH');
+    expect(steps).toMatch(new RegExp('SEARCH .*' + index));
+  }
+});
+
+it('catches late rows below a moving cursor and ignores physical retries', async () => {
+  const { history, fake } = await pair();
+  const first = row('request', 2, event('first'));
+  fake.addRows([first, first]);
+  await history.sync({}, []);
+  fake.addRows([row('request', 1, event('late')), row('request', 3, event('latest'))]);
+  await history.sync({}, []);
+  expect(history.log.day(day).map(e => e.requestId).sort()).toEqual(['first', 'late', 'latest']);
+});
+
+it('exports replay metadata and ignores a late completion after local case deletion', async () => {
+  const { local, fake, send } = await pair();
+  local.archivePolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  local.archiveIngest({ version: 1, epoch: 'test-epoch', dropped: 0, records: [captureRecord()] });
+  const entry = local.evalCreate(randomUUID(), 'trace-synthetic-001', annotation(), true);
+  const summary = { id: randomUUID(), at: iso, caseId: entry.id, revision: entry.revision,
+    state: 'complete' as const, comparison: 'pass' as const, httpStatus: 200 };
+  local.saveReplay(summary);
+  expect(local.evalList()[0]?.replay).toEqual(summary);
+  send();
+  expect([...fake.rows.values()].filter(r => r.kind === 'eval-replay').map(r => JSON.parse(r.record_json))).toEqual([summary]);
+  local.evalDelete(entry.id);
+  local.saveReplay({ ...summary, id: randomUUID() });
+  expect(local.db.prepare('SELECT count(*) FROM eval_replays').pluck().get()).toBe(0);
+});
+
+it('continues past tied timestamps and combines canaries, tests, coverage and replay outcomes', async () => {
+  const { history, fake } = await pair();
+  const test = { state: 'complete', startedAt: iso, id: 'test', setting: { model: 'example' }, results: [], grades: [] };
+  const annotation = { title: 'Remote case', notes: '', expectedOutcome: '', assertions: [],
+    context: { repository: '', revision: '', workspace: 'unknown', notes: '' } };
+  fake.addRows([row('canary', 1, { id: 'c', at: iso }, 'c'),
+    row('thinking-test', 2, { test, settingKey: 'setting' }),
+    row('coverage', 3, { source: 'proxy', matchable: 1 }),
+    row('coverage', 4, { source: 'client-log', matched: 1, provider: 'codex', client: 'Codex' }),
+    row('eval-case', 5, { id: 'case', revision: 1, createdAt: iso, annotation }),
+    row('eval-replay', 6, { caseId: 'case', revision: 1, comparison: 'pass', at: iso }),
+    ...Array.from({ length: CLICKHOUSE_BATCH_ROWS }, (_, i) => row('request', i + 7, event(String(i))))]);
+  await history.sync({}, []);
+  expect(history.log.day(day)).toHaveLength(CLICKHOUSE_BATCH_ROWS);
+  expect(history.log.canaryResults({ from: day, to: day })).toEqual([{ id: 'c', at: iso }]);
+  expect(history.log.thinkingTests()).toEqual({ setting: test });
+  expect(history.coverage().clients).toMatchObject([{ requests: 1, viaProxy: 1 }]);
+  expect(history.evalList()).toMatchObject([{ remote: true, annotation, replay: { comparison: 'pass' } }]);
+});

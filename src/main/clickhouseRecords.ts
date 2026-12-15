@@ -1,4 +1,5 @@
 import { validateClickHouseConfig, type ClickHouseConfig, type ClickHouseStoreName } from '@shared/clickhouse';
+import { PRUNING_BEFORE_KEY } from './requestPrune';
 import type { Db } from './activityDb';
 
 /** Keyed records: triggers queue a reference on every insert or update; delivery reads the current row. `{r}` is the row alias. */
@@ -15,6 +16,9 @@ const jsonOrText = (column: string) => `CASE WHEN json_valid(${column}) THEN jso
 const TOTAL_AT = "coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', json_extract({r}.total,'$.start')/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ', json_extract({r}.total,'$.day'),'utc'))";
 export const RECORD_SPECS: readonly RecordSpec[] = [
   { kind: 'request', store: 'requests', table: 'requests', key: 'CAST({r}.id AS TEXT)', at: "json_extract({r}.event,'$.at')", trace: "coalesce(json_extract({r}.event,'$.traceId'),'')", record: '{r}.event', lookup: { where: '{r}.id=?', params: (key) => [Number(key)] } },
+  { kind: 'coverage', store: 'requests', table: 'usage_identities', key: '{r}.key', at: '{r}.at', trace: "''",
+    record: "json_object('source',{r}.source,'provider',{r}.provider,'client',{r}.client,'matched',{r}.matched,'matchable',json_extract({r}.event,'$.sessionId') IS NOT NULL OR {r}.upstream_id IS NOT NULL)" },
+  { kind: 'eval-replay', store: 'evals', table: 'eval_replays', key: '{r}.id', at: '{r}.at', trace: "''", record: '{r}.summary' },
   { kind: 'request-settings', store: 'requests', table: 'request_settings', key: '{r}.hash', at: '{r}.first_at', trace: "''", record: `json_object('hash',{r}.hash,'firstAt',{r}.first_at,'settings',${jsonOrText('{r}.settings')})` },
   { kind: 'total', store: 'totals', table: 'activity_totals', key: '{r}.key', at: TOTAL_AT, trace: "''", record: `json_object('key',{r}.key,'total',json({r}.total))` },
   { kind: 'canary', store: 'drift', table: 'canary_results', key: '{r}.id', at: "json_extract({r}.result,'$.at')", trace: "''", record: '{r}.result' },
@@ -44,11 +48,18 @@ const ALL_CURSORS = JSON.stringify(Object.fromEntries(RECORD_SPECS.map((s) => [s
 /** Adds record columns to v1 outbox state and (re)creates triggers; runs after every source table exists. */
 export function installClickHouseRecords(db: Db): void {
   db.exec(USAGE_TABLE);
+  db.exec('CREATE TABLE IF NOT EXISTS eval_replays (id TEXT PRIMARY KEY, at TEXT NOT NULL, summary TEXT NOT NULL)');
   db.exec('CREATE INDEX IF NOT EXISTS clickhouse_mirror_at ON clickhouse_mirror(kind, at)');
   const has = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
   if (!has('clickhouse_outbox', 'record_key')) db.exec("ALTER TABLE clickhouse_outbox ADD COLUMN record_key TEXT NOT NULL DEFAULT ''");
   // Installs exporting before records existed backfill them once.
   if (!has('clickhouse_export', 'record_cursors')) db.exec(`ALTER TABLE clickhouse_export ADD COLUMN record_cursors TEXT NOT NULL DEFAULT '${ALL_CURSORS}'`);
+  // Existing installations have already completed backfill for the original record kinds.
+  if (!db.prepare("SELECT 1 FROM meta WHERE key='coverage-export'").get()) {
+    db.exec(`UPDATE clickhouse_export SET record_cursors=json_set(record_cursors,'$.coverage',0)
+      WHERE json_extract(config,'$.enabled') AND coalesce(json_extract(config,'$.stores.requests'),1);
+      INSERT INTO meta VALUES ('coverage-export','1')`);
+  }
   db.exec('CREATE INDEX IF NOT EXISTS clickhouse_outbox_record ON clickhouse_outbox(kind,record_key)');
   syncRecordTriggers(db, validateClickHouseConfig(JSON.parse((db.prepare('SELECT config FROM clickhouse_export').get() as { config: string }).config)));
 }
@@ -57,10 +68,19 @@ export function installClickHouseRecords(db: Db): void {
 export function syncRecordTriggers(db: Db, config: ClickHouseConfig): void {
   for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'clickhouse_record_*'").all() as { name: string }[]) db.exec(`DROP TRIGGER ${row.name}`);
   if (!config.enabled) return;
+  // Only retention freezes queued rows. Explicit clears and reconciliation still remove their old references.
+  if (config.stores.requests) db.exec(`CREATE TRIGGER clickhouse_record_prune BEFORE DELETE ON requests
+    WHEN OLD.day < (SELECT value FROM meta WHERE key='${PRUNING_BEFORE_KEY}') BEGIN
+    DELETE FROM clickhouse_outbox WHERE kind='request' AND record_key=CAST(OLD.id AS TEXT) AND record='';
+    INSERT INTO clickhouse_outbox(kind,record_key,trace_id,at,capture_state,record,content,bytes)
+      SELECT 'request',CAST(OLD.id AS TEXT),coalesce(json_extract(OLD.event,'$.traceId'),''),json_extract(OLD.event,'$.at'),'',
+        OLD.event,NULL,length(CAST(OLD.event AS BLOB))
+      WHERE changes()>0 OR OLD.id > (SELECT json_extract(record_cursors,'$.request') FROM clickhouse_export);
+    END`);
   for (const spec of RECORD_SPECS) if (config.stores[spec.store]) for (const op of ['INSERT', 'UPDATE']) {
     const name = `clickhouse_record_${spec.kind.replaceAll('-', '_')}_${op.toLowerCase()}`;
     db.exec(`CREATE TRIGGER ${name} AFTER ${op} ON ${spec.table} WHEN ${kindFilter(spec, 'NEW')} BEGIN
- DELETE FROM clickhouse_outbox WHERE kind='${spec.kind}' AND record_key=${sql(spec.key, 'NEW')};
+ DELETE FROM clickhouse_outbox WHERE kind='${spec.kind}' AND record_key=${sql(spec.key, 'NEW')} AND record='';
  INSERT INTO clickhouse_outbox(${OUTBOX_COLUMNS}) VALUES(${reference(spec, 'NEW')});
 END`);
   }
@@ -88,7 +108,7 @@ export function backfillRecords(db: Db, config: ClickHouseConfig): boolean {
     const { last, n } = db.prepare(`SELECT max(rowid) AS last, count(*) AS n FROM (SELECT rowid FROM ${spec.table} t WHERE rowid>? AND ${kindFilter(spec, 't')} ORDER BY rowid LIMIT ?)`).get(from, BACKFILL_CHUNK_ROWS) as { last: number | null; n: number };
     if (last === null) { delete cursors[spec.kind]; continue; }
     db.prepare(`INSERT INTO clickhouse_outbox(${OUTBOX_COLUMNS}) SELECT ${reference(spec, 't')} FROM ${spec.table} t
-      WHERE t.rowid>? AND t.rowid<=? AND ${kindFilter(spec, 't')} AND NOT EXISTS (SELECT 1 FROM clickhouse_outbox o WHERE o.kind='${spec.kind}' AND o.record_key=${sql(spec.key, 't')})`).run(from, last);
+      WHERE t.rowid>? AND t.rowid<=? AND ${kindFilter(spec, 't')} AND NOT EXISTS (SELECT 1 FROM clickhouse_outbox o WHERE o.kind='${spec.kind}' AND o.record_key=${sql(spec.key, 't')} AND o.record='')`).run(from, last);
     // A short chunk reached the end of the table.
     if (n < BACKFILL_CHUNK_ROWS) delete cursors[spec.kind]; else cursors[spec.kind] = last;
   }

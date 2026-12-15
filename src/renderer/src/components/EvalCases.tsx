@@ -48,16 +48,18 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
     setBusy(true); setError(undefined); setMessage(undefined);
     try { await fn(); } catch (e) { if (!disposed) setError(String(e)); } finally { if (!disposed) setBusy(false); }
   };
+  const [remote, setRemote] = createSignal<EvalCaseSummary>();
+  onCleanup(window.api.onActivityReset(() => { void refresh().catch(() => setError('Could not refresh cases.')); }));
   onMount(() => void run(async () => { await refresh(); if (props.traceId) setEditing(true); }));
   const forget = async () => {
     const r = replay(); if (r) await window.api.evalReplayCancel(r.id);
     await window.api.evalExportDiscard(); setPreview(undefined); setReplay(undefined); setResult(undefined);
   };
   const choose = async (id: string, revision?: number) => {
-    await forget(); const c = await window.api.evalGet(id, revision); if (disposed) return;
+    await forget(); setRemote(undefined); const c = await window.api.evalGet(id, revision); if (disposed) return;
     setSelected(c); setDraft(c.annotation); setEditing(true);
   };
-  const reset = async () => { await forget(); setSelected(undefined); setDraft(blank()); };
+  const reset = async () => { await forget(); setRemote(undefined); setSelected(undefined); setDraft(blank()); };
   /** Rows left blank are dropped rather than rejected. */
   const annotation = (): EvalAnnotation => ({ ...draft(), assertions: draft().assertions.filter((a) => a.value) });
   const assertions = (next: (list: EvalAssertion[]) => EvalAssertion[]) => setDraft((d) => ({ ...d, assertions: next(d.assertions) }));
@@ -98,15 +100,24 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
           <thead><tr><th>Case</th><th class="num">Revision</th></tr></thead>
           <tbody><For each={list()}>{(c) => (
             <tr classList={{ selected: selected()?.id === c.id }}>
-              <td class="fill"><button class="sort-btn" type="button" disabled={busy()} onClick={() => void run(() => choose(c.id))}>{shownText(c.title) || 'Untitled'}</button></td>
-              <td class="num tabular">{c.revision}</td>
+              <td class="fill"><button class="sort-btn" type="button" disabled={busy()} onClick={() => void run(async () => {
+                if (!c.remote) return choose(c.id);
+                await reset(); setEditing(false); setRemote(c);
+              })}>{shownText(c.title) || 'Untitled'}</button></td>
+              <td class="num tabular">{c.revision}
+                <Show when={c.replay}>{(result) => <> · {result().comparison === 'not-evaluated' ? result().state : result().comparison}</>}</Show>
+              </td>
             </tr>
           )}</For></tbody>
         </table>
       </div>
     </Show>
 
-    <Show when={!editing()}><p class="empty-note">{list().length ? 'Choose a case to edit or replay it.' : 'No cases yet. Open an exchange in Traces and choose New eval case.'}</p></Show>
+    <Show when={remote()}>{(entry) => <div class="eval-section">
+      <h3 class="section-label">{shownText(entry().title)} · Revision {entry().revision} · Read only</h3>
+      <pre class="archive-raw">{shownText(JSON.stringify(entry().annotation, null, 2))}</pre>
+    </div>}</Show>
+    <Show when={!editing() && !remote()}><p class="empty-note">{list().length ? 'Choose a case to edit or replay it.' : 'No cases yet. Open an exchange in Traces and choose New eval case.'}</p></Show>
     <Show when={editing()}>
     <div class="panel-head eval-editor-head">
       <h3 class="section-label">{selected() ? `Revision ${selected()!.revision}` : 'New case'}</h3>

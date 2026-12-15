@@ -115,7 +115,7 @@ export class ArchiveStore {
       const provenance = proxyProvenance({ ...e });
       const attempt = { requestId: e.requestId, selectionId: e.selectionId, at: e.at, provenance };
       const inserted = this.db.prepare('INSERT OR IGNORE INTO archive_attempts SELECT ?,?,? WHERE (SELECT count(*) FROM archive_attempts WHERE trace_id=?) < 200').run(identity, e.traceId, JSON.stringify(attempt), e.traceId);
-      if (inserted.changes) this.sink?.append({ kind: 'attempt', traceId: e.traceId!, at: e.at, captureState: '', record: { ...attempt, sessionId: e.sessionId, model: e.model, provider: e.provider, client: e.client }, content: null });
+      if (inserted.changes) this.sink?.append({ kind: 'attempt', traceId: e.traceId!, at: e.at, captureState: '', record: { ...attempt, authIndex: e.authIndex, sessionId: e.sessionId, model: e.model, provider: e.provider, client: e.client }, content: null });
       writeOutcome(this.db, e.traceId!);
     })();
   }

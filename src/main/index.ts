@@ -73,6 +73,7 @@ function startNormalApp(): void {
       { activity },
       { archiveSync },
       { clickhouseUploader, cancelClickHouse },
+      { stopHistory, updateHistoryPrices },
       { exportUsage },
       { drainActivity },
       { registerIpc, requestedStorageDestination },
@@ -99,6 +100,7 @@ function startNormalApp(): void {
       import('./activityStream'),
       import('./archiveSync'),
       import('./clickhouseService'),
+      import('./historyService'),
       import('./usageExport'),
       import('./activityShutdown'),
       import('./ipc'),
@@ -182,6 +184,7 @@ function startNormalApp(): void {
       });
       priceCatalog.on('change', (prices) => {
         send(EVENTS.onPriceCatalog, { prices, info: priceCatalog.info() });
+        updateHistoryPrices(prices);
         void applyCatalogPrices(prices).catch((error) => console.error('[prices] catalog not applied to activity:', error));
       });
       activityLog.on('progress', (state) => send(EVENTS.onActivityImport, state));
@@ -267,7 +270,7 @@ function startNormalApp(): void {
         return ranDrain ? result.drained : normalDrain();
       };
       const closing = Promise.allSettled([
-        thinkingTestRunner.clear().then(() => { priceCatalog.stop(); return stopActivityReprice(); }).then(() => cancelClickHouse(true)).catch(console.error).then(stopOrHandoff),
+        thinkingTestRunner.clear().then(() => { stopHistory(); priceCatalog.stop(); return stopActivityReprice(); }).then(() => cancelClickHouse(true)).catch(console.error).then(stopOrHandoff),
         stopDiagnosticExport(),
         stopMobileAccess(),
       ]);

@@ -17,8 +17,7 @@ export const EVAL_SCHEMA = `CREATE TABLE IF NOT EXISTS eval_cases (
 export class EvalCaseStore {
   constructor(private db: Db, private archive: ArchiveStore) {}
   list(): EvalCaseSummary[] {
-    return this.db.prepare(`SELECT id,revision,title,created_at AS createdAt,bytes FROM eval_cases e
-      WHERE revision=(SELECT max(revision) FROM eval_cases WHERE id=e.id) ORDER BY created_at DESC,id LIMIT 200`).all() as EvalCaseSummary[];
+    return caseSummaries(this.db);
   }
   get(id: string, revision?: number): EvalCase {
     const row = this.db.prepare('SELECT snapshot FROM eval_cases WHERE id=? AND (? IS NULL OR revision=?) ORDER BY revision DESC LIMIT 1').get(id, revision ?? null, revision ?? null) as { snapshot: string } | undefined;
@@ -92,8 +91,8 @@ export class EvalCaseStore {
       this.insert(c, operation); return c;
     })();
   }
-  delete(id: string): void { this.db.transaction(() => { this.db.prepare('DELETE FROM eval_cases WHERE id=?').run(id); this.db.prepare('DELETE FROM archive_pins WHERE case_id=?').run(id); collectPieces(this.db); })(); }
-  clear(): void { this.db.transaction(() => { this.db.exec('DELETE FROM eval_cases; DELETE FROM archive_pins'); collectPieces(this.db); })(); }
+  delete(id: string): void { this.db.transaction(() => { this.db.prepare("DELETE FROM eval_replays WHERE json_extract(summary,'$.caseId')=?").run(id); this.db.prepare('DELETE FROM eval_cases WHERE id=?').run(id); this.db.prepare('DELETE FROM archive_pins WHERE case_id=?').run(id); collectPieces(this.db); })(); }
+  clear(): void { this.db.transaction(() => { this.db.exec('DELETE FROM eval_cases; DELETE FROM eval_replays; DELETE FROM archive_pins'); collectPieces(this.db); })(); }
   export(id: string, revision: number, includeBodies: boolean): string { return encodeCaseFile(redactExport(this.get(id, revision), includeBodies === true)); }
   import(bytes: Buffer): EvalCaseSummary[] {
     const parsed = decodeCaseFile(bytes);
@@ -115,3 +114,16 @@ export class EvalCaseStore {
 }
 
 const createStableSuffix = (source: string, id: string) => sha256(`${source}:${id}`).slice(0, 12);
+
+export function caseSummaries(db: Db): EvalCaseSummary[] {
+  const rows = db.prepare(`SELECT id,revision,title,created_at AS createdAt,bytes FROM eval_cases e
+    WHERE revision=(SELECT max(revision) FROM eval_cases WHERE id=e.id) ORDER BY created_at DESC,id LIMIT 200`).all() as EvalCaseSummary[];
+  const recent = db.prepare('SELECT summary FROM eval_replays ORDER BY at DESC');
+  const byId = new Map(rows.map(row => [row.id, row]));
+  for (const row of recent.iterate() as Iterable<{ summary: string }>) {
+    const result = JSON.parse(row.summary);
+    const item = byId.get(result.caseId);
+    if (item && item.revision === result.revision && !item.replay) item.replay = result;
+  }
+  return rows;
+}

@@ -1,3 +1,4 @@
+import { activityRead, syncHistory, stopHistory, historyNames } from './historyService';
 import { activityLog, activityImportState, priceCatalog } from './activityService';
 import { clickhouseActivityReader, withClickHousePaused } from './clickhouseService';
 import { withEvalDeletion } from './evalService';
@@ -23,25 +24,23 @@ export const quotaContext = (): QuotaContext => ({
 
 export const activityHandlers = {
   priceCatalog: () => ({ prices: priceCatalog.prices(), info: priceCatalog.info() }),
-  driftQuery: (q) => activityLog.call('driftQuery', q),
-  canaryResults: (q) => activityLog.call('canaryResults', q),
+  driftQuery: (q) => activityRead('driftQuery', q),
+  canaryResults: (q) => activityRead('canaryResults', q),
   activityImportState: () => activityImportState(),
-  activityPage: (query) => activityLog.call('page', query),
-  activityOlderBuckets: (span) => clickhouseActivityReader.buckets(span),
-  activityOlderDays: (query) => clickhouseActivityReader.days(query),
-  activityOlderPage: (query) => clickhouseActivityReader.page(query),
-  activityDay: (day, failedOnly, scope) => activityLog.call('day', day, failedOnly, scope),
-  activityDaySummaries: (scope) => activityLog.call('daySummaries', scope),
-  activityTotals: () => activityLog.call('totalsList'),
+  activityPage: (query) => activityRead('page', query),
+  activityHistory: () => syncHistory(planAccounts(usage.latest()?.credentials ?? []), quotaContext().credentials),
+  activityDay: (day, failedOnly, scope) => activityRead('day', day, failedOnly, scope),
+  activityDaySummaries: (scope) => activityRead('daySummaries', scope),
+  activityTotals: () => activityRead('totalsList'),
   activityThinking: async (q) => {
     const credentials = usage.latest()?.credentials ?? [];
     const lists = await Promise.all(credentials.map(async (c) => {
       try { return (await management.credentialModels(c.name)).map((m) => ({ ...m, provider: c.provider })); }
       catch (error) { console.error('Thinking credential models failed', c.name, error); return []; }
     }));
-    return activityLog.call('thinking', q, lists.flat());
+    return activityRead('thinking', q, lists.flat());
   },
-  activityCompare: (q) => activityLog.call('compare', q, quotaContext()),
+  activityCompare: (q) => activityRead('compare', q, quotaContext()),
   activityPlanMeasurements: async (mode = 'full') => {
     const safeMode = mode === 'fast' || mode === 'refresh' ? mode : 'full';
     const remote = await clickhouseActivityReader.plans(Date.now(), safeMode);
@@ -55,16 +54,16 @@ export const activityHandlers = {
     return { ...result, remotePending: false };
   },
   activityPlanWindows: () => activityLog.call('planWindows', quotaContext()),
-  activityWaste: (q) => activityLog.call('waste', q),
-  activityHealth: (scope) => activityLog.call('health', scope),
-  activityCoverage: () => activityLog.call('coverage'),
-  traceQuery: (q) => activityLog.call('traceQuery', q ?? {}),
-  traceAttempts: (q) => activityLog.call('traceAttempts', q),
+  activityWaste: (q) => activityRead('waste', q),
+  activityHealth: (scope) => activityRead('health', scope),
+  activityCoverage: () => activityRead('coverage'),
+  traceQuery: (q) => activityRead('traceQuery', q ?? {}),
+  traceAttempts: (q) => activityRead('traceAttempts', q),
   activityBucketSnapshot: (days, includeHeld = true) => {
     const n = Math.max(1, Math.floor(Number(days) || 1));
     return activityLog.call('bucketSnapshot', days === null || n > MAX_BUCKET_DAYS ? null : n, includeHeld !== false);
   },
-  clearActivity: () => withEvalDeletion(() => clearThinkingTests(() => withClickHousePaused(() => activityLog.call('clear')))),
-  conversationNames: (sessionIds) => activityLog.call('names', sessionIds),
+  clearActivity: () => withEvalDeletion(() => clearThinkingTests(() => withClickHousePaused(() => { stopHistory(); return activityLog.call('clear'); }))),
+  conversationNames: historyNames,
   moveConversation: (sessionId, authIndex) => management.moveConversation(String(sessionId), String(authIndex)),
 } satisfies Partial<Handlers>;

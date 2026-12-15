@@ -1,3 +1,4 @@
+import { stopHistory } from './historyService';
 import { dialog } from 'electron';
 import { activityLog, archiveMigrationState } from './activityService';
 import { archiveSync } from './archiveSync';
@@ -28,6 +29,13 @@ export const archiveHandlers = {
   archivePolicy: (p) => withClickHousePaused(async () => { const status = await activityLog.call('archivePolicy', p); await archiveSync.refresh(); return status; }),
   archiveClear: () => withClickHousePaused(async () => { const { policy } = await activityLog.call('archiveStatus'); await activityLog.call('archivePolicy', { ...policy, captureBodies: false }); await archiveSync.clear(); }),
   clickhouseStatus,
-  clickhouseSave: async (config, credentials) => { const status = await saveClickHouse(config, credentials); exportUsage(true); return status; }, clickhouseDiagnose: diagnoseClickHouse, clickhouseRetry: retryClickHouse, clickhouseClear: clearClickHouse,
+  clickhouseSave: async (config, credentials) => {
+    stopHistory();
+    const status = await saveClickHouse(config, credentials);
+    stopHistory();
+    exportUsage(true);
+    return status;
+  },
+  clickhouseDiagnose: diagnoseClickHouse, clickhouseRetry: retryClickHouse, clickhouseClear: clearClickHouse,
   clickhouseCancel: () => cancelClickHouse(),
 } satisfies Partial<Handlers>;

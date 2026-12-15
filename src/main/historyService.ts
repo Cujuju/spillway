@@ -1,0 +1,87 @@
+import type { OlderBuckets, OlderRead } from '@shared/activityOlder';
+import type { ActivityMethods, EvalMethods } from './activityProtocol';
+import type { ActivityRpc } from './activityRpc';
+import { activityLog, makeReaderRpc } from './activityService';
+import { credentialsFor } from './clickhouseService';
+import type { PlanAccounts } from './planAccounts';
+import type { QuotaContext } from './quotaValue';
+
+export type ReadMethod = 'driftQuery' | 'canaryResults' | 'page' | 'day' | 'daySummaries' | 'totalsList' | 'thinking'
+  | 'compare' | 'waste' | 'health' | 'coverage' | 'traceQuery' | 'traceAttempts' | 'evalList' | 'thinkingTests';
+let reader: ActivityRpc | undefined;
+let active: ActivityRpc | undefined;
+let generation = 0;
+let pending: Promise<OlderRead<OlderBuckets>> | undefined;
+// Keep the cache through brief navigation away from Activity.
+const IDLE_MS = 5 * 60_000;
+let idle: NodeJS.Timeout | undefined;
+
+export function updateHistoryPrices(prices: Parameters<ActivityMethods['setPrices']>[0]) {
+  const current = reader;
+  void current?.call('setPrices', prices).catch(() => {
+    if (current === reader) stopHistory();
+  });
+}
+
+export function stopHistory() {
+  generation++;
+  clearTimeout(idle);
+  reader?.cancel();
+  active = reader = pending = undefined;
+}
+
+export function activityRead<K extends ReadMethod>(method: K, ...args: Parameters<(ActivityMethods & EvalMethods)[K]>) {
+  const current = active;
+  if (!current) return activityLog.call(method, ...args);
+  return current.call(method, ...args).catch(error => {
+    // A configuration change or failed refresh cancels queued reads.
+    if (current === active) throw error;
+    return activityLog.call(method, ...args);
+  });
+}
+
+export async function historyNames(ids: string[]) {
+  const local = await activityLog.call('names', ids);
+  if (!active || !Array.isArray(ids)) return local;
+  const current = active;
+  const remote = await current.call('names', ids).catch(() => ({}));
+  return current === active ? { ...remote, ...local } : local;
+}
+
+async function refresh(accounts: PlanAccounts, credentials: QuotaContext['credentials'], current: number): Promise<OlderRead<OlderBuckets>> {
+  try {
+    const { config } = await activityLog.call('clickhouseStatus');
+    if (!config.enabled || current !== generation) return { state: 'off' };
+    if (!reader) {
+      const { sourceId: local } = await activityLog.call('activityOlderBoundaries');
+      if (current !== generation) return { state: 'off' };
+      reader = makeReaderRpc({ config, local, credentials: credentialsFor(config) });
+      reader.on('failure', () => {
+        const reset = !!active;
+        stopHistory();
+        if (reset) activityLog.emit('reset');
+      });
+      reader.start();
+    }
+    const result = await reader.call('historySync', accounts, credentials);
+    if (current !== generation) return { state: 'off' };
+    const reset = active !== reader || result.changed;
+    active = reader;
+    if (reset) activityLog.emit('reset');
+    return { state: 'ok', buckets: result.buckets, truncated: false };
+  } catch {
+    if (current === generation) {
+      const reset = !!active;
+      stopHistory();
+      if (reset) activityLog.emit('reset');
+    }
+    return { state: 'unavailable', error: 'ClickHouse history is unavailable. Showing this device only.' };
+  }
+}
+
+export function syncHistory(accounts: PlanAccounts, credentials: QuotaContext['credentials']) {
+  clearTimeout(idle);
+  idle = setTimeout(stopHistory, IDLE_MS).unref();
+  const current = generation;
+  return pending ??= refresh(accounts, credentials, current).finally(() => { if (current === generation) pending = undefined; });
+}

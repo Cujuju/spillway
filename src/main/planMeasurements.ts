@@ -31,7 +31,7 @@ const statementsFor = connectionStatements({
 const sourceKey = (source: string, provider: string, id: string) => JSON.stringify([source, provider, id]);
 
 /** A source can change accounts at a path. An ambiguous mapping must never transfer spend to another account. */
-function links(history: PlanHistory, accounts: PlanAccounts, credentials: QuotaCredentialContext[]) {
+export function links(history: PlanHistory, accounts: PlanAccounts, credentials: QuotaCredentialContext[]) {
   const byKey = new Map(credentials.flatMap(c => accounts[c.id]?.key ? [[accounts[c.id]!.key, c] as const] : []));
   const bySourceAuth = new Map<string, Map<string, Match>>();
   const bySourceId = new Map<string, Map<string, Match>>();
@@ -55,7 +55,7 @@ function links(history: PlanHistory, accounts: PlanAccounts, credentials: QuotaC
 }
 
 /** Merge readings onto a single timeline. A remote poll never contributes a second copy of the same quota movement. */
-function mergedSamples(context: QuotaContext, history: PlanHistory, mapping: ReturnType<typeof links>): HistorySample[] {
+export function mergedSamples(context: QuotaContext, history: PlanHistory, mapping: ReturnType<typeof links>): HistorySample[] {
   if (!history.samples.length) return context.samples;
   const samples = [...context.samples];
   for (const { sourceId, sample } of history.samples) {

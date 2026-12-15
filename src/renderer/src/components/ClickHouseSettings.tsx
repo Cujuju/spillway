@@ -14,12 +14,12 @@ const SENT_TIP = 'Counts rows, not requests. Retries can store a row twice; use 
 const QUEUED_TIP = `Uploads up to ${CLICKHOUSE_BATCH_ROWS.toLocaleString(appLocale())} rows / ${CLICKHOUSE_BATCH_BYTES / MIB} MiB at a time. The encrypted outbox holds up to ${CLICKHOUSE_OUTBOX_BYTES / GIB} GiB, then drops the oldest.`;
 const STORE_ROWS: Record<ClickHouseStoreName, { label: string; help: string }> = {
   traces: { label: 'Traces', help: 'Request archive: attempts, captures and snapshots.' },
-  requests: { label: 'Requests', help: 'Activity records: tokens, cost, account, model, effort, latency and status.' },
+  requests: { label: 'Requests', help: 'Requests, settings and proxy coverage by client.' },
   titles: { label: 'Conversation titles', help: 'Titles from T3 Code, Codex and Claude Code, re-sent when they change.' },
   totals: { label: 'Hourly and daily totals', help: 'Kept locally until cleared; includes totals older than request retention.' },
   usage: { label: 'Usage limits', help: 'Limit readings, window summaries and observed spans.' },
   drift: { label: 'Drift checks', help: 'Canary probe results.' },
-  evals: { label: 'Evals and thinking tests', help: 'Eval case revisions and thinking test results.' },
+  evals: { label: 'Evals and thinking tests', help: 'Case revisions, replay outcomes and thinking test results. Replay output stays in memory.' },
 };
 const EXPIRED_TIP = 'Text removed locally (Keep bodies or Body budget) before upload; sent as metadata only.';
 const DISCARD_LABELS: Record<ClickHouseDiscardReason, string> = {
@@ -69,7 +69,7 @@ export function ClickHouseSettings() {
   const setStore = (name: ClickHouseStoreName, on: boolean) => setDraft((d) => ({ ...d, stores: { ...d.stores, [name]: on } }));
   return <>
     <SettingsGroup title="ClickHouse destination">
-      <SettingRow label="Export to ClickHouse" help="Keeps a long-term copy of the stores below. Local data and retention are unaffected.">
+      <SettingRow label="Export to ClickHouse" help="Activity combines this device with history from every device sharing the database and prefix. These switches control uploads.">
         <Toggle value={draft().enabled} onChange={setEnabled} />
       </SettingRow>
       <Show when={draft().enabled}>

@@ -91,6 +91,10 @@ export class ActivityLog {
   canarySave(results: CanaryResult[]) { storeCanaryResults(this.db, results); }
   canaryResults(q: { from: string; to: string }) { return queryCanaryResults(this.db, q); }
   private get cases() { return new EvalCaseStore(this.db, this.archive); }
+  saveReplay(outcome: import('@shared/evalCase').ReplaySummary) {
+    this.db.prepare(`INSERT OR IGNORE INTO eval_replays SELECT ?,?,? WHERE EXISTS
+      (SELECT 1 FROM eval_cases WHERE id=? AND revision=?)`).run(outcome.id, outcome.at, JSON.stringify(outcome), outcome.caseId, outcome.revision);
+  }
   evalList() { return this.cases.list(); }
   evalGet(id: string, revision?: number) { return this.cases.get(id, revision); }
   evalCreate(operation: string, traceId: string, annotation: EvalAnnotation, bodies: boolean) { return this.cases.create(operation, traceId, annotation, bodies); }
@@ -155,7 +159,7 @@ export class ActivityLog {
   constructor(private config: ActivityConfig, private migrationProgress?: (state: ArchiveMigrationState) => void) {}
   setRetention(days: number): Promise<void> { this.config.retentionDays = days; return this.prune(); }
   priceSnapshot(): string | null { return activityPriceSnapshot(this.db); }
-  pricesChanged(): void { this.totalsCache.invalidate(); this.revision += 1; }
+  pricesChanged(): void { this.retainedTurns.clear(); this.totalsCache.invalidate(); this.revision += 1; }
   setPrices(prices: CatalogPrices): void { installCatalogPrices(prices); this.pricesChanged(); }
   revision = 0;
   private conn: Db | null = null;
@@ -171,7 +175,7 @@ export class ActivityLog {
   setAccountMap(accounts: Record<string, string>): Promise<boolean> { return this.writer.setAccountMap(accounts, (email) => this.resolveAccount('antigravity', email)); }
 
   /** Opens on first use, after secrets load. */
-  private get db(): Db {
+  get db(): Db {
     if (!this.conn) {
       if (this.config.readonly) {
         this.conn = openKeyed(this.config.activityDb, this.config.databaseKey, { readonly: true });
@@ -263,7 +267,7 @@ export class ActivityLog {
     durableTransaction(this.db, () => {
       this.db.exec(`DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`);
       this.db.exec(ARCHIVE_CLEAR_SQL);
-      this.db.exec('DELETE FROM eval_cases; DELETE FROM archive_pins; DELETE FROM archive_pieces WHERE thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)');
+      this.db.exec('DELETE FROM eval_cases; DELETE FROM eval_replays; DELETE FROM archive_pins; DELETE FROM archive_pieces WHERE thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)');
       this.totalsCache.bumpBucketWatermark();
     });
     this.totalsCache.clear();

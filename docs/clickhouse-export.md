@@ -21,30 +21,30 @@ Credentials remain in `secrets.bin` and are sent only in ClickHouse authenticati
 | Store | Kinds | Key (`record_key`) |
 |---|---|---|
 | Traces | `attempt`, legacy `capture`, `finalized`, `snapshot`, wire `capture-start`, `capture-chunk`, `capture-end` (immutable facts) | empty |
-| Requests | `request` (Activity `ActivityEvent`: tokens, cost, account, effort, latency, status), `request-settings` | local row id, settings hash |
+| Requests | `request` (Activity `ActivityEvent`: tokens, cost, account, effort, latency, status), `request-settings`, `coverage` (source, provider, client and match flags) | local row id, settings hash, usage identity |
 | Conversation titles | `conversation-title` (`{sessionId,title}`) from T3 Code, Codex and Claude Code | session ID |
 | Hourly and daily totals | `total` (`{key,total}`); `at` is the hour start, or local midnight for day totals | total key |
 | Usage limits | `usage-sample`, `usage-window`, `usage-span` | sample time; credential\|window\|first reset; credential\|window\|start |
 | Drift checks | `canary` | result id |
-| Evals and thinking tests | `eval-case` (one per revision; `capture` only with content), `thinking-test` | `id:revision`, test id |
+| Evals and thinking tests | `eval-case` (one per revision; `capture` only with content), `thinking-test`, `eval-replay` (outcome only) | `id:revision`, test id, replay id |
 
-Keyed records change locally (usage merges, repricing, running totals, re-run tests), so each change queues the record again; the newest `seq` per `(source_id, kind, record_key)` is current. SQLite triggers queue a reference on every insert or update of an exported table, so no write path skips export; delivery reads the row's current value. Usage history lives in main-process files and titles in other apps' data, so both are mirrored into `clickhouse_mirror` for the same path. The mirror keeps every record its source still holds (window summaries and spans for a year, past the 14-day sample cutoff) and retires only rows the source no longer pushes. Titles of sessions active in the last day are re-read every five minutes; all retained sessions on startup and when export or the store turns on. Spillway never deletes, alters rows in or truncates ClickHouse tables; local deletes (retention, clears) are not exported, and removing remote data is the user's choice. A queued record whose row is gone before upload counts as Discarded (`sourceGone`). Enabling export or a store, or changing destination, backfills existing rows.
+Keyed records change locally (usage merges, repricing, running totals, re-run tests), so each change queues the record again; the newest `seq` per `(source_id, kind, record_key)` is current. SQLite triggers queue a reference on every insert or update of an exported table, so no write path skips export; delivery reads the row's current value. Usage history lives in main-process files and titles in other apps' data, so both are mirrored into `clickhouse_mirror` for the same path. The mirror keeps every record its source still holds (window summaries and spans for a year, past the 14-day sample cutoff) and retires only rows the source no longer pushes. Titles of sessions active in the last day are re-read every five minutes; all retained sessions on startup and when export or the store turns on. Spillway never deletes, alters rows in or truncates ClickHouse tables; local deletes (retention, clears) are not exported, and removing remote data is the user's choice. Before request retention removes a row still awaiting export or backfill, the outbox freezes the event. Other queued records whose rows disappear before upload count as Discarded (`sourceGone`). Enabling export or a store, or changing destination, backfills existing rows.
 
 ```sql
 -- Current requests.
 SELECT * FROM spillway_facts FINAL WHERE kind = 'request'
-ORDER BY seq DESC LIMIT 1 BY source_id, record_key;
+ORDER BY seq DESC LIMIT 1 BY source_id, record_key, at;
 ```
 
 ## Read-through
 
-Activity Overview reads exported totals before local midnight of the earliest local total's day. With no local totals, it reads the full selected range. Requests reads days strictly before the local request retention cutoff, with 30 local days per summary window. Day summaries omit cost and indicate whether more history exists.
+When export is enabled, Activity reads metadata from all sources sharing the destination, including current days. Store switches control outbound delivery. Pausing delivery leaves reads enabled. The app issues SELECTs only and combines those results with local history in a worker's temporary tables. Nothing is imported or re-exported. Clearing this device leaves server history visible.
 
-Reads include all source IDs in the facts table. Within each bounded range and kind, Spillway selects the highest sequence for each `(source_id, record_key)`, so retries and repeated exports of a record count once. Requests also key on `at`, so a local row ID reused after Clear activity stays a separate request.
+Overview, Compare, Waste, Requests, Traces, Drift, Totals and Thinking use the combined history. Overview’s All time range includes remote totals. A matching local request takes precedence over its exported copy. Proxy usage takes precedence over matching client logs. Hourly totals can survive the loss of request details. These totals still contribute to charts, but cannot recreate a turn, trace or session.
 
-Limits are 10,000 total rows per range, 5,000 request rows per day before filtering, 10,000 summary groups per window, and 16 MiB per response. Total and request reads report truncation. A summary window that exceeds its cap reports unavailability.
+Coverage requires the Requests store on updated devices. Existing identities backfill on upgrade. Completed thinking tests, canaries and saved eval annotations appear alongside local results. Remote eval cases are read-only. The last replay outcome is shown for the current revision. Opening raw exchanges, editing cases and running replays require the local capture. Activity doesn't fetch wire chunks or model output for these charts.
 
-Read-through runs only SELECTs and never imports data into the local database. Results distinguish disabled or unconfigured export (`off`) from a failed configured read (`unavailable`). Errors show status only.
+Activity refreshes on open, on return to the foreground and once per minute while visible. Each source uses a sequence watermark and pages in timestamp and sequence order. The newest sequence wins per key, including the timestamp for reused request row IDs. The reader checks distinct sequence counts for late delivery. Each response is limited to 32 MiB and oversized pages are retried with fewer rows. Temporary SQLite storage is capped at one eighth of system RAM or 1 GiB, whichever is smaller. If a read fails, Activity warns and continues with local history. The worker releases its cache after five idle minutes or a destination change.
 
 ### Activity → Plans
 

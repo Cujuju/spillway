@@ -44,6 +44,28 @@ const strJsonField = (obj: Record<string, unknown>, key: string) => (typeof obj[
 const numJsonField = (obj: Record<string, unknown>, key: string) => (typeof obj[key] === 'number' && Number.isFinite(obj[key]) ? obj[key] : null);
 
 function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHouseRow[]): string | undefined {
+  if (sql.includes('WHERE kind IN (')) {
+    const kinds = new Set(sql.split('WHERE kind IN (')[1]!.split(')')[0]!.replaceAll("'", '').split(','));
+    const rows = [...new Map(facts.filter(f => kinds.has(f.kind)).map(f => [JSON.stringify([f.source_id, f.seq]), f])).values()];
+    if (sql.startsWith('SELECT source_id, max(seq) AS high')) {
+      const heads = new Map<string, { source_id: string; high: number; count: number }>();
+      for (const { source_id, seq } of rows) {
+        const h = heads.get(source_id) ?? { source_id, high: 0, count: 0 };
+        h.high = Math.max(h.high, seq);
+        h.count++;
+        heads.set(source_id, h);
+      }
+      return asLines([...heads.values()]);
+    }
+    if (sql.startsWith('SELECT source_id, seq, kind, record_key,')) {
+      const ms = Number(params.get('param_ms')), cursor = Number(params.get('param_cursor'));
+      return asLines(rows.filter(f => f.source_id === params.get('param_origin')
+        && f.seq > Number(params.get('param_after')) && f.seq <= Number(params.get('param_high'))
+        && (atMs(f.at) > ms || (atMs(f.at) === ms && f.seq > cursor)))
+        .sort((a, b) => atMs(a.at) - atMs(b.at) || a.seq - b.seq).slice(0, Number(params.get('param_limit')))
+        .map(f => ({ ...f, payload: f.record_json, trace_id: f.trace_id ?? '', ms: atMs(f.at) })));
+    }
+  }
   const planRequests = sql.startsWith("SELECT source_id, toUnixTimestamp64Milli(at) AS ms,\n  JSONExtractString(record_json, 'source'),");
   const planSamples = sql.startsWith("SELECT source_id, toUnixTimestamp64Milli(at) AS ms,\n  JSONExtractString(record_json, 'at'),\n  JSONExtractRaw(record_json, 'used'),");
   const planLinks = sql.startsWith("SELECT DISTINCT source_id, JSONExtractRaw(record_json, 'accounts') AS accounts FROM (\n");

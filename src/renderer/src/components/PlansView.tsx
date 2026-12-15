@@ -1,15 +1,17 @@
 import '../styles/plans.css';
-import { createMemo, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import Gauge from 'lucide-solid/icons/gauge';
+import Link2 from 'lucide-solid/icons/link-2';
 import Settings2 from 'lucide-solid/icons/settings-2';
 import { PLAN_PRICES_CHECKED } from '@shared/planPrices';
-import { QUOTA_HISTORY_DAYS, type PlanValueGroup, type PlanValueReport, type PlanValueRow } from '@shared/planValue';
+import { isSubscriptionLogin, QUOTA_HISTORY_DAYS, type PlanValueGroup, type PlanValueReport, type PlanValueRow } from '@shared/planValue';
 import type { QuotaWindowEstimate } from '@shared/quotaValue';
 import { appLocale } from '@shared/timeFormat';
 import { providerLabel } from '@shared/trayValues';
 import { dayLabel, pct, usd } from '../lib/format';
-import { openSettings } from '../store';
+import { openSettings, settings, snapshot } from '../store';
 import { HoverTip, type TipRow } from './ChartTip';
+import { PlanAccountLinks } from './PlanAccountLinks';
 import { Notice, ProviderGlyph } from './ui';
 
 const ICON_PX = 14;
@@ -153,6 +155,13 @@ function Stat(props: { label: string; value: string; sub: string; title?: string
 export function PlansView(props: { report: PlanValueReport | null | undefined; remotePending?: boolean; onRetry?: () => void }) {
   const monthName = (r: PlanValueReport) => new Date(r.month.from).toLocaleDateString(appLocale(), { month: 'long' });
   const scale = createMemo(() => (props.report ? trackScale(props.report) : 0));
+  const [showLinks, setShowLinks] = createSignal(false);
+  const savedAliasCount = createMemo(() => Object.keys(settings().activity.planAccountAliases).length);
+  const subscriptionAccounts = createMemo(() =>
+    (snapshot()?.credentials ?? []).filter(isSubscriptionLogin).map((c) => ({
+      id: c.id, authIndex: c.authIndex, provider: c.provider, label: c.label, plan: c.plan,
+    })));
+  const unmatchedRequests = (r: PlanValueReport) => r.unmatched.reduce((sum, u) => sum + u.requests, 0);
   return (
     <div class="plans">
       <Show when={props.report === undefined}>
@@ -188,7 +197,21 @@ export function PlansView(props: { report: PlanValueReport | null | undefined; r
               </Notice>
             </Show>
             <Show when={r().source === 'partial'}>
-              <Notice tone="warn">Some ClickHouse requests could not be matched to an account and were left out.</Notice>
+              <Notice tone="warn">
+                <span class="plans-notice-text">
+                  <Show when={r().unmatched.length > 0} fallback="Some ClickHouse requests could not be matched to an account and were left out.">
+                    {plural(unmatchedRequests(r()), 'ClickHouse request', 'ClickHouse requests')} from {plural(r().unmatched.length, 'unmatched account', 'unmatched accounts')} could not be matched and were left out.
+                  </Show>
+                </span>
+                <Show when={r().unmatched.length > 0}>
+                  <button class="btn ghost" type="button" onClick={() => setShowLinks((open) => !open)}>
+                    {showLinks() ? 'Hide' : 'Match accounts'}
+                  </button>
+                </Show>
+              </Notice>
+            </Show>
+            <Show when={showLinks() && (r().unmatched.length > 0 || savedAliasCount() > 0)}>
+              <PlanAccountLinks unmatched={r().unmatched} sourceLabels={r().sourceLabels} accounts={subscriptionAccounts()} />
             </Show>
             <div class="card stat-strip">
               <Stat label="Usage source"
@@ -210,6 +233,11 @@ export function PlansView(props: { report: PlanValueReport | null | undefined; r
                   <span><i class="plans-track-projected" />Projected</span>
                   <span><i class="plans-track-price" />Plan price</span>
                 </span>
+                <Show when={savedAliasCount() > 0}>
+                  <button class="btn ghost" type="button" onClick={() => setShowLinks((open) => !open)}>
+                    <Link2 size={ICON_PX} />Account links ({savedAliasCount()})
+                  </button>
+                </Show>
                 <button class="btn ghost" type="button" onClick={() => openSettings('planPrices')}><Settings2 size={ICON_PX} />Plan prices</button>
               </div>
               <table class="table dense plans-table">

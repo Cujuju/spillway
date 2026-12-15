@@ -61,6 +61,8 @@ export interface ActivityEvent extends TransportMetadata {
   /** Effort observed after translation and payload configuration; absent/null means unknown. */
   reasoningEffort?: string | null;
   authIndex: string | null;
+  /** Stable account digest (SHA-256 of [provider, email]) or 'api-key'; absent when unkeyed or legacy. */
+  accountKey?: string;
   stream: boolean;
   failed: boolean;
   /** Upstream HTTP status of the attempt when the proxy reported one, failed or successful. */

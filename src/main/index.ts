@@ -75,6 +75,7 @@ function startNormalApp(): void {
       { clickhouseUploader, cancelClickHouse },
       { stopHistory, updateHistoryPrices },
       { exportUsage },
+      { emailAccountMap, planAccounts },
       { drainActivity },
       { registerIpc, requestedStorageDestination },
       { restoreMobileAccess, stopMobileAccess },
@@ -102,6 +103,7 @@ function startNormalApp(): void {
       import('./clickhouseService'),
       import('./historyService'),
       import('./usageExport'),
+      import('./planAccounts'),
       import('./activityShutdown'),
       import('./ipc'),
       import('./mobileService'),
@@ -145,22 +147,22 @@ function startNormalApp(): void {
       })));
       let lastAccountMap = '';
       let latestAccounts: Record<string, string> | null = null;
+      let latestLinks: ReturnType<typeof planAccounts> | undefined;
       let resyncAccounts = false;
-      const syncAccountMap = (map: Record<string, string>) => {
-        void activityLog.call('setAccountMap', map).catch((error) => console.error('[activity] account map sync failed:', error));
+      const syncAccountMap = (map: Record<string, string>, links?: ReturnType<typeof planAccounts>) => {
+        void activityLog.call('setAccountMap', map, links).catch((error) => console.error('[activity] account map sync failed:', error));
       };
       usage.on('snapshot', (s) => {
         send(EVENTS.onSnapshot, s);
-        const map: Record<string, string> = {};
-        for (const c of s.credentials) {
-          if (c.email && c.authIndex) map[`${c.provider}:${c.email.trim().toLowerCase()}`] = c.authIndex;
-        }
-        const next = JSON.stringify(map);
+        const links = planAccounts(s.credentials);
+        const map = emailAccountMap(s.credentials, links);
+        const next = JSON.stringify([map, links]);
         if (next !== lastAccountMap) {
           lastAccountMap = next;
           latestAccounts = map;
+          latestLinks = links;
           resyncAccounts = false;
-          syncAccountMap(map);
+          syncAccountMap(map, links);
         }
       });
       activityLog.on('failure', () => { resyncAccounts = true; });
@@ -178,7 +180,7 @@ function startNormalApp(): void {
       activityLog.on('reset', () => {
         if (resyncAccounts && latestAccounts) {
           resyncAccounts = false;
-          syncAccountMap(latestAccounts);
+          syncAccountMap(latestAccounts, latestLinks);
         }
         send(EVENTS.onActivityReset, undefined);
       });

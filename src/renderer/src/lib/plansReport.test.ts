@@ -17,12 +17,15 @@ const snap = (fetchedAt: string): UsageSnapshot => ({
 
 vi.mock('../store', () => {
   const [snapshot, setSnapshot] = createSignal<UsageSnapshot | null>(snap('2026-12-14T10:00:00Z'));
-  const [settings] = createSignal(DEFAULT_SETTINGS);
+  const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
   const [now] = createSignal(Date.parse('2026-12-14T12:00:00Z'));
-  return { snapshot, setSnapshot, settings, now };
+  return { snapshot, setSnapshot, settings, setSettings, now };
 });
 
-const { setSnapshot } = await import('../store');
+const { setSnapshot, setSettings } = await import('../store') as unknown as {
+  setSnapshot: (s: UsageSnapshot | null) => void;
+  setSettings: (s: typeof DEFAULT_SETTINGS) => void;
+};
 const { createPlansReport } = await import('./plansReport');
 
 let onActivityCb: (() => void) | undefined;
@@ -60,6 +63,7 @@ afterEach(() => {
   onActivityCb = undefined;
   onResetCb = undefined;
   setSnapshot(snap('2026-12-14T10:00:00Z'));
+  setSettings(DEFAULT_SETTINGS);
   vi.unstubAllGlobals();
 });
 
@@ -202,5 +206,41 @@ it('does not start full after hiding during fast, and does not start queued work
     resolveFull({ summaries: [], source: 'ok', remoteSpend: [], remotePending: false });
     await flush();
     expect(api.activityPlanMeasurements.mock.calls).toEqual([['fast'], ['full']]);
+  } finally { dispose(); }
+});
+
+it('propagates unmatched summaries and refreshes measurements when manual account aliases change', async () => {
+  setupEnv();
+  const unmatched = [{
+    sourceId: 'remote-1', sourceLabel: 'Laptop', provider: 'claude', authIndex: 'rem-auth',
+    requests: 3, lastSeenAt: '2026-12-14T10:00:00Z', reason: 'no-links' as const,
+  }];
+  api.activityPlanMeasurements
+    .mockResolvedValueOnce({ summaries: [], source: 'partial', remoteSpend: [], unmatched, sourceLabels: { 'remote-1': 'Laptop' }, remotePending: false })
+    .mockResolvedValueOnce({ summaries: [], source: 'ok', remoteSpend: [{ day: '2026-12-14', authIndex: 'auth-1', costUsd: 12 }], unmatched: [], sourceLabels: { 'remote-1': 'Laptop' }, remotePending: false });
+  api.activityTotals.mockResolvedValue([dayTotal(4)]);
+
+  let dispose!: () => void;
+  let state!: ReturnType<typeof createPlansReport>;
+  createRoot((stop) => {
+    dispose = stop;
+    const [active] = createSignal(true);
+    state = createPlansReport(active);
+  });
+  try {
+    await flush();
+    expect(state.report()?.source).toBe('partial');
+    expect(state.report()?.unmatched).toEqual(unmatched);
+    expect(state.report()?.sourceLabels).toEqual({ 'remote-1': 'Laptop' });
+
+    setSettings({
+      ...DEFAULT_SETTINGS,
+      activity: { ...DEFAULT_SETTINGS.activity, planAccountAliases: { '["remote-1","claude","rem-auth"]': 'claude-1' } },
+    });
+    await flush();
+    expect(api.activityPlanMeasurements.mock.calls).toEqual([['fast'], ['full']]);
+    expect(state.report()?.source).toBe('ok');
+    expect(state.report()?.unmatched).toEqual([]);
+    expect(state.report()?.total.monthToDateUsd).toBe(16);
   } finally { dispose(); }
 });

@@ -57,6 +57,25 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ activity: { planPrices } }).activity.planPrices).toEqual({ paid: 12.50, free: 0 });
   });
 
+  it('keeps only well-formed ClickHouse plan account aliases', () => {
+    expect(normalizeSettings({}).activity.planAccountAliases).toEqual({});
+    const validKey = JSON.stringify(['src-1', 'claude', 'auth-1']);
+    const validDigestKey = JSON.stringify(['src-1', 'claude', 'auth-1', 'deadbeef']);
+    const planAccountAliases = {
+      [validKey]: 'cred-1',
+      [validDigestKey]: 'cred-2',
+      badJson: 'cred-1',
+      [JSON.stringify(['src-1', 'claude'])]: 'cred-1',
+      [JSON.stringify(['src-1', 'claude', 'auth-1', ''])]: 'cred-1',
+      [JSON.stringify(['', 'claude', 'auth-1'])]: 'cred-1',
+      [JSON.stringify(['src-2', 'codex', 'auth-2'])]: '',
+    };
+    expect(normalizeSettings({ activity: { planAccountAliases } }).activity.planAccountAliases).toEqual({
+      [validKey]: 'cred-1',
+      [validDigestKey]: 'cred-2',
+    });
+  });
+
   it('keeps only non-empty string account overrides', () => {
     const s = normalizeSettings({ proxy: { preferredAccounts: { claude: 'abc', codex: '', devin: 3 } } });
     expect(s.proxy.preferredAccounts).toEqual({ claude: 'abc' });

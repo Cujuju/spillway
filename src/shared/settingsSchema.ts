@@ -138,6 +138,8 @@ export interface AppSettings {
     thinkingBoard: ThinkingBoard;
     /** Monthly USD price overrides by credential ID. */
     planPrices: Record<string, number>;
+    /** Manual ClickHouse account mappings: planAccountAliasKey(sourceId, provider, authIndex) → local credential ID or PLAN_ALIAS_IGNORE. */
+    planAccountAliases: Record<string, string>;
   };
   mobile: {
     /** HTTPS relay endpoint that signs Apple Push updates for iPhone Live Activities. */
@@ -233,6 +235,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     compareBaseline: null,
     thinkingBoard: DEFAULT_THINKING_BOARD,
     planPrices: {},
+    planAccountAliases: {},
   },
   mobile: {
     activityRelayUrl: DEFAULT_ACTIVITY_RELAY_URL,

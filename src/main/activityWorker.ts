@@ -97,8 +97,8 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   // Never awaited: the queue would hold every queued call until the bounded prune steps finish (#552).
   prune: () => { const revision = log.revision; void log.prune(); if (revision !== log.revision) reset(); },
   setRetention: (days) => { const revision = log.revision; void log.setRetention(days); if (revision !== log.revision) reset(); },
-  setAccountMap: async (accounts) => {
-    const changed = await log.setAccountMap(accounts);
+  setAccountMap: async (accounts, links) => {
+    const changed = await log.setAccountMap(accounts, links);
     if (changed) reset();
     return changed;
   },

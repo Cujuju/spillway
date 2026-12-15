@@ -171,8 +171,10 @@ export class ActivityLog {
 
   /** Backfills `parentSessionId` and `sessionKind: 'subagent'` onto retained rows whose parent link arrived late. */
   relinkParents(parents: ReadonlyMap<string, string>): boolean { return this.writer.relinkParents(parents); }
-  /** Updates known email→authIndex pairs and backfills unattributed local Antigravity sessions. */
-  setAccountMap(accounts: Record<string, string>): Promise<boolean> { return this.writer.setAccountMap(accounts, (email) => this.resolveAccount('antigravity', email)); }
+  /** Updates known email→authIndex pairs, persists ClickHouse account links, and backfills unattributed local Antigravity sessions. */
+  setAccountMap(accounts: Record<string, string>, links?: PlanAccounts): Promise<boolean> {
+    return this.writer.setAccountMap(accounts, (email) => this.resolveAccount('antigravity', email), links);
+  }
 
   /** Opens on first use, after secrets load. */
   get db(): Db {
@@ -232,8 +234,14 @@ export class ActivityLog {
   thinking(q: ThinkingQuery, models: OfferedModel[]) { return thinkingActivity(this.db, q, models, this.retainedTurns); }
   /** Combination cards and Compare table for the Overview; null for a malformed query. */
   compare(q: CompareQuery, quota?: QuotaContext) { return this.retainedTurns.snapshot(this.db, (turns) => compareActivity(this.db, this.totalsCache.load().values(), q, Date.now(), quota, turns)); }
-  planMeasurements(quota: QuotaContext, accounts: PlanAccounts, history: OlderRead<PlanHistory>) {
-    return this.db.transaction(() => planMeasurements(this.db, quota, accounts, history))();
+  planMeasurements(
+    quota: QuotaContext,
+    accounts: PlanAccounts,
+    history: OlderRead<PlanHistory>,
+    aliases?: Readonly<Record<string, string>>,
+    ambiguousKeys?: Readonly<Record<string, readonly string[]>>,
+  ) {
+    return this.db.transaction(() => planMeasurements(this.db, quota, accounts, history, aliases, ambiguousKeys))();
   }
   planWindows(quota: QuotaContext): QuotaWindowSummary[] {
     if (!quota.samples.length || !quota.credentials.length) return [];

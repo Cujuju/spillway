@@ -110,6 +110,39 @@ describe('Antigravity migration, account backfill, covering indexes and WAL read
     } finally { rmSync(agDir, { recursive: true, force: true }); }
   });
 
+  it('persists account_links without raw emails, exports them once under requests, and clears stamping when a slot becomes ambiguous', async () => {
+    const { DEFAULT_CLICKHOUSE_CONFIG } = await import('@shared/clickhouse');
+    const { API_KEY_ACCOUNT, planAccounts } = await import('./planAccounts');
+    activityLog.clickhouseConfigure({ ...DEFAULT_CLICKHOUSE_CONFIG, enabled: true, endpoint: 'http://127.0.0.1:8123' });
+    activityLog.clickhousePrepare();
+    const links = planAccounts([
+      { id: 'claude-owner@example.com.json', provider: 'claude', authIndex: 'sub-auth', email: 'owner@example.com', apiKey: null },
+      { id: 'claude-key', provider: 'claude', authIndex: 'key-auth', email: null, apiKey: { masked: 'sk-***', success: 0, failed: 0 } },
+    ]);
+    await activityLog.setAccountMap({ 'claude:owner@example.com': 'sub-auth' }, links);
+    const firstBatch = activityLog.clickhousePrepare()!;
+    expect(firstBatch.facts).not.toContain('owner@example.com');
+    const exportedLinks = firstBatch.facts.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(exportedLinks.map((r) => r.kind)).toEqual(['account-link', 'account-link']);
+    activityLog.clickhouseAcknowledge(firstBatch.token, firstBatch.destination);
+
+    // Repeating unchanged links queues nothing new.
+    await activityLog.setAccountMap({ 'claude:owner@example.com': 'sub-auth' }, links);
+    expect(activityLog.clickhouseStatus().queued).toBe(0);
+
+    // Appended requests carry the stamped accountKey (digest or 'api-key').
+    const at = daysAgo(0);
+    const subReq = activityLog.append(event(at, { requestId: 'stamped-sub', provider: 'claude', authIndex: 'sub-auth' }));
+    const keyReq = activityLog.append(event(at, { requestId: 'stamped-key', provider: 'claude', authIndex: 'key-auth' }));
+    expect(subReq?.accountKey).toBe(links['claude-owner@example.com.json']!.key);
+    expect(keyReq?.accountKey).toBe(API_KEY_ACCOUNT);
+
+    // Once a slot becomes ambiguous (planAccounts returns {}), new requests must not be stamped with stale history.
+    await activityLog.setAccountMap({}, {});
+    const afterAmbiguous = activityLog.append(event(at, { requestId: 'unstamped-after-ambiguous', provider: 'claude', authIndex: 'sub-auth' }));
+    expect(afterAmbiguous?.accountKey).toBeUndefined();
+  });
+
   it('serves live WAL updates from a concurrent readonly ActivityLog connection', async () => {
     const { ActivityLog } = await import('./activityStore');
     const at = daysAgo(0);

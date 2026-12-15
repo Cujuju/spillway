@@ -27,6 +27,7 @@ function addRequest(db: Db, tokens = 10): number { return Number(db.prepare("INS
 function seedEveryStore(db: Db) {
   addRequest(db);
   db.prepare("INSERT INTO request_settings VALUES('hash-1','{\"effort\":\"high\"}',?)").run(AT);
+  db.prepare("INSERT INTO account_links VALUES('[\"claude\",\"acct-1\"]','claude','acct-1','claude-a','deadbeef',?)").run(AT);
   db.prepare('INSERT INTO activity_totals VALUES(?,?)').run('total-1', JSON.stringify({ day: '2026-11-12', start: Date.parse(AT), requests: 1 }));
   db.prepare("INSERT INTO clickhouse_mirror VALUES('conversation-title','claude:s1',?,'{\"title\":\"Fix bug\"}')").run(AT);
   db.prepare("INSERT INTO canary_results VALUES('canary-1','2026-11-12',?)").run(JSON.stringify({ id: 'canary-1', at: AT, outcome: 'pass' }));
@@ -50,7 +51,7 @@ it('backfills rows written before export, for every store, then stops', () => {
   store.configure(config); expect(store.status().backfilling).toBe(true);
   const records = lines(store.prepare()!.facts);
   const kinds = records.map((l) => l.kind);
-  expect(new Set(kinds)).toEqual(new Set(['request', 'request-settings', 'total', 'canary', 'thinking-test', 'eval-case', 'usage-sample', 'conversation-title']));
+  expect(new Set(kinds)).toEqual(new Set(['request', 'request-settings', 'account-link', 'total', 'canary', 'thinking-test', 'eval-case', 'usage-sample', 'conversation-title']));
   const test = records.find((l) => l.kind === 'thinking-test')!;
   expect(test.record_key).toBe('test-1');
   expect(JSON.parse(test.record_json as string)).toEqual({ id: 'test-1', settingKey: 'setting-1', test: { id: 'test-1', startedAt: AT } });

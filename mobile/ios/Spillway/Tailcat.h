@@ -11,3 +11,4 @@ char *SpillwayTailcatConfirm(uint64_t handle, const char *address, const char *t
 void SpillwayTailcatFree(char *value);
 void SpillwayTailcatWarm(const char *address);
 void SpillwayTailcatForget(const char *address);
+char *SpillwayLanRequest(uint64_t handle, const char *endpoint, const char *pin, const char *token, const char *kind, const char *argument);

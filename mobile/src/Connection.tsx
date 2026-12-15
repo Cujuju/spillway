@@ -9,6 +9,7 @@ import type { MobileDesktop, MobileDesktopState, MobileDesktops, MobilePendingPa
 const ICON_SIZE = 20;
 const ADD_ICON_SIZE = 16;
 const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
+const LOCAL_LABEL = 'Local network';
 const STATE_LABEL: Record<MobileDesktopState, string> = { connected: 'In use', standby: 'Standby', unreachable: 'Unreachable', revoked: 'Access revoked' };
 
 export function Connection(props: {
@@ -132,7 +133,7 @@ export function Connection(props: {
                     <Show when={ranked()}><span class="desktop-rank" aria-hidden="true">{index() + 1}</span></Show>
                     <div class="desktop-text">
                       <strong>{desktop.name}</strong>
-                      <span class="secondary"><span class="state-dot" data-state={desktop.state} aria-hidden="true" />{TRANSPORT_LABEL[desktop.transport]} · {STATE_LABEL[desktop.state]}</span>
+                      <span class="secondary"><span class="state-dot" data-state={desktop.state} aria-hidden="true" />{desktop.local ? LOCAL_LABEL : TRANSPORT_LABEL[desktop.transport]} · {STATE_LABEL[desktop.state]}</span>
                     </div>
                   </div>
                   <Show when={confirming() !== desktop.id} fallback={

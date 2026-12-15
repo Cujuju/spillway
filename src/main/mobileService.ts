@@ -1,18 +1,23 @@
 import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import path from 'node:path';
-import { tailscaleOrigin, type MobilePairingCode, type MobileServerStatus, type MobileTransport } from '@shared/mobileCompanion';
+import {
+  mobileLanHosts, tailscaleOrigin, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus, type MobileTransport,
+} from '@shared/mobileCompanion';
 import { mobileActivityPush } from './mobileActivityPush';
 import { createMobilePairing } from './mobilePairing';
 import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
-import { startMobileTailcat } from './mobileTailcat';
-import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileTailcat } from './settingsStore';
+import { startMobileLan, startMobileTailcat } from './mobileHost';
+import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileLan, setMobileTailcat } from './settingsStore';
 import { usage } from './usagePoller';
 
 const MOBILE_PORT = 47329;
+/** Fixed so a phone's saved LAN addresses survive restarts; mDNS advertises it either way. */
+const MOBILE_LAN_PORT = 47330;
 const TOKEN_BYTES = 32;
 const demo = () => !app.isPackaged && app.commandLine.hasSwitch('mobile-demo') &&
   app.commandLine.hasSwitch('user-data-dir') && app.commandLine.hasSwitch('proxy-endpoint');
@@ -22,6 +27,8 @@ let pairing: ReturnType<typeof createMobilePairing> | null = null;
 let tailcat: Awaited<ReturnType<typeof startMobileTailcat>> | null = null;
 let tailcatStarting = false;
 let tailcatError: string | null = null;
+let lan: Awaited<ReturnType<typeof startMobileLan>> | null = null;
+let lanError: string | null = null;
 let transition = Promise.resolve();
 
 export function mobileStatus(): MobileServerStatus {
@@ -31,19 +38,26 @@ export function mobileStatus(): MobileServerStatus {
     tailcatReady: tailcat?.active === true,
     tailcatStarting,
     tailcatError: tailcatError ?? (tailcat && !tailcat.active ? 'Tailcat stopped. Try starting it again.' : null),
-    simulatorPairing: demo() && url && pairing ? pairing.issue('simulator', url, true).code : null,
+    simulatorPairing: demo() && url && pairing ? pairing.issue('simulator', url, lanRoute(), true).code : null,
     phones: pairing?.phones() ?? [],
     legacyAccess: !!url && !getSecrets().mobileLegacyRevoked,
+    lan: lan?.active ? { discoverable: lan.discoverable } : null,
+    lanError: lanError ?? (lan && !lan.active ? 'The local network listener stopped. iPhones connect through Tailcat or Tailscale.' : null),
   };
+}
+
+/** Read per code and snapshot, so phones get the desktop's current addresses. */
+function lanRoute(): MobileLan | undefined {
+  return lan?.active ? { pin: lan.pin, port: lan.port, hosts: mobileLanHosts(networkInterfaces()) } : undefined;
 }
 
 export function mobilePairingCode(transport: Exclude<MobileTransport, 'simulator'>, origin?: string): MobilePairingCode {
   if (!pairing || !running) throw new Error('Enable mobile access first.');
-  if (transport === 'tailcat' && tailcat?.active) return pairing.issue(transport, tailcat.address);
+  if (transport === 'tailcat' && tailcat?.active) return pairing.issue(transport, tailcat.address, lanRoute());
   if (transport !== 'tailscale') throw new Error('Start Tailcat before pairing.');
   const address = tailscaleOrigin(origin ?? '');
   if (!address) throw new Error('Enter the HTTPS address Tailscale Serve printed.');
-  return pairing.issue(transport, address);
+  return pairing.issue(transport, address, lanRoute());
 }
 
 export function mobileTailscaleAddress(): Promise<string | null> {
@@ -76,7 +90,8 @@ async function listen(key: string): Promise<void> {
   const access = createMobilePairing(key);
   const sender = mobileActivityPush();
   try {
-    running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, mobileOverview, ui, sender.register, async ({ accountId, grantId }) => {
+    const overview = async (range: MobileRange) => ({ ...await mobileOverview(range), lan: lanRoute() });
+    running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, overview, ui, sender.register, async ({ accountId, grantId }) => {
       if (!usage.latest()?.credentials.some((c) => c.authIndex === accountId && !c.disabled && !c.apiKey)) throw new Error('Account not found');
       return usage.useResetCredit(accountId, grantId);
     });
@@ -85,20 +100,39 @@ async function listen(key: string): Promise<void> {
   pairing = access;
 }
 
+/** Saves a host's identity when it differs from the stored one; a host whose identity can't be saved is closed. */
+async function keepIdentity<T extends { identity: Record<string, unknown>; close(): Promise<void> }>(
+  host: T, saved: unknown, save: (identity: Record<string, unknown>) => Promise<void>,
+): Promise<T> {
+  try {
+    if (JSON.stringify(host.identity) !== JSON.stringify(saved)) await save(host.identity);
+    return host;
+  } catch (error) {
+    await host.close();
+    throw error;
+  }
+}
+
+/** The LAN route is optional: without it phones use Tailcat or Tailscale. */
+async function openLan(): Promise<void> {
+  if (!running) return;
+  try {
+    const saved = getSecrets().mobileLan;
+    lan = await keepIdentity(await startMobileLan(running.url, demo() ? 0 : MOBILE_LAN_PORT, saved), saved, setMobileLan);
+    lanError = null;
+  } catch (error) {
+    console.error('[mobile] LAN listener failed:', error);
+    lanError = 'The local network listener could not start. iPhones connect through Tailcat or Tailscale.';
+  }
+}
+
 async function openTailcat(): Promise<void> {
   if (!running || tailcat?.active) return;
   tailcatStarting = true;
   tailcatError = null;
   try {
     const saved = getSecrets().mobileTailcat;
-    const host = await startMobileTailcat(running.url, saved);
-    try {
-      if (JSON.stringify(host.identity) !== JSON.stringify(saved)) await setMobileTailcat(host.identity);
-    } catch (error) {
-      await host.close();
-      throw error;
-    }
-    tailcat = host;
+    tailcat = await keepIdentity(await startMobileTailcat(running.url, saved), saved, setMobileTailcat);
   } catch {
     tailcatError = 'Tailcat could not start. Check your internet connection and try again.';
   } finally {
@@ -120,7 +154,10 @@ async function close(): Promise<void> {
   const previousTailcat = tailcat;
   tailcat = null;
   tailcatError = null;
-  await Promise.all([previous?.close(), previousTailcat?.close()]);
+  const previousLan = lan;
+  lan = null;
+  lanError = null;
+  await Promise.all([previous?.close(), previousTailcat?.close(), previousLan?.close()]);
 }
 
 export async function setMobileEnabled(enabled: boolean): Promise<MobileServerStatus> {
@@ -133,6 +170,7 @@ export async function setMobileEnabled(enabled: boolean): Promise<MobileServerSt
       await listen(key);
       try { await setMobileAccess(key); }
       catch (error) { await close(); throw error; }
+      await openLan();
       if (getSecrets().mobileTailcat) void retryMobileTailcat();
     }
   });

@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { hostname } from 'node:os';
-import { encodeMobilePairing, MOBILE_DESKTOP_NAME_MAX, type MobilePairingCode, type MobilePhone, type MobileTransport } from '@shared/mobileCompanion';
+import {
+  encodeMobilePairing, MOBILE_DESKTOP_NAME_MAX, type MobileLan, type MobilePairingCode, type MobilePhone, type MobileTransport,
+} from '@shared/mobileCompanion';
 import { getSecrets, saveMobilePhone } from './settingsStore';
 
 const TOKEN_BYTES = 32;
@@ -14,6 +16,7 @@ const matches = (candidate: Buffer, hex: string) => {
 type Invite = MobilePairingCode & {
   tokenHash: string;
   expiresAt: number;
+  lanPin?: string;
   confirmation?: { phoneHash: string; saved: Promise<void> };
 };
 
@@ -22,15 +25,16 @@ export function createMobilePairing(epoch: string) {
   const phones = () => getSecrets().mobilePhones ?? [];
 
   return {
-    issue(transport: MobileTransport, address: string, reuse = false): MobilePairingCode {
+    /** `lan` adds the LAN route the phone tries before `transport`. */
+    issue(transport: MobileTransport, address: string, lan?: MobileLan, reuse = false): MobilePairingCode {
       const previous = invites.get(transport);
-      if (reuse && previous && previous.expiresAt > Date.now()) return previous;
+      if (reuse && previous && previous.expiresAt > Date.now() && previous.lanPin === lan?.pin) return previous;
       const deviceId = randomUUID();
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
       const [label = ''] = hostname().split('.');
       const name = Array.from(label.trim()).slice(0, MOBILE_DESKTOP_NAME_MAX).join('');
-      const code = encodeMobilePairing({ version: 1, token, address, transport, deviceId, name: name || undefined });
-      invites.set(transport, { code, deviceId, tokenHash: hash(token).toString('hex'), expiresAt: Date.now() + CODE_TTL_MS });
+      const code = encodeMobilePairing({ version: 1, token, address, transport, deviceId, name: name || undefined, lan });
+      invites.set(transport, { code, deviceId, tokenHash: hash(token).toString('hex'), expiresAt: Date.now() + CODE_TTL_MS, lanPin: lan?.pin });
       return { code, deviceId };
     },
     phones(): MobilePhone[] {

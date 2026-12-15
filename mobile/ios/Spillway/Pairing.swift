@@ -42,6 +42,17 @@ enum CompanionRequest: Sendable {
         case .overview, .ui: "GET"
         }
     }
+
+    /// The request kind and argument `OperationFor` (mobile/transport/transport.go) takes.
+    func lan(invitation: String?) -> (kind: String, argument: String) {
+        switch self {
+        case .overview(let range): ("overview", range)
+        case .ui(let have): ("ui", have ?? "")
+        case .confirm: ("confirm", invitation ?? "")
+        case .registerActivity(let payload): ("activity", payload)
+        case .useResetCredit(let payload): ("reset-credit", payload)
+        }
+    }
 }
 
 struct Pairing: Codable, Sendable, Equatable {
@@ -56,6 +67,8 @@ struct Pairing: Codable, Sendable, Equatable {
     let deviceId: UUID?
     let invitation: String?
     let name: String?
+    /// Tried before `transport`; codes from desktops without a LAN listener omit it.
+    let lan: LanRoute?
 
     var displayName: String {
         if let name { return name }
@@ -74,11 +87,11 @@ struct Pairing: Codable, Sendable, Equatable {
         let credential = Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return Pairing(version: version, transport: transport, address: address, token: credential,
-                       deviceId: deviceId, invitation: token, name: name)
+                       deviceId: deviceId, invitation: token, name: name, lan: lan)
     }
 
     var confirmed: Pairing {
-        Pairing(version: version, transport: transport, address: address, token: token, deviceId: nil, invitation: nil, name: name)
+        Pairing(version: version, transport: transport, address: address, token: token, deviceId: nil, invitation: nil, name: name, lan: lan)
     }
 
     static func isPairingURL(_ url: URL) -> Bool {
@@ -107,6 +120,7 @@ struct Pairing: Codable, Sendable, Equatable {
                   name.unicodeScalars.count <= desktopNameMax,
                   name.rangeOfCharacter(from: .controlCharacters) == nil else { throw CompanionError.invalidCode }
         }
+        if let lan = pairing.lan, !lan.isValid { throw CompanionError.invalidCode }
         if pairing.transport == "tailcat" {
             guard pairing.address.range(of: "^tc[A-Za-z0-9_-]+$", options: .regularExpression) != nil else {
                 throw CompanionError.invalidCode
@@ -169,6 +183,8 @@ struct DesktopList: Encodable {
         let name: String
         let transport: String
         let state: String
+        /// The last answer came over the local network rather than `transport`.
+        let local: Bool
     }
     let desktops: [Desktop]
     let canPair: Bool
@@ -179,6 +195,7 @@ struct DesktopList: Encodable {
 enum PairingStore {
     private static let listAccount = "desktops"
     private static let legacyAccount = "desktop"
+    private static let lanAccount = "lan-routes"
     private static let listAccessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
 
     private static func query(_ account: String) -> [String: Any] {
@@ -216,9 +233,22 @@ enum PairingStore {
         return data
     }
 
+    /// LAN routes snapshots reported, by pairing address; they replace the route in the pairing code.
+    static func lanRoutes() -> [String: LanRoute] {
+        guard let data = try? read(lanAccount) else { return [:] }
+        return (try? JSONDecoder().decode([String: LanRoute].self, from: data)) ?? [:]
+    }
+
+    static func saveLanRoutes(_ routes: [String: LanRoute]) throws {
+        try write(lanAccount, JSONEncoder().encode(routes))
+    }
+
     static func save(_ desktops: [PairedDesktop]) throws {
-        let query = query(listAccount)
-        let data = try JSONEncoder().encode(desktops)
+        try write(listAccount, JSONEncoder().encode(desktops))
+    }
+
+    private static func write(_ account: String, _ data: Data) throws {
+        let query = query(account)
         let attributes = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecSuccess { return }

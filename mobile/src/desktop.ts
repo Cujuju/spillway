@@ -23,7 +23,8 @@ type Chrome = {
 };
 
 export type MobileDesktopState = 'connected' | 'standby' | 'unreachable' | 'revoked';
-export interface MobileDesktop { id: string; name: string; transport: MobileTransport; state: MobileDesktopState }
+/** `local`: the last answer came over the local network; iPhone apps without LAN routes omit it. */
+export interface MobileDesktop { id: string; name: string; transport: MobileTransport; state: MobileDesktopState; local?: boolean }
 /** Paired desktops in priority order. `legacy`: an iPhone app that keeps one pairing and can't add or reorder. */
 export interface MobileDesktops { desktops: MobileDesktop[]; canPair: boolean; startPairing: boolean; legacy: boolean }
 export interface MobilePendingPairing { id: string; name: string; transport: MobileTransport; destination: string | null }

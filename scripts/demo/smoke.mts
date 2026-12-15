@@ -1,14 +1,16 @@
 /** `pnpm smoke`: boots the built app on a throwaway profile and the fake proxy, opens every page and tab, queries the agent API; fails on a crash or renderer error. */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { request as httpsRequest } from 'node:https';
+import type { TLSSocket } from 'node:tls';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AGENT_API_FILE, SESSION_USAGE_PATH, type AgentApiDiscovery, type SessionSetReport } from '../../src/shared/sessionUsage.ts';
-import type { MobilePairing, MobileResetCreditReply, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
+import type { MobileLan, MobilePairing, MobileResetCreditReply, MobileServerStatus, MobileSnapshot } from '../../src/shared/mobileCompanion.ts';
 import {
-  MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle,
+  MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_LAN_PIN, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle,
 } from '../../src/shared/mobileCompanion.ts';
 import { Cdp, freePort, sleep, until } from './cdp.mts';
 import { launchDemo, type DemoApp } from './launch.mts';
@@ -79,6 +81,32 @@ async function checkAgentApi(app: DemoApp, exited: () => string | null): Promise
   }, exited).catch((e: unknown) => { throw new Error(`${String(e)}; last answer: ${last}`); });
 }
 
+/** A GET's status over the desktop's LAN listener; rejects unless the certificate matches the pairing's pin. */
+function lanGet(lan: MobileLan, path: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let pin = '';
+    const req = httpsRequest({ host: '127.0.0.1', port: lan.port, path, headers, rejectUnauthorized: false, agent: false }, (res) => {
+      res.resume();
+      if (pin !== lan.pin) reject(new Error('LAN certificate does not match the pairing pin'));
+      else resolve(res.statusCode ?? 0);
+    });
+    req.once('socket', (socket) => socket.once('secureConnect', () => {
+      pin = createHash('sha256').update((socket as TLSSocket).getPeerCertificate().raw).digest('hex');
+    }));
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+async function checkMobileLan(lan: MobileLan | undefined, headers: Record<string, string>, snapshot: MobileSnapshot): Promise<void> {
+  if (!lan || !MOBILE_LAN_PIN.test(lan.pin) || !lan.port) throw new Error('pairing code has no LAN route');
+  if (snapshot.lan?.pin !== lan.pin) throw new Error('snapshot does not report the LAN route');
+  if (await lanGet(lan, MOBILE_PATH, {}) !== 401) throw new Error('LAN listener accepted an unauthenticated request');
+  if (await lanGet(lan, MOBILE_PATH, headers) !== 200) throw new Error('paired phone could not read over the LAN listener');
+  const plain = await fetch(`http://127.0.0.1:${lan.port}${MOBILE_PATH}`, { headers }).then((res) => res.status, () => 0);
+  if (plain === 200) throw new Error('LAN listener served plain HTTP');
+}
+
 async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<void> {
   const code = await until('the simulator pairing code', () =>
     cdp.eval<MobileServerStatus>('window.api.mobileStatus()').then((status) => status.simulatorPairing), exited);
@@ -128,7 +156,9 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
       data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
   }, exited);
 
-  const { accounts, desktopId } = await (await fetch(url, { headers })).json() as MobileSnapshot;
+  const snapshot = await (await fetch(url, { headers })).json() as MobileSnapshot;
+  await checkMobileLan(decodePairing(code).lan, headers, snapshot);
+  const { accounts, desktopId } = snapshot;
   const grant = accounts.flatMap((a) => (a.resetCredits?.grants ?? []).filter((g) => g.applicable > 0).map((g) => ({ desktopId, accountId: a.id!, grantId: g.id })))[0];
   if (!grant) throw new Error('mobile API sent no usable reset grant');
   const spend = async (body: unknown) => (await fetch(address + MOBILE_RESET_CREDIT_PATH, {
@@ -149,6 +179,7 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
   if (!(await confirm(other, current)).ok) throw new Error('second phone could not pair');
   await cdp.eval(`window.api.mobileRevokePhone(${JSON.stringify(deviceId)})`);
   if ((await fetch(url, { headers })).status !== 401 || (await confirm(headers, invitation)).status !== 401) throw new Error('revoked phone could still access or confirm its pairing');
+  if (await lanGet(decodePairing(code).lan!, MOBILE_PATH, headers) !== 401) throw new Error('revoked phone could still read over the LAN listener');
   if (!(await fetch(url, { headers: other })).ok) throw new Error('revocation disconnected another phone');
 }
 

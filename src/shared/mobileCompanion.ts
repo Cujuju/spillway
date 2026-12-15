@@ -20,6 +20,7 @@ export const MOBILE_DEFAULT_RANGE: MobileRange = '7d';
 
 export const MOBILE_DESKTOP_NAME_MAX = 64;
 export type MobileTransport = 'tailcat' | 'tailscale' | 'simulator';
+/** Phones try the LAN route first, then `transport`. Codes and snapshots without `lan` use `transport` only. */
 export interface MobilePairing {
   version: 1;
   transport: MobileTransport;
@@ -27,6 +28,31 @@ export interface MobilePairing {
   token: string;
   deviceId?: string;
   name?: string;
+  lan?: MobileLan;
+}
+
+/** Hosts in a LAN route; the phone finds the desktop over mDNS when they change, so a few cover it. */
+export const MOBILE_LAN_HOSTS_MAX = 4;
+export const MOBILE_LAN_PIN = /^[0-9a-f]{64}$/;
+/** The desktop's LAN TLS listener: SHA-256 of its certificate (DER), its port, and IPv4 addresses for networks that block mDNS. */
+export interface MobileLan {
+  pin: string;
+  port: number;
+  hosts: string[];
+}
+
+type InterfaceAddress = { address: string; family: string | number; internal: boolean };
+// Link-local (RFC 3927) and shared CGNAT space (RFC 6598, Tailscale's range) aren't a phone's LAN route.
+const LINK_LOCAL = /^169\.254\./;
+const SHARED_ADDRESS_SPACE = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+
+/** IPv4 addresses a phone on the same network may reach, from `os.networkInterfaces()`. */
+export function mobileLanHosts(interfaces: Record<string, readonly InterfaceAddress[] | undefined>): string[] {
+  const hosts = Object.values(interfaces).flatMap((entries) => entries ?? [])
+    .filter(({ address, family, internal }) => (family === 'IPv4' || family === 4) && !internal
+      && !LINK_LOCAL.test(address) && !SHARED_ADDRESS_SPACE.test(address))
+    .map(({ address }) => address);
+  return [...new Set(hosts)].slice(0, MOBILE_LAN_HOSTS_MAX);
 }
 
 export interface MobilePairingCode {
@@ -48,6 +74,9 @@ export interface MobileServerStatus {
   simulatorPairing: string | null;
   phones: MobilePhone[];
   legacyAccess: boolean;
+  /** The LAN listener; null while stopped. Undiscoverable means mDNS couldn't start, so phones use saved addresses. */
+  lan: { discoverable: boolean } | null;
+  lanError: string | null;
 }
 export interface MobileAccount {
   id?: string;
@@ -146,6 +175,8 @@ export interface MobileSnapshot {
   buckets: ActivityBucket[];
   activityAccounts?: MobileActivityAccount[];
   olderActivity: 'off' | 'included' | 'partial' | 'unavailable';
+  /** Keeps a phone's LAN route current, and gives it to pairings made before LAN routes. */
+  lan?: MobileLan;
 }
 
 export function encodeMobilePairing(pairing: MobilePairing): string {

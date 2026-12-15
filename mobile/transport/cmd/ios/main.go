@@ -9,6 +9,7 @@ import "C"
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"unsafe"
 
 	"spillway/mobile/transport"
@@ -57,6 +58,22 @@ func SpillwayTailcatUI(handle C.uint64_t, address, token, have *C.char) *C.char 
 //export SpillwayTailcatConfirm
 func SpillwayTailcatConfirm(handle C.uint64_t, address, token, invitation *C.char) *C.char {
 	return encode(tunnels.Confirm(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(invitation)))
+}
+
+// SpillwayLanRequest sends one request over a desktop's LAN listener. It returns a reply, {"unsent":true}
+// when nothing reached the desktop, or NULL after a failure past that point.
+//
+//export SpillwayLanRequest
+func SpillwayLanRequest(handle C.uint64_t, endpoint, pin, token, kind, argument *C.char) *C.char {
+	operation, err := transport.OperationFor(C.GoString(kind), C.GoString(argument))
+	if err != nil {
+		return nil
+	}
+	reply, err := transport.LanRequest(calls.Context(uint64(handle)), C.GoString(endpoint), C.GoString(pin), C.GoString(token), operation)
+	if errors.Is(err, transport.ErrLanUnsent) {
+		return C.CString(`{"status":0,"unsent":true}`)
+	}
+	return encode(reply, err)
 }
 
 // SpillwayTailcatWarm brings up a desktop's tunnel ahead of its first request; blocks up to RequestTimeout.

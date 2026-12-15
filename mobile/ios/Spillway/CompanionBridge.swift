@@ -40,6 +40,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         didSet { SnapshotCache.save(lastSnapshot) }
     }
     private let quotaActivity = QuotaActivityController()
+    private let localNetwork = LocalNetwork()
+    /// LAN routes snapshots reported, by pairing address (`PairingStore.lanRoutes`).
+    private lazy var learnedRoutes = PairingStore.lanRoutes()
+    /// Pairing addresses whose last answer came over the LAN route.
+    private var localAddresses: Set<String> = []
     private let pairingScanner = PairingScanner()
     private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
     private let session: URLSession = {
@@ -281,8 +286,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case .unreachable: "unreachable"
             case .success, nil: desktop.id == activeID ? "connected" : "standby"
             }
-            return DesktopList.Desktop(id: desktop.id, name: desktop.pairing.displayName,
-                                       transport: desktop.pairing.transport, state: state)
+            return DesktopList.Desktop(id: desktop.id, name: desktop.pairing.displayName, transport: desktop.pairing.transport,
+                                       state: state, local: localAddresses.contains(desktop.pairing.address))
         }
         defer { startPairing = false }
         return try json(DesktopList(desktops: list, canPair: page == bundledPage, startPairing: startPairing))
@@ -302,6 +307,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             // Re-pairing the same desktop meanwhile keeps its address, and so its tunnel.
             let repaired = (try? PairingStore.load())?.contains { $0.pairing.address == desktop.pairing.address } ?? true
             if desktop.pairing.transport == "tailcat", !repaired { Tailcat.forget(desktop.pairing) }
+            if !repaired { self?.learnLanRoute(nil, address: desktop.pairing.address) }
         }
         results[desktop.id] = nil
         if activeID == desktop.id { activeID = nil }
@@ -332,6 +338,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     }
 
     private func pair(_ pairing: Pairing) async throws -> (PairedDesktop, String) {
+        // The code's LAN route replaces one an earlier pairing learned; this pairing's snapshots report the current one.
+        learnLanRoute(nil, address: pairing.address)
         var desktops = try PairingStore.load()
         let sameDesktop: (PairedDesktop) -> Bool = { $0.pairing.transport == pairing.transport && $0.pairing.address == pairing.address }
         let previous = desktops.first(where: sameDesktop)
@@ -419,6 +427,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             ready = try await confirmIfNeeded(desktop)
             let payload = try await request(ready.pairing, operation: .overview(range))
             guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
+            learnLanRoute(Self.lanRoute(payload), address: ready.pairing.address)
             results[ready.id] = .success
             return (ready, payload)
         } catch {
@@ -530,7 +539,33 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             && !holdBundled && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
     }
 
+    /// The snapshot's LAN route (`MobileSnapshot.lan`); nil when the desktop has none or the snapshot predates LAN routes.
+    private static func lanRoute(_ payload: String) -> LanRoute? {
+        struct Envelope: Decodable { let lan: LanRoute? }
+        let route = (try? JSONDecoder().decode(Envelope.self, from: Data(payload.utf8)))?.lan
+        return route?.isValid == true ? route : nil
+    }
+
+    private func learnLanRoute(_ route: LanRoute?, address: String) {
+        guard learnedRoutes[address] != route else { return }
+        var routes = learnedRoutes
+        routes[address] = route
+        guard (try? PairingStore.saveLanRoutes(routes)) != nil else { return }
+        learnedRoutes = routes
+    }
+
+    /// Tries the desktop's LAN route, then the pairing's transport.
     func request(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {
+        if let route = learnedRoutes[pairing.address] ?? pairing.lan,
+           let payload = try await localNetwork.request(route, pairing: pairing, operation: operation) {
+            localAddresses.insert(pairing.address)
+            return payload
+        }
+        localAddresses.remove(pairing.address)
+        return try await remoteRequest(pairing, operation: operation)
+    }
+
+    private func remoteRequest(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {
         if pairing.transport == "tailcat" { return try await Tailcat.request(pairing, operation: operation) }
         var request = URLRequest(url: try pairing.url(for: operation), cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = operation.method

@@ -71,6 +71,11 @@ export function MobileSettings() {
         </Show>
       </SettingRow>
       <Show when={status()?.url}>{(url) => <>
+        <SettingRow label="Local network" help={status()?.lanError ?? (status()?.lan?.discoverable === false
+          ? 'iPhones on this network reach Spillway at its saved addresses. Network discovery is unavailable.'
+          : 'iPhones on this network connect directly, and use Tailcat or Tailscale elsewhere.')}>
+          <span class="secondary" role="status">{status()?.lan ? 'On' : 'Off'}</span>
+        </SettingRow>
         <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>
           <Show when={status()?.tailcatReady} fallback={
             <button type="button" class="btn" disabled={busy() || status()?.tailcatStarting} onClick={() => void run(async () => {

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { app } from 'electron';
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, renameSync, type FSWatcher, type WriteStream } from 'node:fs';
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, renameSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
 import type { LogLine, ProxyStatus } from '@shared/types';
@@ -59,7 +59,7 @@ class ProxySupervisor extends EventEmitter {
   private readonly stdoutTailer = new ProxyLogTailer();
   private readonly stderrTailer = new ProxyLogTailer();
   private appLogFile: WriteStream | null = null;
-  private userConfigWatcher: FSWatcher | null = null;
+  private userConfigWatcher: (() => void) | null = null;
   private readonly configApplication = new ProxyConfigApplication({
     isLive: () => this.attached || ((this.live !== null || this.spawning !== null) && !this.stopping && !this.handingOff),
     getInstance: () => this.live ?? this.spawning,

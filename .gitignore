@@ -6,3 +6,5 @@ resources/bin/
 resources/native/
 *.log
 mobile/ios/**/xcuserdata/
+# T3 Code's separate solidjs-toolkit clone; not part of this repo.
+/solidjs-toolkit/

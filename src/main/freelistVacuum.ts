@@ -4,12 +4,26 @@ import type { Db } from './activityDb';
 /** Pages per vacuum step: 256-page steps with 500-row CDC deletes measured 379 ms p95 on a synthetic 1M-row table (#504). */
 export const VACUUM_SLICE_PAGES = 256;
 
-const freePages = (db: Db) => Number(db.pragma('freelist_count', { simple: true }));
+/**
+ * incremental_vacuum scans the freelist trunk chain (~1022 free pages per 4 KiB trunk) per relocated page.
+ * ~256 cached trunks measured 47–73 ms/step (#628). New writes reuse larger freelists (#632).
+ */
+export const MAX_VACUUM_FREELIST_PAGES = 262_144;
 
-/** Reclaims at most VACUUM_SLICE_PAGES free pages; true while free pages remain and the step made progress. */
+const freePages = (db: Db) => Number(db.pragma('freelist_count', { simple: true }));
+const warned = new WeakSet<Db>();
+
+/** Skips freelists above MAX_VACUUM_FREELIST_PAGES. Reclaims up to VACUUM_SLICE_PAGES, returning true only if progress leaves free pages. */
 export function vacuumStep(db: Db): boolean {
   const before = freePages(db);
   if (before === 0) return false;
+  if (before > MAX_VACUUM_FREELIST_PAGES) {
+    if (!warned.has(db)) {
+      warned.add(db);
+      console.warn(`[activity] freelist of ${before} pages exceeds the incremental vacuum limit; new writes reuse them (#632)`);
+    }
+    return false;
+  }
   db.pragma(`incremental_vacuum(${VACUUM_SLICE_PAGES})`);
   const after = freePages(db);
   return after > 0 && after < before;

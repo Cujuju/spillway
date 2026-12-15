@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ActivityEvent } from '@shared/types';
 import { openKeyed, type Db } from './activityDb';
 import { ActivityLog } from './activityStore';
-import { requestVacuum, vacuumStep, VACUUM_SLICE_PAGES } from './freelistVacuum';
+import { MAX_VACUUM_FREELIST_PAGES, requestVacuum, vacuumStep, VACUUM_SLICE_PAGES } from './freelistVacuum';
 
 const dirs: string[] = [];
 const tempDir = () => { const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-vacuum-')); dirs.push(dir); return dir; };
@@ -39,6 +39,23 @@ it('reclaims at most one slice per step', () => {
     expect(before).toBeGreaterThan(VACUUM_SLICE_PAGES);
     expect(vacuumStep(db)).toBe(true);
     expect(before - freePages(db)).toBe(VACUUM_SLICE_PAGES);
+  } finally { db.close(); }
+});
+
+it('skips vacuum above the freelist limit and runs a slice at the limit', async () => {
+  const db = freedDb();
+  try {
+    let count = MAX_VACUUM_FREELIST_PAGES + 1;
+    const pragma = db.pragma.bind(db);
+    const spy = vi.spyOn(db, 'pragma').mockImplementation((name, options) =>
+      name === 'freelist_count' ? count : pragma(name, options));
+    expect(vacuumStep(db)).toBe(false);
+    await expect(requestVacuum(db)).resolves.toBeUndefined();
+    expect(spy.mock.calls.some(([name]) => name.includes('incremental_vacuum'))).toBe(false);
+
+    count = MAX_VACUUM_FREELIST_PAGES;
+    vacuumStep(db);
+    expect(spy).toHaveBeenCalledWith(`incremental_vacuum(${VACUUM_SLICE_PAGES})`);
   } finally { db.close(); }
 });
 

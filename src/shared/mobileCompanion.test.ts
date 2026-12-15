@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeMobilePairing, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
+import { encodeMobilePairing, MOBILE_LAN_HOSTS_MAX, mobileLanHosts, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
 import {
   DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
   DASHBOARD_POOLS_SECTION,
@@ -24,6 +24,24 @@ import {
 import { normalizeSettings } from './settings';
 
 const PREFIX = 'spillway1.';
+
+describe('mobileLanHosts', () => {
+  const v4 = (address: string, internal = false) => ({ address, family: 'IPv4', internal });
+
+  it('keeps LAN IPv4 addresses and drops loopback, IPv6, link-local and Tailscale space', () => {
+    expect(mobileLanHosts({
+      lo0: [v4('127.0.0.1', true)],
+      en0: [v4('192.168.1.20'), { address: 'fe80::1', family: 'IPv6', internal: false }, v4('169.254.3.4')],
+      utun4: [v4('100.101.102.103')],
+      en1: [v4('10.0.0.5'), v4('100.128.0.1')],
+    })).toEqual(['192.168.1.20', '10.0.0.5', '100.128.0.1']);
+  });
+
+  it('caps the list a pairing code carries', () => {
+    const many = Array.from({ length: MOBILE_LAN_HOSTS_MAX + 2 }, (_, index) => v4(`192.168.1.${index + 1}`));
+    expect(mobileLanHosts({ en0: many })).toHaveLength(MOBILE_LAN_HOSTS_MAX);
+  });
+});
 
 describe('encodeMobilePairing', () => {
   it('encodes a non-ASCII desktop name as UTF-8 JSON in base64url', () => {

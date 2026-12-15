@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -43,10 +44,9 @@ type Host struct {
 }
 
 func StartHost(ctx context.Context, config HostConfig) (*Host, error) {
-	target, err := url.Parse(config.Target)
-	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" ||
-		target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
-		return nil, errors.New("invalid loopback target")
+	target, err := loopbackTarget(config.Target)
+	if err != nil {
+		return nil, err
 	}
 	identity := config.Identity
 	if identity == nil {
@@ -73,6 +73,23 @@ func StartHost(ctx context.Context, config HostConfig) (*Host, error) {
 		tunnel.Close()
 		return nil, err
 	}
+	server := companionServer(target)
+	go server.Serve(listener)
+	return &Host{Address: string(address), Identity: identity, server: server, tunnel: tunnel}, nil
+}
+
+// loopbackTarget validates the desktop's loopback mobile server URL that hosts forward to.
+func loopbackTarget(raw string) (*url.URL, error) {
+	target, err := url.Parse(raw)
+	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" ||
+		target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
+		return nil, errors.New("invalid loopback target")
+	}
+	return target, nil
+}
+
+// companionServer forwards only the companion API to the loopback server, which authorizes each request.
+func companionServer(target *url.URL) *http.Server {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.Transport = &http.Transport{ResponseHeaderTimeout: RequestTimeout}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,9 +102,11 @@ func StartHost(ctx context.Context, config HostConfig) (*Host, error) {
 		}
 		proxy.ServeHTTP(w, r)
 	})
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: RequestTimeout, WriteTimeout: RequestTimeout, MaxHeaderBytes: 8 << 10}
-	go server.Serve(listener)
-	return &Host{Address: string(address), Identity: identity, server: server, tunnel: tunnel}, nil
+	// Handshake failures from LAN probes are routine; the parent ignores stderr anyway.
+	return &http.Server{
+		Handler: handler, ReadHeaderTimeout: RequestTimeout, WriteTimeout: RequestTimeout, MaxHeaderBytes: 8 << 10,
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
 }
 
 func (h *Host) Close() {
@@ -209,41 +228,87 @@ type Reply struct {
 	Body   string `json:"body"`
 }
 
-func (t *Tunnels) Snapshot(ctx context.Context, address, token, rangeID string) (Reply, error) {
+// Operation is one companion API request, shared by every route to the desktop.
+type Operation struct {
+	Method     string
+	Path       string
+	Invitation string
+	Payload    *string
+}
+
+func SnapshotOperation(rangeID string) (Operation, error) {
 	switch rangeID {
 	case "24h", "7d", "30d", "90d":
 	default:
-		return Reply{}, errors.New("invalid time range")
+		return Operation{}, errors.New("invalid time range")
 	}
-	return t.request(ctx, address, token, http.MethodGet, overviewPath+"?range="+rangeID, "", nil)
+	return Operation{Method: http.MethodGet, Path: overviewPath + "?range=" + rangeID}, nil
 }
 
 var uiVersionPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func (t *Tunnels) UI(ctx context.Context, address, token, have string) (Reply, error) {
+func UIOperation(have string) (Operation, error) {
 	path := uiPath
 	if have != "" {
 		if !uiVersionPattern.MatchString(have) {
-			return Reply{}, errors.New("invalid UI version")
+			return Operation{}, errors.New("invalid UI version")
 		}
 		path += "?have=" + have
 	}
-	return t.request(ctx, address, token, http.MethodGet, path, "", nil)
+	return Operation{Method: http.MethodGet, Path: path}, nil
+}
+
+func post(path, payload string) Operation {
+	return Operation{Method: http.MethodPost, Path: path, Payload: &payload}
+}
+
+// OperationFor maps the iOS bridge's request kind and argument to an operation.
+func OperationFor(kind, argument string) (Operation, error) {
+	switch kind {
+	case "overview":
+		return SnapshotOperation(argument)
+	case "ui":
+		return UIOperation(argument)
+	case "confirm":
+		return Operation{Method: http.MethodPost, Path: confirmPath, Invitation: argument}, nil
+	case "activity":
+		return post(registrationPath, argument), nil
+	case "reset-credit":
+		return post(resetCreditPath, argument), nil
+	}
+	return Operation{}, errors.New("unknown request")
+}
+
+func (t *Tunnels) Snapshot(ctx context.Context, address, token, rangeID string) (Reply, error) {
+	operation, err := SnapshotOperation(rangeID)
+	if err != nil {
+		return Reply{}, err
+	}
+	return t.Do(ctx, address, token, operation)
+}
+
+func (t *Tunnels) UI(ctx context.Context, address, token, have string) (Reply, error) {
+	operation, err := UIOperation(have)
+	if err != nil {
+		return Reply{}, err
+	}
+	return t.Do(ctx, address, token, operation)
 }
 
 func (t *Tunnels) Confirm(ctx context.Context, address, token, invitation string) (Reply, error) {
-	return t.request(ctx, address, token, http.MethodPost, confirmPath, invitation, nil)
+	return t.Do(ctx, address, token, Operation{Method: http.MethodPost, Path: confirmPath, Invitation: invitation})
 }
 
 func (t *Tunnels) RegisterActivity(ctx context.Context, address, token, payload string) (Reply, error) {
-	return t.request(ctx, address, token, http.MethodPost, registrationPath, "", strings.NewReader(payload))
+	return t.Do(ctx, address, token, post(registrationPath, payload))
 }
 
 func (t *Tunnels) UseResetCredit(ctx context.Context, address, token, payload string) (Reply, error) {
-	return t.request(ctx, address, token, http.MethodPost, resetCreditPath, "", strings.NewReader(payload))
+	return t.Do(ctx, address, token, post(resetCreditPath, payload))
 }
 
-func (t *Tunnels) request(ctx context.Context, address, token, method, suffix, invitation string, payload io.Reader) (Reply, error) {
+// Do sends one operation over the kept tunnel to a desktop.
+func (t *Tunnels) Do(ctx context.Context, address, token string, operation Operation) (Reply, error) {
 	if err := ctx.Err(); err != nil {
 		return Reply{}, err
 	}
@@ -253,11 +318,19 @@ func (t *Tunnels) request(ctx context.Context, address, token, method, suffix, i
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return t.dial(ctx, address)
 	}}
+	return send(ctx, transport, "http://spillway.tailcat", token, operation)
+}
+
+func send(ctx context.Context, transport *http.Transport, origin, token string, operation Operation) (Reply, error) {
 	client := &http.Client{
 		Transport: transport, Timeout: RequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://spillway.tailcat"+suffix, payload)
+	var payload io.Reader
+	if operation.Payload != nil {
+		payload = strings.NewReader(*operation.Payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, operation.Method, origin+operation.Path, payload)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -265,8 +338,8 @@ func (t *Tunnels) request(ctx context.Context, address, token, method, suffix, i
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	if invitation != "" {
-		req.Header.Set("X-Spillway-Pairing-Code", invitation)
+	if operation.Invitation != "" {
+		req.Header.Set("X-Spillway-Pairing-Code", operation.Invitation)
 	}
 	res, err := client.Do(req)
 	if err != nil {

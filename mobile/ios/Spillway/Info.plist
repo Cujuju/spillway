@@ -16,6 +16,8 @@
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>NSCameraUsageDescription</key><string>Scan a Spillway desktop pairing QR code.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Spillway connects to your paired desktop to read quotas and activity.</string>
+    <key>NSBonjourServices</key>
+    <array><string>_spillway._tcp</string></array>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key>
     <array><string>UIInterfaceOrientationPortrait</string></array>

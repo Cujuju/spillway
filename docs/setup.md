@@ -65,11 +65,24 @@ The paired desktop serves the iPhone UI on launch. Desktop releases can update t
 
 The iPhone can pair with more than one desktop. **Settings** lists them in priority order: the iPhone tries each desktop in that order and uses the first that responds. It keeps using that desktop while it answers, and switches back when a desktop higher in the list responds again. Use the arrows to reorder desktops, **Add desktop** to pair another, and the remove button to forget one. Pairing a desktop that is already listed replaces its credential and keeps its place. Desktops show their computer name. A desktop paired from an older release shows its Tailscale host name, or "Spillway desktop" over Tailcat, until you pair it again. Managing the list needs a desktop release that includes it; an older desktop serves a UI that shows only one pairing.
 
+### Same network first
+
+When the iPhone and a paired desktop share a network, the iPhone connects to the desktop directly, and uses Tailcat or Tailscale only when that fails. If Tailcat can't connect, an iPhone on the same Wi-Fi still reaches the desktop. **Settings** on iPhone shows "Local network" beside a desktop reached this way. With several desktops, the iPhone tries each one in priority order, the same network first.
+
+- While mobile access is on, desktop Spillway listens on port 47330 on every network interface. It serves only the iPhone API, over TLS 1.3, and every request needs a paired iPhone's key, so revoking a phone also blocks it on the local network. Disabling mobile access stops the listener and replaces its certificate.
+- Pairing codes carry the SHA-256 fingerprint of the desktop's self-signed certificate. The iPhone accepts no other certificate, so its key and usage data are never sent in clear or to another computer.
+- The desktop advertises itself over Bonjour (`_spillway._tcp`) under a name derived from that fingerprint. The iPhone finds the desktop when its address changes, and also tries the desktop's last known addresses on networks that block Bonjour. Desktop **Settings → System → Mobile** shows the listener under **Local network**.
+- On the first local connection, iOS asks to allow Spillway on the local network. If you decline, the iPhone keeps using Tailcat or Tailscale. A desktop firewall may also ask to allow `spillway-tailcat` incoming connections.
+- Existing pairings need no new code. After both apps are updated, the first connection through Tailcat or Tailscale gives the iPhone the desktop's local route.
+- Away from the desktop's network, the iPhone skips the local route when Bonjour doesn't see the desktop. After a network change, at most one saved address is tried, for up to 1.5 seconds, before Tailcat or Tailscale.
+
 ### Simulator demo
 
 1. Set up the desktop checkout and run `pnpm demo --mobile`. This starts the fake proxy and opens desktop Spillway with a throwaway profile.
 2. Open `mobile/ios/Spillway.xcodeproj` in Xcode. Run the **Spillway** scheme on an iPhone simulator. The build bundles the Solid UI from this repo.
 3. In desktop Spillway, open **Settings → System → Mobile** and copy the simulator code. In the simulator, paste it into **Settings** and tap **Connect**.
+
+The simulator code includes the demo desktop's local route, so the simulator connects over the local network and shows "Local network" in **Settings**. It shows "Simulator" when it falls back to the demo desktop's loopback address.
 
 ### Pair over Tailcat
 

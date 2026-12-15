@@ -33,6 +33,8 @@ interface Secrets {
   mobilePhones?: StoredMobilePhone[];
   mobileActivities?: StoredLiveActivity[];
   mobileTailcat?: Record<string, unknown>;
+  /** LAN listener certificate and key (`mobile/transport/lan.go`); its pin is in every pairing code. */
+  mobileLan?: Record<string, unknown>;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
 
@@ -127,6 +129,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       managementKey: present(parsed.managementKey) ? parsed.managementKey : newSecret(),
       databaseKey: present(parsed.databaseKey) ? parsed.databaseKey : newDatabaseKey(),
       ...(parsed.mobileTailcat && typeof parsed.mobileTailcat === 'object' ? { mobileTailcat: parsed.mobileTailcat } : {}),
+      ...(parsed.mobileLan && typeof parsed.mobileLan === 'object' ? { mobileLan: parsed.mobileLan } : {}),
       ...(parsed.mobileLegacyRevoked === true ? { mobileLegacyRevoked: true } : {}),
       ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
@@ -210,7 +213,7 @@ export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endp
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
   return mutateSecrets((value) => {
-    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobilePhones: undefined, mobileActivities: undefined, mobileLegacyRevoked: undefined };
+    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobileLan: undefined, mobilePhones: undefined, mobileActivities: undefined, mobileLegacyRevoked: undefined };
     return { ...value, mobileAccess, mobileLegacyRevoked: value.mobileAccess ? value.mobileLegacyRevoked : true };
   });
 }
@@ -235,4 +238,8 @@ export function setMobileActivities(mobileActivities: StoredLiveActivity[]): Pro
 
 export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promise<void> {
   return mutateSecrets((value) => ({ ...value, mobileTailcat }));
+}
+
+export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, mobileLan }));
 }

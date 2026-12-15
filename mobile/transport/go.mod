@@ -2,7 +2,10 @@ module spillway/mobile/transport
 
 go 1.27.1
 
-require github.com/tailscale/tailcat v0.7.0
+require (
+	github.com/tailscale/tailcat v0.7.0
+	golang.org/x/net v0.59.0
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -42,7 +45,6 @@ require (
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
-	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/term v0.46.0 // indirect

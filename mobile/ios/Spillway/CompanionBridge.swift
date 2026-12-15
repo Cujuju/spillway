@@ -488,13 +488,10 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             for desktop in pending where desktop.id != activeID {
                 do {
                     _ = try await confirmIfNeeded(desktop)
-                } catch CompanionError.rejected {
-                    if (try? PairingStore.desktop(desktop.id)) == desktop {
-                        results[desktop.id] = .rejected
-                        DesktopStatusStore.failed(desktop.id, CompanionError.rejected)
-                    }
                 } catch {
-                    continue
+                    guard (try? PairingStore.desktop(desktop.id)) == desktop else { continue }
+                    if (error as? CompanionError) == .rejected { results[desktop.id] = .rejected }
+                    DesktopStatusStore.failed(desktop.id, error)
                 }
             }
         }

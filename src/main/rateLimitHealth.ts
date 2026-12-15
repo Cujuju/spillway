@@ -26,8 +26,17 @@ const ttft = `${successfulStream} AND ${positive('ttftMs')}`;
 const sampleTokens = 'outputTiming.sampleTokens';
 const sampleMs = 'outputTiming.sampleMs';
 const decode = `${successfulStream} AND ${positive(sampleTokens)} AND ${positive(sampleMs)}`;
-const sum = (value: string, where: string) => `total(${value}) FILTER (WHERE ${where})`;
 type AttemptRow = Omit<HealthAttemptInput, 'stream' | 'failed' | 'outputTiming'> & { stream: number; failed: number | null; outputTiming: string | null };
+type BaselineRow = {
+  provider: string;
+  model: string;
+  authIndex: string | null;
+  cohort: string;
+  decodeTokens: number | null;
+  decodeMs: number | null;
+  ttftMs: number | null;
+  atKey: string;
+};
 
 export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.now()): RateLimitHealthReport {
   const recentFrom = nowMs - HEALTH_WINDOW_MS;
@@ -49,16 +58,39 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
       ${cohort} AS cohort, ${stream} AS stream, ${failed} AS failed
       FROM requests WHERE ${where} AND (${atKey}) BETWEEN ? AND ?`)
       .all(recentDays.from, recentDays.to, ...params, recentFromKey, nowKey) as AttemptRow[];
-    const baseline = db.prepare(`SELECT ${dimensions}, ${field('authIndex')} AS authIndex, ${cohort} AS cohort,
-      ${sum(field(sampleTokens), decode)} AS decodeTokens,
-      ${sum(field(sampleMs), decode)} AS decodeMs,
-      count(*) FILTER (WHERE ${decode}) AS decodeCount,
-      ${sum(field('ttftMs'), ttft)} AS ttftSumMs,
-      count(*) FILTER (WHERE ${ttft}) AS ttftCount,
-      min(${atKey}) FILTER (WHERE (${ttft}) OR (${decode})) || 'Z' AS oldestBaselineAt
-      FROM requests WHERE ${where} AND (${atKey}) >= ? AND (${atKey}) < ? GROUP BY provider, model, authIndex, cohort`)
-      .all(baselineDays.from, baselineDays.to, ...params, baselineFromKey, recentFromKey) as HealthBaselineInput[];
-    return [recent, baseline] as const;
+    // Stream and group in JS: SQLite GROUP BY would sort every baseline row in a temp B-tree.
+    const baselineRows = db.prepare(`SELECT ${dimensions}, ${field('authIndex')} AS authIndex, ${cohort} AS cohort,
+      CASE WHEN ${decode} THEN ${field(sampleTokens)} END AS decodeTokens,
+      CASE WHEN ${decode} THEN ${field(sampleMs)} END AS decodeMs,
+      CASE WHEN ${ttft} THEN ${field('ttftMs')} END AS ttftMs,
+      ${atKey} AS atKey
+      FROM requests WHERE ${where} AND (${atKey}) >= ? AND (${atKey}) < ? AND ((${ttft}) OR (${decode}))`)
+      .iterate(baselineDays.from, baselineDays.to, ...params, baselineFromKey, recentFromKey) as Iterable<BaselineRow>;
+    const groups = new Map<string, HealthBaselineInput>();
+    for (const row of baselineRows) {
+      const key = JSON.stringify([row.provider, row.model, row.authIndex, row.cohort]);
+      const atZ = `${row.atKey}Z`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          provider: row.provider, model: row.model, authIndex: row.authIndex, cohort: row.cohort,
+          decodeTokens: 0, decodeMs: 0, decodeCount: 0, ttftSumMs: 0, ttftCount: 0, oldestBaselineAt: atZ,
+        };
+        groups.set(key, group);
+      } else if (atZ < group.oldestBaselineAt!) {
+        group.oldestBaselineAt = atZ;
+      }
+      if (row.decodeTokens !== null && row.decodeMs !== null) {
+        group.decodeTokens += row.decodeTokens;
+        group.decodeMs += row.decodeMs;
+        group.decodeCount += 1;
+      }
+      if (row.ttftMs !== null) {
+        group.ttftSumMs += row.ttftMs;
+        group.ttftCount += 1;
+      }
+    }
+    return [recent, [...groups.values()]] as const;
   })();
   const attempts = rows.map(({ outputTiming, ...row }) => ({
     ...row, stream: row.stream === 1, failed: row.failed === null ? null : row.failed === 1,

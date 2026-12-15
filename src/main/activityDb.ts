@@ -113,6 +113,8 @@ export function openKeyed(file: string, hexKey: string, options?: { readonly?: b
   try {
     db.pragma(`busy_timeout = ${ACTIVITY_BUSY_TIMEOUT_MS}`);
     db.pragma(`journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
+    // SQLite3 Multiple Ciphers leaves temp/transient DB files unencrypted; keep bounded temp B-trees and logs in RAM (#605).
+    db.pragma('temp_store = MEMORY');
     db.pragma(`cipher='${CIPHER}'`);
     db.pragma(`hexkey='${hexKey}'`);
     // The first read fails with SQLITE_NOTADB when the key doesn't match.
@@ -250,12 +252,16 @@ export function openActivityDb(file: string, hexKey: string): Db {
       })();
     }
     if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(INCREMENTAL_VACUUM)) {
+      // One-time VACUUM copies the entire database; keep that transient copy off RAM on multi-GB logs.
+      db.pragma('temp_store = FILE');
       try {
         db.pragma('auto_vacuum = INCREMENTAL');
         db.exec('VACUUM');
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(INCREMENTAL_VACUUM, '1');
       } catch (err) {
         console.error('[activity] vacuum maintenance failed; retrying next launch:', err);
+      } finally {
+        db.pragma('temp_store = MEMORY');
       }
     }
   } catch (err) {

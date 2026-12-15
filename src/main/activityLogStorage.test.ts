@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { dir, dbFile, legacyDir, secrets, localDay, activityLog, event, storedCount, summary, daysAgo } from './activityLog.fixture';
 
@@ -204,5 +204,116 @@ describe('all-days proxy pages and Antigravity attribution read through indexes'
       expect(requestReads).toHaveLength(2);
       for (const sql of requestReads) expect(queryPlan(db, sql).join('\n')).toContain('USING INDEX requests_by_account');
     } finally { db.close(); }
+  });
+
+  it('pages account, client and effort scopes across days in id order without temp B-trees', async () => {
+    const { ACTIVITY_PAGE_SIZE } = await import('@shared/types');
+    const { openActivityDb, PROXY_PAGE_INDEX } = await import('./activityDb');
+    const { requestDaySummaries, requestPage } = await import('./activityRequestReads');
+    const { markExpired } = await import('./requestPrune');
+    const { queryPlan, traceActivitySql } = await import('./activitySql.fixture');
+    const expectedA1: string[] = [];
+    const batch = (prefix: string, age: number, count: number, extra: Record<string, unknown> = {}) => {
+      const items = Array.from({ length: count }, (_, i) => {
+        const requestId = `${prefix}-${i}`;
+        if ((extra.authIndex ?? 'a1') === 'a1' && age <= 4) expectedA1.push(requestId);
+        return event(daysAgo(age, 1 + (i % 18)), { requestId, authIndex: 'a1', client: 'c1', ...extra });
+      });
+      activityLog.importEvents(items);
+    };
+    // Chronological batches across 5 days plus late out-of-order imports on older days.
+    batch('expired', 5, 5);
+    batch('d4', 4, 10);
+    batch('d3', 3, 160, { reasoningEffort: 'high' });
+    batch('d2', 2, 200);
+    batch('d0', 0, 320);
+    batch('late-d3', 3, 5, { reasoningEffort: 'high' });
+    batch('late-d2', 2, 15, { reasoningEffort: 'high' });
+    batch('late-d0', 0, 10, { failed: true });
+    batch('a2', 1, 2, { authIndex: 'a2', client: 'c2', failed: true, reasoningEffort: 'high' });
+    expectedA1.reverse();
+
+    activityLog.close();
+    const db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      expect(markExpired(db, localDay(daysAgo(4).getTime()))).toBe(true);
+      const a1Scope = { accounts: ['a1'], clients: null };
+      const p1 = requestPage(() => db, { day: null, failedOnly: false, scope: a1Scope, before: null });
+      expect(p1.more).toBe(true);
+      expect(p1.events).toHaveLength(ACTIVITY_PAGE_SIZE);
+      const p2 = requestPage(() => db, { day: null, failedOnly: false, scope: a1Scope, before: p1.events.at(-1)!.id });
+      expect(p2.more).toBe(false);
+      expect([...p1.events, ...p2.events].map((e) => e.requestId)).toEqual(expectedA1);
+      const multi = requestPage(() => db, { day: null, failedOnly: true, scope: { accounts: ['a1', 'a2'], clients: null }, before: null });
+      expect(multi.events).toHaveLength(12);
+      expect(multi.events.slice(0, 3).map((e) => e.requestId)).toEqual(['a2-1', 'a2-0', 'late-d0-9']);
+      expect(requestDaySummaries(() => db, () => [], { accounts: ['a1', 'a2'], clients: null }).map((s) => [s.day, s.requests, s.failed])).toEqual([
+        [localDay(daysAgo(0).getTime()), 330, 10], [localDay(daysAgo(1).getTime()), 2, 2],
+        [localDay(daysAgo(2).getTime()), 215, 0], [localDay(daysAgo(3).getTime()), 165, 0], [localDay(daysAgo(4).getTime()), 10, 0],
+      ]);
+      // Page 1 visits d0, d2 and late-d3 (with id > cutoff) and stops before reading d4's rows.
+      const { reads: p1Reads } = traceActivitySql(db, secrets.databaseKey, (traced) => {
+        requestPage(() => traced, { day: null, failedOnly: false, scope: a1Scope, before: null });
+      });
+      const streamReads = p1Reads.filter((sql) => sql.startsWith('SELECT id, event FROM requests'));
+      expect(streamReads).toHaveLength(3);
+      expect(streamReads.some((sql) => /\bid > \d+/.test(sql))).toBe(true);
+      for (const { scope, index } of [
+        { scope: a1Scope, index: 'requests_by_account' },
+        { scope: { accounts: ['a1', 'a2'], clients: null }, index: 'requests_by_account' },
+        { scope: { accounts: null, clients: ['c1', 'c2'] }, index: 'requests_by_client' },
+        { scope: { accounts: ['a1'], clients: ['c1', 'c2'] }, index: 'requests_by_account' },
+        { scope: { accounts: null, clients: null, source: 'proxy' as const, efforts: ['high'] }, index: PROXY_PAGE_INDEX },
+      ]) {
+        const { reads } = traceActivitySql(db, secrets.databaseKey, (traced) => {
+          requestPage(() => traced, { day: null, failedOnly: false, scope, before: null });
+          requestPage(() => traced, { day: null, failedOnly: true, scope, before: Number.MAX_SAFE_INTEGER });
+          requestDaySummaries(() => traced, () => [], scope);
+        });
+        const requestReads = reads.filter((sql) => /\bFROM requests\b/.test(sql));
+        expect(requestReads.length).toBeGreaterThan(0);
+        for (const sql of requestReads) expect(queryPlan(db, sql).join('\n')).not.toContain('TEMP B-TREE');
+        expect(requestReads.some((sql) => queryPlan(db, sql).join('\n').includes(`INDEX ${index}`))).toBe(true);
+      }
+    } finally { db.close(); }
+  });
+
+  it('uses in-memory temp_store on keyed connections, switches to FILE during VACUUM, and restores MEMORY even on failure', async () => {
+    const Database = (await import('better-sqlite3-multiple-ciphers')).default;
+    const { openActivityDb, openKeyed } = await import('./activityDb');
+    activityLog.append(event(daysAgo(0), { requestId: 'temp-store-check' }));
+    activityLog.close();
+    const db = openActivityDb(dbFile, secrets.databaseKey);
+    try {
+      expect(db.pragma('temp_store', { simple: true })).toBe(2);
+      expect(db.pragma('cache_size', { simple: true })).toBe(-16000);
+      db.prepare("DELETE FROM meta WHERE key = 'incremental-vacuum-enabled'").run();
+    } finally { db.close(); }
+    const origExec = Database.prototype.exec;
+    const duringVacuum: unknown[] = [];
+    const execSpy = vi.spyOn(Database.prototype, 'exec').mockImplementation(function (this: typeof db, sql: string) {
+      if (sql === 'VACUUM') {
+        duringVacuum.push(this.pragma('temp_store', { simple: true }));
+        if (duringVacuum.length === 1) throw new Error('injected vacuum failure');
+      }
+      return origExec.call(this, sql);
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const failed = openActivityDb(dbFile, secrets.databaseKey);
+      try {
+        expect(failed.pragma('temp_store', { simple: true })).toBe(2);
+        expect(failed.prepare("SELECT 1 FROM meta WHERE key = 'incremental-vacuum-enabled'").get()).toBeUndefined();
+      } finally { failed.close(); }
+      const migrated = openActivityDb(dbFile, secrets.databaseKey);
+      const reader = openKeyed(dbFile, secrets.databaseKey, { readonly: true });
+      try {
+        expect(duringVacuum).toEqual([1, 1]);
+        expect(migrated.pragma('temp_store', { simple: true })).toBe(2);
+        expect(migrated.pragma('auto_vacuum', { simple: true })).toBe(2);
+        expect(reader.pragma('temp_store', { simple: true })).toBe(2);
+        expect(reader.pragma('cache_size', { simple: true })).toBe(-16000);
+      } finally { reader.close(); migrated.close(); }
+    } finally { execSpy.mockRestore(); errSpy.mockRestore(); }
   });
 });

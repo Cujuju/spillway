@@ -193,3 +193,25 @@ it('includes recent and baseline rows whose stored day was recorded in another t
     recentDecodeCount: 3, baselineDecodeCount: 10, recentTokPerSec: 40, baselineTokPerSec: 100,
   }]);
 });
+
+it('reads recent and baseline rows without building a temp B-tree', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { openActivityDb } = await import('./activityDb');
+  const { queryPlan, traceActivitySql } = await import('./activitySql.fixture');
+  const dir = mkdtempSync(path.join(tmpdir(), 'spillway-health-eqp-'));
+  const key = 'ab'.repeat(32);
+  const full = openActivityDb(path.join(dir, 'activity.db'), key);
+  try {
+    for (const scope of [EVERY_REQUEST, { accounts: ['a', 'b'], clients: ['cli'] }]) {
+      const { reads } = traceActivitySql(full, key, (traced) => { queryRateLimitHealth(traced, scope, now); });
+      const requestReads = reads.filter((sql) => /\bFROM requests\b/.test(sql));
+      expect(requestReads).toHaveLength(2);
+      for (const sql of requestReads) expect(queryPlan(full, sql).join('\n')).not.toContain('TEMP B-TREE');
+    }
+  } finally {
+    full.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

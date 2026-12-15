@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { encodeMobilePairing, MOBILE_LAN_HOSTS_MAX, mobileLanHosts, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
+import { encodeMobilePairing, MOBILE_LAN_HOSTS_MAX, MOBILE_REQUEST_TIMEOUT_MS, mobileLanHosts, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
 import {
   DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
   DASHBOARD_POOLS_SECTION,
@@ -24,6 +25,12 @@ import {
 import { normalizeSettings } from './settings';
 
 const PREFIX = 'spillway1.';
+
+it('matches the phone transport request timeout', () => {
+  const transport = readFileSync(new URL('../../mobile/transport/transport.go', import.meta.url), 'utf8');
+  const seconds = /\bRequestTimeout\s*=\s*(\d+)\s*\*\s*time\.Second\b/.exec(transport)?.[1];
+  expect(Number(seconds)).toBe(MOBILE_REQUEST_TIMEOUT_MS / 1000);
+});
 
 describe('mobileLanHosts', () => {
   const v4 = (address: string, internal = false) => ({ address, family: 'IPv4', internal });

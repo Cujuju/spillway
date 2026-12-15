@@ -4,10 +4,12 @@ import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { rollPastResets } from '@shared/usageWindows';
 import { appTimeZone } from '@shared/timeFormat';
 import { maskCredential, maskEmails } from '@shared/privacy';
-import type { MobileAccount, MobileRange, MobileSnapshot } from '@shared/mobileCompanion';
+import type { OlderBuckets, OlderRead } from '@shared/activityOlder';
+import { MOBILE_INPUT_DEADLINE_MS, type MobileAccount, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
-import { sessionValues, type SessionValues } from '../renderer/src/lib/poolCapacity';
-import type { ActivityBucket, UsageSnapshot } from '@shared/types';
+import { NO_SESSION_VALUES, sessionValues, type SessionValues } from '../renderer/src/lib/poolCapacity';
+import type { ActivityBucket, ActivityBucketSnapshot, UsageSnapshot } from '@shared/types';
+import { LastKnownReads } from './lastKnownRead';
 import { history } from './historyStore';
 import { quotaContext } from './ipcActivity';
 import { activityLog } from './activityService';
@@ -50,24 +52,24 @@ export function mobileBuckets(rows: ActivityBucket[], span: MobileSnapshot['span
 
 /** Plans estimates scan every retained request; reuse them as long as the desktop's hourly forecast refresh does. */
 const SESSION_VALUES_MAX_AGE_MS = 3_600_000;
-let cachedValues: { key: string; at: number; values: Promise<SessionValues> } | undefined;
-// Clearing or importing Activity history changes every estimate.
-activityLog.on('reset', () => { cachedValues = undefined; });
+const sessionReads = new LastKnownReads<SessionValues>({ deadlineMs: MOBILE_INPUT_DEADLINE_MS, maxAgeMs: SESSION_VALUES_MAX_AGE_MS });
+const bucketReads = new LastKnownReads<ActivityBucketSnapshot>({ deadlineMs: MOBILE_INPUT_DEADLINE_MS });
+const olderReads = new LastKnownReads<OlderRead<OlderBuckets>>({ deadlineMs: MOBILE_INPUT_DEADLINE_MS });
+activityLog.on('reset', () => {
+  sessionReads.clear();
+  bucketReads.clear();
+});
 
 /** Session values for pool sizing, rebuilt when the account set changes or history is cleared. */
-function mobileSessionValues(): Promise<SessionValues> {
+function sessionRead() {
   const context = quotaContext();
   const key = JSON.stringify([context.credentials.map((c) => c.id).sort(), context.samples.length === 0]);
-  const now = Date.now();
-  if (cachedValues?.key === key && now - cachedValues.at < SESSION_VALUES_MAX_AGE_MS) return cachedValues.values;
-  const values = activityLog.call('planWindows', context).then(sessionValues);
-  cachedValues = { key, at: now, values };
-  values.catch(() => { if (cachedValues?.values === values) cachedValues = undefined; });
-  return values;
+  return { key, start: () => activityLog.call('planWindows', context).then(sessionValues) };
 }
 
 export async function mobileQuotaSnapshot() {
-  const values = await mobileSessionValues();
+  const { key, start } = sessionRead();
+  const values = await sessionReads.current(key, start);
   const snapshot = usage.latest();
   const current = snapshot && rollPastResets(snapshot, Date.now());
   return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), values) };
@@ -76,14 +78,26 @@ export async function mobileQuotaSnapshot() {
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
   const fetchedAt = Date.now();
   const span = rangeSpan(range, fetchedAt, { from: '', to: '' }, null);
-  const [{ held: local, forecast }, older, values] = await Promise.all([
-    activityLog.call('bucketSnapshot', daysToFetch(range, span, fetchedAt)),
-    clickhouseActivityReader.buckets(span),
-    mobileSessionValues(),
+  const days = daysToFetch(range, span, fetchedAt);
+  const { key, start } = sessionRead();
+  const [activity, olderRead, poolEstimates] = await Promise.all([
+    bucketReads.bounded(String(days), () => activityLog.call('bucketSnapshot', days)),
+    olderReads.bounded(range, () => clickhouseActivityReader.buckets(span)),
+    sessionReads.bounded(key, start),
   ]);
+  const { held: local, forecast } = activity.value ?? { held: [], forecast: [] };
+  const older = olderRead.value ?? { state: 'unavailable' };
+  const values = poolEstimates.value ?? NO_SESSION_VALUES;
   const earliest = local.reduce((min, row) => Math.min(min, row.start), Infinity);
   const boundary = Number.isFinite(earliest) ? floorTo(earliest, 'day') : earliest;
   const archive = older.state === 'ok' ? older.buckets.filter((row) => row.start < boundary) : [];
+  const olderActivity = older.state === 'ok' ? older.truncated ? 'partial' : archive.length ? 'included' : 'off' : older.state;
+  const delayed: MobileSnapshot['delayed'] = {};
+  if (activity.delay) delayed.activity = activity.delay;
+  if (olderRead.delay && olderActivity !== 'off') {
+    delayed.olderActivity = olderActivity === 'unavailable' ? { state: 'unavailable' } : olderRead.delay;
+  }
+  if (poolEstimates.delay) delayed.poolEstimates = poolEstimates.delay;
   const snapshot = usage.latest();
   const current = snapshot && rollPastResets(snapshot, fetchedAt);
   const settings = getSettings();
@@ -95,6 +109,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   });
   return {
     fetchedAt, span,
+    ...(Object.keys(delayed).length ? { delayed } : {}),
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
     accounts: mobileAccounts(current, showEmails),
@@ -109,6 +124,6 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
       provider: c.provider,
       label: showEmails ? c.label : maskEmails(c.label),
     })),
-    olderActivity: older.state === 'ok' ? older.truncated ? 'partial' : archive.length ? 'included' : 'off' : older.state,
+    olderActivity,
   };
 }

@@ -12,6 +12,7 @@ import { dashboardProviders } from '@/lib/poolWindows';
 import { providerVar } from '@/lib/providers';
 import { MobilePastWindows } from './MobilePastWindows';
 import { MobileQuotaChart } from './MobileQuotaChart';
+import { DelayNotice } from './Overview';
 import {
   availableGraphWindows,
   buildAccountChartSeries,
@@ -148,6 +149,7 @@ export function Graphs(props: { snapshot: MobileSnapshot; order: MobileDisplayOr
           <Show when={props.snapshot.proxyState !== 'running'}>
             <div class="notice">Desktop proxy is offline. Quota graphs may be out of date.</div>
           </Show>
+          <Show when={props.snapshot.delayed?.poolEstimates}>{(delay) => <DelayNotice part="pool estimates" delay={delay()} />}</Show>
 
           <Show when={providers().length > 1}>
             <div class="graphs-pills" role="tablist" aria-label="Filter provider">

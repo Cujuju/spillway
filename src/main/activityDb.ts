@@ -72,6 +72,8 @@ export const ACCOUNT_KEY_SQL = `coalesce(json_extract(event, '$.authIndex'), '${
 export const CLIENT_KEY_SQL = `coalesce(json_extract(event, '$.client'), '${NO_CLIENT_KEY}')`;
 /** A request's source key ('proxy' or 'client-log'); queries must use this exact text to use its index. */
 export const SOURCE_KEY_SQL = `coalesce(json_extract(event, '$.source'), 'proxy')`;
+/** Proxy requests in id order, so an all-days proxy page reads its newest rows instead of sorting every retained proxy row. */
+export const PROXY_PAGE_INDEX = 'requests_proxy_page';
 
 /** Rows are ordered by id, the order Spillway recorded them, which also pages the list. */
 const SCHEMA = `
@@ -84,6 +86,7 @@ CREATE INDEX IF NOT EXISTS requests_by_day ON requests (day, id);
 CREATE INDEX IF NOT EXISTS requests_day_summary ON requests (day, id, failed);
 CREATE INDEX IF NOT EXISTS requests_by_source ON requests (${SOURCE_KEY_SQL}, day, id, failed);
 CREATE INDEX IF NOT EXISTS requests_failed ON requests (id) WHERE failed = 1;
+CREATE INDEX IF NOT EXISTS ${PROXY_PAGE_INDEX} ON requests (id, day, failed) WHERE ${SOURCE_KEY_SQL} = 'proxy';
 CREATE INDEX IF NOT EXISTS requests_by_account ON requests (${ACCOUNT_KEY_SQL}, day, id);
 CREATE INDEX IF NOT EXISTS requests_by_client ON requests (${CLIENT_KEY_SQL}, day, id);
 CREATE INDEX IF NOT EXISTS requests_by_conversation ON requests (${CONVERSATION_KEY_SQL}, id);
@@ -101,11 +104,14 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 // Allow a concurrent day transaction to finish before failing a writer.
 export const ACTIVITY_BUSY_TIMEOUT_MS = 30_000;
+/** WAL bytes kept at a reset (default: all a large prune grew). About four 1,000-page auto-checkpoint WALs, so routine checkpoints never shrink and regrow it. */
+export const WAL_SIZE_LIMIT_BYTES = 16 * 1024 * 1024;
 export function openKeyed(file: string, hexKey: string, options?: { readonly?: boolean }): Db {
   if (!HEX_KEY.test(hexKey)) throw new Error('Activity database key is malformed');
   const db = options?.readonly ? new Database(file, { readonly: true, fileMustExist: true }) : new Database(file);
   try {
     db.pragma(`busy_timeout = ${ACTIVITY_BUSY_TIMEOUT_MS}`);
+    db.pragma(`journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
     db.pragma(`cipher='${CIPHER}'`);
     db.pragma(`hexkey='${hexKey}'`);
     // The first read fails with SQLITE_NOTADB when the key doesn't match.

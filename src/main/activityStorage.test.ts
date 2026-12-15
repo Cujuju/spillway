@@ -221,3 +221,13 @@ it('stores observed billing fields across reopening and counts the tier and life
     expect(log.totalsList()[0]!.costUsd).toBeCloseTo(0.5 * 10 + 0.5 * 16);
   } finally { log.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+it('keeps at most WAL_SIZE_LIMIT_BYTES of WAL after a reset on writer and reader connections', async () => {
+  const { openKeyed, WAL_SIZE_LIMIT_BYTES } = await import('./activityDb');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-wal-limit-'));
+  const file = path.join(dir, 'activity.db'), key = 'ab'.repeat(32);
+  const db = openActivityDb(file, key), reader = openKeyed(file, key, { readonly: true });
+  try {
+    for (const connection of [db, reader]) expect(connection.pragma('journal_size_limit', { simple: true })).toBe(WAL_SIZE_LIMIT_BYTES);
+  } finally { reader.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
+});

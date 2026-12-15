@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
 const mocks = vi.hoisted(() => ({ call: vi.fn(), lease: vi.fn(), captures: vi.fn(), ack: vi.fn(), clear: vi.fn() }));
 vi.mock('./activityService', () => ({ activityLog: { call: mocks.call } }));
 vi.mock('./managementClient', () => ({ management: { captureLease: mocks.lease, captures: mocks.captures, acknowledgeCaptures: mocks.ack, clearCaptures: mocks.clear } }));
 import { ArchiveSync, type ArchiveSyncAlert } from './archiveSync';
+import type { ArchiveSyncState } from './archiveStore';
 
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); mocks.lease.mockResolvedValue(undefined); mocks.captures.mockResolvedValue({ version: 1, epoch: 'old', dropped: 0, records: [] }); });
 afterEach(() => { vi.useRealTimers(); });
-const status = (enabled = true) => ({ policy: { ...DEFAULT_ARCHIVE_POLICY, captureBodies: enabled }, epoch: 'old', sequence: 42 });
+const status = (enabled = true): ArchiveSyncState => ({ clearPending: false, captureBodies: enabled, epoch: 'old', sequence: 42 });
 it('renews opt-in and resets the cursor on epoch change before durable ingest', async () => {
   mocks.call.mockResolvedValue(status());
   mocks.captures.mockResolvedValue({ version: 1, epoch: 'new', dropped: 0, records: [] });
@@ -25,7 +25,7 @@ it('does not import legacy bodies when capture is disabled', async () => {
 });
 it('surfaces failed commits and retries from the durable cursor instead of skipping records', async () => {
   const page = { version: 1, epoch: 'old', dropped: 0, records: [{ sequence: 43 }] };
-  mocks.call.mockImplementation((method: string) => method === 'archiveStatus' ? Promise.resolve(status()) : Promise.reject(new Error('disk unavailable')));
+  mocks.call.mockImplementation((method: string) => method === 'archiveSyncState' ? Promise.resolve(status()) : Promise.reject(new Error('disk unavailable')));
   mocks.captures.mockResolvedValue(page);
   const alerts: ArchiveSyncAlert[] = [];
   const sync = new ArchiveSync(); sync.on('alert', (a: ArchiveSyncAlert) => alerts.push(a));
@@ -85,7 +85,7 @@ it('acknowledges v2 pages only after their commit and retries an acknowledgement
   expect(mocks.call).toHaveBeenCalledWith('archiveIngestBatch', [expect.anything()]);
   expect(mocks.ack).toHaveBeenCalledWith('old', 42);
   expect(mocks.ack.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.call.mock.invocationCallOrder.at(-1)!);
-  mocks.call.mockImplementation((method: string) => method === 'archiveStatus' ? Promise.resolve(status()) : Promise.reject(new Error('commit failed')));
+  mocks.call.mockImplementation((method: string) => method === 'archiveSyncState' ? Promise.resolve(status()) : Promise.reject(new Error('commit failed')));
   mocks.ack.mockClear(); await sync.start(); sync.stop();
   expect(mocks.ack).not.toHaveBeenCalled(); expect(sync.error).toContain('commit failed');
 });
@@ -230,7 +230,7 @@ it('skips redundant idle SQLite writes and proxy acks once the cursor is already
 });
 it('retries a failed acknowledgement on the next empty poll and clears draining before going idle', async () => {
   let cursor = 42;
-  mocks.call.mockImplementation((method: string) => method === 'archiveStatus'
+  mocks.call.mockImplementation((method: string) => method === 'archiveSyncState'
     ? Promise.resolve({ ...status(), sequence: cursor })
     : Promise.resolve(undefined));
   let call = 0;

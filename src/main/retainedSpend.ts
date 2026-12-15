@@ -130,7 +130,8 @@ function retainedSpend(db: Db, fromDay: string): RetainedSpend {
   const version = Number(db.pragma('data_version', { simple: true }));
   const logIntact = ensureChangeLog(db);
   const cached = held.get(db);
-  if (logIntact && cached?.fromDay === fromDay && cached.version === version && cached.prices === priceTableSnapshot() && cached.refresh()) return cached;
+  // A cache from an earlier day holds every later day too; callers bound events by time (AccountSpend).
+  if (logIntact && cached && cached.fromDay <= fromDay && cached.version === version && cached.prices === priceTableSnapshot() && cached.refresh()) return cached;
   const next = new RetainedSpend(db, fromDay, version);
   held.set(db, next);
   return next;

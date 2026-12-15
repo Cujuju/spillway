@@ -120,6 +120,8 @@ export class ActivityLog {
   /** Reclaims existing freelist pages in bounded yielding steps. */
   vacuumFreelist(): Promise<void> { return requestVacuum(this.db); }
   archiveStatus() { this.archive.pruneBounded(); return { ...this.archive.status(), exportWarning: this.archiveExportWarning() }; }
+  /** Capture polling's read; pruning is throttled to once per interval. */
+  archiveSyncState() { this.archive.pruneBounded(); return this.archive.syncState(); }
   /** Read-only: the WAL reader answers it without constructing the archive store. */
   archiveStorage(): ArchiveStatus { return readArchiveStatus(this.db); }
   archiveExportWarning(): string | null { return this.exporter ? this.exporter.cleanupWarning : this.exportStartupWarning; }

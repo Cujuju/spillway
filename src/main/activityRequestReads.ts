@@ -1,6 +1,6 @@
 import { ACTIVITY_PAGE_SIZE, type ActivityDaySummary, type ActivityDayTotal, type ActivityPage, type ActivityPageQuery, type ProxyCoverage, type StoredActivityEvent } from '@shared/types';
 import { EVERY_REQUEST, inScope, normalizeScope, type ActivityScope } from '@shared/activityScope';
-import { ACCOUNT_KEY_SQL, CLIENT_KEY_SQL, DAY_KEY, SOURCE_KEY_SQL, type Db } from './activityDb';
+import { ACCOUNT_KEY_SQL, CLIENT_KEY_SQL, DAY_KEY, PROXY_PAGE_INDEX, SOURCE_KEY_SQL, type Db } from './activityDb';
 import { toStored, type RequestRow } from './activityRequestRow';
 import { retainedDaySql } from './requestPrune';
 
@@ -45,8 +45,10 @@ export function requestPage(openDb: () => Db, query: ActivityPageQuery): Activit
     params.push(q.before);
   }
   const filter = `WHERE ${where.join(' AND ')}`;
+  // Without stats the planner sorts every retained proxy row; account, client and effort filters keep its choice, as rare ones would scan the proxy index.
+  const proxyOnly = q.day === null && q.scope.source === 'proxy' && q.scope.accounts === null && q.scope.clients === null && q.scope.efforts == null;
   // One extra row says whether another page follows.
-  const rows = openDb().prepare(`SELECT id, event FROM requests ${filter} ORDER BY id DESC LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
+  const rows = openDb().prepare(`SELECT id, event FROM requests${proxyOnly ? ` INDEXED BY ${PROXY_PAGE_INDEX}` : ''} ${filter} ORDER BY id DESC LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
   return { events: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: rows.length > ACTIVITY_PAGE_SIZE };
 }
 

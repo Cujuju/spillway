@@ -61,12 +61,13 @@ const pruneStatements = connectionStatements({
       AND json_extract(q.content, '$.wire')=${CLICKHOUSE_CDC_WIRE_VERSION}
       AND json_type(ref.value, '$[0]')='integer'`,
   maxId: 'SELECT coalesce(max(id), 0) AS id FROM clickhouse_cdc_chunks',
-  candidates: 'SELECT id FROM clickhouse_cdc_chunks WHERE id > ? AND id <= ? AND sent=1 AND first_at < ? ORDER BY id',
+  // The next live rows: the rowid seek skips id ranges earlier prunes deleted.
+  slice: 'SELECT id, sent=1 AND first_at < ? AS expired FROM clickhouse_cdc_chunks WHERE id > ? AND id <= ? ORDER BY id LIMIT ?',
   remove: 'DELETE FROM clickhouse_cdc_chunks WHERE id IN (SELECT value FROM json_each(?))',
 });
 
 export function* pruneSentCdcChunks(db: Db, cutoff: string): Generator<void> {
-  const { maxSeq, pinEnd, refs, maxId, candidates, remove } = pruneStatements(db);
+  const { maxSeq, pinEnd, refs, maxId, slice, remove } = pruneStatements(db);
   const outboxEnd = () => (maxSeq.get() as { seq: number }).seq;
   const pinned = new Set<number>();
   let pinnedThrough = 0;
@@ -94,10 +95,10 @@ export function* pruneSentCdcChunks(db: Db, cutoff: string): Generator<void> {
       yield;
       continue;
     }
-    const endId = Math.min(lastId, cursor + CDC_PRUNE_SLICE_ROWS);
-    const slice = candidates.all(cursor, endId, cutoff) as { id: number }[];
-    cursor = endId;
-    const ids = slice.filter(({ id }) => !pinned.has(id)).map(({ id }) => id);
+    const rows = slice.all(cutoff, cursor, lastId, CDC_PRUNE_SLICE_ROWS) as { id: number; expired: number }[];
+    if (!rows.length) break;
+    cursor = rows.at(-1)!.id;
+    const ids = rows.filter(({ id, expired }) => expired && !pinned.has(id)).map(({ id }) => id);
     if (ids.length) remove.run(JSON.stringify(ids));
     vacuumStep(db);
     yield;

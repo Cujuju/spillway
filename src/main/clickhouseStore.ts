@@ -10,6 +10,7 @@ import { CLICKHOUSE_DISK_FULL_ERROR } from './clickhouseHttp';
 import { CLICKHOUSE_BASE64_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, CLICKHOUSE_RAW_WIRE_VERSION, encodeCdcPiece, encodeRawPiece, isCdcWireContent, isWireContent, wireContent, type ClickHouseWireVersion, type QueuedPieceContent } from './clickhouseWire';
 import { encodeClickHouseLine, encodeRecordLine, outboxBytes, type OutboxRow } from './clickhouseLine';
 import { backfillRecords, mirrorRecords, recordSpec, resolveRecord, restartRecordCursors, syncRecordTriggers, type MirrorPrune, type MirrorRecord } from './clickhouseRecords';
+import { connectionStatements } from './connectionStatements';
 import { requestVacuum } from './freelistVacuum';
 
 const RETRY_INITIAL_MS = 1_000, RETRY_MAX_MS = 300_000, RETRY_MAX_EXPONENT = 9;
@@ -50,6 +51,26 @@ CREATE TRIGGER IF NOT EXISTS clickhouse_outbox_delete AFTER DELETE ON clickhouse
 END;
 ` + CDC_SCHEMA;
 export const clickhouseDestination = (c: ClickHouseConfig): string => createHash('sha256').update(JSON.stringify([c.endpoint, c.database, c.tablePrefix])).digest('hex');
+/** Statements the export runs per row, prepared once per connection. */
+const statementsFor = connectionStatements({
+  state: 'SELECT * FROM clickhouse_export',
+  totals: 'SELECT queued_rows AS n,queued_bytes AS bytes FROM clickhouse_export',
+  entryThread: 'SELECT thread_id FROM archive_entries WHERE trace_id=?',
+  enqueue: 'INSERT INTO clickhouse_outbox(kind,trace_id,at,capture_state,record,content,bytes,thread_id) VALUES(?,?,?,?,?,?,?,?)',
+  backfillAfter: 'SELECT id,at,trace_id FROM archive_entries WHERE (at,id)>(?,?) ORDER BY at,id LIMIT 1',
+  backfillFrom: 'SELECT id,at,trace_id FROM archive_entries WHERE (at,id)>=(?,?) ORDER BY at,id LIMIT 1',
+  savedWire: `SELECT e.detail,e.capture_id,e.capture_epoch,e.capture_sequence,e.state,e.reason,e.method,e.path,e.status,t.clickhouse_wire_version AS exportVersion
+    FROM archive_entries e LEFT JOIN archive_threads t ON t.id=e.thread_id WHERE e.id=?`,
+  wireChunks: 'SELECT sequence,piece_id,direction,offset,frame_index,frame_type,frame_at,frame_end FROM archive_wire WHERE entry_id=? AND sequence>? ORDER BY sequence LIMIT ?',
+  savedBody: 'SELECT detail FROM archive_entries WHERE id=? AND bytes>0',
+  setBackfillCursor: 'UPDATE clickhouse_export SET backfill_cursor=?',
+  piece: 'SELECT p.sent,p.sent_raw,p.thread_id,t.first_at FROM archive_pieces p JOIN archive_threads t ON t.id=p.thread_id WHERE p.id=?',
+  cdcChunk: 'SELECT sent,first_at,bytes FROM clickhouse_cdc_chunks WHERE id=?',
+  dropFacts: 'DELETE FROM clickhouse_outbox WHERE seq IN (SELECT value FROM json_each(?))',
+  markSent: 'UPDATE archive_pieces SET sent=1 WHERE id IN (SELECT value FROM json_each(?))',
+  markSentRaw: 'UPDATE archive_pieces SET sent_raw=1 WHERE id IN (SELECT value FROM json_each(?))',
+  markCdcSent: 'UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id IN (SELECT value FROM json_each(?))',
+});
 type State = { source_id: string; config: string; record_cursors: string; acknowledged: number; discarded: number; content_expired: number; last_ack: string | null; error: string | null; attempts: number; next_attempt: number; backfill_cursor: string | null };
 
 export class ClickHouseStore implements ArchiveFactSink {
@@ -58,7 +79,7 @@ export class ClickHouseStore implements ArchiveFactSink {
   constructor(private db: Db, archive: ArchiveStore | (() => ArchiveStore)) {
     this.getArchive = typeof archive === 'function' ? archive : () => archive;
   }
-  private state(): State { return this.db.prepare('SELECT * FROM clickhouse_export').get() as State; }
+  private state(): State { return statementsFor(this.db).state.get() as State; }
   sourceId(): string { return this.state().source_id; }
   config(): ClickHouseConfig { return validateClickHouseConfig(JSON.parse(this.state().config)); }
   rawWireEnabled(): boolean { return this.config().rawWire; }
@@ -85,7 +106,7 @@ export class ClickHouseStore implements ArchiveFactSink {
     if (binding !== undefined) this.db.exec('DELETE FROM clickhouse_cdc_chunks');
     this.db.prepare('INSERT OR REPLACE INTO archive_meta(key,value) VALUES(?,?)').run(CDC_DELIVERY_DESTINATION, destination);
   }
-  private totals(): { n: number; bytes: number } { return this.db.prepare('SELECT queued_rows AS n,queued_bytes AS bytes FROM clickhouse_export').get() as { n: number; bytes: number }; }
+  private totals(): { n: number; bytes: number } { return statementsFor(this.db).totals.get() as { n: number; bytes: number }; }
   private discard(reason: ClickHouseDiscardReason, n: number): void { if (n) this.db.prepare('UPDATE clickhouse_discards SET n=n+? WHERE reason=?').run(n, reason); }
   configure(raw: ClickHouseConfig): void {
     const next = validateClickHouseConfig(raw), prev = this.config();
@@ -117,24 +138,24 @@ export class ClickHouseStore implements ArchiveFactSink {
     if (!config.enabled || !config.stores.traces) return;
     this.db.transaction(() => {
       const record = JSON.stringify(fact.record), content = !config.includeBodies || fact.content === null ? null : JSON.stringify(fact.content);
-      const thread = fact.content ? (fact.content as PieceDetail).thread : (this.db.prepare('SELECT thread_id FROM archive_entries WHERE trace_id=?').get(fact.traceId) as { thread_id: string | null } | undefined)?.thread_id;
+      const thread = fact.content ? (fact.content as PieceDetail).thread : (statementsFor(this.db).entryThread.get(fact.traceId) as { thread_id: string | null } | undefined)?.thread_id;
       const row: OutboxRow = { thread_id: thread ?? '', seq: Number.MAX_SAFE_INTEGER, kind: fact.kind, trace_id: fact.traceId, at: fact.at, capture_state: fact.captureState, record, content: null };
       if (!Number.isFinite(Date.parse(fact.at))) { this.discard('invalidTime', 1); return; }
       if (Buffer.byteLength(encodeClickHouseLine(row, config, this.state().source_id, false)) > CLICKHOUSE_BATCH_BYTES) { this.discard('oversized', 1); return; }
       const bytes = outboxBytes({ ...row, content });
-      this.db.prepare('INSERT INTO clickhouse_outbox(kind,trace_id,at,capture_state,record,content,bytes,thread_id) VALUES(?,?,?,?,?,?,?,?)').run(fact.kind, fact.traceId, fact.at, fact.captureState, record, content, bytes, thread ?? '');
+      statementsFor(this.db).enqueue.run(fact.kind, fact.traceId, fact.at, fact.captureState, record, content, bytes, thread ?? '');
 
     })();
   }
   private backfill(): void {
+    const s = statementsFor(this.db);
     let cursor = this.state().backfill_cursor, appended = 0, snapshots = 0;
     while (cursor !== null && snapshots < CLICKHOUSE_BATCH_ROWS && appended < CLICKHOUSE_BATCH_BYTES && this.totals().bytes < CLICKHOUSE_OUTBOX_BYTES) {
       const [at, id, savedWireAfter] = JSON.parse(cursor) as [string, string, number?];
-      const row = this.db.prepare(`SELECT id,at,trace_id FROM archive_entries WHERE (at,id)${savedWireAfter === undefined ? '>' : '>='}(?,?) ORDER BY at,id LIMIT 1`).get(at, id) as { id: string; at: string; trace_id: string } | undefined;
+      const row = (savedWireAfter === undefined ? s.backfillAfter : s.backfillFrom).get(at, id) as { id: string; at: string; trace_id: string } | undefined;
       if (!row) { this.db.exec('UPDATE clickhouse_export SET backfill_cursor=NULL'); break; }
       const wireAfter = row.id === id ? savedWireAfter : undefined;
-      const savedWire = this.db.prepare(`SELECT e.detail,e.capture_id,e.capture_epoch,e.capture_sequence,e.state,e.reason,e.method,e.path,e.status,t.clickhouse_wire_version AS exportVersion
-        FROM archive_entries e LEFT JOIN archive_threads t ON t.id=e.thread_id WHERE e.id=?`).get(row.id) as {
+      const savedWire = s.savedWire.get(row.id) as {
         detail: string; capture_id: string; capture_epoch: string; capture_sequence: number; state: string; reason: string;
         method: string; path: string; status: number; exportVersion: ClickHouseWireVersion | null;
       };
@@ -150,38 +171,37 @@ export class ClickHouseStore implements ArchiveFactSink {
             snapshots++;
           }
           cursor = JSON.stringify([row.at, row.id]);
-          this.db.prepare('UPDATE clickhouse_export SET backfill_cursor=?').run(cursor);
+          s.setBackfillCursor.run(cursor);
           continue;
         }
         if (wireAfter === undefined) {
           this.append({ kind: 'capture-start', traceId: row.trace_id, at: row.at, captureState: 'pending', record: { ...wire, captureId: savedWire.capture_id, epoch: savedWire.capture_epoch, sequence: wire.firstSequence, requestBytes: 0, responseBytes: 0, frameCount: 0, requestSha256: '', responseSha256: '', state: 'pending', reason: 'capture-open', method: savedWire.method, path: savedWire.path, status: 0 }, content: null });
-          cursor = JSON.stringify([row.at, row.id, 0]); this.db.prepare('UPDATE clickhouse_export SET backfill_cursor=?').run(cursor); snapshots++;
+          cursor = JSON.stringify([row.at, row.id, 0]); s.setBackfillCursor.run(cursor); snapshots++;
         }
-        const chunks = this.db.prepare('SELECT sequence,piece_id,direction,offset,frame_index,frame_type,frame_at,frame_end FROM archive_wire WHERE entry_id=? AND sequence>? ORDER BY sequence LIMIT ?').all(row.id, wireAfter ?? 0, CLICKHOUSE_BATCH_ROWS - snapshots) as { sequence: number; piece_id: number | null; direction: string; offset: number; frame_index: number; frame_type: string; frame_at: string; frame_end: number }[];
+        const chunks = s.wireChunks.all(row.id, wireAfter ?? 0, CLICKHOUSE_BATCH_ROWS - snapshots) as { sequence: number; piece_id: number | null; direction: string; offset: number; frame_index: number; frame_type: string; frame_at: string; frame_end: number }[];
         for (const chunk of chunks) {
           const bytes = chunk.piece_id === null ? 0 : pieceBytes(this.db, chunk.piece_id).length;
           this.append({ kind: 'capture-chunk', traceId: row.trace_id, at: row.at, captureState: 'pending', record: { captureId: savedWire.capture_id, epoch: savedWire.capture_epoch, sequence: chunk.sequence, representation: CLICKHOUSE_BASE64_WIRE, rawBytes: bytes, chunk: { direction: chunk.direction, offset: chunk.offset, frame: chunk.frame_index, type: chunk.frame_type, at: chunk.frame_at, end: Boolean(chunk.frame_end) } }, content: wireContent(thread, savedWire.exportVersion, chunk.piece_id, bytes) });
           cursor = JSON.stringify([row.at, row.id, chunk.sequence]);
-          this.db.prepare('UPDATE clickhouse_export SET backfill_cursor=?').run(cursor); snapshots++;
+          s.setBackfillCursor.run(cursor); snapshots++;
         }
         if (snapshots >= CLICKHOUSE_BATCH_ROWS) break;
         if (savedWire.state !== 'pending') this.append({ kind: 'capture-end', traceId: row.trace_id, at: row.at, captureState: savedWire.state, record: { ...wire, captureId: savedWire.capture_id, epoch: savedWire.capture_epoch, sequence: savedWire.capture_sequence, state: savedWire.state, reason: savedWire.reason, method: savedWire.method, path: savedWire.path, status: savedWire.status }, content: null });
         cursor = JSON.stringify([row.at, row.id]);
-        this.db.prepare('UPDATE clickhouse_export SET backfill_cursor=?').run(cursor); snapshots++;
+        s.setBackfillCursor.run(cursor); snapshots++;
         continue;
       }
-      const detail = this.archive.detail(row.trace_id);
-      if (detail) {
-        const { request: _request, response: _response, frames: _frames, ...record } = detail;
-        const saved = this.db.prepare('SELECT detail FROM archive_entries WHERE id=? AND bytes>0').get(row.id) as { detail: string } | undefined;
+      const record = this.archive.legacyDetailMetadata(row.trace_id);
+      if (record) {
+        const saved = s.savedBody.get(row.id) as { detail: string } | undefined;
         const content = saved ? JSON.parse(saved.detail) : null;
-        const size = outboxBytes({ kind: 'snapshot', trace_id: row.trace_id, at: row.at, capture_state: detail.state, record: JSON.stringify(record), content: content === null ? null : JSON.stringify(content) });
+        const size = outboxBytes({ kind: 'snapshot', trace_id: row.trace_id, at: row.at, capture_state: record.state, record: JSON.stringify(record), content: content === null ? null : JSON.stringify(content) });
         if (appended && appended + size > CLICKHOUSE_BATCH_BYTES) break;
         if (this.totals().bytes + size > CLICKHOUSE_OUTBOX_BYTES) break;
-        this.append({ kind: 'snapshot', traceId: row.trace_id, at: row.at, captureState: detail.state, record, content }); appended += size; snapshots++;
+        this.append({ kind: 'snapshot', traceId: row.trace_id, at: row.at, captureState: record.state, record, content }); appended += size; snapshots++;
       }
       cursor = JSON.stringify([row.at, row.id]);
-      this.db.prepare('UPDATE clickhouse_export SET backfill_cursor=?').run(cursor);
+      s.setBackfillCursor.run(cursor);
     }
   }
   prepare(): ClickHouseBatch | null {
@@ -199,8 +219,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       const gone: number[] = [];
       const sent = new Set<number>(), sentRaw = new Set<number>(), sentCdc = new Set<number>();
       const rawPieces: Buffer[] = [];
-      const selectPiece = this.db.prepare('SELECT p.sent,p.sent_raw,p.thread_id,t.first_at FROM archive_pieces p JOIN archive_threads t ON t.id=p.thread_id WHERE p.id=?');
-      const selectCdc = this.db.prepare('SELECT sent,first_at,bytes FROM clickhouse_cdc_chunks WHERE id=?');
+      const { piece: selectPiece, cdcChunk: selectCdc, dropFacts } = statementsFor(this.db);
       for (const r of pending) {
         let line: string;
         if (recordSpec(r.kind)) {
@@ -256,7 +275,7 @@ export class ClickHouseStore implements ArchiveFactSink {
         facts += line; bytes += size; rows++; last = r.seq;
         if (bytes >= CLICKHOUSE_BATCH_BYTES) break;
       }
-      for (const seq of gone) this.db.prepare('DELETE FROM clickhouse_outbox WHERE seq=?').run(seq);
+      if (gone.length) dropFacts.run(JSON.stringify(gone));
       this.discard('sourceGone', gone.length);
       if (!rows) return null;
       const token = `${destination}:${last}:${[...sent].join(',')}:${[...sentRaw].join(',')}:${[...sentCdc].join(',')}`;
@@ -267,10 +286,10 @@ export class ClickHouseStore implements ArchiveFactSink {
     const [fingerprint, rawSeq, sent, sentRaw, sentCdc] = token.split(':'), seq = Number(rawSeq);
     if (fingerprint !== destination || destination !== clickhouseDestination(this.config()) || !Number.isSafeInteger(seq) || seq < 0) return;
     const freed = this.db.transaction(() => {
-      for (const id of localPieceIds(sent)) this.db.prepare('UPDATE archive_pieces SET sent=1 WHERE id=?').run(id);
-      for (const id of localPieceIds(sentRaw)) this.db.prepare('UPDATE archive_pieces SET sent_raw=1 WHERE id=?').run(id);
-      const cdcIds = localPieceIds(sentCdc);
-      for (const id of cdcIds) this.db.prepare('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL WHERE id=?').run(id);
+      const s = statementsFor(this.db), cdcIds = localPieceIds(sentCdc);
+      for (const [mark, ids] of [[s.markSent, localPieceIds(sent)], [s.markSentRaw, localPieceIds(sentRaw)], [s.markCdcSent, cdcIds]] as const) {
+        if (ids.length) mark.run(JSON.stringify(ids));
+      }
       const deleted = this.db.prepare('DELETE FROM clickhouse_outbox WHERE seq<=?').run(seq).changes;
       let clearedCdc = 0;
       if (!this.db.prepare('SELECT 1 FROM clickhouse_outbox WHERE content IS NOT NULL LIMIT 1').get()) {

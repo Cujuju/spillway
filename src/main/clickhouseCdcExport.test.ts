@@ -122,6 +122,21 @@ it('yields while pinning queued facts across pages before deleting more chunks',
   expect(chunks.all()).toEqual([{ id: last[0] }]);
 });
 
+it('seeks across pruned id ranges instead of stepping through each slice of them', () => {
+  const { db } = setup();
+  const [first] = internCdcChunk(db, Buffer.from('first old bytes'), OLD_CDC_AT);
+  // Earlier prunes left a gap of this many ids before the next live chunk.
+  const prunedIds = CDC_PRUNE_SLICE_ROWS * 100;
+  db.prepare("UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'clickhouse_cdc_chunks'").run(prunedIds);
+  const [last] = internCdcChunk(db, Buffer.from('last old bytes'), OLD_CDC_AT);
+  expect(last - first).toBeGreaterThan(prunedIds);
+  db.exec('UPDATE clickhouse_cdc_chunks SET sent=1, bytes=NULL');
+
+  const steps = Array.from(pruneSentCdcChunks(db, CDC_CUTOFF)).length;
+  expect(steps).toBeLessThan(prunedIds / CDC_PRUNE_SLICE_ROWS);
+  expect(db.prepare('SELECT count(*) AS n FROM clickhouse_cdc_chunks').get()).toEqual({ n: 0 });
+});
+
 it('stops pruning when incremental vacuum cannot free any pages', () => {
   const { db } = setup();
   db.pragma('auto_vacuum = NONE');

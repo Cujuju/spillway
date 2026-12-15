@@ -120,4 +120,14 @@ describe('loadSpendByAuth', () => {
     expect(spend(db, BASE + 2 * DAY, BASE + 2 * DAY + 5 * MIN)).toEqual({ a: [[BASE + 2 * DAY, 2]] });
     expect(spend(db, BASE, BASE + 3 * DAY)).toEqual(uncached(BASE, BASE + 3 * DAY));
   });
+
+  it('serves a later start day from the cache that holds it, reloading only for an earlier one', () => {
+    insert(db, 10, 'a', 1);
+    insert(db, 2 * 24 * 60, 'a', 2);
+    const events = (fromMs: number) => loadSpendByAuth(db, fromMs, BASE + 3 * DAY, AUTHS).get('a')!.events;
+    const wide = events(BASE);
+    expect(events(BASE + 2 * DAY)).toBe(wide);
+    expect(spend(db, BASE + 2 * DAY, BASE + 3 * DAY)).toEqual(uncached(BASE + 2 * DAY, BASE + 3 * DAY));
+    expect(events(BASE - DAY)).not.toBe(wide);
+  });
 });

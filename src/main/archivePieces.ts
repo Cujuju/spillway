@@ -120,6 +120,13 @@ export function readBody(db: Db, text: string, cache: Map<number, Buffer> = new 
   if (value.wire === 2) return readWireBody(db, (value as WireDetail).entryId, value);
   return Array.isArray(value.request) ? rebuild(db, value, false, cache) : value;
 }
+/** `readBody`'s metadata for a legacy (non-wire) detail, without reading pieces: rebuild drops only `thread` and the bodies. */
+export function readLegacyBodyMetadata(text: string): Omit<Body, 'request' | 'response' | 'frames'> {
+  const value = JSON.parse(text) as Body & { thread?: string; wire?: number };
+  if (value.wire === 2) throw new Error('Wire capture metadata comes from its stream');
+  const { request: _request, response: _response, frames: _frames, thread: _thread, ...metadata } = value;
+  return metadata;
+}
 export function sliceRanges(ranges: Range[], start: number, length: number): Range[] {
   const out: Range[] = [];
   for (const [id, offset, size] of ranges) {

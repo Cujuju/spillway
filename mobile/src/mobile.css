@@ -423,6 +423,19 @@ h3 { font-size: .94rem; }
 .desktop-text { display: grid; gap: 2px; min-width: 0; }
 .desktop-text strong { overflow-wrap: anywhere; font-size: .94rem; }
 .desktop-text .secondary { display: flex; align-items: center; gap: var(--spacing-1_5); }
+.desktop-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: var(--touch); align-content: center; }
+.desktop-name { display: flex; align-items: center; gap: var(--spacing-1_5); min-width: 0; }
+.desktop-chevron { display: inline-flex; flex: none; color: var(--color-text-secondary); }
+.desktop-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent-light);
+  font-size: .72rem;
+  font-weight: 650;
+}
+.desktop-details-panel { grid-column: 1 / -1; display: grid; gap: var(--spacing-2); padding: 0 8px 2px 0; }
 .state-dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--color-text-secondary); }
 .state-dot[data-state="connected"] { background: var(--color-green); }
 .state-dot[data-state="unreachable"] { background: var(--color-amber); }
@@ -1331,10 +1344,11 @@ h3 { font-size: .94rem; }
   font-weight: 650;
 }
 .reset-count.usable { background: var(--color-accent-subtle); color: var(--color-accent-light); }
-.reset-details { display: grid; gap: 4px; margin: 0; font-size: .85rem; }
-.reset-details div { display: flex; justify-content: space-between; gap: 12px; }
-.reset-details dt { color: var(--color-text-secondary); }
-.reset-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.reset-details, .desktop-details { display: grid; gap: 4px; margin: 0; font-size: .85rem; }
+.reset-details div, .desktop-details div { display: flex; justify-content: space-between; gap: 12px; }
+.reset-details dt, .desktop-details dt { color: var(--color-text-secondary); }
+.desktop-details dt { flex: none; }
+.reset-details dd, .desktop-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .reset-note { margin: 0; font-size: .8rem; line-height: 1.35; }
 .reset-checked { margin: 0; padding: 8px 14px 10px; border-top: 1px solid var(--color-border); font-size: .75rem; }
 .reset-hold {

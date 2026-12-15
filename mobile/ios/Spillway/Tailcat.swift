@@ -18,9 +18,11 @@ enum Tailcat {
         let body: String?
         /// Set by `SpillwayLanRequest` when nothing reached the desktop.
         let unsent: Bool?
+        /// A `TransportFailure` kind when the request got no usable reply.
+        let error: String?
     }
 
-    /// Runs one Go transport call off the main actor; Swift task cancellation cancels it in Go. Nil when Go reported a failure.
+    /// Runs one Go transport call off the main actor; Swift task cancellation cancels it in Go. Nil when Go returned nothing.
     static func call(_ body: @escaping @Sendable (UInt64) -> UnsafeMutablePointer<CChar>?) async throws -> Reply? {
         try Task.checkCancellation()
         let handle = SpillwayTailcatBegin()
@@ -59,8 +61,10 @@ enum Tailcat {
             }
         }
         guard let reply else { throw CompanionError.unavailable }
+        if let kind = reply.error { throw TransportFailure(tailcatKind: kind) }
         if reply.status == 401 { throw CompanionError.rejected }
-        guard reply.status == 200, let body = reply.body else { throw CompanionError.unavailable }
+        guard reply.status == 200 else { throw TransportFailure.status(reply.status) }
+        guard let body = reply.body else { throw TransportFailure.invalid }
         return body
     }
 }

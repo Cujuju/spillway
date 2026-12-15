@@ -1,16 +1,49 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { MobileTransport } from '@shared/mobileCompanion';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
 import ChevronUp from 'lucide-solid/icons/chevron-up';
 import Plus from 'lucide-solid/icons/plus';
 import X from 'lucide-solid/icons/x';
-import type { MobileDesktop, MobileDesktopState, MobileDesktops, MobilePendingPairing } from './desktop';
+import { dateTime, timeAgo } from '@/lib/format';
+import type { MobileDesktop, MobileDesktopDetails, MobileDesktopFailure, MobileDesktopState, MobileDesktops, MobileFailureKind, MobilePendingPairing } from './desktop';
 
 const ICON_SIZE = 20;
 const ADD_ICON_SIZE = 16;
+/** Matches QuotaGraphCard's disclosure chevron. */
+const DISCLOSURE_ICON_SIZE = 16;
+const FAILURE_LABEL: Record<Exclude<MobileFailureKind, 'status'>, string> = {
+  timeout: 'Timed out', offline: 'iPhone offline', unreachable: 'Couldn’t connect', invalid: 'Unexpected reply', revoked: 'Access revoked',
+};
 const TRANSPORT_LABEL: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
 const LOCAL_LABEL = 'Local network';
 const STATE_LABEL: Record<MobileDesktopState, string> = { connected: 'In use', standby: 'Standby', unreachable: 'Unreachable', revoked: 'Access revoked' };
+
+const failureLabel = (failure: MobileDesktopFailure) =>
+  failure.kind === 'status' ? `Desktop error ${failure.status ?? ''}`.trim() : FAILURE_LABEL[failure.kind] ?? 'Failed';
+
+/** Identifies the Spillway instance behind a pairing and why it last failed; shown while unreachable, from the iPhone's record. */
+function DesktopDetails(props: { id: string; name: string; transport: MobileDesktop['transport']; local?: boolean; details: MobileDesktopDetails }) {
+  const about = () => props.details.about;
+  return (
+    <div id={props.id} class="desktop-details-panel">
+      <dl class="desktop-details">
+        <Show when={about()}>{(info) => <>
+          <div><dt>App</dt><dd>{info().app}</dd></div>
+          <div><dt>Version</dt><dd>{info().version}{info().build ? ` (${info().build}${info().modified ? ', modified' : ''})` : ''}</dd></div>
+          <Show when={info().machine && info().machine !== props.name}><div><dt>Computer</dt><dd>{info().machine}</dd></div></Show>
+        </>}</Show>
+        <div><dt>Connection</dt><dd>{props.local ? `${LOCAL_LABEL}, then ` : ''}{TRANSPORT_LABEL[props.transport]}{props.details.address ? ` · ${props.details.address}` : ''}</dd></div>
+        <div><dt>Last reached</dt><dd>{props.details.reachedAt ? timeAgo(Date.now() - props.details.reachedAt) : 'Not yet'}</dd></div>
+        <Show when={props.details.failure}>{(failure) => (
+          <div><dt>Last error</dt><dd>{failureLabel(failure())} · {timeAgo(Date.now() - failure().at)}</dd></div>
+        )}</Show>
+        <Show when={about()?.pairedAt}>{(at) => <div><dt>Paired</dt><dd>{dateTime(at())}</dd></div>}</Show>
+      </dl>
+      <Show when={!about()}><p class="secondary">App and version appear once Spillway reaches this desktop.</p></Show>
+    </div>
+  );
+}
 
 export function Connection(props: {
   list: MobileDesktops | undefined;
@@ -30,6 +63,7 @@ export function Connection(props: {
   const [code, setCode] = createSignal('');
   const [confirming, setConfirming] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
+  const [expanded, setExpanded] = createSignal<string | null>(null);
   const desktops = () => props.list?.desktops ?? [];
   const ranked = () => !props.list?.legacy && desktops().length > 1;
   const showingAddForm = () => !props.list?.legacy && !!props.list?.canPair && adding();
@@ -131,10 +165,24 @@ export function Connection(props: {
                 <li class="desktop">
                   <div class="desktop-info">
                     <Show when={ranked()}><span class="desktop-rank" aria-hidden="true">{index() + 1}</span></Show>
-                    <div class="desktop-text">
-                      <strong>{desktop.name}</strong>
-                      <span class="secondary"><span class="state-dot" data-state={desktop.state} aria-hidden="true" />{desktop.local ? LOCAL_LABEL : TRANSPORT_LABEL[desktop.transport]} · {STATE_LABEL[desktop.state]}</span>
-                    </div>
+                    <Show when={desktop.details} fallback={
+                      <div class="desktop-text">
+                        <strong>{desktop.name}</strong>
+                        <span class="secondary"><span class="state-dot" data-state={desktop.state} aria-hidden="true" />{desktop.local ? LOCAL_LABEL : TRANSPORT_LABEL[desktop.transport]} · {STATE_LABEL[desktop.state]}</span>
+                      </div>
+                    }>
+                      <button type="button" class="desktop-text desktop-toggle" aria-expanded={expanded() === desktop.id} aria-controls={`desktop-details-${desktop.id}`}
+                        onClick={() => setExpanded((open) => open === desktop.id ? null : desktop.id)}>
+                        <span class="desktop-name">
+                          <strong>{desktop.name}</strong>
+                          <Show when={desktop.details?.about?.dev}><span class="desktop-badge">Dev</span></Show>
+                          <span class="desktop-chevron" aria-hidden="true">
+                            <Show when={expanded() === desktop.id} fallback={<ChevronRight size={DISCLOSURE_ICON_SIZE} />}><ChevronDown size={DISCLOSURE_ICON_SIZE} /></Show>
+                          </span>
+                        </span>
+                        <span class="secondary"><span class="state-dot" data-state={desktop.state} aria-hidden="true" />{desktop.local ? LOCAL_LABEL : TRANSPORT_LABEL[desktop.transport]} · {STATE_LABEL[desktop.state]}</span>
+                      </button>
+                    </Show>
                   </div>
                   <Show when={confirming() !== desktop.id} fallback={
                     <div class="desktop-confirm">
@@ -151,6 +199,9 @@ export function Connection(props: {
                       <button class="icon-button" aria-label={`Remove ${desktop.name}`} disabled={props.busy} onClick={() => setConfirming(desktop.id)}><X size={ICON_SIZE} /></button>
                     </div>
                   </Show>
+                  <Show when={expanded() === desktop.id && desktop.details}>{(details) => (
+                    <DesktopDetails id={`desktop-details-${desktop.id}`} name={desktop.name} transport={desktop.transport} local={desktop.local} details={details()} />
+                  )}</Show>
                 </li>
               )}</For>
             </ol>

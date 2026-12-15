@@ -6,7 +6,7 @@ import {
   type QuotaActivityContent,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
-import type { MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
+import type { MobileDesktopInfo, MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 import type { ResetCreditOutcome } from '@shared/types';
 
 export type MobileTab = 'dashboard' | 'graphs' | 'activity' | 'connection';
@@ -23,8 +23,13 @@ type Chrome = {
 };
 
 export type MobileDesktopState = 'connected' | 'standby' | 'unreachable' | 'revoked';
-/** `local`: the last answer came over the local network; iPhone apps without LAN routes omit it. */
-export interface MobileDesktop { id: string; name: string; transport: MobileTransport; state: MobileDesktopState; local?: boolean }
+/** Why the last request failed; recorded by DesktopStatusStore (mobile/ios/Spillway/DesktopStatus.swift). `status` is an HTTP error. */
+export type MobileFailureKind = 'timeout' | 'offline' | 'unreachable' | 'invalid' | 'status' | 'revoked';
+export interface MobileDesktopFailure { kind: MobileFailureKind; status?: number; at: number }
+/** What the iPhone last learned about a desktop, kept while it is unreachable. `address` is display-safe; Tailcat has none. */
+export interface MobileDesktopDetails { address?: string; reachedAt?: number; failure?: MobileDesktopFailure; about?: MobileDesktopInfo }
+/** `local`: the last answer came over the local network. Older iPhone apps omit `local` and `details`. */
+export interface MobileDesktop { id: string; name: string; transport: MobileTransport; state: MobileDesktopState; local?: boolean; details?: MobileDesktopDetails }
 /** Paired desktops in priority order. `legacy`: an iPhone app that keeps one pairing and can't add or reorder. */
 export interface MobileDesktops { desktops: MobileDesktop[]; canPair: boolean; startPairing: boolean; legacy: boolean }
 export interface MobilePendingPairing { id: string; name: string; transport: MobileTransport; destination: string | null }

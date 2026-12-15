@@ -20,6 +20,12 @@ type Invite = MobilePairingCode & {
   confirmation?: { phoneHash: string; saved: Promise<void> };
 };
 
+/** This machine's host name label, the name pairing codes give the desktop. */
+export function desktopMachineName(): string {
+  const [label = ''] = hostname().split('.');
+  return Array.from(label.trim()).slice(0, MOBILE_DESKTOP_NAME_MAX).join('');
+}
+
 export function createMobilePairing(epoch: string) {
   const invites = new Map<MobileTransport, Invite>();
   const phones = () => getSecrets().mobilePhones ?? [];
@@ -31,14 +37,17 @@ export function createMobilePairing(epoch: string) {
       if (reuse && previous && previous.expiresAt > Date.now() && previous.lanPin === lan?.pin) return previous;
       const deviceId = randomUUID();
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
-      const [label = ''] = hostname().split('.');
-      const name = Array.from(label.trim()).slice(0, MOBILE_DESKTOP_NAME_MAX).join('');
+      const name = desktopMachineName();
       const code = encodeMobilePairing({ version: 1, token, address, transport, deviceId, name: name || undefined, lan });
       invites.set(transport, { code, deviceId, tokenHash: hash(token).toString('hex'), expiresAt: Date.now() + CODE_TTL_MS, lanPin: lan?.pin });
       return { code, deviceId };
     },
     phones(): MobilePhone[] {
       return phones().map(({ id, pairedAt, transport }) => ({ id, pairedAt, transport }));
+    },
+    /** Null for the legacy shared key or an unknown phone. */
+    pairedAt(phoneId: string | null): number | null {
+      return phones().find((phone) => phone.id === phoneId)?.pairedAt ?? null;
     },
     authorize(authorization: string): string | null | false {
       const bearer = BEARER.exec(authorization)?.[1];

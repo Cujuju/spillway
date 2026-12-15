@@ -1,3 +1,4 @@
+import type { BuildInfo } from './buildInfo';
 import type { ActivityBucket, LimitWindow, ProxyState, ResetCreditOutcome, ResetCredits } from './types';
 
 export const MOBILE_INVITE_HEADER = 'x-spillway-pairing-code';
@@ -159,9 +160,21 @@ export interface MobileQuotaGraphs {
   earlyResets: MobileQuotaMarker[];
 }
 
+/** The Spillway instance that answered. The phone caches it to identify a pairing while unreachable. */
+export interface MobileDesktopInfo extends Pick<BuildInfo, 'version' | 'build' | 'modified'> {
+  /** Product name: Spillway, or Spillway Dev for the dev build. */
+  app: string;
+  dev: boolean;
+  /** Host name label, as pairing codes name the desktop. */
+  machine: string;
+  /** When the asking phone paired; null for the legacy shared key. */
+  pairedAt: number | null;
+}
+
 export interface MobileSnapshot {
   /** Per-launch ID of the desktop that served this snapshot. */
   desktopId?: string;
+  desktop?: MobileDesktopInfo;
   fetchedAt: number;
   quotaAt: string | null;
   proxyState: ProxyState;

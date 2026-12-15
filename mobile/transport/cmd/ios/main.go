@@ -60,8 +60,8 @@ func SpillwayTailcatConfirm(handle C.uint64_t, address, token, invitation *C.cha
 	return encode(tunnels.Confirm(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(invitation)))
 }
 
-// SpillwayLanRequest sends one request over a desktop's LAN listener. It returns a reply, {"unsent":true}
-// when nothing reached the desktop, or NULL after a failure past that point.
+// SpillwayLanRequest returns the desktop's LAN reply, {"status":0,"unsent":true} when nothing
+// reached the desktop, or a reply with status 0 and the error kind on later failure.
 //
 //export SpillwayLanRequest
 func SpillwayLanRequest(handle C.uint64_t, endpoint, pin, token, kind, argument *C.char) *C.char {
@@ -90,7 +90,7 @@ func SpillwayTailcatForget(address *C.char) { tunnels.Forget(C.GoString(address)
 
 func encode(reply transport.Reply, err error) *C.char {
 	if err != nil {
-		return nil
+		reply = transport.Reply{Error: transport.FailureKind(err)}
 	}
 	output, _ := json.Marshal(reply)
 	return C.CString(string(output))

@@ -79,6 +79,12 @@ struct Pairing: Codable, Sendable, Equatable {
         return "Spillway desktop"
     }
 
+    /// Where requests go, safe to show. A Tailcat address embeds the tunnel's preshared key, so it shows none.
+    var shownAddress: String? {
+        guard transport != "tailcat", let url = URLComponents(string: address), let host = url.host else { return nil }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
+
     func pending() throws -> Pairing {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
@@ -185,6 +191,14 @@ struct DesktopList: Encodable {
         let state: String
         /// The last answer came over the local network rather than `transport`.
         let local: Bool
+        let details: Details
+    }
+    /// Connection details (`MobileDesktopDetails` in mobile/src/desktop.ts); never the token.
+    struct Details: Encodable {
+        let address: String?
+        let reachedAt: Double?
+        let failure: DesktopStatus.Failure?
+        let about: DesktopAbout?
     }
     let desktops: [Desktop]
     let canPair: Bool

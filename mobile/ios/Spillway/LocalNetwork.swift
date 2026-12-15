@@ -104,15 +104,17 @@ final class LocalNetwork {
                 }
             }
         }
-        guard let reply, reply.unsent != true else {
+        guard let reply, reply.unsent != true, reply.error == nil else {
             if generation == started { failed.insert(key(route, endpoint)) }
-            if reply == nil, operation.method != "GET" { throw CompanionError.unavailable }
-            return nil
+            if reply?.unsent == true || operation.method == "GET" { return nil }
+            if let error = reply?.error { throw TransportFailure(tailcatKind: error) }
+            throw CompanionError.unavailable
         }
         if reply.status == 401 { throw CompanionError.rejected }
         if reply.status == 200, let body = reply.body { return body }
         // The desktop answered; a GET may still succeed over the pairing's transport.
         if operation.method == "GET" { return nil }
+        if reply.status != 200 { throw TransportFailure.status(reply.status) }
         throw CompanionError.unavailable
     }
 }

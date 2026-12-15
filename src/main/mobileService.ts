@@ -3,11 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
+import { APP_NAME, IS_DEV_BUILD } from '@shared/app';
+import { parseBuildInfo } from '@shared/buildInfo';
 import {
-  mobileLanHosts, tailscaleOrigin, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus, type MobileTransport,
+  mobileLanHosts, tailscaleOrigin, type MobileDesktopInfo, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus,
+  type MobileTransport,
 } from '@shared/mobileCompanion';
 import { mobileActivityPush } from './mobileActivityPush';
-import { createMobilePairing } from './mobilePairing';
+import { createMobilePairing, desktopMachineName } from './mobilePairing';
 import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
@@ -83,6 +86,11 @@ function readMobileUiBundle(root: string) {
   };
 }
 
+function aboutDesktop(access: ReturnType<typeof createMobilePairing>, phoneId: string | null): MobileDesktopInfo {
+  const { version, build, modified } = parseBuildInfo(app.getVersion(), __APP_BUILD__, null);
+  return { app: APP_NAME, dev: IS_DEV_BUILD, version, build, modified, machine: desktopMachineName(), pairedAt: access.pairedAt(phoneId) };
+}
+
 async function listen(key: string): Promise<void> {
   const root = path.join(app.getAppPath(), 'out', 'mobile-ui');
   // Packaged builds cache mobile UI in memory; unpackaged dev builds read fresh from disk per request.
@@ -94,7 +102,7 @@ async function listen(key: string): Promise<void> {
     running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, overview, ui, sender.register, async ({ accountId, grantId }) => {
       if (!usage.latest()?.credentials.some((c) => c.authIndex === accountId && !c.disabled && !c.apiKey)) throw new Error('Account not found');
       return usage.useResetCredit(accountId, grantId);
-    });
+    }, (phoneId) => aboutDesktop(access, phoneId));
   } catch (error) { sender.close(); throw error; }
   pushes = sender;
   pairing = access;

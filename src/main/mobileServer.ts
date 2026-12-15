@@ -4,7 +4,7 @@ import { gzip } from 'node:zlib';
 import {
   MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RANGES, MOBILE_RESET_CREDIT_PATH,
   MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileRange, type MobileResetCreditReply, type MobileResetCreditRequest,
-  type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
+  type MobileDesktopInfo, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
 } from '@shared/mobileCompanion';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { ResetCreditOutcome } from '@shared/types';
@@ -122,6 +122,7 @@ export async function startMobileServer(
   ui?: MobileUIBundle | (() => MobileUIBundle | Promise<MobileUIBundle>),
   register?: ActivityRegister,
   spendReset?: SpendReset,
+  about?: (phoneId: string | null) => MobileDesktopInfo,
 ) {
   const desktopId = randomUUID();
   const staticUI = ui && typeof ui !== 'function' ? versionUI(ui) : undefined;
@@ -173,7 +174,7 @@ export async function startMobileServer(
       snapshot = Promise.resolve().then(() => overview(validRange)).finally(() => pending.delete(validRange));
       pending.set(validRange, snapshot);
     }
-    void snapshot.then((data) => reply(res, 200, { ...data, desktopId }), (error: unknown) => {
+    void snapshot.then((data) => reply(res, 200, { ...data, desktopId, desktop: about?.(caller) }), (error: unknown) => {
       console.error('[mobile] overview failed:', error);
       reply(res, 503, { error: 'Activity is temporarily unavailable.' });
     });

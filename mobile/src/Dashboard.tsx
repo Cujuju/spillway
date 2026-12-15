@@ -24,6 +24,7 @@ import { isExhausted, quotaColor } from '@/lib/quotaColor';
 import { providerVar } from '@/lib/providers';
 import { dashboardProviders } from '@/lib/poolWindows';
 import { MobilePastWindows } from './MobilePastWindows';
+import { DelayNotice } from './Overview';
 import { MobileQuotaChart } from './MobileQuotaChart';
 import { QuotaGraphCard } from './QuotaGraphCard';
 import { ResetChip } from './ResetSettings';
@@ -262,6 +263,7 @@ export function Dashboard(props: {
       <Show when={props.snapshot.proxyState !== 'running'}>
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>
+      <Show when={props.snapshot.delayed?.poolEstimates}>{(delay) => <DelayNotice part="pool estimates" delay={delay()} />}</Show>
       <Show when={!poolRows().length && props.snapshot.quotaAt}>
         {(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}
       </Show>

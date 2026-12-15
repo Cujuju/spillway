@@ -12,6 +12,10 @@ export interface MobileUIBundle { javascript: string; stylesheet: string }
 export interface MobileUIReply extends Partial<MobileUIBundle> { version: string }
 
 export const MOBILE_PATH = '/v1/overview';
+/** The phone's per-request limit; mirrors `RequestTimeout` in mobile/transport/transport.go. */
+export const MOBILE_REQUEST_TIMEOUT_MS = 15_000;
+/** Longest the desktop waits on a worker-bound snapshot input: a third of the phone's limit, leaving the rest for a fresh Tailcat tunnel, TLS and the reply. */
+export const MOBILE_INPUT_DEADLINE_MS = MOBILE_REQUEST_TIMEOUT_MS / 3;
 export const MOBILE_RESET_CREDIT_PATH = '/v1/reset-credit';
 export interface MobileResetCreditRequest { desktopId: string; accountId: string; grantId?: string }
 export type MobileResetCreditReply = { outcome: ResetCreditOutcome } | { error: string };
@@ -171,6 +175,9 @@ export interface MobileDesktopInfo extends Pick<BuildInfo, 'version' | 'build' |
   pairedAt: number | null;
 }
 
+/** A snapshot part the desktop could not read within MOBILE_INPUT_DEADLINE_MS: `stale` carries its last reading, started at `at`; `unavailable` had none. */
+export type MobilePartDelay = { state: 'stale'; at: number } | { state: 'unavailable' };
+
 export interface MobileSnapshot {
   /** Per-launch ID of the desktop that served this snapshot. */
   desktopId?: string;
@@ -188,6 +195,8 @@ export interface MobileSnapshot {
   buckets: ActivityBucket[];
   activityAccounts?: MobileActivityAccount[];
   olderActivity: 'off' | 'included' | 'partial' | 'unavailable';
+  /** Parts sent stale or missing because the desktop was busy; absent when every part is current. */
+  delayed?: { activity?: MobilePartDelay; olderActivity?: MobilePartDelay; poolEstimates?: MobilePartDelay };
   /** Keeps a phone's LAN route current, and gives it to pairings made before LAN routes. */
   lan?: MobileLan;
 }

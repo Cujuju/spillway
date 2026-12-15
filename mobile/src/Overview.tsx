@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, Show } from 'solid-js';
-import type { MobileSnapshot } from '@shared/mobileCompanion';
+import type { MobilePartDelay, MobileSnapshot } from '@shared/mobileCompanion';
 import type { Theme } from '@shared/themes';
 import { appLocale, appTimeZone } from '@shared/timeFormat';
 import { pooledSpeed } from '@/lib/streamSpeed';
@@ -7,9 +7,17 @@ import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { ActivityRhythm } from '@/components/ActivityRhythm';
 import { costText, countRows, formatMetric, hitRate, savings } from '@/components/activityFormat';
 import { summarize, type Summary } from '@/lib/activityStats';
-import { compactNumber, tokPerSec, usd } from '@/lib/format';
+import { compactNumber, dateTime, tokPerSec, usd } from '@/lib/format';
 
 const tokens = formatMetric('tokens');
+
+/** Notice for a snapshot part the desktop sent stale or not at all; `part` reads mid-sentence ("pool estimates"). */
+export function DelayNotice(props: { part: string; delay: MobilePartDelay }) {
+  const text = () => props.delay.state === 'stale'
+    ? `Desktop is busy. Showing ${props.part} from ${dateTime(props.delay.at)}.`
+    : `Desktop is busy. ${props.part[0]!.toUpperCase()}${props.part.slice(1)} will load on a later refresh.`;
+  return <div class="notice" role="status">{text()}</div>;
+}
 
 function Stat(props: { label: string; value: string; detail?: string }) {
   return <div class="stat"><span>{props.label}</span><strong>{props.value}</strong><Show when={props.detail}><small>{props.detail}</small></Show></div>;
@@ -24,9 +32,12 @@ export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
   const chartDetail = (title: string, summary: Summary) => `${title} · ${tokens(summary)} tokens`;
   return (
     <>
-      <Show when={props.snapshot.olderActivity === 'partial' || props.snapshot.olderActivity === 'unavailable'}>
-        <div class="notice">Some older Activity is missing from this range.</div>
-      </Show>
+      <Show when={props.snapshot.delayed?.activity}>{(delay) => <DelayNotice part="Activity" delay={delay()} />}</Show>
+      <Show when={props.snapshot.delayed?.olderActivity} fallback={
+        <Show when={props.snapshot.olderActivity === 'partial' || props.snapshot.olderActivity === 'unavailable'}>
+          <div class="notice">Some older Activity is missing from this range.</div>
+        </Show>
+      }>{(delay) => <DelayNotice part="older Activity" delay={delay()} />}</Show>
       <div class="card stats">
         <div class="stat-primary">
           <Stat label="API cost" value={costText(total())} detail={total().unpricedRequests ? 'List prices · partial' : 'At list prices'} />

@@ -65,6 +65,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   canaryLastRunAt: () => log.canaryLastRunAt(),
   driftQuery: (q) => log.driftQuery(q), canarySave: (r) => log.canarySave(r), canaryResults: (q) => log.canaryResults(q),
   health: (scope) => log.health(scope),
+  saveReplay: (outcome) => log.saveReplay(outcome),
   evalList: () => log.evalList(), evalGet: (id, revision) => log.evalGet(id, revision),
   evalCreate: (...args) => log.evalCreate(...args), evalRevise: (...args) => log.evalRevise(...args),
   evalDelete: (id) => log.evalDelete(id), evalExport: (...args) => log.evalExport(...args), evalImport: (file) => log.evalImport(file),

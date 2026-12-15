@@ -169,6 +169,6 @@ function pruneCanaries(db: Db): void {
 }
 export function queryCanaryResults(db: Db, q: { from: string; to: string }): CanaryResult[] {
   validate(q);
-  pruneCanaries(db);
+  if (!db.readonly) pruneCanaries(db);
   return (db.prepare('SELECT result FROM canary_results WHERE day BETWEEN ? AND ? ORDER BY day, id').all(q.from, q.to) as { result: string }[]).map((r) => JSON.parse(r.result));
 }

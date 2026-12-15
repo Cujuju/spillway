@@ -16,6 +16,8 @@ export const evalReplay = new EvalReplay(() => {
   const clientApiKey = proxyIdentity().clientApiKeys[0];
   if (!clientApiKey) throw new Error('Proxy client authentication is unavailable');
   return { endpoint: status.endpoint, clientApiKey };
+}, fetch, outcome => {
+  void activityLog.call('saveReplay', outcome).catch(() => console.error('Could not save eval replay outcome'));
 });
 let frozen: (EvalExportPreview & { expires: number }) | null = null;
 let exportGeneration = 0, replayGeneration = 0, deleting = 0;

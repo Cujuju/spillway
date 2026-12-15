@@ -25,7 +25,10 @@ export function scopeClause(scope: ActivityScope): { sql: string; params: string
   return parts.length ? { sql: parts.join(' AND '), params } : null;
 }
 
-export function requestPage(openDb: () => Db, query: ActivityPageQuery): ActivityPage {
+// Row IDs are only chronological within one database. Use the timestamp and a unique tie breaker for shared pages.
+const REQUEST_TIME = "unixepoch(json_extract(event,'$.at'),'subsec')";
+const historyOrder = `${REQUEST_TIME} DESC, id DESC`;
+export function requestPage(openDb: () => Db, query: ActivityPageQuery, shared = false): ActivityPage {
   const q = normalizeQuery(query);
   if (!q) return { events: [], more: false };
   const where: string[] = [retainedDaySql()];
@@ -41,14 +44,14 @@ export function requestPage(openDb: () => Db, query: ActivityPageQuery): Activit
     params.push(...scope.params);
   }
   if (q.before !== null) {
-    where.push('id < ?');
+    where.push(shared ? `(${REQUEST_TIME},id) < (SELECT ${REQUEST_TIME},id FROM requests WHERE id=?)` : 'id < ?');
     params.push(q.before);
   }
   const filter = `WHERE ${where.join(' AND ')}`;
   // Without stats the planner sorts every retained proxy row; account, client and effort filters keep its choice, as rare ones would scan the proxy index.
-  const proxyOnly = q.day === null && q.scope.source === 'proxy' && q.scope.accounts === null && q.scope.clients === null && q.scope.efforts == null;
+  const proxyOnly = !shared && q.day === null && q.scope.source === 'proxy' && q.scope.accounts === null && q.scope.clients === null && q.scope.efforts == null;
   // One extra row says whether another page follows.
-  const rows = openDb().prepare(`SELECT id, event FROM requests${proxyOnly ? ` INDEXED BY ${PROXY_PAGE_INDEX}` : ''} ${filter} ORDER BY id DESC LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
+  const rows = openDb().prepare(`SELECT id, event FROM requests${proxyOnly ? ` INDEXED BY ${PROXY_PAGE_INDEX}` : ''} ${filter} ORDER BY ${shared ? historyOrder : 'id DESC'} LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
   return { events: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: rows.length > ACTIVITY_PAGE_SIZE };
 }
 
@@ -79,10 +82,10 @@ export function requestDays(db: Db): string[] {
 }
 
 /** All of one day's requests in `scope`, newest first. */
-export function requestDay(openDb: () => Db, day: string, failedOnly = false, scope: ActivityScope = EVERY_REQUEST): StoredActivityEvent[] {
+export function requestDay(openDb: () => Db, day: string, failedOnly = false, scope: ActivityScope = EVERY_REQUEST, shared = false): StoredActivityEvent[] {
   if (typeof day !== 'string' || !DAY_KEY.test(day)) return [];
   const clause = scopeClause(normalizeScope(scope));
-  const sql = `SELECT id, event FROM requests WHERE day = ? AND ${retainedDaySql()}${failedOnly === true ? ' AND failed = 1' : ''}${clause ? ` AND ${clause.sql}` : ''} ORDER BY id DESC`;
+  const sql = `SELECT id, event FROM requests WHERE day = ? AND ${retainedDaySql()}${failedOnly === true ? ' AND failed = 1' : ''}${clause ? ` AND ${clause.sql}` : ''} ORDER BY ${shared ? historyOrder : 'id DESC'}`;
   return (openDb().prepare(sql).all(day, ...(clause?.params ?? [])) as RequestRow[]).map(toStored);
 }
 

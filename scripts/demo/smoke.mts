@@ -167,7 +167,7 @@ function keepCrashDumps(dir: string): string {
 
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
-  const app = await launchDemo({ debuggingPort: port, mobile: true, activityDays: SMOKE_ACTIVITY_DAYS });
+  const app = await launchDemo({ debuggingPort: port, clickhouse: true, mobile: true, activityDays: SMOKE_ACTIVITY_DAYS });
   const exited = () => (app.child.exitCode === null && app.child.signalCode === null ? null : `the app exited (${exitText(app.child)})`);
   try {
     const cdp = await Cdp.mainWindow(port, exited);
@@ -179,6 +179,29 @@ export async function smoke(): Promise<string[]> {
     await cdp.send('Runtime.enable');
     const pages = await until('the page navigation', () => cdp.eval<string[]>(NAV_LABELS_JS).then((labels) => (labels.length ? labels : null)), exited);
     await until('account usage from the proxy', () => cdp.eval<boolean>('window.api.usageLatest().then((u) => u.snapshot !== null)').then((ok) => ok || null), exited);
+    // Pause delivery so the shared-history check can only see the synthetic remote source.
+    await cdp.eval(`(async () => {
+      const {config} = await window.api.clickhouseStatus();
+      await window.api.clickhouseSave({...config, endpoint: ${JSON.stringify(app.clickhouse!.endpoint)}, enabled: true, deliveryPaused: true});
+      const read = await window.api.activityHistory();
+      if (read.state !== 'ok' || !read.buckets.length) throw new Error('Missing ClickHouse activity');
+      const days = await window.api.activityDaySummaries({accounts: null, clients: null});
+      const events = await window.api.activityDay(days.at(-1).day);
+      if (!events.some(e => e.requestId.startsWith('older-demo-'))) throw new Error('Missing ClickHouse request day');
+    })()`);
+    app.clickhouse!.behavior.status = 503;
+    try {
+      await cdp.eval(`(async () => {
+        const read = await window.api.activityHistory();
+        const days = await window.api.activityDaySummaries({accounts: null, clients: null});
+        if (read.state !== 'unavailable' || !days.length) throw new Error('Missing local fallback');
+        const events = await window.api.activityDay(days.at(-1).day);
+        if (events.some(e => e.requestId.startsWith('older-demo-'))) throw new Error('Stale ClickHouse data after failure');
+      })()`);
+    } finally { app.clickhouse!.behavior.status = 200; }
+    await cdp.eval(`(async () => {
+      if ((await window.api.activityHistory()).state !== 'ok') throw new Error('ClickHouse recovery failed');
+    })()`);
     const opened: string[] = [];
     for (const page of pages) {
       const seenPage = errors.length;

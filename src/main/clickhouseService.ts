@@ -4,7 +4,7 @@ import { getSecrets, setClickHouseCredentials } from './settingsStore';
 import { ClickHouseUploader } from './clickhouseUploader';
 import { ClickHouseActivityReader } from './clickhouseRead';
 
-const credentialsFor = (config: ClickHouseConfig) => {
+export const credentialsFor = (config: ClickHouseConfig) => {
   const c = getSecrets().clickhouse;
   return c?.endpoint === config.endpoint ? c : undefined;
 };

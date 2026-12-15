@@ -4,6 +4,8 @@ import { batch, createComputed, createRoot, createSignal, untrack, type Accessor
 import { NO_SESSION_VALUES, sessionValues as toSessionValues, type SessionValues } from './lib/poolCapacity';
 import { localHourStart } from './lib/rhythmProfile';
 
+export const bucketKey = (b: ActivityBucket) => JSON.stringify([b.wholeDay, b.start, b.provider, b.authIndex, b.model, b.client, b.source ?? 'proxy', b.effectiveModel ?? null, b.reasoningEffort ?? null]);
+
 export function createActivityBucketStore(
   api: Pick<DesktopApi, 'activityBucketSnapshot' | 'activityPlanWindows' | 'onActivityReset' | 'onActivityBuckets'>,
   page: Accessor<string>,
@@ -28,7 +30,6 @@ export function createActivityBucketStore(
   const BUCKET_RETRY_INITIAL_MS = 2_000;
   const BUCKET_RETRY_MAX_MS = 30_000;
   const canMergeLiveBuckets = () => bucketSubscribers > 0 && !isDocumentHidden();
-  const bucketKey = (b: ActivityBucket) => JSON.stringify([b.wholeDay, b.start, b.provider, b.authIndex, b.model, b.client, b.source ?? 'proxy', b.effectiveModel ?? null, b.reasoningEffort ?? null]);
   let started = false;
   let bucketSubscribers = 0;
   let activityDirty = true;

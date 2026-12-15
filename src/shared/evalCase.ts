@@ -15,7 +15,8 @@ export interface EvalCase {
   missingContext: string[]; taskOutcome: 'unknown';
   portability?: { policy: 'credential-redaction-v1'; protocol: 'omitted' | 'redacted' | 'included'; originalPayloadSha256: string | null; replayFidelity: 'not-guaranteed' };
 }
-export interface EvalCaseSummary { id: string; revision: number; title: string; createdAt: string; bytes: number }
+export type ReplaySummary = Pick<EvalReplayResult, 'id' | 'caseId' | 'revision' | 'state' | 'httpStatus' | 'comparison'> & { at: string };
+export interface EvalCaseSummary { remote?: boolean; annotation?: EvalAnnotation; replay?: ReplaySummary; id: string; revision: number; title: string; createdAt: string; bytes: number }
 export interface EvalExportPreview { token: string; jsonl: string; bytes: number; includesBodies: boolean }
 export interface EvalReplayPreview {
   id: string; caseId: string; revision: number; supported: boolean; reasons: string[]; mode: 'model-call';

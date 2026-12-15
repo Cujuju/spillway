@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { PRIORITY_ACTIVITY_METHODS, type ActivityMethods as BaseMethods, type AppendBatchResult, type EvalMethods, type Method, type Reply, type Request, type WorkerMessage } from './activityProtocol';
-type ActivityMethods = BaseMethods & EvalMethods;
+import { PRIORITY_ACTIVITY_METHODS, type ActivityMethods as BaseMethods, type AppendBatchResult, type EvalMethods, type HistoryMethods, type Reply, type Request, type WorkerMessage } from './activityProtocol';
+type ActivityMethods = BaseMethods & EvalMethods & HistoryMethods;
 /** One second avoids a hot crash loop while keeping queued proxy events close to real time. */
 export const ACTIVITY_RESTART_BACKOFF_MS = 1_000;
 /** Assumption: 2,000 events/hour; retain two hours of worker outage in memory. */
@@ -64,7 +64,7 @@ export class ActivityRpc extends EventEmitter {
       this.retry = setTimeout(() => this.start(), ACTIVITY_RESTART_BACKOFF_MS);
     }
   }
-  call<K extends Method>(method: K, ...args: Parameters<ActivityMethods[K]>): Promise<Awaited<ReturnType<ActivityMethods[K]>>> {
+  call<K extends keyof ActivityMethods>(method: K, ...args: Parameters<ActivityMethods[K]>): Promise<Awaited<ReturnType<ActivityMethods[K]>>> {
     if (this.closed || (this.closing && method !== 'close')) return Promise.reject(new Error('Activity worker closed'));
     return new Promise((resolve, reject) => {
       if (this.pending.length >= ACTIVITY_QUEUE_CAP && method !== 'close') {

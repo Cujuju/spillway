@@ -55,7 +55,7 @@ export function compareOutput(output: string, assertions: EvalReplayPreview['ass
 /** One explicit start per preview; imported/captured destinations and credentials never enter the client. */
 export class EvalReplay {
   private current: { preview: EvalReplayPreview; result: EvalReplayResult; targetHash: string; controller: AbortController } | null = null;
-  constructor(private target: () => ReplayTarget, private fetcher: typeof fetch = fetch) {}
+  constructor(private target: () => ReplayTarget, private fetcher: typeof fetch = fetch, private completed?: (outcome: import('@shared/evalCase').ReplaySummary) => void) {}
   prepare(c: EvalCase): EvalReplayPreview {
     if (this.current?.result.state === 'running') throw new Error('Cancel the active replay first');
     const target = this.target(), preview = replayPreview(c, target);
@@ -118,6 +118,8 @@ export class EvalReplay {
       if (result.state !== 'canceled') { result.state = 'failed'; result.error = e instanceof Error ? e.message : 'Replay failed'; }
     } finally {
       clearTimeout(timer); controller.abort();
+      const { id, caseId, revision, state, httpStatus, comparison } = result;
+      this.completed?.({ id, caseId, revision, state, httpStatus, comparison, at: new Date().toISOString() });
       if (reader) void reader.cancel().catch((e) => console.error('Replay reader cleanup failed', e));
     }
   }

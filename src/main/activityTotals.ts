@@ -36,7 +36,17 @@ export function readTotalRows(db: Db, day?: string): { key: string; total: Activ
 }
 
 export function readTotals(db: Db): Map<string, ActivityTotal> {
-  return new Map(readTotalRows(db).map(({ total }) => [storedTotalKey(total), total]));
+  const totals = new Map<string, ActivityTotal>();
+  for (const { total } of readTotalRows(db)) {
+    const key = storedTotalKey(total);
+    const previous = totals.get(key);
+    if (previous) {
+      addCounts(previous, total);
+      // A shared proxy can replace the entire contribution of a local transcript.
+      if (previous.requests <= 0) totals.delete(key);
+    } else totals.set(key, total);
+  }
+  return totals;
 }
 
 /** Daily consumers sum disjoint legacy baselines and newly recorded hours. */

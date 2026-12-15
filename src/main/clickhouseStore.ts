@@ -223,7 +223,9 @@ export class ClickHouseStore implements ArchiveFactSink {
       for (const r of pending) {
         let line: string;
         if (recordSpec(r.kind)) {
-          const record = resolveRecord(this.db, r.kind, r.record_key ?? '', config.includeBodies);
+          const record = r.kind === 'request' && r.record
+            ? { record: r.record, at: r.at, trace: r.trace_id, content: false }
+            : resolveRecord(this.db, r.kind, r.record_key ?? '', config.includeBodies);
           if (!record) {
             gone.push(r.seq);
             continue;

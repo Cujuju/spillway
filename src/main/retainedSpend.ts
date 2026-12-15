@@ -125,6 +125,8 @@ class RetainedSpend {
 // Kept for the connection's life (one small record per request in the history span), so no call rescans requests.
 const held = new WeakMap<Db, RetainedSpend>();
 
+export function invalidateSpend(db: Db): void { held.delete(db); }
+
 function retainedSpend(db: Db, fromDay: string): RetainedSpend {
   // Another connection's commit (an import) bypasses this connection's TEMP triggers.
   const version = Number(db.pragma('data_version', { simple: true }));

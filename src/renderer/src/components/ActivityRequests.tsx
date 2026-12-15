@@ -7,7 +7,6 @@ import { ACTIVITY_PAGE_SIZE, type StoredActivityEvent } from '@shared/types';
 import type { DaySummaries } from '../lib/daySummaries';
 import { conversationLabel } from '../lib/conversationNames';
 import { dayLabel } from '../lib/format';
-import { createOlderDays, olderPage, OlderReadError } from '../lib/olderActivity';
 import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
 import { mergeRefreshedRows, reconcileRows, refreshedShownCount, REQUEST_RENDER_BATCH } from '../lib/requestRows';
@@ -15,7 +14,7 @@ import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, sortR
 import { now } from '../store';
 import { costText } from './activityFormat';
 import { RateLimitHealthPanel } from './RateLimitHealthPanel';
-import { ActivityRequestOlderDays, ActivityRequestTableHeader } from './ActivityRequestTableControls';
+import { ActivityRequestTableHeader } from './ActivityRequestTableControls';
 import { REQUEST_COLUMN_COUNT, RequestRow } from './RequestRow';
 import { appLocale } from '@shared/timeFormat';
 
@@ -30,12 +29,9 @@ interface Section {
   loading: boolean;
   /** Rows shown under an order sorted here; revealed a page at a time. */
   shown: number;
-  /** Why a ClickHouse day's last read returned nothing. */
   error: string | null;
-  /** ClickHouse's row limit cut the day short. */
-  truncated: boolean;
 }
-const NEW_SECTION: Section = { rows: [], more: false, loaded: false, loading: false, shown: 0, error: null, truncated: false };
+const NEW_SECTION: Section = { rows: [], more: false, loaded: false, loading: false, shown: 0, error: null };
 
 const isOpenMap = (v: unknown): v is Record<string, boolean> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'boolean');
@@ -60,27 +56,9 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
   const failedOnly = () => props.filter === 'failed';
   const section = (day: string) => sections()[day] ?? NEW_SECTION;
   const setSection = (day: string, next: (s: Section) => Section) => setSections((all) => ({ ...all, [day]: next(all[day] ?? NEW_SECTION) }));
-  const older = createOlderDays(() => props.scope);
-  /** A day read from ClickHouse; a day still stored locally stays local. */
-  const isOlder = (day: string) => older.byDay().has(day) && !props.days.byDay().has(day);
   // Day strings keep each section's rows mounted while its summary updates.
-  const shownDays = createMemo(() => [...props.days.list(), ...older.list().filter((s) => isOlder(s.day))].filter((s) => !failedOnly() || s.failed > 0).map((s) => s.day));
+  const shownDays = createMemo(() => props.days.list().filter((s) => !failedOnly() || s.failed > 0).map((s) => s.day));
 
-  /** Times each day changed store; a load started before the latest change is dropped. */
-  const storeChanges = new Map<string, number>();
-  // A late local request moves a ClickHouse day to the local store; that day's rows start over.
-  const olderDays = createMemo(() => new Set(older.list().map((s) => s.day).filter(isOlder)));
-  createEffect(on(olderDays, (now, before) => {
-    const moved = new Set([...now, ...before ?? now].filter((day) => now.has(day) !== (before ?? now).has(day)));
-    if (!moved.size) return;
-    for (const day of moved) {
-      refreshBuffers.delete(day);
-      storeChanges.set(day, (storeChanges.get(day) ?? 0) + 1);
-    }
-    setSections((all) => Object.fromEntries(Object.entries(all).filter(([day]) => !moved.has(day))));
-    // The scroll sentinel of an open day stays in view, so nothing else would ask for its first page.
-    for (const day of moved) if (isOpen(day)) loadMore(day);
-  }));
   /** Live events arriving while a day refresh is in flight; merged when the refresh resolves. */
   const refreshBuffers = new Map<string, StoredActivityEvent[]>();
   const queryIdentity = (filter: RequestFilter, scope: ActivityScope, order: RequestSort) => JSON.stringify({ filter, scope, sort: order });
@@ -106,20 +84,19 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
   // Forget open/closed choices for days in neither store. Only the unfiltered list holds every stored day.
   createEffect(on(() => props.days.loaded(), (loaded) => {
     if (!loaded || props.scope.accounts !== null || props.scope.clients !== null || props.scope.efforts != null || props.scope.source === 'proxy') return;
-    const days = props.days.byDay(), olderDays = older.byDay();
-    setToggled((t) => Object.fromEntries(Object.entries(t).filter(([d]) => days.has(d) || olderDays.has(d))));
+    const days = props.days.byDay();
+    setToggled((t) => Object.fromEntries(Object.entries(t).filter(([d]) => days.has(d))));
   }));
 
-  const fetchInto = (day: string, load: () => Promise<{ events: StoredActivityEvent[]; more: boolean; truncated?: boolean }>, replace = false) => {
+  const fetchInto = (day: string, load: () => Promise<{ events: StoredActivityEvent[]; more: boolean }>, replace = false) => {
     const gen = generation;
-    const change = storeChanges.get(day) ?? 0;
     const buffer = replace ? [] as StoredActivityEvent[] : null;
     if (buffer) refreshBuffers.set(day, buffer);
     setSection(day, (cur) => ({ ...cur, loading: true, error: null }));
     void load()
       .then((page) => {
         if (buffer && refreshBuffers.get(day) === buffer) refreshBuffers.delete(day);
-        if (gen !== generation || change !== (storeChanges.get(day) ?? 0)) return;
+        if (gen !== generation) return;
         // Live requests that arrived during the load may be in it too.
         setSection(day, (cur) => {
           const seen = replace ? null : new Set(cur.rows.map((e) => e.id));
@@ -131,13 +108,13 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
           const shown = replace
             ? refreshedShownCount(orderedFor(cur.rows), cur.shown, orderedFor(rows))
             : cur.loaded ? cur.shown + REQUEST_RENDER_BATCH : REQUEST_RENDER_BATCH;
-          return { ...cur, rows, more: page.more, loaded: true, loading: false, shown, truncated: page.truncated === true };
+          return { ...cur, rows, more: page.more, loaded: true, loading: false, shown };
         });
       })
       .catch((err: unknown) => {
         if (buffer && refreshBuffers.get(day) === buffer) refreshBuffers.delete(day);
         console.error('[activity] requests failed to load:', err);
-        if (gen === generation && change === (storeChanges.get(day) ?? 0)) setSection(day, (cur) => ({ ...cur, loading: false, error: err instanceof OlderReadError ? err.message : null }));
+        if (gen === generation) setSection(day, (cur) => ({ ...cur, loading: false, error: 'Could not load requests.' }));
       });
   };
   const refreshDay = (day: string) => {
@@ -145,31 +122,21 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     const scope = props.scope;
     const existing = section(day).rows;
     const target = Math.max(existing.length, ACTIVITY_PAGE_SIZE);
-    const oldestId = existing.at(-1)?.id ?? null;
+    const oldest = existing.at(-1);
     const gen = generation;
-    const change = storeChanges.get(day) ?? 0;
-    if (isOlder(day)) {
-      const whole = !isRecordedOrder(sort());
-      fetchInto(day, async () => {
-        if (whole) return olderPage({ day, failedOnly: failed, scope, offset: 0, whole: true });
-        const events: StoredActivityEvent[] = [];
-        let more = true;
-        let truncated = false;
-        while (more && events.length < target && gen === generation && change === (storeChanges.get(day) ?? 0)) {
-          const page = await olderPage({ day, failedOnly: failed, scope, offset: events.length, whole: false });
-          events.push(...page.events);
-          more = page.more;
-          truncated = truncated || page.truncated === true;
-          if (!page.events.length) break;
-        }
-        return { events, more, truncated };
-      }, true);
-    } else if (isRecordedOrder(sort())) {
+    if (isRecordedOrder(sort())) {
       fetchInto(day, async () => {
         const events: StoredActivityEvent[] = [];
         let more = true;
         let before: number | null = null;
-        while (more && (events.length < target || (oldestId !== null && (before === null || before > oldestId))) && gen === generation && change === (storeChanges.get(day) ?? 0)) {
+        const needsMore = () => {
+          const last = events.at(-1);
+          if (events.length < target) return true;
+          if (!oldest || !last) return false;
+          if (last.id > 0 && oldest.id > 0) return last.id > oldest.id;
+          return Date.parse(last.at) > Date.parse(oldest.at) || (last.at === oldest.at && last.id > oldest.id);
+        };
+        while (more && needsMore() && gen === generation) {
           const page = await window.api.activityPage({ day, failedOnly: failed, scope, before });
           events.push(...page.events);
           more = page.more;
@@ -193,11 +160,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     // Read now, so the load matches the filters it started under.
     const failed = failedOnly();
     const scope = props.scope;
-    if (isOlder(day)) {
-      // ClickHouse rows carry no local id, so they page by position.
-      const whole = !isRecordedOrder(sort());
-      if (!s.loaded || (!whole && s.more)) fetchInto(day, () => olderPage({ day, failedOnly: failed, scope, offset: s.rows.length, whole }));
-    } else if (isRecordedOrder(sort())) {
+    if (isRecordedOrder(sort())) {
       const query = { day, failedOnly: failed, scope, before: s.rows.at(-1)?.id ?? null };
       if (!s.loaded || s.more) fetchInto(day, () => window.api.activityPage(query));
     } else if (!s.loaded) {
@@ -234,7 +197,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
         <ActivityRequestTableHeader sort={sort()} onSort={setSort} />
         <For each={shownDays()} fallback={<tbody><tr><td colSpan={REQUEST_COLUMN_COUNT} class="muted">No requests.</td></tr></tbody>}>
           {(day) => {
-            const summary = () => props.days.byDay().get(day) ?? older.byDay().get(day);
+            const summary = () => props.days.byDay().get(day);
             // Same object until this day's section changes, so other days' updates don't re-sort it.
             const own = createMemo(() => section(day));
             const ordered = createRequestOrder(() => own().rows, sort, { account: (id) => props.account(id), conversation: conversationLabel });
@@ -249,11 +212,9 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
                         <ChevronDown size={CHEVRON_PX} />
                       </Show>
                       <span>{dayName(day)}</span>
-                      <Show when={isOlder(day)}><span class="badge compact accent" title="Older than local retention; read from ClickHouse">ClickHouse</span></Show>
                       <span class="muted">
                         {(summary()?.requests ?? 0).toLocaleString(appLocale())} requests · {(summary()?.failed ?? 0).toLocaleString(appLocale())} failed
-                        {/* ClickHouse day summaries count requests only. */}
-                        <Show when={!isOlder(day)}> · {summary() ? costText(summary()!) : '—'}</Show>
+                         · {summary() ? costText(summary()!) : '—'}
                       </span>
                     </button>
                   </td>
@@ -261,10 +222,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
                 <Show when={isOpen(day)}>
                   <For each={rows()}>{(e) => <RequestRow e={e} account={props.account} />}</For>
                   <Show when={own().error}>
-                    {(message) => <tr><td colSpan={REQUEST_COLUMN_COUNT} class="older-note">ClickHouse is unavailable, so this day's requests can't be shown. {message()}</td></tr>}
-                  </Show>
-                  <Show when={own().truncated}>
-                    <tr><td colSpan={REQUEST_COLUMN_COUNT} class="older-note">ClickHouse's row limit was reached, so this day's oldest requests are missing.</td></tr>
+                    {(message) => <tr><td colSpan={REQUEST_COLUMN_COUNT} class="older-note">{message()}</td></tr>}
                   </Show>
                   <Show when={hasMore()}>
                     <tr>
@@ -283,7 +241,6 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
             );
           }}
         </For>
-        <ActivityRequestOlderDays older={older} />
       </table>
       </div>
     </div>

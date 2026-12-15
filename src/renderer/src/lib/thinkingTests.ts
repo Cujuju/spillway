@@ -16,7 +16,9 @@ export interface ThinkingTests {
 export function createThinkingTests(): ThinkingTests {
   const [tests, setTests] = createSignal<Record<string, ThinkingTest>>({});
   const put = (test: ThinkingTest) => setTests((all) => ({ ...all, [settingKey(test.setting)]: test }));
-  void window.api.thinkingTests().then(setTests).catch((err: unknown) => console.error('[thinking] tests failed:', err));
+  const refresh = () => void window.api.thinkingTests().then(setTests).catch((err: unknown) => console.error('[thinking] tests failed:', err));
+  refresh();
+  onCleanup(window.api.onActivityReset(refresh));
   const timer = setInterval(() => {
     for (const test of Object.values(tests())) {
       if (test.state === 'running') void window.api.thinkingTestStatus(test.id).then(put).catch((err: unknown) => console.error('[thinking] test status failed:', err));

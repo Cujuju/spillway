@@ -12,7 +12,8 @@ it('labels imported content without transformation metadata as unverified before
 });
 it('preview performs no call; explicit start uses current trusted endpoint/auth, bounded context and literal criteria', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(answer());
-  const replay = new EvalReplay(() => target, fetcher), c = evalFixture(), p = replay.prepare(c);
+  const completed = vi.fn();
+  const replay = new EvalReplay(() => target, fetcher, completed), c = evalFixture(), p = replay.prepare(c);
   expect(fetcher).not.toHaveBeenCalled(); expect(p).toMatchObject({ supported: true, route: '/v1/chat/completions', mode: 'model-call', agentTask: 'unsupported', maxOutputTokens: 16 });
   p.request = 'malicious replacement'; p.assertions = [];
   expect(replay.start(p.id).state).toBe('running');
@@ -21,6 +22,8 @@ it('preview performs no call; explicit start uses current trusted endpoint/auth,
   const body = JSON.parse(fetcher.mock.calls[0]![1]!.body as string);
   expect(body).toMatchObject({ stream: false, model: 'synthetic-model', max_tokens: 16, messages: c.capture.payload.data && JSON.parse(c.capture.payload.data.request).messages });
   expect(replay.status(p.id)).toMatchObject({ comparison: 'pass', taskOutcome: 'unknown', httpStatus: 200, output: 'hello' });
+  expect(completed).toHaveBeenCalledExactlyOnceWith({ id: p.id, caseId: c.id, revision: c.revision, at: expect.any(String),
+    state: 'complete', comparison: 'pass', httpStatus: 200 });
   expect(() => replay.start(p.id)).toThrow();
 });
 it('compares only explicit literal text assertions; HTTP success can fail criteria and never proves task success', async () => {

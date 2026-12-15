@@ -16,7 +16,7 @@ export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkin
   appendBatch(events: AccountedActivityEvent[]): AppendBatchResult;
   close(): Promise<void>;
 };
-export type EvalMethods = Pick<ActivityLog, 'evalList' | 'evalGet' | 'evalCreate' | 'evalRevise' | 'evalDelete' | 'evalExport' | 'evalImport'>;
+export type EvalMethods = Pick<ActivityLog, 'evalList' | 'saveReplay' | 'evalGet' | 'evalCreate' | 'evalRevise' | 'evalDelete' | 'evalExport' | 'evalImport'>;
 export type Method = keyof (ActivityMethods & EvalMethods);
 /** Pure SELECT-only SQLite methods safe to run concurrently in the WAL reader worker. */
 export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
@@ -29,10 +29,14 @@ export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
  * Writer calls that jump queued calls (startup replay, #491). Each needs no queued call first;
  * reports accept the WAL reader's lag. Excluded: sessionUsage (docs/agent-api.md freshness), capture ingest.
  */
-export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
+export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method | keyof HistoryMethods> = new Set<Method>([
   'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'activityOlderBoundaries', 'archiveStatus', 'archiveSyncState', 'thinking', 'compare', 'planMeasurements', 'planWindows',
 ]);
-export type Request = { [K in Method]: { id: number; method: K; args: Parameters<(ActivityMethods & EvalMethods)[K]> } }[Method];
+export interface HistoryMethods {
+  historySync: import('./activityHistory').ActivityHistory['sync'];
+}
+type WorkerMethods = ActivityMethods & EvalMethods & HistoryMethods;
+export type Request = { [K in keyof WorkerMethods]: { id: number; method: K; args: Parameters<WorkerMethods[K]> } }[keyof WorkerMethods];
 export type Reply = { id: number; value?: unknown; error?: string };
 export type WorkerMessage = Reply | { event: 'progress'; value: ActivityImportState } | { event: 'migration'; value: ArchiveMigrationState } | { event: 'reset' } | { event: 'buckets'; value: ActivityBucketDelta };
 /** Each worker installs the main process's price catalog before it prices anything. */

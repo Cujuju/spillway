@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js';
 import type { TraceAttempt, TraceCoverage, TraceNode, TraceQuery, TraceSource } from '@shared/sessionTrace';
 import { shownText } from '../store';
 import { persistedSignal } from '../lib/persisted';
@@ -70,6 +70,11 @@ export function SessionTraces(props: {
     const timer = setTimeout(() => void load(q, frame), QUERY_DEBOUNCE_MS);
     onCleanup(() => clearTimeout(timer));
   });
+  onCleanup(window.api.onActivityReset(() => untrack(() => {
+    void load(query(), props.window);
+    const node = selected();
+    if (node) void loadAttempts(node, query());
+  })));
   onCleanup(() => { listGeneration++; attemptGeneration++; props.onLimit(undefined); });
   createEffect(() => { const c = coverage(); props.onLimit(c?.limited ? c.limit : undefined); });
   const choose = (n: TraceNode) => { setSelected(n); setAttempts([]); setAttemptNext(null); setInspected(undefined); void loadAttempts(n, query()); };

@@ -27,7 +27,8 @@ const workerConfig = (): WorkerConfig => {
 };
 
 const writerRpc = new ActivityRpc(() => new Worker(workerPath, { workerData: workerConfig() }));
-const makeReaderRpc = () => new ActivityRpc(() => new Worker(readWorkerPath, { workerData: workerConfig() }));
+export const makeReaderRpc = (history?: import('./clickhouseHistory').HistorySource) =>
+  new ActivityRpc(() => new Worker(readWorkerPath, { workerData: { ...workerConfig(), history } }));
 const namesRpc = new ActivityRpc(() => new Worker(namesWorkerPath));
 
 export const activityLog = new ActivityRouter(writerRpc, makeReaderRpc, namesRpc);

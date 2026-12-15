@@ -1,3 +1,4 @@
+import { activityRead } from './historyService';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { thinkingTestPlan, thinkingTestRunner, thinkingTests } from './thinkingTestService';
@@ -104,7 +105,7 @@ const OPEN_PATHS = {
 
 
 const handlers: Handlers = {
-  evalList: () => activityLog.call('evalList'), evalGet: (id, revision) => activityLog.call('evalGet', id, revision),
+  evalList: () => activityRead('evalList'), evalGet: (id, revision) => activityLog.call('evalGet', id, revision),
   evalCreate: (trace, annotation, bodies) => activityLog.call('evalCreate', randomUUID(), trace, annotation, bodies),
   evalRevise: (id, revision, annotation) => activityLog.call('evalRevise', randomUUID(), id, revision, annotation),
   evalDelete: (id) => { invalidateEval(id); return activityLog.call('evalDelete', id); },

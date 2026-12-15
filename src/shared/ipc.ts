@@ -10,7 +10,7 @@ import type { TraceQuery, TracePage, TraceAttemptQuery, TraceAttemptPage } from 
 import type { ApiKeyFamily, ApiProviderDraft, ApiProviderGroup, ApiProviderList, ApiProviderTarget, UpstreamModelsRequest } from './apiProviders';
 import type { PluginList, PluginSettingsResult, PluginSettingValue, StorePlugin } from './plugins';
 import type { ActivityScope } from './activityScope';
-import type { OlderBuckets, OlderDays, OlderDaysQuery, OlderPage, OlderPageQuery, OlderRead } from './activityOlder';
+import type { OlderBuckets, OlderRead } from './activityOlder';
 import type { ThinkingQuery, ThinkingReport } from './thinking';
 import type { CompareQuery, CompareReport } from './activityCompare';
 import type { PlanMeasurements, PlanMeasurementsMode } from './planValue';
@@ -142,9 +142,7 @@ export interface DesktopApi {
   moveActivityStorage(useDefault?: boolean): Promise<void>;
   /** One page of stored attempts, newest first. */
   activityPage(query: ActivityPageQuery): Promise<ActivityPage>;
-  activityOlderBuckets(span: { from: number; to: number }): Promise<OlderRead<OlderBuckets>>;
-  activityOlderDays(query: OlderDaysQuery): Promise<OlderRead<OlderDays>>;
-  activityOlderPage(query: OlderPageQuery): Promise<OlderRead<OlderPage>>;
+  activityHistory(): Promise<OlderRead<OlderBuckets>>;
   /** All of one day's attempts, newest first; for orders the database can't page. */
   activityDay(day: string, failedOnly: boolean, scope: ActivityScope): Promise<StoredActivityEvent[]>;
   /** Each local day with stored requests from `accounts`, newest first. */

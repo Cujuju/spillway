@@ -28,12 +28,14 @@ final class LocalNetwork {
     private var browser: NWBrowser?
     /// Advertised desktop names (`LanRoute.name`).
     private var discovered: Set<String> = []
-    /// Endpoints that failed since the network or the advertised desktops last changed; skipped until then.
+    /// Pin and endpoint pairs that failed since the network or the advertised desktops last changed; skipped until then.
     private var failed: Set<String> = []
+    /// Bumped on each such change, so an attempt started before it records no failure.
+    private var generation = 0
 
     init() {
         monitor.pathUpdateHandler = { [weak self] _ in
-            MainActor.assumeIsolated { self?.failed.removeAll() }
+            MainActor.assumeIsolated { self?.reset() }
         }
         monitor.start(queue: .main)
     }
@@ -50,7 +52,7 @@ final class LocalNetwork {
             MainActor.assumeIsolated {
                 guard let self, names != self.discovered else { return }
                 self.discovered = names
-                self.failed.removeAll()
+                self.reset()
             }
         }
         browser.stateUpdateHandler = { [weak self] state in
@@ -65,6 +67,13 @@ final class LocalNetwork {
         self.browser = browser
     }
 
+    private func reset() {
+        failed.removeAll()
+        generation += 1
+    }
+
+    private func key(_ route: LanRoute, _ endpoint: String) -> String { route.pin + " " + endpoint }
+
     private func endpoint(for route: LanRoute) -> String? {
         browse()
         let path = monitor.currentPath
@@ -72,9 +81,9 @@ final class LocalNetwork {
         // An advertised desktop resolves to its current addresses, so saved ones add nothing.
         if discovered.contains(route.name) {
             let advertised = "\(route.name).local:\(route.port)"
-            return failed.contains(advertised) ? nil : advertised
+            return failed.contains(key(route, advertised)) ? nil : advertised
         }
-        return route.hosts.map { "\($0):\(route.port)" }.first { !failed.contains($0) }
+        return route.hosts.map { "\($0):\(route.port)" }.first { !failed.contains(key(route, $0)) }
     }
 
     /// The desktop's reply, or nil when the LAN route didn't reach it, so the pairing's transport should.
@@ -83,6 +92,7 @@ final class LocalNetwork {
         guard route.isValid, let endpoint = endpoint(for: route) else { return nil }
         let (kind, argument) = operation.lan(invitation: pairing.invitation)
         let token = pairing.token
+        let started = generation
         let reply = try await Tailcat.call { handle in
             endpoint.withCString { endpoint in
                 route.pin.withCString { pin in
@@ -95,12 +105,14 @@ final class LocalNetwork {
             }
         }
         guard let reply, reply.unsent != true else {
-            failed.insert(endpoint)
+            if generation == started { failed.insert(key(route, endpoint)) }
             if reply == nil, operation.method != "GET" { throw CompanionError.unavailable }
             return nil
         }
         if reply.status == 401 { throw CompanionError.rejected }
-        guard reply.status == 200, let body = reply.body else { throw CompanionError.unavailable }
-        return body
+        if reply.status == 200, let body = reply.body { return body }
+        // The desktop answered; a GET may still succeed over the pairing's transport.
+        if operation.method == "GET" { return nil }
+        throw CompanionError.unavailable
     }
 }

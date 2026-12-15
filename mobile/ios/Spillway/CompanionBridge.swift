@@ -338,8 +338,6 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     }
 
     private func pair(_ pairing: Pairing) async throws -> (PairedDesktop, String) {
-        // The code's LAN route replaces one an earlier pairing learned; this pairing's snapshots report the current one.
-        learnLanRoute(nil, address: pairing.address)
         var desktops = try PairingStore.load()
         let sameDesktop: (PairedDesktop) -> Bool = { $0.pairing.transport == pairing.transport && $0.pairing.address == pairing.address }
         let previous = desktops.first(where: sameDesktop)
@@ -350,6 +348,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             } catch CompanionError.rejected {
                 throw CompanionError.expiredCode
             }
+            learnLanRoute(nil, address: pairing.address)
             desktops = try PairingStore.load()
             guard let index = desktops.firstIndex(where: sameDesktop), desktops[index] == previous else {
                 throw CompanionError.listChanged
@@ -387,6 +386,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         let previousResult = results[pending.id]
         do {
             let ready = try await confirmIfNeeded(pending)
+            learnLanRoute(nil, address: pairing.address)
             let payload = try? await overview(ready, range: Self.defaultRange).1
             guard try PairingStore.desktop(ready.id) == ready else { throw CompanionError.notPaired }
             return (ready, payload ?? "null")
@@ -554,9 +554,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         learnedRoutes = routes
     }
 
-    /// Tries the desktop's LAN route, then the pairing's transport.
+    /// Tries the desktop's LAN route, then the pairing's transport. A pairing being confirmed uses only its own code's route.
     func request(_ pairing: Pairing, operation: CompanionRequest) async throws -> String {
-        if let route = learnedRoutes[pairing.address] ?? pairing.lan,
+        if let route = pairing.invitation == nil ? learnedRoutes[pairing.address] ?? pairing.lan : pairing.lan,
            let payload = try await localNetwork.request(route, pairing: pairing, operation: operation) {
             localAddresses.insert(pairing.address)
             return payload

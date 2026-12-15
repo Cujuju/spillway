@@ -121,6 +121,22 @@ it('debounces repeated file changes into one check', () => {
   } finally { f.monitor.stop(); vi.useRealTimers(); }
 });
 
+it('checks file changes after a restart that interrupted a pending check', () => {
+  const f = fixture();
+  vi.useFakeTimers();
+  f.monitor.start();
+  const check = vi.spyOn(f.monitor, 'check');
+  try {
+    vi.mocked(watchConfigFile).mock.calls.at(-1)![1]();
+    f.monitor.stop();
+    f.monitor.start();
+    check.mockClear();
+    vi.mocked(watchConfigFile).mock.calls.at(-1)![1]();
+    vi.runAllTimers();
+    expect(check).toHaveBeenCalledOnce();
+  } finally { f.monitor.stop(); vi.useRealTimers(); }
+});
+
 it('watches each target file once, across restarts and checks, until stopped', () => {
   const { monitor, options } = fixture();
   const watched = vi.mocked(watchConfigFile).mockClear();

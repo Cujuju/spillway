@@ -98,7 +98,8 @@ export class ClientDrift {
   }
 
   stop(): void {
-    if (this.timer) clearTimeout(this.timer);
+    clearTimeout(this.timer);
+    this.timer = undefined;
     for (const stop of this.stops.splice(0)) stop();
   }
 }

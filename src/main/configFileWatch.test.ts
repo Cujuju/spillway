@@ -7,6 +7,8 @@ import { CONFIG_FILE_POLL_MS, watchConfigFile } from './configFileWatch';
 /** One baseline poll, four waits of up to five polls, and two polls after stop. */
 const POLLING_TEST_MS = 25 * CONFIG_FILE_POLL_MS;
 /** Allowed fs.watch users: the client log watcher runs on the activity worker; the proxy log tailer watches one file (kqueue). */
+const READ_ONLY = 0o444;
+const READ_WRITE = 0o644;
 const FS_WATCH_ALLOWED = new Set(['clientLogWatcher.ts', 'proxyLogTailer.ts']);
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -31,15 +33,17 @@ it('reports creation, edits, permission changes and mtime-preserving rewrites, a
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 5 * CONFIG_FILE_POLL_MS });
     writeFileSync(file, 'longer two');
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2), { timeout: 5 * CONFIG_FILE_POLL_MS });
-    chmodSync(file, 0o600);
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(3), { timeout: 5 * CONFIG_FILE_POLL_MS });
     // Same size, mtime restored (cp -p, rsync -a): only ctime moves.
     const { mtime } = statSync(file);
     writeFileSync(file, 'longer 2wo');
     utimesSync(file, mtime, mtime);
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(3), { timeout: 5 * CONFIG_FILE_POLL_MS });
+    // Read-only: the one mode change Windows reports.
+    chmodSync(file, READ_ONLY);
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(4), { timeout: 5 * CONFIG_FILE_POLL_MS });
   } finally { stop(); }
-  writeFileSync(file, 'after stop, three');
+  // Writable again, so cleanup can delete it on Windows.
+  chmodSync(file, READ_WRITE);
   await new Promise((resolve) => setTimeout(resolve, 2 * CONFIG_FILE_POLL_MS));
   expect(onChange).toHaveBeenCalledTimes(4);
 }, POLLING_TEST_MS);

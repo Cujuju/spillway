@@ -12,6 +12,7 @@ vi.mock('./activityStore', () => ({ ActivityLog: class {
   get lastAppendBuckets() { return state.buckets; }
   get lastAppendWatermark() { return state.watermark; }
 } }));
+vi.mock('./activityCompaction', () => ({ compactIfRequested: () => null }));
 vi.mock('./clientLogSync', () => ({ startClientLogSync: state.start }));
 vi.mock('./titleExport', () => ({ startTitleExport: () => ({ stop: vi.fn() }) }));
 beforeEach(async () => {

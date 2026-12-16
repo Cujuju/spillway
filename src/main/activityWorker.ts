@@ -1,13 +1,22 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
+import { compactIfRequested } from './activityCompaction';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
 import { startTitleExport } from './titleExport';
 import type { ActivityMethods, AppendBatchResult, EvalMethods, Request, WorkerConfig } from './activityProtocol';
 const port = parentPort!;
-installCatalogPrices((workerData as WorkerConfig).catalogPrices);
-const log = new ActivityLog(workerData as WorkerConfig, (value) => port.postMessage({ event: 'migration', value }));
+const config = workerData as WorkerConfig;
+installCatalogPrices(config.catalogPrices);
+const outcome = compactIfRequested(config.activityDb, config.databaseKey, {
+  started: (total) => port.postMessage({ event: 'compaction', value: { state: 'compacting', done: 0, total } }),
+});
+if (outcome) {
+  port.postMessage({ event: 'compaction', value: outcome });
+  if (outcome.state === 'failed') console.error('[activity] compaction failed:', outcome.error);
+}
+const log = new ActivityLog(config, (value) => port.postMessage({ event: 'migration', value }));
 const reset = () => port.postMessage({ event: 'reset' });
 void log.prune();
 try { log.archiveExportReset(); }
@@ -93,6 +102,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   planWindows: (quota) => log.planWindows(quota), sessionUsage: (q, quota) => log.sessionUsage(q, quota), waste: (q) => log.waste(q),
   buckets: (days) => log.buckets(days), bucketSnapshot: (...args) => log.bucketSnapshot(...args), coverage: () => log.coverage(),
   activityOlderBoundaries: () => log.activityOlderBoundaries(),
+  databaseSpace: () => log.databaseSpace(),
   clear: async () => { await stop(); log.clear(); reset(); stop = startSync(); },
   // Never awaited: the queue would hold every queued call until the bounded prune steps finish (#552).
   prune: () => { const revision = log.revision; void log.prune(); if (revision !== log.revision) reset(); },

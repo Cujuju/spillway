@@ -76,6 +76,29 @@ it('masks displayed log text according to Show emails while preserving the raw d
   }
 });
 
+it('loads compaction progress at startup while the writer cannot answer space queries', async () => {
+  vi.useFakeTimers();
+  mockActivityEvents();
+  const previous = store.activityCompaction();
+  const total = 1024;
+  const copying = { ...previous, state: 'compacting' as const, done: total, total };
+  const state = vi.spyOn(window.api, 'activityCompactionState').mockResolvedValue(copying);
+  const status = vi.spyOn(window.api, 'activityCompactionStatus').mockReturnValue(new Promise(() => {}));
+  try {
+    await initStore();
+    expect(store.activityCompaction()).toEqual(copying);
+    expect(status).not.toHaveBeenCalled();
+  } finally {
+    store.setActivityCompaction(previous);
+    state.mockRestore();
+    status.mockRestore();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    stubWindow();
+  }
+});
+
 it('retries a failed startup read without registering the pre-read listeners again', async () => {
   vi.useFakeTimers();
   mockActivityEvents();

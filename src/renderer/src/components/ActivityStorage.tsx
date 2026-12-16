@@ -1,13 +1,28 @@
 import FolderInput from 'lucide-solid/icons/folder-input';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
+import Shrink from 'lucide-solid/icons/shrink';
 import { createSignal, For, onMount, Show } from 'solid-js';
-import { setHistory, setObservedSpans, setWindowSummaries, settings, shownText, updateSettings } from '../store';
+import type { ActivityCompactionStatus } from '@shared/ipc';
+import { activityCompaction, setHistory, setObservedSpans, setWindowSummaries, settings, shownText, updateSettings } from '../store';
+import { byteSize } from '../lib/format';
 import { Dialog, NumberField, SettingRow, SettingsGroup } from './ui';
 
 const ICON_PX = 14;
 
 type StorageStatus = Awaited<ReturnType<typeof window.api.activityStorageStatus>>;
+
+/** Explains what compaction would reclaim and why the button is off; main decides `compactable`. */
+function compactionHelp(s: ActivityCompactionStatus | undefined): string {
+  if (!s) return 'Checking free space…';
+  const last = activityCompaction();
+  const outcome = last.state === 'done' ? `Last compaction freed ${byteSize(last.beforeBytes - last.afterBytes)}. ` : '';
+  if (!s.compactable) return `${outcome}${byteSize(s.freeBytes)} of the ${byteSize(s.fileBytes)} file is free space; Spillway reclaims it automatically.`;
+  const space = s.availableBytes < s.requiredFreeBytes
+    ? `Needs ${byteSize(s.requiredFreeBytes)} free on its drive; ${byteSize(s.availableBytes)} is available.`
+    : `Needs ${byteSize(s.requiredFreeBytes)} free on its drive (${byteSize(s.availableBytes)} available).`;
+  return `${outcome}${byteSize(s.freeBytes)} of the ${byteSize(s.fileBytes)} file is free space. Compacting copies the ${byteSize(s.liveBytes)} in use after a restart and can take several minutes; Activity waits, the proxy keeps running. ${space}`;
+}
 
 /** Settings → Data → Storage: folders and local history controls. */
 export function ActivityStorageSettings() {
@@ -30,6 +45,16 @@ export function ActivityStorageSettings() {
     finally { setBusy(false); }
   };
   const open = () => void window.api.openPath('activityStorage').catch((e) => setError(String(e)));
+  const [space, setSpace] = createSignal<ActivityCompactionStatus>();
+  onMount(() => void window.api.activityCompactionStatus().then(setSpace).catch((e) => setError(String(e))));
+  const canCompact = () => { const s = space(); return !!s && s.compactable && s.availableBytes >= s.requiredFreeBytes && activityCompaction().state !== 'compacting'; };
+  // Main confirms and restarts on approval; resolving means the user canceled.
+  const compact = async () => {
+    setBusy(true); setError('');
+    try { await window.api.compactActivityStorage(); }
+    catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  };
   return (
     <>
       <SettingsGroup title="Folders">
@@ -43,6 +68,9 @@ export function ActivityStorageSettings() {
             <button class="btn" disabled={busy()} onClick={() => void move(true)}><RotateCcw size={ICON_PX} /> Restore default</button>
           </SettingRow>
         </Show>
+        <SettingRow label="Compact database" help={compactionHelp(space())}>
+          <button class="btn" disabled={busy() || !canCompact()} onClick={() => void compact()}><Shrink size={ICON_PX} /> Compact and restart…</button>
+        </SettingRow>
         <Show when={error()}><p class="notice error" role="alert">{shownText(error())}</p></Show>
         <For each={folders}>
           {(f) => (

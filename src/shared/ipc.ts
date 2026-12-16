@@ -1,6 +1,22 @@
 import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
+export interface ActivityCompactionState {
+  state: 'idle' | 'compacting' | 'done' | 'skipped' | 'failed';
+  done: number;
+  total: number;
+  beforeBytes: number;
+  afterBytes: number;
+  message: string | null;
+}
+export interface ActivityCompactionStatus {
+  fileBytes: number;
+  freeBytes: number;
+  liveBytes: number;
+  requiredFreeBytes: number;
+  availableBytes: number;
+  compactable: boolean;
+}
 export interface ActivityImportState { state: 'idle' | 'importing'; filesDone: number; filesTotal: number; recordsImported: number; error: string | null }
 import type { ArchiveDetail, ArchivePolicy, ArchiveStatus } from './archive';
 import type { ArchiveExportJob, ArchiveExportOptions } from './archiveExport';
@@ -140,6 +156,10 @@ export interface DesktopApi {
   clearHistory(): Promise<void>;
   activityStorageStatus(): Promise<{ directory: string; defaultDirectory: string }>;
   moveActivityStorage(useDefault?: boolean): Promise<void>;
+  activityCompactionState(): Promise<ActivityCompactionState>;
+  activityCompactionStatus(): Promise<ActivityCompactionStatus>;
+  /** Main confirms; resolves when the user cancels, restarts Spillway on approval. */
+  compactActivityStorage(): Promise<void>;
   /** One page of stored attempts, newest first. */
   activityPage(query: ActivityPageQuery): Promise<ActivityPage>;
   activityHistory(): Promise<OlderRead<OlderBuckets>>;
@@ -234,6 +254,7 @@ export interface DesktopApi {
   onSettings(cb: (s: AppSettings) => void): () => void;
   onActivityImport(cb: (state: ActivityImportState) => void): () => void;
   onArchiveMigration(cb: (state: ArchiveMigrationState) => void): () => void;
+  onActivityCompaction(cb: (state: ActivityCompactionState) => void): () => void;
   onActivityReset(cb: () => void): () => void;
   onPriceCatalog(cb: (state: PriceCatalogState) => void): () => void;
   onActivity(cb: (e: StoredActivityEvent) => void): () => void;

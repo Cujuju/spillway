@@ -1,6 +1,8 @@
 import repriceWorkerPath from './activityRepriceWorker?modulePath';
 import { ActivityRepriceJob } from './activityRepriceJob';
 import { Worker } from 'node:worker_threads';
+import { stat } from 'node:fs';
+import { COMPACTION_STAGING_SUFFIX, compactionState } from './activityCompaction';
 import workerPath from './activityWorker?modulePath';
 import readWorkerPath from './activityReadWorker?modulePath';
 import namesWorkerPath from './conversationNamesWorker?modulePath';
@@ -8,12 +10,12 @@ import { ActivityRpc } from './activityRpc';
 import { ActivityRouter } from './activityRouter';
 import { activityStorage, appPaths } from './paths';
 import { getSecrets, getSettings } from './settingsStore';
-import type { ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
+import type { ActivityCompactionState, ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import type { CatalogPrices } from '@shared/modelPrices';
 import { net } from 'electron';
 import { PriceCatalog } from './priceCatalog';
 import { writeFileAtomic } from './settingsStore';
-import type { WorkerConfig } from './activityProtocol';
+import type { WorkerConfig, WorkerMessage } from './activityProtocol';
 
 export const priceCatalog = new PriceCatalog({ file: appPaths.priceCatalogFile, fetch: (url, init) => net.fetch(url, init), write: writeFileAtomic });
 
@@ -33,11 +35,40 @@ const namesRpc = new ActivityRpc(() => new Worker(namesWorkerPath));
 
 export const activityLog = new ActivityRouter(writerRpc, makeReaderRpc, namesRpc);
 
+// The writer blocks during the copy. One size check per second keeps progress visible during a multi-minute copy.
+const COMPACTION_POLL_MS = 1_000;
+let compaction: ActivityCompactionState = { state: 'idle', done: 0, total: 0, beforeBytes: 0, afterBytes: 0, message: null };
+let compactionTimer: NodeJS.Timeout | undefined;
+export const activityCompactionState = () => compaction;
+
+function publishCompaction(state: ActivityCompactionState): void {
+  compaction = state;
+  activityLog.emit('compaction-state', state);
+}
+
+activityLog.on('compaction', (value: Extract<WorkerMessage, { event: 'compaction' }>['value']) => {
+  clearInterval(compactionTimer);
+  publishCompaction(compactionState(value));
+  if (value.state !== 'compacting') return;
+  const staging = appPaths.activityDb + COMPACTION_STAGING_SUFFIX;
+  compactionTimer = setInterval(() => {
+    stat(staging, (error, file) => {
+      if (!error && compaction.state === 'compacting' && file.size !== compaction.done) {
+        publishCompaction({ ...compaction, done: file.size });
+      }
+    });
+  }, COMPACTION_POLL_MS).unref();
+});
+
 let progress: ActivityImportState = { state: 'idle', filesDone: 0, filesTotal: 0, recordsImported: 0, error: null };
 let migration: ArchiveMigrationState = { state: 'idle', done: 0, total: 0 };
 activityLog.on('migration', (state: ArchiveMigrationState) => { migration = state; });
 activityLog.on('progress', (state: ActivityImportState) => { progress = state; });
 activityLog.on('failure', (error: string) => {
+  if (compaction.state === 'compacting') {
+    clearInterval(compactionTimer);
+    publishCompaction(compactionState({ state: 'failed', error }));
+  }
   progress = { ...progress, state: 'idle', error };
   migration = { state: 'idle', done: 0, total: 0 };
   activityLog.emit('migration', migration);

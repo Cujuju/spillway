@@ -86,10 +86,12 @@ describe('quotaPercent', () => {
 });
 
 describe('byteSize', () => {
-  it('reads small stores in KiB and larger ones in MiB and matches native formatting', () => {
+  it('reads stores in KiB, MiB or GiB and matches native formatting', () => {
     expect(byteSize(0)).toBe('0 KiB');
     expect(byteSize(1536)).toBe('1.5 KiB');
     expect(byteSize(100 * 1024 * 1024)).toBe('100 MiB');
+    const gib = 1024 ** 3;
+    expect(byteSize(2.5 * gib)).toBe('2.5 GiB');
     const bytes = 1_572_864;
     expect(byteSize(bytes)).toBe(`${(bytes / (1024 * 1024)).toLocaleString(appLocale(), { maximumFractionDigits: 1 })} MiB`);
   });

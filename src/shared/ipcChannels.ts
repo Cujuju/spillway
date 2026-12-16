@@ -48,6 +48,7 @@ export const INVOKE = {
   clearHistory: 'usage:clear-history',
   activityStorageStatus: 'activity:storage-status',
   moveActivityStorage: 'activity:storage-move',
+  activityCompactionState: 'activity:compaction-state',
   activityCompactionStatus: 'activity:compaction-status',
   compactActivityStorage: 'activity:storage-compact',
   activityPage: 'activity:page',

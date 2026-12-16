@@ -65,6 +65,10 @@ let migration: ArchiveMigrationState = { state: 'idle', done: 0, total: 0 };
 activityLog.on('migration', (state: ArchiveMigrationState) => { migration = state; });
 activityLog.on('progress', (state: ActivityImportState) => { progress = state; });
 activityLog.on('failure', (error: string) => {
+  if (compaction.state === 'compacting') {
+    clearInterval(compactionTimer);
+    publishCompaction(compactionState({ state: 'failed', error }));
+  }
   progress = { ...progress, state: 'idle', error };
   migration = { state: 'idle', done: 0, total: 0 };
   activityLog.emit('migration', migration);

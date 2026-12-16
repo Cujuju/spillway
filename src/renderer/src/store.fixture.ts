@@ -37,8 +37,8 @@ function mockActivityEvents() {
   Object.assign(api, {
     onOpenSettings: subscribe, onOpenProxy: subscribe, onActivityImport: subscribe, onArchiveMigration: subscribe,
     onActivityCompaction: subscribe, compactActivityStorage: async () => {},
+    activityCompactionState: async () => ({ state: 'idle', done: 0, total: 0, beforeBytes: 0, afterBytes: 0, message: null }),
     activityCompactionStatus: async () => ({
-      compaction: { state: 'idle', done: 0, total: 0, beforeBytes: 0, afterBytes: 0, message: null },
       fileBytes: 0, freeBytes: 0, liveBytes: 0, requiredFreeBytes: 0, availableBytes: 0, compactable: false,
     }),
     priceCatalog: async () => catalog,

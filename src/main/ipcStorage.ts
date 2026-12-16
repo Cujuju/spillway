@@ -52,7 +52,7 @@ async function activityCompactionStatus(): Promise<ActivityCompactionStatus> {
   const fileBytes = space.pageCount * space.pageSize;
   const freeBytes = space.freePages * space.pageSize;
   return {
-    compaction: activityCompactionState(), fileBytes, freeBytes, liveBytes: fileBytes - freeBytes,
+    fileBytes, freeBytes, liveBytes: fileBytes - freeBytes,
     requiredFreeBytes: compactionRequiredFreeBytes(space), availableBytes: bavail * bsize,
     compactable: space.freePages > MAX_VACUUM_FREELIST_PAGES,
   };
@@ -86,6 +86,7 @@ export const storageHandlers = {
     return { directory, defaultDirectory };
   },
   moveActivityStorage,
+  activityCompactionState: () => activityCompactionState(),
   activityCompactionStatus,
   compactActivityStorage,
 } satisfies Partial<Handlers>;

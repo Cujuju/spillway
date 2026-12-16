@@ -10,7 +10,6 @@ export interface ActivityCompactionState {
   message: string | null;
 }
 export interface ActivityCompactionStatus {
-  compaction: ActivityCompactionState;
   fileBytes: number;
   freeBytes: number;
   liveBytes: number;
@@ -157,6 +156,7 @@ export interface DesktopApi {
   clearHistory(): Promise<void>;
   activityStorageStatus(): Promise<{ directory: string; defaultDirectory: string }>;
   moveActivityStorage(useDefault?: boolean): Promise<void>;
+  activityCompactionState(): Promise<ActivityCompactionState>;
   activityCompactionStatus(): Promise<ActivityCompactionStatus>;
   /** Main confirms; resolves when the user cancels, restarts Spillway on approval. */
   compactActivityStorage(): Promise<void>;

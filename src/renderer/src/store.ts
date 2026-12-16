@@ -232,17 +232,16 @@ export async function retryStartup(): Promise<void> {
 }
 
 async function runStartup(): Promise<void> {
-  // The writer answers space queries after the copy. Let the sidebar show progress while the query waits.
-  void api.activityCompactionStatus().then(({ compaction }) => {
-    if (!receivedCompactionEvent) setActivityCompaction(compaction);
-  }).catch((error) => console.error('[store] compaction status failed:', error));
-  const [initialImport, initialMigration, initialCatalog] = await Promise.all([api.activityImportState(), api.archiveMigrationState(), api.priceCatalog()]);
+  const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
+    api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
+  ]);
   const [s, latest, status, hist, summaries, spans, logLines, dark] = await Promise.all([
     api.getSettings(), api.usageLatest(), api.proxyStatus(), api.usageHistory(), api.usageWindowSummaries(), api.usageObservedSpans(), api.proxyLogs(), api.taskbarDark(),
   ]);
   if (!receivedCatalogEvent) applyPriceCatalog(initialCatalog);
   if (!receivedImportEvent) setActivityImport(initialImport);
   if (!receivedMigrationEvent) setArchiveMigration(initialMigration);
+  if (!receivedCompactionEvent) setActivityCompaction(initialCompaction);
   setTaskbarDark(dark);
   setSettingsSignal(s);
   setSnapshot(latest.snapshot);

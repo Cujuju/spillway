@@ -1,7 +1,8 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
-import { appPaths, USER_CONFIG_NAME } from './paths';
+import { appPaths } from './paths';
+import { watchConfigFile } from './configFileWatch';
 import { buildProxyConfig } from './proxyConfig';
 import { proxyIdentity } from './proxyIdentity';
 import { getSettings, writeFileAtomic } from './settingsStore';
@@ -63,15 +64,14 @@ export function ensureUserConfigFile(): string {
   return file;
 }
 
-/** Calls onChange after config.user.yaml is saved. The directory is watched so the file may be created later. */
-export function watchUserConfig(onChange: () => void): FSWatcher {
-  mkdirSync(appPaths.proxyDir, { recursive: true });
+/** Calls onChange after config.user.yaml is saved, created or deleted; returns stop. */
+export function watchUserConfig(onChange: () => void): () => void {
   let timer: NodeJS.Timeout | null = null;
-  return watch(appPaths.proxyDir, (_event, name) => {
-    if (name !== USER_CONFIG_NAME) return;
+  const stop = watchConfigFile(appPaths.proxyUserConfigFile, () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(onChange, USER_CONFIG_SETTLE_MS);
   });
+  return () => { if (timer) clearTimeout(timer); stop(); };
 }
 
 function acceptsConnection(port: number): Promise<boolean> {

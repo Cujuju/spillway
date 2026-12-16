@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ActivityRpc, type RpcPort } from './activityRpc';
-import { drainActivity, ACTIVITY_QUIT_DEADLINE_MS, ACTIVITY_WORKER_CLOSE_GRACE_MS } from './activityShutdown';
+import { drainActivity, settleWithin, ACTIVITY_QUIT_DEADLINE_MS, ACTIVITY_WORKER_CLOSE_GRACE_MS, QUIT_DEADLINE_MS } from './activityShutdown';
 import type { Request } from './activityProtocol';
 afterEach(() => vi.useRealTimers());
 for (const failure of ['disk full', 'startup failure', 'stalled reader', 'stalled proxy']) {
@@ -70,4 +70,16 @@ it('terminates a worker that does not close within the grace period', async () =
   await vi.advanceTimersByTimeAsync(ACTIVITY_WORKER_CLOSE_GRACE_MS);
   expect(done).toHaveBeenCalledOnce();
   expect(port.terminate).toHaveBeenCalledOnce();
+});
+
+it('ends a quit that never settles at the quit deadline', async () => {
+  vi.useFakeTimers();
+  const settled = vi.fn();
+  void settleWithin(new Promise<never>(() => {}), QUIT_DEADLINE_MS).then(settled);
+  await vi.advanceTimersByTimeAsync(QUIT_DEADLINE_MS - 1);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith(null);
+  expect(await settleWithin(Promise.resolve('drained'), QUIT_DEADLINE_MS)).toBe('drained');
+  expect(vi.getTimerCount()).toBe(0);
 });

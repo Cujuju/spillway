@@ -188,3 +188,18 @@ it('freezes the cursor across a failed append and forces Last-Event-ID replay on
   void controller1;
   await activity.stop();
 });
+
+it('stops without waiting out the reconnect delay when the proxy closed the stream first', async () => {
+  vi.useFakeTimers();
+  // The proxy exits at quit: its stream ends before stop() marks the stream draining.
+  eventsMock.mockResolvedValueOnce(new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }));
+  activity.start();
+  await vi.waitFor(() => expect(eventsMock).toHaveBeenCalledOnce());
+  await setImmediate();
+  let stopped = false;
+  const stopping = activity.stop(true).then(() => { stopped = true; });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stopped).toBe(true);
+  await stopping;
+  expect(eventsMock).toHaveBeenCalledOnce();
+});

@@ -1,20 +1,25 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientSetupState } from '@shared/types';
-import { OS_FILE_EVENT_TIMEOUT_MS, osFileEventTestTimeout } from './osFileEvents.fixture';
 
-vi.mock('node:fs', async (original) => {
-  const fs = await original<typeof import('node:fs')>();
-  return { ...fs, watch: vi.fn(fs.watch) };
+vi.mock('./configFileWatch', async (original) => {
+  const actual = await original<typeof import('./configFileWatch')>();
+  return { ...actual, watchConfigFile: vi.fn(actual.watchConfigFile) };
 });
-
 vi.mock('./settingsStore', () => ({ writeFileAtomic: (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
 } }));
 const { ClientDrift } = await import('./clientDrift');
+const { CONFIG_FILE_POLL_MS, watchConfigFile } = await import('./configFileWatch');
+/** Real stat polling: a few polls cover mtime granularity and a slow CI filesystem. */
+const POLLED = { timeout: 5 * CONFIG_FILE_POLL_MS };
+/** watchFile takes its first stat asynchronously; a change before it lands in the baseline. */
+/** One baseline poll and up to two waits of five polls each. */
+const POLLING_TEST_MS = 11 * CONFIG_FILE_POLL_MS;
+const baseline = () => new Promise((resolve) => setTimeout(resolve, CONFIG_FILE_POLL_MS));
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
@@ -98,109 +103,105 @@ it('warns for managed policy in reapply mode without attempting elevation', () =
   expect(f.apply).not.toHaveBeenCalled();
 });
 
-it('bounds scheduled delay despite repeated target events and ignores unrelated directory writes', () => {
+it('debounces repeated file changes into one check', () => {
   const f = fixture();
   vi.useFakeTimers();
   f.monitor.start();
-  const callback = vi.mocked(watch).mock.calls.at(-1)![1] as (event: string, filename: string | null) => void;
+  const onChange = vi.mocked(watchConfigFile).mock.calls.at(-1)![1];
   const check = vi.spyOn(f.monitor, 'check');
   try {
-    callback('change', 'history.jsonl');
-    vi.advanceTimersByTime(200);
-    expect(check).not.toHaveBeenCalled();
-    callback('change', 'settings.json');
+    onChange();
     vi.advanceTimersByTime(100);
-    callback('change', 'settings.json');
+    onChange();
     vi.advanceTimersByTime(50);
     expect(check).toHaveBeenCalledTimes(1);
-    callback('rename', null);
+    onChange();
     vi.advanceTimersByTime(150);
     expect(check).toHaveBeenCalledTimes(2);
   } finally { f.monitor.stop(); vi.useRealTimers(); }
 });
 
-it('keeps watchers across scheduled checks', () => {
-  const { monitor } = fixture();
-  const watched = vi.mocked(watch).mockClear();
-  vi.useFakeTimers();
-  monitor.start();
-  try {
-    const callback = watched.mock.calls[0]![1] as (event: string, filename: string) => void;
-    const close = vi.spyOn(watched.mock.results[0]!.value, 'close');
-    const check = vi.spyOn(monitor, 'check');
-    callback('change', 'settings.json');
-    vi.advanceTimersToNextTimer();
-    expect(check).toHaveBeenCalledOnce();
-    expect(watched).toHaveBeenCalledTimes(1);
-    expect(close).not.toHaveBeenCalled();
-  } finally { monitor.stop(); vi.useRealTimers(); }
-});
-
-it('watches the missing ancestor component', () => {
+it('checks file changes after a restart that interrupted a pending check', () => {
   const f = fixture();
-  const monitor = new ClientDrift({ ...f.options, targets: [{ ...f.options.targets[0]!, file: path.join(path.dirname(f.intentFile), 'missing', 'nested', 'settings.json') }] });
   vi.useFakeTimers();
-  monitor.start();
-  const callback = vi.mocked(watch).mock.calls.at(-1)![1] as (event: string, filename: string | null) => void;
-  const check = vi.spyOn(monitor, 'check');
+  f.monitor.start();
+  const check = vi.spyOn(f.monitor, 'check');
   try {
-    callback('rename', 'unrelated');
-    vi.advanceTimersByTime(150);
-    expect(check).not.toHaveBeenCalled();
-    callback('rename', 'missing');
-    vi.advanceTimersByTime(150);
-    expect(check).toHaveBeenCalledTimes(1);
-  } finally { monitor.stop(); vi.useRealTimers(); }
+    vi.mocked(watchConfigFile).mock.calls.at(-1)![1]();
+    f.monitor.stop();
+    f.monitor.start();
+    check.mockClear();
+    vi.mocked(watchConfigFile).mock.calls.at(-1)![1]();
+    vi.runAllTimers();
+    expect(check).toHaveBeenCalledOnce();
+  } finally { f.monitor.stop(); vi.useRealTimers(); }
 });
 
-async function waitForWatcher(...dirs: string[]) {
-  const event = vi.fn();
-  vi.mocked(watch).mock.results.at(-1)!.value.on('change', event);
-  await vi.waitFor(() => {
-    for (const dir of dirs) writeFileSync(path.join(dir, 'watch-probe'), '');
-    expect(event).toHaveBeenCalledWith(expect.any(String), 'watch-probe');
-  }, { timeout: OS_FILE_EVENT_TIMEOUT_MS });
+it('watches each target file once, across restarts and checks, until stopped', () => {
+  const { monitor, options } = fixture();
+  const watched = vi.mocked(watchConfigFile).mockClear();
+  monitor.start();
+  monitor.start();
+  monitor.check();
+  expect(watched).toHaveBeenCalledExactlyOnceWith(options.targets[0]!.file, expect.any(Function));
+  monitor.stop();
+  monitor.start();
+  expect(watched).toHaveBeenCalledTimes(2);
+  monitor.stop();
+});
+
+function existenceTarget(file: string) {
+  return { id: 'claude', file, state: (): ClientSetupState => existsSync(file) ? readFileSync(file, 'utf8') === 'applied' ? 'applied' : 'out-of-date' : 'not-applied' };
 }
 
-it('watches the new directory after a config symlink is retargeted', async () => {
+it('notices a config created under directories that did not exist', async () => {
+  const f = fixture();
+  const file = path.join(path.dirname(f.intentFile), 'missing', 'nested', 'settings.json');
+  const monitor = new ClientDrift({ ...f.options, targets: [existenceTarget(file)] });
+  monitor.setIntent('claude', true);
+  monitor.start();
+  try {
+    await baseline();
+    expect(f.warn).toHaveBeenCalledTimes(1);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'drift');
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(2), POLLED);
+  } finally { monitor.stop(); }
+}, POLLING_TEST_MS);
+
+it('follows a config symlink retargeted to another directory', async () => {
   const f = fixture();
   const dir = path.dirname(f.intentFile);
   const link = path.join(dir, 'config');
   const original = mkdtempSync(path.join(dir, 'original-'));
   const replacement = mkdtempSync(path.join(dir, 'replacement-'));
+  writeFileSync(path.join(original, 'settings.json'), 'applied');
+  writeFileSync(path.join(replacement, 'settings.json'), 'drift');
   symlinkSync(original, link, 'junction');
-  const target = f.options.targets[0]!;
-  target.file = path.join(link, 'settings.json');
-  f.monitor.setIntent('claude', true);
-  f.monitor.start();
-  try {
-    await waitForWatcher(original);
-    rmSync(link);
-    symlinkSync(replacement, link, 'junction');
-    const check = vi.spyOn(f.monitor, 'check');
-    f.monitor.schedule();
-    await vi.waitFor(() => expect(check).toHaveBeenCalled());
-    await waitForWatcher(original, replacement);
-    f.state('out-of-date');
-    writeFileSync(target.file, 'drift');
-    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledWith('claude'), { timeout: OS_FILE_EVENT_TIMEOUT_MS });
-  } finally { f.monitor.stop(); }
-}, osFileEventTestTimeout(3));
-
-it('watches parent directories through file replacement and deletion', async () => {
-  const f = fixture();
-  const file = f.options.targets[0]!.file;
-  writeFileSync(file, 'applied');
-  const monitor = new ClientDrift({ ...f.options, targets: [{ id: 'claude', file,
-    state: () => existsSync(file) ? readFileSync(file, 'utf8') === 'applied' ? 'applied' : 'out-of-date' : 'not-applied' }] });
+  const monitor = new ClientDrift({ ...f.options, targets: [existenceTarget(path.join(link, 'settings.json'))] });
   monitor.setIntent('claude', true);
   monitor.start();
   try {
-    await waitForWatcher(path.dirname(file));
+    await baseline();
+    rmSync(link);
+    symlinkSync(replacement, link, 'junction');
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledWith('claude'), POLLED);
+  } finally { monitor.stop(); }
+}, POLLING_TEST_MS);
+
+it('notices a config replaced atomically and then deleted', async () => {
+  const f = fixture();
+  const file = f.options.targets[0]!.file;
+  writeFileSync(file, 'applied');
+  const monitor = new ClientDrift({ ...f.options, targets: [existenceTarget(file)] });
+  monitor.setIntent('claude', true);
+  monitor.start();
+  try {
+    await baseline();
     writeFileSync(`${file}.new`, 'drift');
     renameSync(`${file}.new`, file);
-    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(1), { timeout: OS_FILE_EVENT_TIMEOUT_MS });
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(1), POLLED);
     rmSync(file);
-    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(2), { timeout: OS_FILE_EVENT_TIMEOUT_MS });
+    await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(2), POLLED);
   } finally { monitor.stop(); }
-}, osFileEventTestTimeout(3));
+}, POLLING_TEST_MS);

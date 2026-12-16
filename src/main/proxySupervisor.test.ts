@@ -98,7 +98,7 @@ vi.mock('./proxyProcess', async (importOriginal) => {
 vi.mock('./proxyLaunch', async (importOriginal) => ({
   captureJournalKey: (await importOriginal<typeof import('./proxyLaunch')>()).captureJournalKey,
   newSupervisorPassword: () => 'test-password', portInUse: async () => false, SUPERVISOR_PASSWORD_ENV: 'TEST_PASSWORD',
-  watchUserConfig: () => ({}), writeProxyConfig,
+  watchUserConfig: () => () => undefined, writeProxyConfig,
 }));
 vi.mock('./userPath', async (importOriginal) => ({
   withPath: (await importOriginal<typeof import('./userPath')>()).withPath, userPath: async () => ({ value: 'user-path' }),

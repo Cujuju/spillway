@@ -30,6 +30,7 @@ func serve(lan bool) error {
 		return fmt.Errorf("invalid configuration")
 	}
 	var host interface{ Close() }
+	var updates <-chan []string
 	if lan {
 		var config transport.LanConfig
 		if json.Unmarshal(scanner.Bytes(), &config) != nil {
@@ -40,6 +41,7 @@ func serve(lan bool) error {
 			return err
 		}
 		host = started
+		updates = started.Updates
 	} else {
 		var config transport.HostConfig
 		if json.Unmarshal(scanner.Bytes(), &config) != nil {
@@ -54,10 +56,24 @@ func serve(lan bool) error {
 		host = started
 	}
 	defer host.Close()
-	if err := json.NewEncoder(os.Stdout).Encode(host); err != nil {
+	encoder := json.NewEncoder(os.Stdout)
+	if err := encoder.Encode(host); err != nil {
 		return err
 	}
 	// Closing the parent process's pipe stops the host even when Electron crashes.
-	_, err := io.Copy(io.Discard, os.Stdin)
-	return err
+	closed := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, os.Stdin)
+		closed <- err
+	}()
+	for {
+		select {
+		case err := <-closed:
+			return err
+		case hosts := <-updates:
+			if err := encoder.Encode(map[string][]string{"hosts": hosts}); err != nil {
+				return err
+			}
+		}
+	}
 }

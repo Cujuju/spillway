@@ -1,12 +1,11 @@
 import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { APP_NAME, IS_DEV_BUILD } from '@shared/app';
 import { parseBuildInfo } from '@shared/buildInfo';
 import {
-  mobileLanHosts, tailscaleOrigin, type MobileDesktopInfo, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus,
+  tailscaleOrigin, type MobileDesktopInfo, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus,
   type MobileTransport,
 } from '@shared/mobileCompanion';
 import { mobileActivityPush } from './mobileActivityPush';
@@ -51,7 +50,7 @@ export function mobileStatus(): MobileServerStatus {
 
 /** Read per code and snapshot, so phones get the desktop's current addresses. */
 function lanRoute(): MobileLan | undefined {
-  return lan?.active ? { pin: lan.pin, port: lan.port, hosts: mobileLanHosts(networkInterfaces()) } : undefined;
+  return lan?.active ? { pin: lan.pin, port: lan.port, hosts: lan.hosts } : undefined;
 }
 
 export function mobilePairingCode(transport: Exclude<MobileTransport, 'simulator'>, origin?: string): MobilePairingCode {

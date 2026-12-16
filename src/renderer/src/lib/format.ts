@@ -93,8 +93,9 @@ export function compactNumber(v: number): string {
 
 const KIB = 1024;
 const MIB = KIB * KIB;
+const GIB = MIB * KIB;
 /** Stored sizes: KiB below a mebibyte, so small stores never read as 0 MiB. */
 export function byteSize(bytes: number): string {
-  const [value, unit] = bytes < MIB ? [bytes / KIB, 'KiB'] : [bytes / MIB, 'MiB'];
+  const [value, unit] = bytes < MIB ? [bytes / KIB, 'KiB'] : bytes < GIB ? [bytes / MIB, 'MiB'] : [bytes / GIB, 'GiB'];
   return `${numberFormat({ maximumFractionDigits: 1 }).format(value)} ${unit}`;
 }

@@ -1,8 +1,9 @@
 import QrCode from 'lucide-solid/icons/qr-code';
-import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { MOBILE_TAILSCALE_PORT, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
 import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl } from '@shared/mobileQuotaActivity';
 import { dateTimeFormat } from '@shared/timeFormat';
+import { lanFirewallSummary, privateBlocked, type LanFirewallSummary } from '../lib/lanFirewall';
 import { settings, updateSettings } from '../store';
 import { MobilePairingQr } from './MobilePairingQr';
 import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
@@ -10,6 +11,7 @@ import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
 const STATUS_REFRESH_MS = 2_000;
 const pairedDate = (date: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 'medium' }).format(date);
 const transportLabel: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
+const lanStateLabel: Record<LanFirewallSummary['state'], string> = { on: 'On', blocked: 'Blocked', checking: 'Checking…' };
 
 export function MobileSettings() {
   const [status, { mutate, refetch }] = createResource(() => window.api.mobileStatus());
@@ -21,6 +23,10 @@ export function MobileSettings() {
   const [editedRelayUrl, setEditedRelayUrl] = createSignal<string>();
   const relayUrl = () => editedRelayUrl() ?? savedRelayUrl();
   const relayDirty = () => editedRelayUrl() !== undefined && editedRelayUrl()!.trim() !== savedRelayUrl();
+  const firewall = createMemo(() => {
+    const lan = status()?.lan;
+    return lan ? lanFirewallSummary(lan.firewall, lan.firewallError, window.api.platform === 'win32') : null;
+  });
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal<{ error: boolean; text: string }>();
   onMount(() => {
@@ -71,10 +77,23 @@ export function MobileSettings() {
         </Show>
       </SettingRow>
       <Show when={status()?.url}>{(url) => <>
-        <SettingRow label="Local network" help={status()?.lanError ?? (status()?.lan?.discoverable === false
+        <SettingRow label="Local network" help={status()?.lanError ?? firewall()?.help ?? (status()?.lan?.discoverable === false
           ? 'iPhones on this network reach Spillway at its saved addresses. Network discovery is unavailable.'
           : 'iPhones on this network connect directly, and use Tailcat or Tailscale elsewhere.')}>
-          <span class="secondary" role="status">{status()?.lan ? 'On' : 'Off'}</span>
+          <span class="secondary" role="status">{firewall() ? lanStateLabel[firewall()!.state] : 'Off'}</span>
+          <Show when={firewall()?.canAllow}>
+            <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
+              const next = await window.api.mobileAllowLanFirewall();
+              mutate(next);
+              // A block rule (such as a declined Windows prompt) outranks the new allow rules.
+              const after = next.lan?.firewall;
+              if (!after) throw new Error(next.lan?.firewallError ?? next.lanError ?? "Spillway couldn't check Windows Firewall.");
+              if (privateBlocked(after)) {
+                throw new Error('Windows Firewall still blocks Spillway on private networks. Check its rules for spillway-tailcat.');
+              }
+              setMessage({ error: false, text: 'Windows Firewall now lets iPhones reach Spillway on private networks.' });
+            })}>Allow in Windows Firewall</button>
+          </Show>
         </SettingRow>
         <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>
           <Show when={status()?.tailcatReady} fallback={

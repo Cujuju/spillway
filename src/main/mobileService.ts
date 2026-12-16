@@ -15,12 +15,16 @@ import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
 import { startMobileLan, startMobileTailcat } from './mobileHost';
+import { bundledTailcatPath } from './paths';
 import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileLan, setMobileTailcat } from './settingsStore';
 import { usage } from './usagePoller';
+import { allowLanFirewall, lanFirewallWatch, readLanFirewall } from './windowsFirewall';
 
 const MOBILE_PORT = 47329;
 /** Fixed so a phone's saved LAN addresses survive restarts; mDNS advertises it either way. */
 const MOBILE_LAN_PORT = 47330;
+/** Recheck while Settings polls status so rules added by hand show up. */
+const FIREWALL_RECHECK_MS = 30_000;
 const TOKEN_BYTES = 32;
 const demo = () => !app.isPackaged && app.commandLine.hasSwitch('mobile-demo') &&
   app.commandLine.hasSwitch('user-data-dir') && app.commandLine.hasSwitch('proxy-endpoint');
@@ -31,11 +35,13 @@ let tailcat: Awaited<ReturnType<typeof startMobileTailcat>> | null = null;
 let tailcatStarting = false;
 let tailcatError: string | null = null;
 let lan: Awaited<ReturnType<typeof startMobileLan>> | null = null;
+let firewallWatch: ReturnType<typeof lanFirewallWatch> | null = null;
 let lanError: string | null = null;
 let transition = Promise.resolve();
 
 export function mobileStatus(): MobileServerStatus {
   const url = running?.url ?? null;
+  const check = lan?.active ? firewallWatch?.current() : null;
   return {
     url,
     tailcatReady: tailcat?.active === true,
@@ -44,7 +50,7 @@ export function mobileStatus(): MobileServerStatus {
     simulatorPairing: demo() && url && pairing ? pairing.issue('simulator', url, lanRoute(), true).code : null,
     phones: pairing?.phones() ?? [],
     legacyAccess: !!url && !getSecrets().mobileLegacyRevoked,
-    lan: lan?.active ? { discoverable: lan.discoverable } : null,
+    lan: lan?.active ? { discoverable: lan.discoverable, firewall: check?.firewall ?? null, firewallError: check?.error ?? null } : null,
     lanError: lanError ?? (lan && !lan.active ? 'The local network listener stopped. iPhones connect through Tailcat or Tailscale.' : null),
   };
 }
@@ -127,6 +133,9 @@ async function openLan(): Promise<void> {
   try {
     const saved = getSecrets().mobileLan;
     lan = await keepIdentity(await startMobileLan(running.url, demo() ? 0 : MOBILE_LAN_PORT, saved), saved, setMobileLan);
+    const { port } = lan;
+    firewallWatch = lanFirewallWatch(() => readLanFirewall(bundledTailcatPath(), port), FIREWALL_RECHECK_MS);
+    void firewallWatch.refresh();
     lanError = null;
   } catch (error) {
     console.error('[mobile] LAN listener failed:', error);
@@ -153,6 +162,14 @@ export async function retryMobileTailcat(): Promise<MobileServerStatus> {
   return mobileStatus();
 }
 
+export async function allowMobileLanFirewall(): Promise<MobileServerStatus> {
+  const watch = firewallWatch;
+  if (!lan?.active || !watch) throw new Error('Enable mobile access first.');
+  await allowLanFirewall(bundledTailcatPath(), lan.port);
+  await watch.refresh();
+  return mobileStatus();
+}
+
 async function close(): Promise<void> {
   pushes?.close();
   pushes = null;
@@ -164,6 +181,7 @@ async function close(): Promise<void> {
   tailcatError = null;
   const previousLan = lan;
   lan = null;
+  firewallWatch = null;
   lanError = null;
   await Promise.all([previous?.close(), previousTailcat?.close(), previousLan?.close()]);
 }

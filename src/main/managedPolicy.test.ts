@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  macElevatedScript, managedPolicyFile, managedPolicyStatus, policyState, policyText, undoManagedPolicy, unixElevatedScript, windowsElevatedScript, windowsLauncher,
+  macElevatedScript, managedPolicyFile, managedPolicyStatus, policyState, policyText, undoManagedPolicy, unixElevatedScript, windowsElevatedScript,
 } from './managedPolicy';
+import { windowsLauncher } from './windowsElevation';
 
 const TARGET = { endpoint: 'http://127.0.0.1:8317', key: 'client-key' };
 

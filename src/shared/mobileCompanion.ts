@@ -46,18 +46,15 @@ export interface MobileLan {
   hosts: string[];
 }
 
-type InterfaceAddress = { address: string; family: string | number; internal: boolean };
-// Link-local (RFC 3927) and shared CGNAT space (RFC 6598, Tailscale's range) aren't a phone's LAN route.
-const LINK_LOCAL = /^169\.254\./;
-const SHARED_ADDRESS_SPACE = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
-
-/** IPv4 addresses a phone on the same network may reach, from `os.networkInterfaces()`. */
-export function mobileLanHosts(interfaces: Record<string, readonly InterfaceAddress[] | undefined>): string[] {
-  const hosts = Object.values(interfaces).flatMap((entries) => entries ?? [])
-    .filter(({ address, family, internal }) => (family === 'IPv4' || family === 4) && !internal
-      && !LINK_LOCAL.test(address) && !SHARED_ADDRESS_SPACE.test(address))
-    .map(({ address }) => address);
-  return [...new Set(hosts)].slice(0, MOBILE_LAN_HOSTS_MAX);
+/** Validate the LAN host's IPv4 list before including it in a pairing code or snapshot. */
+export function mobileLanHosts(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  for (const host of value) {
+    if (typeof host !== 'string') return null;
+    const octets = host.split('.');
+    if (octets.length !== 4 || !octets.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)) return null;
+  }
+  return [...new Set(value)].slice(0, MOBILE_LAN_HOSTS_MAX);
 }
 
 export interface MobilePairingCode {

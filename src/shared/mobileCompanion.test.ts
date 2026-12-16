@@ -33,20 +33,21 @@ it('matches the phone transport request timeout', () => {
 });
 
 describe('mobileLanHosts', () => {
-  const v4 = (address: string, internal = false) => ({ address, family: 'IPv4', internal });
-
-  it('keeps LAN IPv4 addresses and drops loopback, IPv6, link-local and Tailscale space', () => {
-    expect(mobileLanHosts({
-      lo0: [v4('127.0.0.1', true)],
-      en0: [v4('192.168.1.20'), { address: 'fe80::1', family: 'IPv6', internal: false }, v4('169.254.3.4')],
-      utun4: [v4('100.101.102.103')],
-      en1: [v4('10.0.0.5'), v4('100.128.0.1')],
-    })).toEqual(['192.168.1.20', '10.0.0.5', '100.128.0.1']);
+  it('keeps unique IPv4 addresses in host order', () => {
+    expect(mobileLanHosts([])).toEqual([]);
+    expect(mobileLanHosts(['192.168.1.20', '10.0.0.5', '192.168.1.20'])).toEqual(['192.168.1.20', '10.0.0.5']);
   });
 
   it('caps the list a pairing code carries', () => {
-    const many = Array.from({ length: MOBILE_LAN_HOSTS_MAX + 2 }, (_, index) => v4(`192.168.1.${index + 1}`));
-    expect(mobileLanHosts({ en0: many })).toHaveLength(MOBILE_LAN_HOSTS_MAX);
+    const many = Array.from({ length: MOBILE_LAN_HOSTS_MAX + 2 }, (_, index) => `192.168.1.${index + 1}`);
+    expect(mobileLanHosts(many)).toEqual(many.slice(0, MOBILE_LAN_HOSTS_MAX));
+  });
+
+  it('rejects non-arrays and lists containing a non-IPv4 entry', () => {
+    expect(mobileLanHosts('192.168.1.1')).toBeNull();
+    for (const invalid of ['fe80::1', '192.168.1.256', '1.2.3', 'localhost', 42]) {
+      expect(mobileLanHosts(['192.168.1.1', invalid])).toBeNull();
+    }
   });
 });
 

@@ -16,7 +16,9 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -27,6 +29,8 @@ const (
 	serialBits     = 128
 	// LanIDLength is how many pin characters name the desktop on mDNS (64 bits; the full pin is checked on connect).
 	LanIDLength = 16
+	// Pick up joined or renumbered networks while the desktop runs.
+	interfaceRescan = 30 * time.Second
 )
 
 // noExpiry is RFC 5280 §4.1.2.5's "no well-defined expiration"; phones pin the certificate instead of trusting a CA.
@@ -50,12 +54,16 @@ type LanConfig struct {
 }
 
 type LanHost struct {
-	Port         int          `json:"port"`
-	Pin          string       `json:"pin"`
-	Identity     *LanIdentity `json:"identity"`
-	Discoverable bool         `json:"discoverable"`
+	Port         int             `json:"port"`
+	Pin          string          `json:"pin"`
+	Identity     *LanIdentity    `json:"identity"`
+	Discoverable bool            `json:"discoverable"`
+	Hosts        []string        `json:"hosts"`
+	Updates      <-chan []string `json:"-"`
 	server       *http.Server
 	advertiser   *advertiser
+	cancel       context.CancelFunc
+	wait         sync.WaitGroup
 }
 
 // LanPin is the SHA-256 of the certificate DER, which pairing codes carry and phones check on connect.
@@ -141,19 +149,54 @@ func startLanHost(config LanConfig, discover bool) (*LanHost, error) {
 	server := companionServer(target)
 	go server.Serve(tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}))
 	pin := LanPin(identity.Certificate)
-	host := &LanHost{Port: port, Pin: pin, Identity: identity, server: server}
+	interfaces := lanInterfaces()
+	updates := make(chan []string)
+	ctx, cancel := context.WithCancel(context.Background())
+	host := &LanHost{
+		Port: port, Pin: pin, Identity: identity, server: server,
+		Hosts: lanHosts(interfaces), Updates: updates, cancel: cancel,
+	}
 	// Discovery is optional: phones still reach the stored addresses when mDNS can't bind.
-	if !discover {
-		return host, nil
+	if discover {
+		host.advertiser, _ = advertise(LanName(pin), port)
+		host.Discoverable = host.advertiser != nil
 	}
-	if advertiser, err := advertise(LanName(pin), port); err == nil {
-		host.advertiser = advertiser
-		host.Discoverable = true
-	}
+	host.wait.Go(func() { host.maintain(ctx, interfaces, updates) })
 	return host, nil
 }
 
+func (h *LanHost) maintain(ctx context.Context, interfaces []net.Interface, updates chan<- []string) {
+	hosts := h.Hosts
+	var networks string
+	ticker := time.NewTicker(interfaceRescan)
+	defer ticker.Stop()
+	for {
+		if a := h.advertiser; a != nil {
+			if current := a.join(interfaces); current != networks {
+				networks = current
+				a.announce(interfaces, ctx.Done())
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			interfaces = lanInterfaces()
+			if current := lanHosts(interfaces); !slices.Equal(current, hosts) {
+				hosts = current
+				select {
+				case updates <- hosts:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}
+}
+
 func (h *LanHost) Close() {
+	h.cancel()
+	h.wait.Wait()
 	if h.advertiser != nil {
 		h.advertiser.close()
 	}

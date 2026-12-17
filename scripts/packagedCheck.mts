@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ACTIVITY_QUIT_DEADLINE_MS, ACTIVITY_WORKER_CLOSE_GRACE_MS } from '../src/main/activityShutdown.ts';
-import { Cdp, freePort, sleep, until } from './demo/cdp.mts';
+import { Cdp, freePort, sleep, until } from '@cujuju/electron-demo-screenshots';
 import { reportFailure } from './packagedDiagnostics.mts';
 
 // Service stops before the activity drain and Electron's teardown after it; native quits take under 3s in total.

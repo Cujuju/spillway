@@ -1,5 +1,6 @@
 /** The built app on a throwaway profile, an empty home (no client logs or T3 Code state) and the fake proxy. */
 
+import { AUTOMATION_SWITCHES } from '@cujuju/electron-demo-screenshots';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -163,7 +164,7 @@ export async function launchDemo({ theme = DARK_THEME, debuggingPort, mobile, ac
   // The throwaway home has no login keychain, so macOS would block startup on a Keychain prompt; Chromium's mock keychain stands in.
   if (process.platform === 'darwin') args.push('--use-mock-keychain');
   if (mobile) args.push('--mobile-demo');
-  if (debuggingPort) args.push(`--remote-debugging-port=${debuggingPort}`);
+  if (debuggingPort) args.push(`--remote-debugging-port=${debuggingPort}`, ...AUTOMATION_SWITCHES);
   const child = spawn(electron, args, { cwd: ROOT, env, stdio: 'inherit' });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
 

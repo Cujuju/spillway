@@ -12,7 +12,7 @@ import type { MobileLan, MobilePairing, MobileResetCreditReply, MobileServerStat
 import {
   MOBILE_CONFIRM_PATH, MOBILE_INVITE_HEADER, MOBILE_LAN_PIN, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_PATH, type MobilePairingCode, type MobileUIBundle,
 } from '../../src/shared/mobileCompanion.ts';
-import { Cdp, freePort, sleep, until } from './cdp.mts';
+import { Cdp, freePort, sleep, until } from '@cujuju/electron-demo-screenshots';
 import { launchDemo, type DemoApp } from './launch.mts';
 
 /** Long enough for a page's first fetch to settle and throw if it is going to. */

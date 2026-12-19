@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
 import { isSubscriptionLogin, monthToDateByAuth, planValueReport, type PlanMeasurements, type PlanValueReport } from '@shared/planValue';
 import type { ActivityDayTotal } from '@shared/types';
-import { windowObservationMs } from '@shared/usageWindows';
+import { HISTORY_SAMPLE_SPACING_MS, windowObservationMs } from '@shared/usageWindows';
 import { now, settings, snapshot } from '../store';
 import { createActivityReload } from './activityReload';
 
@@ -160,6 +160,23 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
   // Refresh window estimates when a new quota reading or manual account alias lands, without discarding an in-flight load.
   createEffect(on([quotaKey, aliasesKey], () => {
     if (active()) void loadMeasurements(false);
+  }, { defer: true }));
+
+  // ClickHouse can receive activity without a local reading. Match its Plans cache lifetime.
+  createEffect(() => {
+    if (!active()) return;
+    const current = measurements();
+    if (!current || current.source === 'off') return;
+    const timer = setTimeout(() => { void loadMeasurements(false); }, HISTORY_SAMPLE_SPACING_MS);
+    onCleanup(() => clearTimeout(timer));
+  });
+
+  // A failed read must be able to recover even if the next poll repeats the same quota.
+  createEffect(on(() => snapshot()?.fetchedAt, () => {
+    const current = measurements();
+    if (!measurementsInFlight && (current === null || current?.source === 'unavailable')) {
+      void loadMeasurements(false);
+    }
   }, { defer: true }));
 
   const report = createMemo(() => {

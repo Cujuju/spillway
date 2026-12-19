@@ -1,5 +1,6 @@
 import { createRoot, createSignal } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { HISTORY_SAMPLE_SPACING_MS } from '@shared/usageWindows';
 import { DEFAULT_SETTINGS } from '@shared/settings';
 import type { PlanMeasurements, PlanMeasurementsMode } from '@shared/planValue';
 import type { ActivityDayTotal, Credential, UsageSnapshot } from '@shared/types';
@@ -277,4 +278,39 @@ it('propagates unmatched summaries and refreshes measurements when manual accoun
     expect(state.report()?.unmatched).toEqual([]);
     expect(state.report()?.total.monthToDateUsd).toBe(16);
   } finally { dispose(); }
+});
+
+it('refreshes remote data at cache expiry and recovers failed reads on an unchanged poll', async () => {
+  vi.useFakeTimers();
+  const { show } = setupEnv();
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  api.activityPlanMeasurements
+    .mockResolvedValueOnce({ summaries: [], source: 'ok', remoteSpend: [], remotePending: false })
+    .mockRejectedValueOnce(new Error('worker unavailable'))
+    .mockResolvedValueOnce({ summaries: [], source: 'unavailable', remoteSpend: [], remotePending: false })
+    .mockResolvedValue({ summaries: [], source: 'off', remoteSpend: [], remotePending: false });
+  api.activityTotals.mockResolvedValue([]);
+  const dispose = createRoot((stop) => {
+    createPlansReport(() => true);
+    return stop;
+  });
+  try {
+    await flush();
+    show(false);
+    await vi.advanceTimersByTimeAsync(HISTORY_SAMPLE_SPACING_MS);
+    expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(1);
+    show(true);
+    await flush();
+    expect(error).toHaveBeenCalledOnce();
+    setSnapshot(snap('2026-12-14T10:05:02Z'));
+    await flush();
+    setSnapshot(snap('2026-12-14T10:05:04Z'));
+    await flush();
+    await vi.advanceTimersByTimeAsync(HISTORY_SAMPLE_SPACING_MS);
+    expect(api.activityPlanMeasurements.mock.calls).toEqual([['fast'], ['full'], ['fast'], ['full']]);
+  } finally {
+    dispose();
+    error.mockRestore();
+    vi.useRealTimers();
+  }
 });

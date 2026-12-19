@@ -11,8 +11,14 @@ const cred = (id = 'claude-1'): Credential => ({
   resetCredits: null,
 } as unknown as Credential);
 
-const snap = (fetchedAt: string): UsageSnapshot => ({
-  fetchedAt, strategy: 'round-robin', credentials: [cred()],
+const snap = (fetchedAt: string, usedPercent = 10, observedAt: string | null = null): UsageSnapshot => ({
+  fetchedAt, strategy: 'round-robin', credentials: [{
+    ...cred(), observedAt: fetchedAt,
+    windows: [{
+      key: 'seven_day', label: 'Weekly', usedPercent, observedAt, resetsAt: null,
+      durationMs: null, resetCadence: null, scoped: false, status: null,
+    }],
+  }],
 });
 
 vi.mock('../store', () => {
@@ -97,7 +103,35 @@ it('shows local measurements immediately while ClickHouse loads in the backgroun
   } finally { dispose(); }
 });
 
-it('does not discard an in-flight load when usage polls tick before it finishes', async () => {
+it('ignores poll and merged credential timestamps but refreshes on window observations and resets', async () => {
+  setupEnv();
+  api.activityPlanMeasurements.mockResolvedValue({ summaries: [], source: 'off', remoteSpend: [], remotePending: false });
+  api.activityTotals.mockResolvedValue([]);
+  const dispose = createRoot((stop) => {
+    createPlansReport(() => true);
+    return stop;
+  });
+  try {
+    await flush();
+    setSnapshot(snap('2026-12-14T10:00:02Z'));
+    await flush();
+    expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(1);
+
+    const observed = '2026-12-14T10:00:03Z';
+    setSnapshot(snap('2026-12-14T10:00:04Z', 10, observed));
+    await flush();
+    expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(2);
+    setSnapshot(snap('2026-12-14T10:00:06Z', 10, observed));
+    await flush();
+    expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(2);
+
+    onResetCb?.();
+    expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(3);
+    await flush();
+  } finally { dispose(); }
+});
+
+it('does not discard an in-flight load when quota changes before it finishes', async () => {
   setupEnv();
   let resolveFirst!: (m: PlanMeasurements) => void;
   api.activityPlanMeasurements
@@ -115,8 +149,8 @@ it('does not discard an in-flight load when usage polls tick before it finishes'
   try {
     await flush();
     expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(1);
-    // Usage poll ticks while the initial load is still in flight; it must queue instead of canceling.
-    setSnapshot(snap('2026-12-14T10:01:00Z'));
+    // Usage increases while the initial load is still in flight; it must queue instead of canceling.
+    setSnapshot(snap('2026-12-14T10:01:00Z', 11));
     await flush();
     expect(api.activityPlanMeasurements).toHaveBeenCalledTimes(1);
 
@@ -154,7 +188,7 @@ it('defers refreshes while hidden, flushes on reveal, and recovers on retry', as
 
     // While hidden, quota polls and activity resets defer without IPC calls.
     show(false);
-    setSnapshot(snap('2026-12-14T10:02:00Z'));
+    setSnapshot(snap('2026-12-14T10:02:00Z', 11));
     onActivityCb?.();
     onResetCb?.();
     await flush();
@@ -201,7 +235,7 @@ it('does not start full after hiding during fast, and does not start queued work
     expect(api.activityPlanMeasurements.mock.calls).toEqual([['fast'], ['full']]);
 
     // Queue a poll tick while full is in flight, then dispose before full finishes.
-    setSnapshot(snap('2026-12-14T10:05:00Z'));
+    setSnapshot(snap('2026-12-14T10:05:00Z', 12));
     dispose();
     resolveFull({ summaries: [], source: 'ok', remoteSpend: [], remotePending: false });
     await flush();

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { HistorySample, ObservedSpan, UsageSnapshot, WindowSummary } from '@shared/types';
-import { HISTORY_SAMPLE_SPACING_MS, missedReadingGapMs, resetBetween } from '@shared/usageWindows';
+import { HISTORY_SAMPLE_SPACING_MS, missedReadingGapMs, resetBetween, windowObservationMs } from '@shared/usageWindows';
 import { activityStorage, appPaths } from './paths';
 import { getSettings, writeFileAtomic } from './settingsStore';
 import { planAccounts } from './planAccounts';
@@ -12,16 +12,12 @@ const MS_PER_SECOND = 1000;
 /** The newest point changes every poll; saving at the spacing bounds writes, and quit flushes it. */
 const SAVE_DELAY_MS = HISTORY_SAMPLE_SPACING_MS;
 
-/** Providers whose proxy merges response headers with older lookups cannot share one credential timestamp across windows. */
-const MERGED_WINDOW_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex']);
-
 /** Expects a snapshot rolled past its resets, so a window that reset reads zero. */
 export function toSample(snapshot: UsageSnapshot): HistorySample {
   const used: HistorySample['used'] = {};
   const resets: NonNullable<HistorySample['resets']> = {};
   const observed: NonNullable<HistorySample['observed']> = {};
   for (const c of snapshot.credentials) {
-    const credObsAt = !MERGED_WINDOW_PROVIDERS.has(c.provider) && c.observedAt ? Date.parse(c.observedAt) : NaN;
     for (const w of c.windows) {
       if (w.usedPercent === null) continue;
       (used[c.id] ??= {})[w.key] = w.usedPercent;
@@ -29,7 +25,7 @@ export function toSample(snapshot: UsageSnapshot): HistorySample {
         const resetAt = Date.parse(w.resetsAt);
         if (Number.isFinite(resetAt)) (resets[c.id] ??= {})[w.key] = resetAt;
       }
-      const obsAt = w.observedAt ? Date.parse(w.observedAt) : credObsAt;
+      const obsAt = windowObservationMs(c, w);
       if (Number.isFinite(obsAt)) (observed[c.id] ??= {})[w.key] = obsAt;
     }
   }

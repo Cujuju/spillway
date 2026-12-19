@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
 import { isSubscriptionLogin, monthToDateByAuth, planValueReport, type PlanMeasurements, type PlanValueReport } from '@shared/planValue';
 import type { ActivityDayTotal } from '@shared/types';
+import { windowObservationMs } from '@shared/usageWindows';
 import { now, settings, snapshot } from '../store';
 import { createActivityReload } from './activityReload';
 
@@ -13,7 +14,14 @@ export interface PlansReportState {
 const isHidden = () => typeof document !== 'undefined' && document.hidden;
 
 export function createPlansReport(active: Accessor<boolean>): PlansReportState {
-  const fetchedAt = createMemo(() => snapshot()?.fetchedAt);
+  // Match history observations without treating a proxy poll as a provider reading.
+  const quotaKey = createMemo(() => JSON.stringify(snapshot()?.credentials.map((c) => [
+    c.id, c.authIndex, c.provider, c.plan?.label, c.disabled, Boolean(c.apiKey), c.email,
+    c.windows.map((w) => [
+      w.key, w.durationMs, w.scoped, w.usedPercent, w.resetsAt,
+      w.usedPercent === null ? null : windowObservationMs(c, w),
+    ]),
+  ])));
   const aliasesKey = createMemo(() => JSON.stringify(settings().activity.planAccountAliases));
   const [measurements, setMeasurements] = createSignal<PlanMeasurements | null | undefined>(undefined);
   const [totals, setTotals] = createSignal<ActivityDayTotal[] | null | undefined>(undefined);
@@ -150,7 +158,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
   });
 
   // Refresh window estimates when a new quota reading or manual account alias lands, without discarding an in-flight load.
-  createEffect(on([fetchedAt, aliasesKey], () => {
+  createEffect(on([quotaKey, aliasesKey], () => {
     if (active()) void loadMeasurements(false);
   }, { defer: true }));
 

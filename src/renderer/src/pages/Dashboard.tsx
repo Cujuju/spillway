@@ -1,7 +1,8 @@
+import Layers from 'lucide-solid/icons/layers';
 import Plus from 'lucide-solid/icons/plus';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Search from 'lucide-solid/icons/search';
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { batch, createMemo, createSignal, Show } from 'solid-js';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { AppSettings } from '@shared/settings';
 import type { Credential } from '@shared/types';
@@ -9,17 +10,17 @@ import { providerLabel } from '@shared/trayValues';
 import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
 import { AccountPanel } from '../components/AccountPanel';
 import { HoverTip } from '../components/ChartTip';
-import { AccountList, AccountRow } from '../components/AccountRow';
 import { KeyConsumptionPanel } from '../components/KeyConsumptionPanel';
 import { PoolPanel } from '../components/PoolPanel';
 import { createProviderPools } from '../components/poolModel';
-import { ALL_PROVIDERS as ALL, ProviderCards } from '../components/ProviderCards';
+import { ProviderBands } from '../components/ProviderBands';
 import { ShowEmailsButton } from '../components/ShowEmailsButton';
 import { Notice, Select } from '../components/ui';
 import { poolWindowKey } from '../lib/forecast';
 import { compactDuration } from '../lib/format';
 import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
 import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
+import { ALL_PROVIDERS as ALL } from '../lib/providerBands';
 import { providerVar } from '../lib/providers';
 import { history, now, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
 import { PageHeader } from '../components/PageHeader';
@@ -114,15 +115,25 @@ export function Dashboard() {
   const canShowPool = createMemo(() => providerCreds().some((c) => !c.apiKey));
   const focused = createMemo(() => providerCreds().find((c) => c.id === chosenAccount() && hasChart(c))
     ?? (canShowPool() ? null : providerCreds()[0] ?? null));
-  const toggleAccount = (id: string) => setChosenAccount(canShowPool() && focused()?.id === id ? null : id);
+  /** Bands list every provider; an account or window from outside the filter switches the filter to its provider. */
+  const followProvider = (p: string) => {
+    if (provider() !== ALL && provider() !== p) setChosen(p);
+  };
+  const toggleAccount = (c: Credential) => batch(() => {
+    followProvider(c.provider);
+    setChosenAccount(canShowPool() && focused()?.id === c.id ? null : c.id);
+  });
   const pickProvider = (p: string) => {
     setChosen(p);
     setChosenAccount(null);
   };
-  const pickLine = (id: string) => {
+  /** A provider's cell toggles its filter; with several providers, the active one goes back to All. */
+  const toggleProvider = (p: string) => pickProvider(multi() && provider() === p ? ALL : p);
+  const pickLine = (id: string, p?: string) => batch(() => {
+    if (p) followProvider(p);
     setChosenLine(id);
     setChosenAccount(null);
-  };
+  });
 
   // Window lengths across providers (5-hour, weekly). The chart shows one card line; the longest length by default.
   const lengths = createMemo(() => durationChoices(providers().map((p) => credsOf(p.id))));
@@ -167,10 +178,11 @@ export function Dashboard() {
   const sortKeys = createMemo(() => new Map(providers().map((p) => [p.id, poolWindowKey(credsOf(p.id))])));
   const loaded = () => creds().filter((c) => c.windows.some((w) => w.usedPercent !== null)).length;
 
+  // Every provider's accounts, searched and sorted; bands group them by provider.
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const sort = settings().dashboard.accountSort;
-    const list = providerCreds()
+    const list = creds()
       .filter((c) => !q || [c.label, c.email ?? '', c.name, c.note ?? ''].some((s) => s.toLowerCase().includes(q)))
       .map((c) => {
         const key = sortKeys().get(c.provider) ?? null;
@@ -182,6 +194,12 @@ export function Dashboard() {
     });
     return list.map((r) => r.c);
   });
+  const rowsByProvider = createMemo(() => {
+    const grouped = new Map<string, Credential[]>();
+    for (const c of rows()) grouped.set(c.provider, [...(grouped.get(c.provider) ?? []), c]);
+    return grouped;
+  });
+  const rowsOf = (id: string) => rowsByProvider().get(id) ?? EMPTY_CREDS;
 
   const refreshAll = async () => {
     setRefreshing(true);
@@ -255,15 +273,36 @@ export function Dashboard() {
           </Show>
         }
       >
-        <ProviderCards
-          pools={cards()}
-          showAll={multi()}
-          total={creds().length}
-          selected={provider()}
-          chosenLine={lineId()}
-          onSelect={pickProvider}
-          onLine={pickLine}
-        />
+        <div class="toolbar band-controls">
+          <Show when={multi()}>
+            <button type="button" class="btn band-all" classList={{ active: provider() === ALL }} aria-pressed={provider() === ALL} onClick={() => pickProvider(ALL)}>
+              <Layers size={ICON_PX} /> All <span class="count">{creds().length}</span>
+            </button>
+          </Show>
+          <label class="search">
+            <Search size={ICON_PX} />
+            <input placeholder="Search by name or email" aria-label="Search accounts" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+          </label>
+          <Select label="Sort accounts" value={settings().dashboard.accountSort} options={ACCOUNT_SORTS}
+            onChange={(v) => void updateSettings((d) => { d.dashboard.accountSort = v; })} />
+        </div>
+        <Show when={rows().length > 0} fallback={<div class="empty-state">No accounts match “{query()}”.</div>}>
+          <ProviderBands
+            pools={cards()}
+            rowsOf={rowsOf}
+            lengths={lengths()}
+            selected={multi() && provider() !== ALL ? provider() : null}
+            chosenLine={lineId()}
+            focusedId={focused()?.id ?? null}
+            canChart={hasChart}
+            onProvider={toggleProvider}
+            onAccount={toggleAccount}
+            onLine={pickLine}
+            forecastOf={forecastOf}
+            earlyResetOf={earlyResetOf}
+            onNotice={(tone, text) => setRowNotice({ tone, text })}
+          />
+        </Show>
         <Show
           when={focused()}
           fallback={
@@ -277,21 +316,6 @@ export function Dashboard() {
           )}
         </Show>
 
-        <div class="toolbar">
-          <h2>Accounts</h2>
-          <span class="count">{rows().length}</span>
-          <label class="search">
-            <Search size={ICON_PX} />
-            <input placeholder="Search by name or email" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-          </label>
-          <Select label="Sort accounts" value={settings().dashboard.accountSort} options={ACCOUNT_SORTS}
-            onChange={(v) => void updateSettings((d) => { d.dashboard.accountSort = v; })} />
-        </div>
-        <AccountList rows={rows()}>
-          <For each={rows()} fallback={<div class="empty-state">No accounts match “{query()}”.</div>}>
-            {(c) => <AccountRow credential={c} selected={focused()?.id === c.id} onSelect={hasChart(c) ? () => toggleAccount(c.id) : undefined} forecastOf={(key) => forecastOf(c, key)} earlyResetOf={(key) => earlyResetOf(c, key)} onNotice={(tone, text) => setRowNotice({ tone, text })} />}
-          </For>
-        </AccountList>
       </Show>
     </>
   );

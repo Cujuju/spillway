@@ -56,9 +56,9 @@ async function checkDashboard(cdp: Cdp): Promise<void> {
   await waitForSelector(bars);
   await cdp.eval(`document.querySelector('button[aria-label="Back to the pool chart"]').click()`);
   await waitForSelector('.pool-charts');
-  await cdp.eval(`[...document.querySelectorAll('.pool-card-head')].find((b) => b.querySelector('.pool-card-name')?.textContent === 'Gemini').click()`);
+  await cdp.eval(`document.querySelector('button[data-provider="gemini"]').click()`);
   await waitForSelector(bars);
-  await cdp.eval(`document.querySelector('button.pool-card.all').click()`);
+  await cdp.eval(`document.querySelector('button.band-all').click()`);
 }
 
 /** The agent API answers a live session-set query: the newest demo subagent's root, complete and with that subagent. */

@@ -1,4 +1,13 @@
-import type { HistorySample, LimitWindow, UsageSnapshot, WindowSummary } from './types';
+import type { Credential, HistorySample, LimitWindow, UsageSnapshot, WindowSummary } from './types';
+
+/** Providers whose proxy merges response headers with older lookups cannot share one credential timestamp across windows. */
+const MERGED_WINDOW_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+export function windowObservationMs(credential: Credential, window: LimitWindow): number {
+  if (window.observedAt) return Date.parse(window.observedAt);
+  if (MERGED_WINDOW_PROVIDERS.has(credential.provider) || !credential.observedAt) return NaN;
+  return Date.parse(credential.observedAt);
+}
 
 /**
  * When a window next resets, once its reset at `resetAt` is past `now`. Fixed-cadence windows

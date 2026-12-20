@@ -8,6 +8,7 @@ import './styles/componentRows.css';
 import './styles/dashboard.css';
 import './styles/dashboardAccounts.css';
 import './styles/providerBands.css';
+import './styles/providerBandsLayout.css';
 import '@cujuju/solidjs-kv-tooltip/styles.css';
 import './styles/activity.css';
 import './styles/activityTables.css';

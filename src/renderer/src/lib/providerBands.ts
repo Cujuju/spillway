@@ -1,5 +1,6 @@
 import type { Credential, LimitWindow } from '@shared/types';
 import { exhaustedBlocker, isWindowExhausted } from '@shared/usageWindows';
+import { lengthLineId, scopedLineId } from './poolWindows';
 
 /** Selection id for every provider at once. */
 export const ALL_PROVIDERS = 'all';
@@ -57,3 +58,7 @@ export function scopeName(label: string): string {
 /** Short names for the stacked window lines; others show in full and truncate. */
 const SHORT_WINDOW_LABELS: Record<string, string> = { '5-hour': '5h', Weekly: 'Wk', Daily: 'Day', Monthly: 'Mo' };
 export const shortWindowLabel = (label: string) => SHORT_WINDOW_LABELS[label] ?? label;
+
+/** Chart line id for an extra window in the status column, or null when no chart series represents it. */
+export const extraLineId = (w: LimitWindow): string | null =>
+  w.scoped ? scopedLineId(w.key) : w.durationMs !== null ? lengthLineId(String(w.durationMs)) : null;

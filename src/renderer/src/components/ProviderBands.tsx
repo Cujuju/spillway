@@ -26,6 +26,8 @@ export interface BandsProps {
   rowsOf: (provider: string) => Credential[];
   /** Window lengths across providers, shortest first; the column heads and chart lines. */
   lengths: WindowChoice[];
+  /** True when several providers are present, so clicking a provider filters the chart. */
+  canFilter: boolean;
   selected: string | null;
   chosenLine: string | null;
   focusedId: string | null;
@@ -86,7 +88,7 @@ export function ProviderBands(props: BandsProps) {
               <For each={props.rowsOf(p.id)}>
                 {(c, i) => (
                   <BandRow {...rowProps(c)} heads={[heads()[0]?.label ?? null, heads()[1]?.label ?? null]} shortMs={shortMs()}
-                    provider={i() === 0 ? <ProviderCell pool={p} chosenLine={props.chosenLine} active={props.selected === p.id} onSelect={() => props.onProvider(p.id)} /> : undefined} />
+                    provider={i() === 0 ? <ProviderCell pool={p} chosenLine={props.chosenLine} active={props.selected === p.id} canFilter={props.canFilter} onSelect={() => props.onProvider(p.id)} /> : undefined} />
                 )}
               </For>
             </div>
@@ -105,7 +107,7 @@ export function ProviderBands(props: BandsProps) {
 }
 
 /** Provider name, plans, pool left and drain in the chart's window; filters the page to the provider. */
-function ProviderCell(props: { pool: ProviderPool; chosenLine: string | null; active: boolean; onSelect: () => void }) {
+function ProviderCell(props: { pool: ProviderPool; chosenLine: string | null; active: boolean; canFilter: boolean; onSelect: () => void }) {
   const p = () => props.pool;
   /** The charted window, else the provider's longest account-wide one. */
   const line = () => p().lines().find((l) => l.id === props.chosenLine) ?? p().lines().filter((l) => !l.scoped).at(-1);
@@ -114,7 +116,7 @@ function ProviderCell(props: { pool: ProviderPool; chosenLine: string | null; ac
   const plans = () => p().lines()[0]?.model.plans() ?? '';
   /** Pool left and drain rate, as far as known. */
   const figures = () => [
-    ...(left() !== null ? [quotaPercent(left())] : []),
+    ...(left() !== null ? [`${quotaPercent(left())} left`] : []),
     ...(rate() !== null ? [`~${rate()!.toFixed(RATE_DIGITS)}%/h`] : []),
   ].join(' · ');
   const rows = () => [
@@ -127,7 +129,7 @@ function ProviderCell(props: { pool: ProviderPool; chosenLine: string | null; ac
     ] : []),
   ];
   return (
-    <HoverTip title={providerLabel(p().id)} rows={rows()} note="Click to show only this provider's charts." layout="contents">
+    <HoverTip title={providerLabel(p().id)} rows={rows()} note={props.canFilter ? 'Click to show only this provider\'s charts.' : undefined} layout="contents">
       <button type="button" class="band-prov" data-provider={p().id} aria-pressed={props.active} onClick={() => props.onSelect()}>
         <ProviderGlyph provider={p().id} />
         <span class="band-prov-name">{providerLabel(p().id)}</span>

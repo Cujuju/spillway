@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Credential, LimitWindow } from '@shared/types';
-import { bandEmail, bandWindows, depletedUntil, isDepleted, scopeName, shortWindowLabel } from './providerBands';
+import { bandEmail, bandWindows, depletedUntil, extraLineId, isDepleted, scopeName, shortWindowLabel } from './providerBands';
 
 const HOUR = 3_600_000;
 const FIVE_HOURS = 5 * HOUR;
@@ -40,6 +40,22 @@ describe('bandWindows', () => {
   it('leaves both columns empty for scoped-only accounts', () => {
     const model = win('ag_gemini', null, { scoped: true });
     expect(bandWindows([model], FIVE_HOURS)).toEqual({ slots: [null, null], extra: [model] });
+  });
+
+  it('handles null durationMs and null shortMs with two account-wide windows', () => {
+    const timed = win('five_hour', FIVE_HOURS);
+    const untimed = win('spend', null);
+    expect(bandWindows([untimed, timed], FIVE_HOURS).slots).toEqual([timed, untimed]);
+    const week = win('seven_day', WEEK);
+    expect(bandWindows([week, timed], null).slots).toEqual([timed, week]);
+  });
+});
+
+describe('extraLineId', () => {
+  it('maps scoped windows to scoped lines and account-wide windows to length lines', () => {
+    expect(extraLineId(win('fable', WEEK, { scoped: true }))).toBe('scoped:fable');
+    expect(extraLineId(win('day', 24 * HOUR))).toBe(`length:${24 * HOUR}`);
+    expect(extraLineId(win('spend', null))).toBeNull();
   });
 });
 

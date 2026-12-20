@@ -1,21 +1,18 @@
 /*
  * Dashboard provider bands: a glass band per metered provider, then a strip per API key, on one column grid.
- * Rows are subgrids, so every band lines up with the head. Wide containers put an account's two windows on
- * one line (`--cols-split`); narrow ones stack them (`--cols-stacked`, where both slots share columns).
+ * Rows are subgrids, so every band lines up with the head. Meter columns take all spare width (`1fr`);
+ * provider, account and status columns size to their content up to their caps.
  */
 .bands-scope {
   container: bands / inline-size;
   margin-bottom: var(--page-gap);
 }
 .provider-bands {
-  /* Column caps: provider name and plans; account label and email. */
+  /* Column caps: provider name and plans; account label and email; status column ceiling. */
   --band-prov-max: 128px;
   --band-acct-max: 96px;
-  /* Narrowest a window bar shrinks; the status column's floor. */
   --band-meter-min: 56px;
-  --band-status-min: 84px;
-  /* Status column's growth limit; narrow, a share of spare width against one bar's (credit badges need more than a bar). */
-  --band-status-share: 1.4fr;
+  --band-status-max: 196px;
   --band-pad-x: var(--spacing-3);
   --band-row-pad-y: var(--spacing-1_5);
   /* Room before each window group and the status column, beyond the column gap. */
@@ -23,7 +20,7 @@
   /* Stacked window lines name their window in this width ("5h", "Wk"). */
   --w-label-width: 3ch;
   --band-btn-size: 24px;
-  /* Wide rows keep this much room at their end for the hover controls (refresh and chart), so they cover nothing. */
+  /* Single-line rows keep this much room at their end for the hover controls (refresh and chart), so they cover nothing. */
   --band-actions-room: calc(2 * var(--band-btn-size) + 3 * var(--spacing-0_5) + var(--spacing-1_5));
   --band-depleted-opacity: 0.8;
   --next-dot-size: 7px;
@@ -32,11 +29,11 @@
     [prov] fit-content(var(--band-prov-max)) [acct] fit-content(var(--band-acct-max))
     [s0-meter] minmax(var(--band-meter-min), 1fr) [s0-pct] max-content [s0-pace] max-content [s0-reset] max-content [s0-end] max-content
     [s1-meter] minmax(var(--band-meter-min), 1fr) [s1-pct] max-content [s1-pace] max-content [s1-reset] max-content [s1-end] max-content
-    [scoped] minmax(var(--band-status-min), var(--band-status-share)) [stop];
+    [scoped] fit-content(var(--band-status-max)) [stop];
   --cols-stacked:
     [prov] fit-content(var(--band-prov-max)) [acct] fit-content(var(--band-acct-max))
     [s0-meter s1-meter] minmax(var(--band-meter-min), 1fr) [s0-pct s1-pct] max-content [s0-pace s1-pace] max-content
-    [s0-reset s1-reset] max-content [s0-end s1-end] max-content [scoped] minmax(var(--band-status-min), var(--band-status-share)) [stop];
+    [s0-reset s1-reset] max-content [s0-end s1-end] max-content [scoped] fit-content(var(--band-status-max)) [stop];
   display: grid;
   grid-template-columns: var(--cols-stacked);
   column-gap: var(--spacing-2);
@@ -134,6 +131,9 @@
   padding: var(--band-row-pad-y) var(--band-pad-x);
   row-gap: var(--spacing-1);
 }
+.band-row:not(.two-lines) {
+  padding-inline-end: var(--band-actions-room);
+}
 .band-row + .band-row {
   border-top: var(--border-width) solid var(--glass-rule);
 }
@@ -150,7 +150,7 @@
 }
 .band-row.selected,
 .band-strip.selected {
-  background-color: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
+  background-color: var(--color-accent-subtle);
   box-shadow: inset var(--border-width-accent) 0 var(--color-accent-light);
 }
 .band-row.depleted :is(.band-acct, .band-msg, .band-depleted-reset, .band-status) {
@@ -323,237 +323,4 @@
 }
 .dim {
   color: var(--color-text-muted);
-}
-
-/* Spans the window columns: API keys, accounts without readings, a depleted account's summary. */
-.band-msg {
-  grid-column: s0-meter / scoped;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-secondary);
-}
-.band-msg.spent {
-  grid-column: s0-meter / s1-reset;
-}
-.band-depleted-reset {
-  grid-column: s1-reset;
-  text-align: right;
-  color: var(--color-red-light);
-}
-.band-depleted-end {
-  grid-column: s1-end;
-  justify-self: end;
-}
-
-/* ── Scoped windows and status ── */
-.band-status {
-  grid-column: scoped;
-  grid-row: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-1) var(--spacing-2);
-  min-width: 0;
-}
-.inline-window-btn {
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.inline-window-btn:hover {
-  background: var(--color-row-hover);
-}
-.inline-window {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--spacing-1);
-  white-space: nowrap;
-}
-.inline-name,
-.inline-forecast {
-  color: var(--color-text-secondary);
-}
-.inline-window .pace-mark,
-.inline-forecast {
-  display: none;
-}
-.band-limited {
-  white-space: nowrap;
-}
-
-/* ── Row controls: revealed on hover or focus. Wide, in the room kept at the row's end; stacked, under the account. ── */
-.band-actions {
-  position: absolute;
-  top: 50%;
-  right: var(--spacing-1_5);
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-0_5);
-  padding: var(--spacing-0_5);
-  border-radius: var(--radius-btn);
-  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
-  opacity: 0;
-  pointer-events: none;
-}
-.band-row:hover .band-actions,
-.band-row:focus-within .band-actions,
-.band-actions.busy {
-  opacity: 1;
-  pointer-events: auto;
-}
-.band-actions .icon-btn {
-  width: var(--band-btn-size);
-  height: var(--band-btn-size);
-}
-.band-actions .icon-btn[aria-pressed='true'] {
-  color: var(--color-accent-light);
-}
-.band-row.two-lines .band-acct {
-  grid-row: 1;
-}
-/* Zero height, so the buttons centre on the window line without making it taller. */
-.band-row.two-lines .band-actions {
-  position: static;
-  grid-column: acct;
-  grid-row: 2;
-  justify-self: start;
-  height: 0;
-  transform: none;
-  padding: 0;
-  background: none;
-}
-
-/* ── API-key strips ── */
-.band-strip {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  min-width: 0;
-  padding: var(--spacing-1) var(--band-pad-x);
-  border: var(--border-width) solid var(--band-border);
-  border-radius: var(--radius-card);
-  background: var(--glass-sheen), var(--band-wash), var(--glass-panel);
-  box-shadow: var(--glass-shadow);
-  color: var(--color-text-secondary);
-}
-.band-strip-prov {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1_5);
-  flex-shrink: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  cursor: pointer;
-}
-.band-strip.active .band-strip-prov {
-  color: var(--color-accent-light);
-}
-.band-strip-label {
-  min-width: 0;
-  font-weight: 600;
-  color: var(--color-text);
-}
-.band-strip-counts {
-  white-space: nowrap;
-}
-.band-strip .band-actions {
-  position: static;
-  transform: none;
-  padding: 0;
-  background: none;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* ── Controls above the bands ── */
-.band-controls {
-  margin-bottom: var(--spacing-2_5);
-}
-.band-all.active {
-  background: var(--glass-sheen), var(--glass-active);
-  border-color: var(--color-nav-active-ring);
-}
-
-/* ── Wide: an account's windows side by side on one line. Container queries take no variables; 1150px fits both window groups' figures. ── */
-@container bands (min-width: 1150px) {
-  .provider-bands {
-    --band-prov-max: 220px;
-    --band-acct-max: 200px;
-    --band-meter-min: 72px;
-    --band-status-min: 150px;
-    /* Wide rows fit their status on one line when they can; the bars take what is left. */
-    --band-status-share: max-content;
-    --band-pad-x: var(--spacing-3_5);
-    --band-row-pad-y: var(--spacing-2);
-    --band-group-gap: var(--spacing-3);
-    column-gap: var(--spacing-2_5);
-    font-size: var(--text-body);
-  }
-  .wide-only {
-    display: inline;
-  }
-  .band-plans {
-    display: inline;
-  }
-  .band-email {
-    display: block;
-  }
-  .inline-window .pace-mark,
-  .inline-forecast {
-    display: inline;
-  }
-  .provider-bands:not(.one-length) {
-    grid-template-columns: var(--cols-split);
-  }
-  .provider-bands:not(.one-length) .band-row {
-    padding-inline-end: var(--band-actions-room);
-  }
-  .provider-bands:not(.one-length) .band-row.two-lines {
-    grid-template-rows: auto;
-  }
-  .provider-bands:not(.one-length) .band-row.two-lines .band-acct {
-    grid-row: 1 / -1;
-  }
-  .provider-bands:not(.one-length) .band-row.two-lines .band-actions {
-    position: absolute;
-    grid-area: auto;
-    height: auto;
-    transform: translateY(-50%);
-    padding: var(--spacing-0_5);
-  }
-  .provider-bands:not(.one-length) .line-2 .w-cell {
-    grid-row: 1;
-  }
-  .provider-bands:not(.one-length) .w-label:not(.off-head) {
-    display: none;
-  }
-  .provider-bands:not(.one-length) .w-label.off-head {
-    flex-basis: auto;
-  }
-  .provider-bands:not(.one-length) .slot-1 .w-meter,
-  .provider-bands:not(.one-length) .h-win.slot-1,
-  .band-status,
-  .h-scoped {
-    margin-left: var(--band-group-gap);
-  }
-  .provider-bands:not(.one-length) .h-wins {
-    display: contents;
-  }
-  .provider-bands:not(.one-length) .h-win.slot-0 { grid-column: s0-meter / s1-meter; }
-  .provider-bands:not(.one-length) .h-win.slot-1 { grid-column: s1-meter / scoped; }
-  .provider-bands:not(.one-length) :is(.h-reset, .h-end) {
-    display: none;
-  }
 }

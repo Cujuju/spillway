@@ -9,8 +9,7 @@ import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
 import { appLocale } from '@shared/timeFormat';
 import type { AccountForecast } from '../lib/forecast';
 import { compactDuration, dateTime, timeAgo } from '../lib/format';
-import { scopedLineId } from '../lib/poolWindows';
-import { bandEmail, bandWindows, depletedUntil, isDepleted, scopeName, shortWindowLabel, type BandSlot } from '../lib/providerBands';
+import { bandEmail, bandWindows, depletedUntil, extraLineId, isDepleted, scopeName, shortWindowLabel, type BandSlot } from '../lib/providerBands';
 import { isExhausted } from '../lib/quotaColor';
 import { hasResetCredits } from '../lib/resetGrants';
 import { now, proxyStatus, setPage } from '../store';
@@ -164,11 +163,19 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; heads: [stri
       </Switch>
       <div class="band-status">
         <For each={split().extra}>
-          {(w) => (
-            <button type="button" class="inline-window-btn" aria-label={`Chart the ${w.label} window`} onClick={() => props.onLine(scopedLineId(w.key))}>
-              <InlineWindow reading={reading(w)} name={w.scoped ? scopeName(w.label) : w.label} />
-            </button>
-          )}
+          {(w) => {
+            const line = () => extraLineId(w);
+            const name = () => (w.scoped ? scopeName(w.label) : w.label);
+            return (
+              <Show when={line()} fallback={<InlineWindow reading={reading(w)} name={name()} />}>
+                {(id) => (
+                  <button type="button" class="inline-window-btn" aria-label={`Chart the ${w.label} window`} onClick={() => props.onLine(id())}>
+                    <InlineWindow reading={reading(w)} name={name()} />
+                  </button>
+                )}
+              </Show>
+            );
+          }}
         </For>
         <Show when={earlyResets().length > 0}>
           <HoverTip title="Provider reset early" rows={earlyResets().flatMap(({ label, early }) => [

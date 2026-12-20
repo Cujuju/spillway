@@ -131,6 +131,7 @@ export function Dashboard() {
   const toggleProvider = (p: string) => pickProvider(multi() && provider() === p ? ALL : p);
   const pickLine = (id: string, p?: string) => batch(() => {
     if (p) followProvider(p);
+    else if (multi() && !visibleLines().some((v) => v.line.id === id)) setChosen(ALL);
     setChosenLine(id);
     setChosenAccount(null);
   });
@@ -196,7 +197,11 @@ export function Dashboard() {
   });
   const rowsByProvider = createMemo(() => {
     const grouped = new Map<string, Credential[]>();
-    for (const c of rows()) grouped.set(c.provider, [...(grouped.get(c.provider) ?? []), c]);
+    for (const c of rows()) {
+      const list = grouped.get(c.provider);
+      if (list) list.push(c);
+      else grouped.set(c.provider, [c]);
+    }
     return grouped;
   });
   const rowsOf = (id: string) => rowsByProvider().get(id) ?? EMPTY_CREDS;
@@ -291,6 +296,7 @@ export function Dashboard() {
             pools={cards()}
             rowsOf={rowsOf}
             lengths={lengths()}
+            canFilter={multi()}
             selected={multi() && provider() !== ALL ? provider() : null}
             chosenLine={lineId()}
             focusedId={focused()?.id ?? null}

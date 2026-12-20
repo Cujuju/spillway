@@ -82,7 +82,8 @@ const scopePrefix = (label: string): string | null => {
   return idx > 0 ? label.slice(0, idx) : null;
 };
 
-const isWindowExhausted = (w: LimitWindow): boolean =>
+/** Spent: rejected by the provider or at its full limit. */
+export const isWindowExhausted = (w: LimitWindow): boolean =>
   w.status === 'rejected' || (w.usedPercent !== null && w.usedPercent >= FULL_PERCENT);
 
 /** Longer exhausted window in the same scope capping `target`, or null. */

@@ -193,25 +193,16 @@
 }
 
 /* Cards catch a little more light than navigation and theme previews. */
-.pool-card,
+.provider-band,
+.band-strip,
 .card {
   --glass-streak: light-dark(rgb(255 255 255 / 34%), rgb(255 255 255 / 7%));
   --glass-top: rgb(255 255 255 / 10%);
 }
-.pool-card {
-  --glass-active: color-mix(in srgb, var(--color-accent) 44%, var(--color-surface));
-  --pool-secondary: color-mix(in srgb, var(--color-text-secondary) 60%, var(--color-text));
-}
-:root, .theme-scope, .pool-card, .card {
+:root, .theme-scope, .provider-band, .band-strip, .card {
   --glass-sheen:
     linear-gradient(122deg, transparent 26%, var(--glass-streak, light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 5.5%))) 45%, transparent 60%),
     linear-gradient(172deg, var(--glass-top, rgb(255 255 255 / 8.5%)), transparent 58%);
-}
-.pool-card:not(.all) {
-  --wash-source: var(--pool-color);
-  --pool-tone: var(--wash-tone);
-  --pool-wash: var(--wash-gradient);
-  --pool-selected-percent: light-dark(color-mix(in srgb, var(--pool-color) 56%, var(--color-text)), color-mix(in srgb, var(--pool-tone) 70%, var(--color-text)));
 }
 .card-wash {
   --wash-source: var(--card-wash-hue);
@@ -219,7 +210,8 @@
 .drift-verdict {
   --wash-source: var(--tone);
 }
-.pool-card:not(.all),
+.provider-band,
+.band-strip,
 .card-wash,
 .drift-verdict {
   --wash-tone: light-dark(oklch(from var(--wash-source) l calc(c * 1.12) h), oklch(from var(--wash-source) calc(l + 0.035) calc(c * 1.2) h));
@@ -227,6 +219,15 @@
     color-mix(in srgb, var(--wash-tone) 31%, transparent),
     color-mix(in srgb, var(--wash-tone) 15%, transparent) 52%,
     color-mix(in srgb, var(--wash-tone) 4%, transparent));
+}
+/* Full-width provider bands: the wash fades out early, so the row's figures sit on plain glass. */
+.provider-band,
+.band-strip {
+  --band-wash: linear-gradient(100deg,
+    color-mix(in srgb, var(--wash-tone) 26%, transparent),
+    color-mix(in srgb, var(--wash-tone) 7%, transparent) 34%,
+    transparent 70%);
+  --band-border: color-mix(in srgb, var(--wash-tone) 32%, var(--glass-border));
 }
 
 /* The projected span overlays the fill in remaining mode and the empty track in used mode. */

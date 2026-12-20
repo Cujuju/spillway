@@ -1,0 +1,326 @@
+/*
+ * Dashboard provider bands: a glass band per metered provider, then a strip per API key, on one column grid.
+ * Rows are subgrids, so every band lines up with the head. Meter columns take all spare width (`1fr`);
+ * provider, account and status columns size to their content up to their caps.
+ */
+.bands-scope {
+  container: bands / inline-size;
+  margin-bottom: var(--page-gap);
+}
+.provider-bands {
+  /* Column caps: provider name and plans; account label and email; status column ceiling. */
+  --band-prov-max: 128px;
+  --band-acct-max: 96px;
+  --band-meter-min: 56px;
+  --band-status-max: 196px;
+  --band-pad-x: var(--spacing-3);
+  --band-row-pad-y: var(--spacing-1_5);
+  /* Room before each window group and the status column, beyond the column gap. */
+  --band-group-gap: 0px;
+  /* Stacked window lines name their window in this width ("5h", "Wk"). */
+  --w-label-width: 3ch;
+  --band-btn-size: 24px;
+  /* Single-line rows keep this much room at their end for the hover controls (refresh and chart), so they cover nothing. */
+  --band-actions-room: calc(2 * var(--band-btn-size) + 3 * var(--spacing-0_5) + var(--spacing-1_5));
+  --band-depleted-opacity: 0.8;
+  --next-dot-size: 7px;
+  --next-dot-halo: 2px;
+  --cols-split:
+    [prov] fit-content(var(--band-prov-max)) [acct] fit-content(var(--band-acct-max))
+    [s0-meter] minmax(var(--band-meter-min), 1fr) [s0-pct] max-content [s0-pace] max-content [s0-reset] max-content [s0-end] max-content
+    [s1-meter] minmax(var(--band-meter-min), 1fr) [s1-pct] max-content [s1-pace] max-content [s1-reset] max-content [s1-end] max-content
+    [scoped] fit-content(var(--band-status-max)) [stop];
+  --cols-stacked:
+    [prov] fit-content(var(--band-prov-max)) [acct] fit-content(var(--band-acct-max))
+    [s0-meter s1-meter] minmax(var(--band-meter-min), 1fr) [s0-pct s1-pct] max-content [s0-pace s1-pace] max-content
+    [s0-reset s1-reset] max-content [s0-end s1-end] max-content [scoped] fit-content(var(--band-status-max)) [stop];
+  display: grid;
+  grid-template-columns: var(--cols-stacked);
+  column-gap: var(--spacing-2);
+  row-gap: var(--card-gap);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+.provider-bands .count,
+.toolbar .count {
+  --chip-height: 18px;
+  --count-min-width: 20px;
+  display: grid;
+  place-items: center;
+  min-width: var(--count-min-width);
+  height: var(--chip-height);
+  padding: 0 var(--spacing-1_5);
+  border-radius: calc(var(--chip-height) * var(--chip-radius-ratio));
+  background: var(--glass-field);
+  color: var(--color-text);
+  font-size: var(--text-xxs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.wide-only {
+  display: none;
+}
+
+/* ── Head, bands and rows share the grid ── */
+.band-head,
+.provider-band,
+.band-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+/* A subgrid's border widens its edge tracks; the head's transparent one keeps it aligned with the bands. */
+.band-head {
+  padding: 0 var(--band-pad-x);
+  border-inline: var(--border-width) solid transparent;
+  font-size: var(--text-xxs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.h-prov { grid-column: prov; }
+.h-acct { grid-column: acct; }
+.h-wins {
+  grid-column: s0-meter / s0-reset;
+  display: flex;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.h-reset { grid-column: s0-reset; text-align: right; }
+.h-end { grid-column: s0-end; text-align: right; }
+.h-scoped { grid-column: scoped; }
+/* Picks the window the chart shows. */
+.h-win {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.h-win:hover {
+  color: var(--color-text);
+}
+.h-win[aria-pressed='true'] {
+  color: var(--color-accent-light);
+  text-decoration: underline;
+  text-underline-offset: var(--spacing-1);
+}
+
+.provider-band {
+  border: var(--border-width) solid var(--band-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-sheen), var(--band-wash), var(--glass-panel);
+  box-shadow: var(--glass-shadow);
+  overflow: hidden;
+}
+.provider-band.active,
+.band-strip.active {
+  border-color: var(--color-accent-light);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-nav-active-ring), var(--glass-shadow);
+}
+.band-row {
+  position: relative;
+  padding: var(--band-row-pad-y) var(--band-pad-x);
+  row-gap: var(--spacing-1);
+}
+.band-row:not(.two-lines) {
+  padding-inline-end: var(--band-actions-room);
+}
+.band-row + .band-row {
+  border-top: var(--border-width) solid var(--glass-rule);
+}
+.band-row.two-lines {
+  grid-template-rows: auto auto;
+}
+.band-row.pickable,
+.band-strip.pickable {
+  cursor: pointer;
+}
+.band-row.pickable:hover,
+.band-strip.pickable:hover {
+  background-color: var(--color-row-hover);
+}
+.band-row.selected,
+.band-strip.selected {
+  background-color: var(--color-accent-subtle);
+  box-shadow: inset var(--border-width-accent) 0 var(--color-accent-light);
+}
+.band-row.depleted :is(.band-acct, .band-msg, .band-depleted-reset, .band-status) {
+  opacity: var(--band-depleted-opacity);
+}
+
+/* ── Provider and account ── */
+.band-prov-cell {
+  grid-column: prov;
+  grid-row: 1 / -1;
+  min-width: 0;
+}
+.band-prov {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  column-gap: var(--spacing-1_5);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.band-prov > :first-child {
+  grid-row: 1 / span 2;
+}
+.band-prov:focus-visible,
+.band-strip-prov:focus-visible,
+.h-win:focus-visible,
+.inline-window-btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent-border);
+  outline-offset: var(--focus-ring-offset);
+}
+.band-prov-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.provider-band.active .band-prov-name {
+  color: var(--color-accent-light);
+}
+.band-prov .count {
+  justify-self: start;
+}
+.band-prov-sub {
+  grid-row: 2;
+  grid-column: 2 / -1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xxs);
+  color: var(--color-text-secondary);
+}
+.band-plans {
+  display: none;
+}
+.band-acct {
+  grid-column: acct;
+  grid-row: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  min-width: 0;
+  font-weight: 600;
+}
+/* The email gives up its width before the label does. */
+.band-email {
+  --email-shrink: 100;
+  display: none;
+  flex-shrink: var(--email-shrink);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+.next-dot {
+  flex-shrink: 0;
+  width: var(--next-dot-size);
+  height: var(--next-dot-size);
+  border-radius: var(--radius-pill);
+  background: var(--color-green);
+  box-shadow: 0 0 0 var(--next-dot-halo) var(--color-green-subtle);
+}
+
+/* ── Window cells: a slot's cells sit on its own columns; stacked, the second window takes line 2 ── */
+.band-window {
+  display: contents;
+}
+.slot-0 .w-meter { grid-column: s0-meter; }
+.slot-0 .w-pct { grid-column: s0-pct; }
+.slot-0 .w-pace { grid-column: s0-pace; }
+.slot-0 .w-reset { grid-column: s0-reset; }
+.slot-0 .w-end { grid-column: s0-end; }
+.slot-1 .w-meter { grid-column: s1-meter; }
+.slot-1 .w-pct { grid-column: s1-pct; }
+.slot-1 .w-pace { grid-column: s1-pace; }
+.slot-1 .w-reset { grid-column: s1-reset; }
+.slot-1 .w-end { grid-column: s1-end; }
+.line-1 .w-cell { grid-row: 1; }
+.line-2 .w-cell { grid-row: 2; }
+.w-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  min-width: 0;
+}
+.w-label {
+  flex: 0 0 var(--w-label-width);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xxs);
+  color: var(--color-text-muted);
+}
+.w-meter .limit-bar {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.limit-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--quota-sheen), var(--quota-fill);
+  transition: width var(--duration-bar) ease, background-color var(--duration-bar) ease;
+}
+.w-pct {
+  text-align: right;
+  font-weight: 700;
+}
+.w-reset,
+.w-end {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+.w-pace {
+  white-space: nowrap;
+}
+.band-window.spent .w-pct,
+.inline-window.spent,
+.band-msg.spent,
+.band-limited {
+  color: var(--color-red-light);
+}
+.band-window.empty .w-cell {
+  opacity: var(--opacity-dim);
+}
+.pace-mark {
+  font-size: var(--text-xxs);
+  font-weight: 600;
+}
+.pace-mark.green { color: var(--color-green); }
+.pace-mark.amber { color: var(--color-amber); }
+.pace-mark.red { color: var(--color-red-light); }
+.pace-mark.muted { color: var(--color-text-secondary); }
+.lock-pill {
+  --lock-pill-height: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-text-gap);
+  height: var(--lock-pill-height);
+  padding: 0 var(--spacing-1_5);
+  border-radius: calc(var(--lock-pill-height) * var(--chip-radius-ratio));
+  background: var(--color-red-subtle);
+  color: var(--color-red-light);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dim {
+  color: var(--color-text-muted);
+}

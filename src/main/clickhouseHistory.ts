@@ -1,15 +1,16 @@
+import { rmSync } from 'node:fs';
 import { CLICKHOUSE_BATCH_ROWS, type ClickHouseConfig, type ClickHouseCredentials } from '@shared/clickhouse';
 import { clickhouseRequest, clickhouseTable } from './clickhouseHttp';
 import { validateAnnotation } from './evalCaseCodec';
 import { RECORD_SPECS } from './clickhouseRecords';
-import type { Db } from './activityDb';
+import { openKeyed, type Db } from './activityDb';
 
 // Allow a full upload batch plus JSON escaping. Split pages containing several large eval snapshots.
 const MAX_PAGE_BYTES = 32 * 1024 * 1024;
 const TRACE_KINDS = ['attempt', 'snapshot', 'capture', 'capture-end', 'finalized'];
 const KINDS = [...RECORD_SPECS.map(s => s.kind), ...TRACE_KINDS].filter(k => !['usage-window', 'usage-span'].includes(k));
 interface Fact { source_id: string; seq: string; kind: string; record_key: string; trace_id: string; ms: string; payload: string }
-interface Head { source_id: string; high: string; count: string }
+interface Head { source_id: string; high: string | number; count: string | number }
 export interface HistorySource { config: ClickHouseConfig; credentials?: ClickHouseCredentials; local: string }
 
 const natural = (v: unknown) => {
@@ -20,13 +21,43 @@ const natural = (v: unknown) => {
 
 /** Each source delivers in sequence order. A replayed page replaces keyed facts, never adds a second copy. */
 export class HistoryFeed {
-  private heads = new Map<string, Head>();
-  constructor(private db: Db, private source: HistorySource) {
-    db.exec(`CREATE TEMP TABLE facts (
-      origin TEXT, kind TEXT, key TEXT, seq INTEGER, ms INTEGER, trace TEXT, record TEXT,
-      PRIMARY KEY(kind,origin,key));
-      CREATE INDEX temp.fact_trace ON facts(trace,kind);`);
+  private db: Db;
+  constructor(reader: Db, private source: HistorySource, cache: { file: string; databaseKey: string }) {
+    const { file, databaseKey } = cache;
+    try { this.db = openKeyed(file, databaseKey); }
+    catch (error) {
+      const { code } = error as { code?: string };
+      if (code !== 'SQLITE_NOTADB' && code !== 'SQLITE_CORRUPT') throw error;
+      for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
+      this.db = openKeyed(file, databaseKey);
+    }
+    const { config, local } = source;
+    const identity = JSON.stringify([config.endpoint, config.database, config.tablePrefix, local]);
+    const db = this.db;
+    try {
+      db.pragma('journal_mode = WAL');
+      db.pragma('synchronous = NORMAL');
+      db.transaction(() => {
+        db.exec(`CREATE TABLE IF NOT EXISTS facts (
+          origin TEXT, kind TEXT, key TEXT, seq INTEGER, ms INTEGER, trace TEXT, record TEXT,
+          PRIMARY KEY(kind,origin,key));
+          CREATE INDEX IF NOT EXISTS fact_trace ON facts(trace,kind);
+          CREATE TABLE IF NOT EXISTS heads (source_id TEXT PRIMARY KEY, high INTEGER, count INTEGER);
+          CREATE TABLE IF NOT EXISTS destination (identity TEXT);`);
+        if (db.prepare('SELECT identity FROM destination').pluck().get() !== identity) {
+          db.exec('DELETE FROM facts; DELETE FROM heads; DELETE FROM destination');
+          db.prepare('INSERT INTO destination VALUES (?)').run(identity);
+        }
+      })();
+      // ATTACH inherits the reader's read-only open flags. KEY takes the bytes decoded by hexkey.
+      reader.prepare('ATTACH DATABASE ? AS history KEY ?').run(file, Buffer.from(databaseKey, 'hex'));
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
+
+  close(): void { this.db.close(); }
 
   private async query<T>(sql: string, params: Record<string, string | number>): Promise<T[]> {
     const { config, credentials } = this.source;
@@ -40,26 +71,29 @@ export class HistoryFeed {
     const filter = `kind IN (${KINDS.map(k => `'${k}'`).join(',')})`;
     const heads = await this.query<Head>(`SELECT source_id, max(seq) AS high, uniqExact(seq) AS count FROM ${table}
 WHERE ${filter} GROUP BY source_id`, {});
-    const next = new Map<string, Head>();
+    const stored = this.db.prepare('SELECT * FROM heads').all() as Head[];
+    const previousHeads = new Map(stored.map(head => [head.source_id, head]));
+    const next = new Set<string>();
     let changed = false;
     for (const head of heads) {
       const source = head.source_id;
       if (typeof source !== 'string' || !source || next.has(source)) throw new Error('Invalid history source');
-      next.set(source, head);
+      next.add(source);
       const high = natural(head.high), count = natural(head.count);
-      const old = this.heads.get(source);
-      if (old && old.high === head.high && old.count === head.count) continue;
-      changed = true;
+      const old = previousHeads.get(source);
       const previous = old ? natural(old.high) : 0;
       const previousCount = old ? natural(old.count) : 0;
-      if (high > previous && count > previousCount &&
-        await this.load(source, table, filter, previous, high) === count - previousCount) continue;
-      // Late delivery below the cursor, or rows removed on the server. Rebuild just this source.
-      this.drop(source);
-      if (await this.load(source, table, filter, 0, high) !== count) throw new Error('Incomplete ClickHouse history');
+      if (previousCount > 0 && previous === high && previousCount === count) continue;
+      changed = true;
+      if (previousCount === 0 || high <= previous || count <= previousCount ||
+        await this.load(source, table, filter, previous, high) !== count - previousCount) {
+        // A zero count marks a pending load so interrupted pages can be discarded on restart.
+        this.drop(source, 'rebuild');
+        if (await this.load(source, table, filter, 0, high) !== count) throw new Error('Incomplete ClickHouse history');
+      }
+      this.db.prepare('INSERT OR REPLACE INTO heads VALUES (?,?,?)').run(source, high, count);
     }
-    for (const source of this.heads.keys()) if (!next.has(source)) { changed = true; this.drop(source); }
-    this.heads = next;
+    for (const source of previousHeads.keys()) if (!next.has(source)) { changed = true; this.drop(source, 'remove'); }
     return changed;
   }
 
@@ -92,7 +126,13 @@ ORDER BY source_id, at, seq LIMIT {limit:UInt64}`;
     }
   }
 
-  private drop(source: string) { this.db.prepare('DELETE FROM facts WHERE origin=?').run(source); }
+  private drop(source: string, mode: 'rebuild' | 'remove') {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM facts WHERE origin=?').run(source);
+      if (mode === 'rebuild') this.db.prepare('INSERT OR REPLACE INTO heads VALUES (?,0,0)').run(source);
+      else this.db.prepare('DELETE FROM heads WHERE source_id=?').run(source);
+    })();
+  }
 
   private store(rows: Fact[], origin: string, after: number, high: number, time: number, cursor: number) {
     const put = this.db.prepare(`INSERT INTO facts VALUES(?,?,?,?,?,?,?)

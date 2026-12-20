@@ -1,4 +1,5 @@
 import { totalmem } from 'node:os';
+import path from 'node:path';
 import { PRUNING_BEFORE_KEY } from './requestPrune';
 import type { ProxyCoverage } from '@shared/types';
 import type { QuotaContext } from './quotaValue';
@@ -6,6 +7,7 @@ import type { PlanAccounts } from './planAccounts';
 import { links, mergedSamples, type PlanHistory } from './planMeasurements';
 import { HISTORY_RETENTION_MS } from './historyMerge';
 import { ActivityLog, type ActivityConfig } from './activityStore';
+import { ACTIVITY_FILES } from './activityStorage';
 import { HistoryFeed, type HistorySource } from './clickhouseHistory';
 import { combineRequests, HISTORY_REQUESTS } from './historyRequests';
 import { toBucket } from './activityTotals';
@@ -62,11 +64,18 @@ export class ActivityHistory {
     this.log = new ActivityLog({ ...config, readonly: true });
     const db = this.log.db;
     db.pragma('temp_store = MEMORY');
-    this.feed = new HistoryFeed(db, source);
+    this.feed = new HistoryFeed(db, source, {
+      file: path.join(path.dirname(config.activityDb), ACTIVITY_FILES.historyCache), databaseKey: config.databaseKey,
+    });
     const pageBytes = Number(db.pragma('temp.page_size', { simple: true }));
     db.pragma(`temp.max_page_count = ${Math.floor(TEMP_BUDGET_BYTES / pageBytes)}`);
     db.exec(HISTORY_REQUESTS + VIEWS);
     this.samples = { localSource: source.local, from: 0, samples: [], requests: [] };
+  }
+
+  close() {
+    this.log.close();
+    this.feed.close();
   }
 
   async sync(accounts: PlanAccounts, credentials: QuotaContext['credentials']) {

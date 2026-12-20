@@ -5,15 +5,18 @@ import { CLICKHOUSE_BATCH_ROWS } from '@shared/clickhouse';
 import { DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
 import { annotation, captureRecord } from './test/evalFixtures';
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { identityKey, identityKeySql } from './usageLedger';
 import { addToTotals } from './activityTotals';
 import { ActivityHistory } from './activityHistory';
 import { ActivityLog } from './activityStore';
+import { ACTIVITY_FILES } from './activityStorage';
 import { config, lines, server, setup } from './clickhouse.fixture';
 import { parseActivityEvent } from './sse';
 import type { DemoClickHouseRow } from '../../scripts/demo/clickhouse.mts';
 
-const close: ActivityLog[] = [];
+const close: (ActivityLog | ActivityHistory)[] = [];
 afterEach(() => { for (const log of close.splice(0)) log.close(); });
 const at = Date.now() - 60_000;
 const iso = new Date(at).toISOString();
@@ -33,16 +36,80 @@ async function pair() {
   const target = { ...config, endpoint: fake.endpoint };
   local.clickhouseConfigure(target);
   const source = local.activityOlderBoundaries().sourceId;
-  const history = new ActivityHistory(opts, { config: target, local: source });
-  close.push(history.log, local);
+  close.push(local);
+  const open = (tablePrefix = target.tablePrefix) => {
+    const history = new ActivityHistory(opts, { config: { ...target, tablePrefix }, local: source });
+    close.push(history);
+    return history;
+  };
   const send = () => {
     for (let batch = local.clickhousePrepare(); batch; batch = local.clickhousePrepare()) {
       fake.addRows(lines(batch.facts));
       local.clickhouseAcknowledge(batch.token, batch.destination);
     }
   };
-  return { local, history, fake, source, send };
+  return { local, history: open(), open, fake, source, send, dir };
 }
+
+it('resumes shared history across reader restarts and fetches only rows above the saved high', async () => {
+  const { history, open, fake } = await pair();
+  fake.addRows([row('request', 7, event('first'))]);
+  await history.sync({}, []);
+  const events = history.day(day), totals = history.log.totalsList();
+  history.close();
+
+  fake.requests.length = 0;
+  const second = open();
+  await second.sync({}, []);
+  expect(fake.requests.map(r => r.sql)).toEqual([expect.stringContaining('max(seq) AS high')]);
+  expect(second.day(day)).toEqual(events);
+  expect(second.log.totalsList()).toEqual(totals);
+  second.close();
+
+  fake.requests.length = 0;
+  fake.addRows([row('request', 8, event('next'))]);
+  const third = open();
+  await third.sync({}, []);
+  const pages = fake.requests.filter(r => r.sql.includes('{after:UInt64}'));
+  expect(pages.map(r => new URL(r.url, fake.endpoint).searchParams.get('param_after'))).toEqual(['7']);
+  expect(third.day(day).map(e => e.requestId).sort()).toEqual(['first', 'next']);
+});
+
+it('drops a partially loaded source when the source vanishes before restart', async () => {
+  const { history, open, fake } = await pair();
+  fake.addRows(Array.from({ length: CLICKHOUSE_BATCH_ROWS }, (_, i) => row('request', i + 1, event(String(i)))));
+  fake.addRows([row('request', CLICKHOUSE_BATCH_ROWS + 1, null)]);
+  await expect(history.sync({}, [])).rejects.toThrow('Invalid history data');
+  expect(history.log.db.prepare('SELECT count(*) FROM facts').pluck().get()).toBe(CLICKHOUSE_BATCH_ROWS);
+  history.close();
+
+  fake.behavior.body = '\n'; // Empty source list.
+  const next = open();
+  await next.sync({}, []);
+  expect(next.log.db.prepare('SELECT count(*) FROM facts').pluck().get()).toBe(0);
+});
+
+it('clears cached facts and heads before reading a different table prefix', async () => {
+  const { history, open, fake } = await pair();
+  fake.addRows([row('request', 1, event('old'))]);
+  await history.sync({}, []);
+  history.close();
+  fake.addRows([row('request', 1, event('new'), 'new')]);
+  const next = open('other_prefix');
+  expect(next.log.db.prepare('SELECT count(*) FROM facts').pluck().get()).toBe(0);
+  await next.sync({}, []);
+  expect(next.day(day).map(e => e.requestId)).toEqual(['new']);
+});
+
+it('recreates an unreadable history cache', async () => {
+  const { history, open, fake, dir } = await pair();
+  history.close();
+  writeFileSync(path.join(dir, ACTIVITY_FILES.historyCache), 'garbage');
+  fake.addRows([row('request', 1, event('restored'))]);
+  const next = open();
+  await next.sync({}, []);
+  expect(next.day(day).map(e => e.requestId)).toEqual(['restored']);
+});
 
 it('combines concurrent devices once across Activity without writing local rows', async () => {
   const { history, local, fake, send } = await pair();

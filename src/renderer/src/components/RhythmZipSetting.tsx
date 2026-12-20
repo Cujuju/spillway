@@ -2,6 +2,7 @@ import { Show } from 'solid-js';
 import { now, settings, updateSettings } from '../store';
 import { createRhythmZipDraft } from '../lib/rhythmZipDraft';
 import { createZipSunTimes, type SunTimes } from '../lib/solarTimes';
+import { skyGeometry } from '../lib/sky';
 import { appLocale } from '@shared/timeFormat';
 
 const HOURS_PER_DAY = 24;
@@ -31,6 +32,11 @@ export function RhythmZipSetting() {
       <div class="list-row-text">
         <div class="list-row-label">Rhythm ZIP code</div>
         <div class="list-row-help">{HELP}</div>
+        <Show when={saved()}>
+          <div class="daylight" aria-hidden="true">
+            <div style={{ 'mask-image': skyGeometry(sunTimes() ?? undefined).daylightMask }} />
+          </div>
+        </Show>
         <Show when={saved() && sunTimes()}>{(times) => <div class="list-row-help">{describe(times())}</div>}</Show>
       </div>
       <div class="list-row-actions">

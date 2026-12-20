@@ -18,6 +18,10 @@
 .card-wash {
   background-image: var(--wash-gradient);
 }
+.card.card-wash, .connection-fields .chip.card-wash {
+  --card-wash-hue: var(--color-series-1);
+  background: var(--glass-sheen), var(--wash-gradient), var(--glass-panel);
+}
 .card-title {
   font-size: var(--text-header);
   font-weight: 600;

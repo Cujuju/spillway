@@ -3,6 +3,7 @@
   margin-bottom: var(--page-gap);
   flex-shrink: 0;
 }
+.health-card .table-wrap { overflow-x: auto; }
 .health-card.health-compact .table-wrap {
   max-height: 220px;
   overflow: auto;

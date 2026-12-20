@@ -44,6 +44,13 @@ export function WindowStartSettings() {
         >
           <Toggle value={ws().enabled} onChange={(v) => set((d) => void (d.windowStart.enabled = v))} />
         </SettingRow>
+        <div class="window-cycle">
+          <span>{ws().enabled ? 'Start request' : 'First request'}</span>
+          <span class="cycle-line" aria-hidden="true" />
+          <span>5 hours</span>
+          <span class="cycle-line" aria-hidden="true" />
+          <span>Reset</span>
+        </div>
         <Show when={status()?.lastError}>
           {(e) => <p class="list-row-help error">{label(e().credentialId)}: {e().message}</p>}
         </Show>

@@ -11,16 +11,26 @@
   top: 0;
   display: flex;
   flex-direction: column;
+  gap: var(--spacing-1);
+  max-height: calc(100dvh - var(--titlebar-height) - 2 * var(--page-pad));
+  overflow-y: auto;
+  padding-right: var(--spacing-2);
+  border-right: var(--border-width) solid var(--glass-rule);
 }
-/* Rows touch; vertical padding gives the highlight room around the label. */
+.sectioned-nav .nav-btn svg { flex: none; }
+.sectioned-nav .nav-btn.active svg { color: var(--color-text); }
+.sectioned-nav .nav-btn:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 .sectioned-nav .nav-btn {
+  min-height: var(--nav-btn-size);
   height: auto;
   padding-block: var(--spacing-1);
+  font-size: var(--text-sm);
 }
 .sectioned-nav-gap {
   height: var(--spacing-4);
 }
 .sectioned-body {
+  container-type: inline-size;
   min-width: 0;
 }
 .tray-list {
@@ -175,4 +185,111 @@
 /* Settings → Plan prices: the dated-source note under the provider groups. */
 .plan-prices-note {
   margin: var(--spacing-1) var(--spacing-1) 0;
+}
+
+.sectioned-body .list-row-label { font-weight: 600; }
+:is(.sectioned-body, .page-section, .connection-fields ~ .list-row) .list-row-help:not(.error) {
+  font-size: var(--text-body);
+  color: var(--color-text-secondary);
+}
+.sectioned-body .list-row-text { min-width: 0; overflow-wrap: anywhere; }
+.sectioned-body .settings-group > .card { padding: var(--spacing-3); }
+.startup-outcome { margin: var(--spacing-3) 0 0; }
+.notice-sample {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  align-items: center;
+}
+.notice-sample .secondary { margin-left: auto; }
+.capture-meter {
+  width: 100%;
+  height: var(--spacing-4);
+}
+.capture-meter::-webkit-meter-bar { background: var(--glass-rule); border: 0; }
+.capture-meter::-webkit-meter-optimum-value { background: var(--glass-meter), var(--color-series-1); }
+@container (max-width: 35rem) {
+  .settings-group .list-row:not(:has(.toggle)) { grid-template-columns: minmax(0, 1fr); }
+  .settings-group .list-row-actions { justify-content: flex-start; }
+  .settings-group .list-row-actions > * { max-width: 100%; }
+}
+
+.settings-group .settings-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  height: auto;
+}
+.theme-chart {
+  margin-inline: var(--spacing-2);
+  width: calc(100% - var(--spacing-4));
+  height: var(--spacing-5);
+  color: var(--color-series-1);
+}
+.daylight {
+  margin-top: var(--spacing-2);
+  height: var(--quota-bar-height);
+  background: var(--color-accent-border);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.daylight > div { height: 100%; background: var(--color-amber); }
+.window-cycle {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding-top: var(--spacing-3);
+  font-size: var(--text-body);
+  color: var(--color-text-soft);
+}
+.cycle-line {
+  flex: 1;
+  height: var(--border-width-strong);
+  background: var(--color-series-2);
+}
+
+.mobile-example {
+  display: flex;
+  gap: var(--spacing-2);
+  align-items: center;
+  padding: var(--spacing-3);
+  background: var(--glass-well);
+  border-radius: var(--radius-card);
+  font-size: var(--text-body);
+}
+.mobile-example .capture-meter { flex: 1; min-width: 0; }
+:is(.sectioned-body, .page-section, .recording-controls) .toggle {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  padding-inline: var(--spacing-1);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--color-text-soft);
+}
+:is(.sectioned-body, .page-section, .recording-controls) .toggle::after {
+  content: '';
+  width: var(--nav-btn-size);
+  height: var(--spacing-4);
+  border-radius: var(--radius-pill);
+  background: radial-gradient(circle at var(--spacing-2) center, var(--color-text) var(--spacing-1), transparent var(--spacing-1_5)), var(--color-surface-hover);
+  box-shadow: inset 0 0 0 var(--border-width) var(--glass-rule);
+}
+:is(.sectioned-body, .page-section, .recording-controls) .toggle.on::after {
+  background: radial-gradient(circle at calc(100% - var(--spacing-2)) center, var(--color-on-accent) var(--spacing-1), transparent var(--spacing-1_5)), var(--color-accent);
+}
+.threshold-sample {
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  border-radius: var(--radius-pill);
+  background: var(--glass-meter), var(--color-amber);
+}
+.threshold-sample.critical { background: var(--glass-meter), var(--color-red); }
+.forecast-sample {
+  width: calc(2 * var(--control-height));
+  height: var(--quota-bar-height);
+  border-radius: var(--radius-pill);
+  background: var(--forecast-stripes), var(--color-series-2);
 }

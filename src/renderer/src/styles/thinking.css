@@ -196,3 +196,22 @@
 .think-dialog-error { margin: 0 0 var(--spacing-3); font-size: var(--text-body); color: var(--color-red); }
 .think-dialog-note { margin: var(--spacing-2) 0 0; font-size: var(--text-xs); }
 .think-dialog-table { max-height: 50vh; overflow: auto; }
+
+.think-cost {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  font-size: var(--text-body);
+  color: var(--color-text-secondary);
+}
+.think-cost b { font-size: var(--text-stat); color: var(--color-text); }
+.think-cost .period-scale { flex: 1; margin-left: var(--spacing-2); }
+.board-tile:has(.think-verdict) {
+  background: var(--glass-sheen), linear-gradient(115deg, var(--color-accent-subtle), transparent), var(--glass-panel);
+}
+.board-tile:has(.think-verdict):has(.think-title.series-2) {
+  background: var(--glass-sheen), linear-gradient(115deg, var(--color-green-subtle), transparent), var(--glass-panel);
+}
+.board-tile:has(.think-title.series-2) .think-cost .period-scale > span {
+  background: var(--glass-meter), var(--color-series-2);
+}

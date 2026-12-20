@@ -48,10 +48,15 @@ export function Logs() {
       <PageHeader>
         <div>
           <h1 class="dash-title">Logs</h1>
-          <div class="dash-sub">Proxy output and supervisor events · {logs().length} lines</div>
+          <div class="dash-sub">Proxy output and supervisor events · {logs().length} {logs().length === 1 ? 'line' : 'lines'}</div>
         </div>
         <div class="dash-actions">
-          <span class="muted" title="Saves every request and response, prompts included, under the proxy folder's logs. Failed requests are saved either way. Files grow quickly; turn it off when done.">
+          <button class="btn ghost" onClick={() => void window.api.openPath('logs')}><FolderOpen size={ICON_PX} /> Open folder</button>
+          <button class="btn ghost" onClick={() => void window.api.clearProxyLogs().then(() => { followTail = true; setLogs([]); })}>Clear</button>
+        </div>
+      </PageHeader>
+      <div class="card card-wash recording-controls">
+          <span class="secondary" title="Saves every request and response, prompts included, under the proxy folder's logs. Failed requests are saved either way. Files grow quickly; turn it off when done.">
             Record all requests
           </span>
           <Toggle
@@ -59,15 +64,14 @@ export function Logs() {
             value={settings().proxy.requestLog}
             onChange={(v) => void updateSettings((d) => void (d.proxy.requestLog = v))}
           />
-          <button class="btn ghost" onClick={() => void window.api.openPath('logs')}><FolderOpen size={ICON_PX} /> Open folder</button>
-          <button class="btn ghost" onClick={() => void window.api.clearProxyLogs().then(() => { followTail = true; setLogs([]); })}>Clear</button>
-        </div>
-      </PageHeader>
+      </div>
       <div class="log-view selectable" ref={logBox}>
         <For each={logs()} fallback={<div class="muted">No output yet.</div>}>
           {(l) => (
-            <div classList={{ 'log-err': l.stream === 'stderr', 'log-app': l.stream === 'app' }}>
-              <span class="muted">{formatDate(timeFormat(), new Date(l.at))}</span> {shownText(l.text)}
+            <div class="log-entry" classList={{ 'log-err': l.stream === 'stderr', 'log-app': l.stream === 'app' }}>
+              <span class="muted">{formatDate(timeFormat(), new Date(l.at))}</span>
+              <span class="log-source">{l.stream}</span>
+              <span>{shownText(l.text)}</span>
             </div>
           )}
         </For>

@@ -94,6 +94,7 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
         <button class="btn icon-btn ghost" type="button" title="Refresh" aria-label="Refresh" disabled={busy()} onClick={() => void run(refresh)}><RefreshCw size={ICON_PX} /></button>
       </div>
     </div>
+    <div class="eval-workspace">
     <Show when={list().length}>
       <div class="archive-table eval-list">
         <table class="table dense">
@@ -113,6 +114,7 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
       </div>
     </Show>
 
+    <div class="eval-detail">
     <Show when={remote()}>{(entry) => <div class="eval-section">
       <h3 class="section-label">{shownText(entry().title)} · Revision {entry().revision} · Read only</h3>
       <pre class="archive-raw">{shownText(JSON.stringify(entry().annotation, null, 2))}</pre>
@@ -216,5 +218,7 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
     </div>}</Show>
     <Show when={error()}>{(e) => <p class="notice error inspect-notice">{shownText(e())}</p>}</Show>
     <Show when={message()}>{(m) => <p class="notice info inspect-notice">{shownText(m())}</p>}</Show>
+    </div>
+    </div>
   </section>;
 }

@@ -46,13 +46,15 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
   const days = createMemo<ReturnType<typeof periodTotals>>((previous) =>
     periodTotals(totals(), props.scope, props.period, previous));
 
+  const maxCost = createMemo(() => days().reduce((max, d) => Math.max(max, d.total.costUsd), 0));
+
   return (
     <div class="card table-card">
     <table class="table dense">
       <thead>
         <tr>
           <th>{TOTALS_PERIODS.find((p) => p.value === props.period)?.label} / account</th>
-          <th>Model</th>
+          <th>Model · relative API cost</th>
           <th class="num">Requests</th>
           <th class="num">Failed</th>
           <th class="num">{UNCACHED_INPUT_LABEL}</th>
@@ -67,7 +69,14 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
           {(d) => (
             <>
               <tr class="group-row">
-                <td colSpan={2}>{periodLabel(d.key, props.period)}</td>
+                <td colSpan={2}>
+                  <div class="period-summary">
+                    {periodLabel(d.key, props.period)}
+                    <span class="period-scale" aria-hidden="true">
+                      <span style={{ width: maxCost() ? `${100 * d.total.costUsd / maxCost()}%` : '0%' }} />
+                    </span>
+                  </div>
+                </td>
                 <CountCells c={d.total} />
               </tr>
               <For each={d.rows}>

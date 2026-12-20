@@ -105,11 +105,11 @@ export function SettingRow(props: { label: string; help?: string; nested?: boole
 }
 
 /** One titled card of related settings rows. */
-export function SettingsGroup(props: { title?: string; children: JSX.Element }) {
+export function SettingsGroup(props: { title?: JSX.Element; children: JSX.Element }) {
   return (
     <section class="card settings-group">
       <Show when={props.title}>
-        <h2 class="card-title">{props.title}</h2>
+        <h2 class="card-title settings-heading">{props.title}</h2>
       </Show>
       {props.children}
     </section>

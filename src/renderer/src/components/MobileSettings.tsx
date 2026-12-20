@@ -7,6 +7,7 @@ import { settings, updateSettings } from '../store';
 import { MobilePairingQr } from './MobilePairingQr';
 import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
 
+const SAMPLE_LEFT = 72;
 const STATUS_REFRESH_MS = 2_000;
 const pairedDate = (date: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 'medium' }).format(date);
 const transportLabel: Record<MobileTransport, string> = { tailcat: 'Tailcat', tailscale: 'Tailscale', simulator: 'Simulator' };
@@ -56,65 +57,79 @@ export function MobileSettings() {
   });
 
   return (
-    <SettingsGroup title="iPhone companion">
-      <SettingRow label="Mobile access" help={status()?.url ? 'Disabling access revokes all paired phones and pairing codes.' : 'Share quota and Activity Overview with your iPhone.'}>
-        <button type="button" class="btn" disabled={busy() || status.loading} onClick={() => void run(async () => {
-          mutate(await window.api.mobileEnable(!status()?.url));
-        })}>{status()?.url ? 'Disable' : 'Enable'}</button>
-      </SettingRow>
-      <SettingRow label="Live Activity relay URL" help={`HTTPS endpoint that signs Apple Push updates for iPhone Live Activities. Defaults to ${DEFAULT_ACTIVITY_RELAY_URL}.`}>
-        <input class="input origin-field" type="url" aria-label="Live Activity relay URL" placeholder={DEFAULT_ACTIVITY_RELAY_URL}
-          value={relayUrl()} onInput={(event) => setEditedRelayUrl(event.currentTarget.value)} />
-        <button type="button" class="btn" disabled={busy() || !relayDirty()} onClick={() => saveRelayUrl(relayUrl())}>Save</button>
-        <Show when={savedRelayUrl() !== DEFAULT_ACTIVITY_RELAY_URL}>
-          <button type="button" class="btn ghost" disabled={busy()} onClick={() => saveRelayUrl('')}>Reset</button>
-        </Show>
-      </SettingRow>
-      <Show when={status()?.url}>{(url) => <>
-        <SettingRow label="Local network" help={status()?.lanError ?? (status()?.lan?.discoverable === false
-          ? 'iPhones on this network reach Spillway at its saved addresses. Network discovery is unavailable.'
-          : 'iPhones on this network connect directly, and use Tailcat or Tailscale elsewhere.')}>
-          <span class="secondary" role="status">{status()?.lan ? 'On' : 'Off'}</span>
+    <>
+      <SettingsGroup title="iPhone companion">
+        <SettingRow label="Mobile access" help={status()?.url ? 'Disabling access revokes all paired phones and pairing codes.' : 'Share quota and Activity Overview with your iPhone.'}>
+          <button type="button" class="btn" disabled={busy() || status.loading} onClick={() => void run(async () => {
+            mutate(await window.api.mobileEnable(!status()?.url));
+          })}>{status()?.url ? 'Disable' : 'Enable'}</button>
         </SettingRow>
-        <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>
-          <Show when={status()?.tailcatReady} fallback={
-            <button type="button" class="btn" disabled={busy() || status()?.tailcatStarting} onClick={() => void run(async () => {
-              mutate(await window.api.mobileRetryTailcat());
-            })}>{status()?.tailcatStarting ? 'Starting Tailcat…' : 'Start Tailcat'}</button>
-          }>
-            <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
-              setQr(await window.api.mobilePairingCode('tailcat'));
-            })}>Show Tailcat QR code</button>
+        <Show when={!status()?.url && !status.loading}>
+          <div class="mobile-example">
+            <span class="badge compact">Example</span>
+            <span>5-hour quota left</span>
+            <meter class="capture-meter" aria-label="Example quota left" value={SAMPLE_LEFT} max={100} />
+            <strong>{SAMPLE_LEFT}%</strong>
+          </div>
+        </Show>
+      </SettingsGroup>
+      <SettingsGroup title="Live Activity">
+        <SettingRow label="Live Activity relay URL" help={`HTTPS endpoint that signs Apple Push updates for iPhone Live Activities. Defaults to ${DEFAULT_ACTIVITY_RELAY_URL}.`}>
+          <input class="input origin-field" type="url" aria-label="Live Activity relay URL" placeholder={DEFAULT_ACTIVITY_RELAY_URL}
+            value={relayUrl()} onInput={(event) => setEditedRelayUrl(event.currentTarget.value)} />
+          <button type="button" class="btn" disabled={busy() || !relayDirty()} onClick={() => saveRelayUrl(relayUrl())}>Save</button>
+          <Show when={savedRelayUrl() !== DEFAULT_ACTIVITY_RELAY_URL}>
+            <button type="button" class="btn ghost" disabled={busy()} onClick={() => saveRelayUrl('')}>Reset</button>
           </Show>
         </SettingRow>
-        <SettingRow label="Tailscale" help="Connect both devices to your tailnet. Run the Serve command to make Spillway reachable.">
-          <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
-            await window.api.copyText(`tailscale serve --bg --https=${MOBILE_TAILSCALE_PORT} ${url()}`);
-            setMessage({ error: false, text: 'Tailscale Serve command copied.' });
-          })}>Copy Serve command</button>
-        </SettingRow>
-        <SettingRow label="Tailscale HTTPS address">
-          <input class="input origin-field" type="url" aria-label="Tailscale HTTPS address" placeholder={`https://machine.tailnet.ts.net:${MOBILE_TAILSCALE_PORT}`} value={address()} onInput={(event) => setEditedAddress(event.currentTarget.value)} />
-          <button type="button" class="btn icon-btn" title="Show Tailscale QR code" aria-label="Show Tailscale QR code" disabled={busy() || !address().trim()} onClick={() => void run(async () => {
-            setQr(await window.api.mobilePairingCode('tailscale', address().trim()));
-          })}><QrCode size="1em" aria-hidden="true" /></button>
-        </SettingRow>
-        <Show when={status()?.simulatorPairing}>{(code) => (
-          <SettingRow label="iPhone Simulator" help="Connect to this demo desktop on the same Mac.">
-            <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy simulator code</button>
+      </SettingsGroup>
+      <Show when={status()?.url}>{(url) => (
+        <SettingsGroup title="Connections">
+          <SettingRow label="Local network" help={status()?.lanError ?? (status()?.lan?.discoverable === false
+            ? 'iPhones on this network reach Spillway at its saved addresses. Network discovery is unavailable.'
+            : 'iPhones on this network connect directly, and use Tailcat or Tailscale elsewhere.')}>
+            <span class="secondary" role="status">{status()?.lan ? 'On' : 'Off'}</span>
           </SettingRow>
-        )}</Show>
-        <For each={status()?.phones}>{(phone) => (
-          <SettingRow label={phone.transport === 'simulator' ? 'Paired iPhone Simulator' : 'Paired iPhone'} help={`${transportLabel[phone.transport]} · ${pairedDate(phone.pairedAt)}`}>
-            <button type="button" class="btn" disabled={busy()} onClick={() => revoke(phone.id)} aria-label={`Revoke iPhone paired at ${pairedDate(phone.pairedAt)}`}>Revoke</button>
+          <SettingRow label="Tailcat" help={status()?.tailcatError ?? 'Pair without installing Tailscale or signing in.'}>
+            <Show when={status()?.tailcatReady} fallback={
+              <button type="button" class="btn" disabled={busy() || status()?.tailcatStarting} onClick={() => void run(async () => {
+                mutate(await window.api.mobileRetryTailcat());
+              })}>{status()?.tailcatStarting ? 'Starting Tailcat…' : 'Start Tailcat'}</button>
+            }>
+              <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
+                setQr(await window.api.mobilePairingCode('tailcat'));
+              })}>Show Tailcat QR code</button>
+            </Show>
           </SettingRow>
-        )}</For>
-        <Show when={status()?.legacyAccess}>
-          <SettingRow label="Older pairings" help="These phones share one key. Revoke it to disconnect them all.">
-            <button type="button" class="btn" disabled={busy()} onClick={() => revoke(null)}>Revoke older pairings</button>
+          <SettingRow label="Tailscale" help="Connect both devices to your tailnet. Run the Serve command to make Spillway reachable.">
+            <button type="button" class="btn" disabled={busy()} onClick={() => void run(async () => {
+              await window.api.copyText(`tailscale serve --bg --https=${MOBILE_TAILSCALE_PORT} ${url()}`);
+              setMessage({ error: false, text: 'Tailscale Serve command copied.' });
+            })}>Copy Serve command</button>
           </SettingRow>
-        </Show>
-      </>}</Show>
+          <SettingRow label="Tailscale HTTPS address">
+            <input class="input origin-field" type="url" aria-label="Tailscale HTTPS address" placeholder={`https://machine.tailnet.ts.net:${MOBILE_TAILSCALE_PORT}`} value={address()} onInput={(event) => setEditedAddress(event.currentTarget.value)} />
+            <button type="button" class="btn icon-btn" title="Show Tailscale QR code" aria-label="Show Tailscale QR code" disabled={busy() || !address().trim()} onClick={() => void run(async () => {
+              setQr(await window.api.mobilePairingCode('tailscale', address().trim()));
+            })}><QrCode size="1em" aria-hidden="true" /></button>
+          </SettingRow>
+          <Show when={status()?.simulatorPairing}>{(code) => (
+            <SettingRow label="iPhone Simulator" help="Connect to this demo desktop on the same Mac.">
+              <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(code()))}>Copy simulator code</button>
+            </SettingRow>
+          )}</Show>
+          <For each={status()?.phones}>{(phone) => (
+            <SettingRow label={phone.transport === 'simulator' ? 'Paired iPhone Simulator' : 'Paired iPhone'} help={`${transportLabel[phone.transport]} · ${pairedDate(phone.pairedAt)}`}>
+              <button type="button" class="btn" disabled={busy()} onClick={() => revoke(phone.id)} aria-label={`Revoke iPhone paired at ${pairedDate(phone.pairedAt)}`}>Revoke</button>
+            </SettingRow>
+          )}</For>
+          <Show when={status()?.legacyAccess}>
+            <SettingRow label="Older pairings" help="These phones share one key. Revoke it to disconnect them all.">
+              <button type="button" class="btn" disabled={busy()} onClick={() => revoke(null)}>Revoke older pairings</button>
+            </SettingRow>
+          </Show>
+        </SettingsGroup>
+      )}</Show>
       <Show when={qr()}>{(pending) => (
         <Dialog class="mobile-pairing-dialog" title="Pair Spillway on iPhone" onClose={() => setQr(undefined)} actions={<>
           <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(pending().code))}>Copy code</button>
@@ -126,6 +141,6 @@ export function MobileSettings() {
         </Dialog>
       )}</Show>
       <Show when={!qr() && message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
-    </SettingsGroup>
+    </>
   );
 }

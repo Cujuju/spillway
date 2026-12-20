@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ setHostRuntime({
 });
 vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken } = await import('./settingsStore');
 
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
@@ -46,6 +46,19 @@ it('keeps the saved theme in memory when writing a new selection fails', () => {
 });
 
 describe('secrets', () => {
+  it.skipIf(process.platform === 'win32')('keeps secrets private on creation, reload, and mutation', async () => {
+    const privateMode = 0o600;
+    const permissionBits = 0o777;
+    const mode = () => statSync(secretsFile).mode & permissionBits;
+    await loadSecrets();
+    expect(mode()).toBe(privateMode);
+    chmodSync(secretsFile, 0o644);
+    await loadSecrets();
+    expect(mode()).toBe(privateMode);
+    await regenerateClientApiKey();
+    expect(mode()).toBe(privateMode);
+  });
+
   it('preserves main-only destination credentials across reload and concurrent key changes', async () => {
     const initial = await loadSecrets();
     await Promise.all([setClickHouseCredentials({ username: 'export-user', password: 'export-secret' }), regenerateClientApiKey()]);
@@ -66,6 +79,18 @@ describe('secrets', () => {
     expect(loaded.clientApiKey).toBe('old-client');
     expect(loaded.databaseKey).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.parse(readFileSync(secretsFile, 'utf8'))).toEqual(loaded);
+  });
+
+  it('creates, preserves, and rotates the web access token across reloads', async () => {
+    await loadSecrets();
+    const first = await ensureWebAccessToken();
+    expect(first).not.toBe('');
+    expect(await ensureWebAccessToken()).toBe(first);
+    expect((await loadSecrets()).webAccessToken).toBe(first);
+
+    const rotated = await rotateWebAccessToken();
+    expect(rotated).not.toBe(first);
+    expect((await loadSecrets()).webAccessToken).toBe(rotated);
   });
 });
 

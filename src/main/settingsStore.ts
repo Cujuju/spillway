@@ -35,10 +35,13 @@ interface Secrets {
   mobileTailcat?: Record<string, unknown>;
   /** LAN listener certificate and key (`mobile/transport/lan.go`); its pin is in every pairing code. */
   mobileLan?: Record<string, unknown>;
+  /** Bearer/session login token for the headless web UI server. */
+  webAccessToken?: string;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
 
 const SECRET_BYTES = 32;
+const PRIVATE_FILE_MODE = 0o600;
 
 /** Write-then-rename so a crash mid-write never leaves a truncated file. */
 export function writeFileAtomic(file: string, data: string | Buffer, options?: { mode?: number }): void {
@@ -135,6 +138,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
+      ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
       ...(clickhouse ? { clickhouse } : {}),
     },
     // Files from older versions lack later keys; they get them and are rewritten.
@@ -184,8 +188,15 @@ export async function loadSecrets(recover?: SecretsRecovery): Promise<Secrets> {
   }
   secrets = decoded?.value ?? { clientApiKey: newSecret(), managementKey: newSecret(), databaseKey: newDatabaseKey() };
   // Rewrite when new, stored as plain text, or encrypted under a rotated key.
-  if (!decoded || decoded.reEncrypt) writeFileAtomic(file, await encode(secrets));
+  if (!decoded || decoded.reEncrypt) writeFileAtomic(file, await encode(secrets), { mode: PRIVATE_FILE_MODE });
+  else if (process.platform !== 'win32') chmodSync(file, PRIVATE_FILE_MODE);
   return secrets;
+}
+
+/** Reads the daemon's current token without making any changes to its profile. */
+export async function readWebAccessToken(): Promise<string | undefined> {
+  const { value } = await decode(readFileSync(appPaths.secretsFile));
+  return value.webAccessToken;
 }
 
 export function getSecrets(): Secrets {
@@ -197,7 +208,7 @@ let secretWrites = Promise.resolve();
 function mutateSecrets(change: (value: Secrets) => Secrets): Promise<void> {
   const operation = secretWrites.then(async () => {
     const next = change(getSecrets());
-    writeFileAtomic(appPaths.secretsFile, await encode(next));
+    writeFileAtomic(appPaths.secretsFile, await encode(next), { mode: PRIVATE_FILE_MODE });
     secrets = next;
   });
   secretWrites = operation.catch(() => { /* The caller receives the failure; later writes may still succeed. */ });
@@ -244,4 +255,18 @@ export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promis
 
 export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> {
   return mutateSecrets((value) => ({ ...value, mobileLan }));
+}
+
+export async function ensureWebAccessToken(): Promise<string> {
+  const existing = getSecrets().webAccessToken;
+  if (existing) return existing;
+  const token = newSecret();
+  await mutateSecrets((value) => (value.webAccessToken ? value : { ...value, webAccessToken: token }));
+  return getSecrets().webAccessToken!;
+}
+
+export async function rotateWebAccessToken(): Promise<string> {
+  const token = newSecret();
+  await mutateSecrets((value) => ({ ...value, webAccessToken: token }));
+  return token;
 }

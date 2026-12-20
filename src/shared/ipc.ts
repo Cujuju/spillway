@@ -97,6 +97,8 @@ export interface DesktopApi {
   traceAttempts(query: TraceAttemptQuery): Promise<TraceAttemptPage>;
   platform: string;
   noticeOverlaySupported: boolean;
+  /** True when running in a browser against the headless web server instead of Electron. */
+  isWeb?: boolean;
   /** OS clock setting (src/shared/timeFormat.ts). */
   hourCycle: HourCycle;
 

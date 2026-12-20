@@ -116,7 +116,7 @@ describe('headless runtime dependencies', () => {
       }
     }
 
-    for (const entry of ['coreServices.ts', 'rpcHandlers.ts', 'nodeRuntime.ts']) {
+    for (const entry of ['coreServices.ts', 'rpcHandlers.ts', 'nodeRuntime.ts', 'webServer.ts', 'headless.ts']) {
       await visit(path.join(import.meta.dirname, entry), []);
     }
     expect(electronImports).toEqual([]);

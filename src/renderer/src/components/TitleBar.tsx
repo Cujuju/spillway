@@ -13,8 +13,8 @@ export function TitleBar() {
     <header class="titlebar">
       <img class="titlebar-icon" src="./icon.png" srcset="./icon.png 1x, ./icon@2x.png 2x" alt="" />
       <span class="titlebar-title">{APP_NAME.toUpperCase()}</span>
-      {/* macOS draws native traffic lights instead. */}
-      <Show when={window.api.platform !== 'darwin'}>
+      {/* macOS draws native traffic lights; browser mode has no desktop window chrome. */}
+      <Show when={window.api.platform !== 'darwin' && !window.api.isWeb}>
         <div class="titlebar-controls">
           <button class="titlebar-btn" title="Minimize" onClick={() => window.api.windowMinimize()}>
             <Minus size={ICON_PX} />

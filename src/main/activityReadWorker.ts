@@ -35,7 +35,7 @@ const methods = {
   traceAttempts: (q: Parameters<ActivityLog['traceAttempts']>[0]) => log.traceAttempts(q),
   archiveStorage: () => log.archiveStorage(),
   databaseSpace: () => log.databaseSpace(),
-  close: () => { log.close(); },
+  close: () => (history ?? log).close(),
 } satisfies Record<import('./historyService').ReadMethod, unknown> & Record<string, unknown>;
 
 let queue = Promise.resolve();

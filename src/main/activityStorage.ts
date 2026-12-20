@@ -4,7 +4,7 @@ import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir,
 import path from 'node:path';
 
 export const ACTIVITY_FILES = {
-  database: 'activity.db', legacy: 'activity', history: 'usage-history.json',
+  database: 'activity.db', historyCache: 'history-cache.db', legacy: 'activity', history: 'usage-history.json',
   summaries: 'window-summaries.json', observed: 'observed-spans.json', resetCredits: 'reset-credits.jsonl', proxy: 'proxy',
 } as const;
 const CAPTURE_FILES = ['captures.db', 'proxy.log', 'proxy.prev.log', 'proxy.err.log', 'proxy.err.prev.log', 'supervisor.log', 'supervisor.prev.log'];
@@ -34,7 +34,8 @@ function validLocation(location: Location | null): boolean {
 
 /** Only Spillway's growing data is movable. Profile and proxy configuration keep their original paths. */
 async function storageEntries(directory: string): Promise<string[]> {
-  const files = (await readdir(directory)).filter((name) => DATABASE_FILES.test(name)
+  const cacheFiles = ['', '-wal', '-shm'].map(suffix => ACTIVITY_FILES.historyCache + suffix);
+  const files = (await readdir(directory)).filter((name) => DATABASE_FILES.test(name) || cacheFiles.includes(name)
     || name === ACTIVITY_FILES.legacy || name === ACTIVITY_FILES.history || name === ACTIVITY_FILES.summaries || name === ACTIVITY_FILES.observed || name === ACTIVITY_FILES.resetCredits);
   const proxy = path.join(directory, ACTIVITY_FILES.proxy);
   const stat = await statOptional(proxy);

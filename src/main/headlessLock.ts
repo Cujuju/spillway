@@ -1,9 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const LOCK_NAME = 'headless.lock';
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
+const PROC_STAT_START_TIME_INDEX = 22 - 3; // The suffix after comm starts at field 3.
+const heldLocks = new Map<string, string>();
 
 export class HeadlessProfileInUseError extends Error {
   constructor(pid: number) {
@@ -32,6 +34,31 @@ function removeOwner(lock: string, owner: string): void {
   removeEmptyLock(lock);
 }
 
+function readProcessStartTime(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const commEnd = stat.lastIndexOf(')');
+    if (commEnd === -1) return null;
+    const startTime = stat.slice(commEnd + 1).trimStart().split(/\s+/)[PROC_STAT_START_TIME_INDEX];
+    return startTime && /^\d+$/.test(startTime) ? startTime : null;
+  } catch {
+    return null;
+  }
+}
+
+function isOwnerAlive(pid: number, startTime: unknown): boolean {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if (errorCode(error) === 'ESRCH') return false;
+    if (errorCode(error) !== 'EPERM') throw error;
+  }
+  if (typeof startTime !== 'string') return true;
+  const currentStartTime = readProcessStartTime(pid);
+  return currentStartTime === null || currentStartTime === startTime;
+}
+
 function reclaimLock(lock: string): void {
   let owner: string | undefined;
   let record: string;
@@ -46,31 +73,30 @@ function reclaimLock(lock: string): void {
     throw error;
   }
 
-  const pid: unknown = (JSON.parse(record) as { pid?: unknown } | null)?.pid;
+  const { pid, startTime } = (JSON.parse(record) as { pid?: unknown; startTime?: unknown } | null) ?? {};
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) {
     throw new Error(`Invalid headless profile lock at ${lock}`);
   }
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    if (errorCode(error) === 'ESRCH') return removeOwner(lock, owner);
-    if (errorCode(error) !== 'EPERM') throw error;
-  }
-  throw new HeadlessProfileInUseError(pid);
+  if (isOwnerAlive(pid, startTime)) throw new HeadlessProfileInUseError(pid);
+  removeOwner(lock, owner);
 }
 
 /** Publishes a populated directory atomically. Unique owner files prevent removal of a replacement lock. */
 export function acquireHeadlessLock(root: string): () => void {
   mkdirSync(root, { recursive: true, mode: PRIVATE_DIR_MODE });
-  const lock = path.join(root, LOCK_NAME);
-  const staged = mkdtempSync(path.join(root, `.${LOCK_NAME}-`));
+  const profile = realpathSync.native(root);
+  const lock = path.join(profile, LOCK_NAME);
+  const pid = process.pid;
+  if (heldLocks.has(lock)) throw new HeadlessProfileInUseError(pid);
+  const staged = mkdtempSync(path.join(profile, `.${LOCK_NAME}-`));
   const owner = `${path.basename(staged)}.json`;
   try {
-    writeFileSync(path.join(staged, owner), JSON.stringify({ pid: process.pid }), { mode: PRIVATE_FILE_MODE });
+    const startTime = readProcessStartTime(pid);
+    writeFileSync(path.join(staged, owner), JSON.stringify({ pid, startTime }), { mode: PRIVATE_FILE_MODE });
     for (;;) {
       try {
         renameSync(staged, lock);
-        return () => removeOwner(lock, owner);
+        break;
       } catch (error) {
         const code = errorCode(error);
         // Windows also reports EPERM when the destination directory already exists.
@@ -83,4 +109,10 @@ export function acquireHeadlessLock(root: string): () => void {
   } finally {
     rmSync(staged, { recursive: true, force: true });
   }
+  heldLocks.set(lock, owner);
+  return () => {
+    if (heldLocks.get(lock) !== owner) return;
+    removeOwner(lock, owner);
+    heldLocks.delete(lock);
+  };
 }

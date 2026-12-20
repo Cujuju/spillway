@@ -35,6 +35,8 @@ interface Secrets {
   mobileTailcat?: Record<string, unknown>;
   /** LAN listener certificate and key (`mobile/transport/lan.go`); its pin is in every pairing code. */
   mobileLan?: Record<string, unknown>;
+  /** Bearer/session login token for the headless web UI server. */
+  webAccessToken?: string;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
 }
 
@@ -135,6 +137,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
+      ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
       ...(clickhouse ? { clickhouse } : {}),
     },
     // Files from older versions lack later keys; they get them and are rewritten.
@@ -244,4 +247,18 @@ export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promis
 
 export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> {
   return mutateSecrets((value) => ({ ...value, mobileLan }));
+}
+
+export async function ensureWebAccessToken(): Promise<string> {
+  const existing = getSecrets().webAccessToken;
+  if (existing) return existing;
+  const token = newSecret();
+  await mutateSecrets((value) => (value.webAccessToken ? value : { ...value, webAccessToken: token }));
+  return getSecrets().webAccessToken!;
+}
+
+export async function rotateWebAccessToken(): Promise<string> {
+  const token = newSecret();
+  await mutateSecrets((value) => ({ ...value, webAccessToken: token }));
+  return token;
 }

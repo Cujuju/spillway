@@ -26,7 +26,7 @@ setHostRuntime({
 });
 vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken } = await import('./settingsStore');
 
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
@@ -66,6 +66,18 @@ describe('secrets', () => {
     expect(loaded.clientApiKey).toBe('old-client');
     expect(loaded.databaseKey).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.parse(readFileSync(secretsFile, 'utf8'))).toEqual(loaded);
+  });
+
+  it('creates, preserves, and rotates the web access token across reloads', async () => {
+    await loadSecrets();
+    const first = await ensureWebAccessToken();
+    expect(first).not.toBe('');
+    expect(await ensureWebAccessToken()).toBe(first);
+    expect((await loadSecrets()).webAccessToken).toBe(first);
+
+    const rotated = await rotateWebAccessToken();
+    expect(rotated).not.toBe(first);
+    expect((await loadSecrets()).webAccessToken).toBe(rotated);
   });
 });
 

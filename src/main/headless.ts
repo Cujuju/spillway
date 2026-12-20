@@ -81,13 +81,20 @@ async function main(): Promise<void> {
   let server: ReturnType<typeof createWebServer>;
   let core: ReturnType<typeof createCoreServices>;
 
-  const shutdown = (reason: string, options: { allowHandoff?: boolean } = {}): Promise<void> => {
+  const shutdown = (reason: string, installOnRestart = false): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     quitting = true;
     shutdownPromise = (async () => {
       console.log(`[headless] shutting down (${reason})`);
-      await server.close();
-      await core.shutdown({ allowHandoff: options.allowHandoff });
+      const allowHandoff = await updater.prepareShutdown(installOnRestart).catch((err) => {
+        console.error('[headless] could not install update during shutdown:', err);
+        return false;
+      });
+      try {
+        await server.close();
+      } finally {
+        await core.shutdown({ allowHandoff });
+      }
     })().catch((err) => {
       console.error('[headless] shutdown error:', err);
     }).finally(() => {
@@ -102,9 +109,9 @@ async function main(): Promise<void> {
     currentVersion: () => runtime.appVersion(),
     updatesDir: appPaths.updatesDir,
     appRoot,
-    autoDownload: () => getSettings().updates.autoInstall !== 'off',
+    installSettings: () => getSettings().updates,
     fetch: (url, init) => runtime.fetch(url, init),
-    onInstallRestart: () => { void shutdown('update-install', { allowHandoff: true }); },
+    onInstallRestart: () => { void shutdown('update-install'); },
   });
 
   const handlers = createRpcHandlers({
@@ -152,6 +159,9 @@ async function main(): Promise<void> {
   onSettingsChange((next, prev) => {
     if (next.updates.autoCheck !== prev.updates.autoCheck) updater.setAutoCheck(next.updates.autoCheck);
     if (next.updates.channel !== prev.updates.channel) void updater.check();
+    if (next.updates.autoInstall !== prev.updates.autoInstall || next.updates.installMinute !== prev.updates.installMinute) {
+      void updater.syncAutoInstall();
+    }
   });
 
   const bound = await server.start();
@@ -161,8 +171,8 @@ async function main(): Promise<void> {
   core.startProxyIfConfigured();
   console.log(`[headless] listening on http://${bound.host}:${bound.port}`);
 
-  process.once('SIGINT', () => { void shutdown('SIGINT'); });
-  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.once('SIGINT', () => { void shutdown('SIGINT', true); });
+  process.once('SIGTERM', () => { void shutdown('SIGTERM', true); });
 }
 
 void main().catch((err) => {

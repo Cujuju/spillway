@@ -24,6 +24,7 @@ cd spillway-headless-linux-x64
 - With `--systemd`, installs `~/.config/systemd/user/spillway-headless.service`, reloads `systemd`, and enables/starts the user service
 
 Override the install root with `--install-dir=/opt/spillway-headless` or `SPILLWAY_INSTALL_DIR`.
+For `--systemd`, choose a path without quotes, backslashes, glob characters, or control characters.
 
 ### Systemd User vs System Service
 
@@ -63,6 +64,13 @@ systemctl --user stop spillway-headless.service
 systemctl --user start spillway-headless.service
 ```
 
+If the daemon uses a custom data directory, point the token command to the same directory with either `--user-data-dir` or `SPILLWAY_DATA_DIR`. For rotation, stop and restart the daemon as shown above.
+
+```bash
+~/.local/share/spillway-headless/current/bin/spillway-headless --user-data-dir=/var/lib/spillway --print-token
+SPILLWAY_DATA_DIR=/var/lib/spillway ~/.local/share/spillway-headless/current/bin/spillway-headless --rotate-token
+```
+
 ## Connecting Remotely
 
 By default Spillway listens on `http://127.0.0.1:47331`.
@@ -84,7 +92,7 @@ All data and configs live under `~/.config/spillway/` (or `SPILLWAY_DATA_DIR` / 
 
 - **Proxy user overlay:** `~/.config/spillway/proxy/config.user.yaml` (or edit providers directly in the web UI under **Providers**).
 - **OAuth credentials:** managed in the web UI under **Accounts** (`~/.config/spillway/proxy/auths/`).
-- **ClickHouse archive upload:** configure under **Settings → Archive → ClickHouse** in the web UI. Antigravity and other captured proxy turns stream to ClickHouse automatically in the background once enabled.
+- **ClickHouse archive upload:** configure under **Settings → Data → ClickHouse** in the web UI. Antigravity and other captured proxy turns stream to ClickHouse automatically in the background once enabled.
 
 ## Self-Updating
 

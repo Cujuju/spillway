@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import {
-  mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_UPDATE_INSTALL_MINUTE, type UpdateInstallMode } from '@shared/settingsSchema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createHeadlessUpdater, detectManagedLayout, headlessManifestName, headlessTarballName,
@@ -39,13 +40,14 @@ function createSymlink(target: string, linkPath: string): void {
   }
 }
 
-function createTarGz(files: Record<string, string>, archivePath: string): string {
+function createTarGz(files: Record<string, string>, archivePath: string, addEntries?: (stage: string) => void): string {
   const stage = makeTempDir('spillway-tar-src-');
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(stage, rel);
     mkdirSync(path.dirname(full), { recursive: true });
     writeFileSync(full, content, 'utf8');
   }
+  addEntries?.(stage);
   const topEntries = Object.keys(files).map((k) => k.split('/')[0]!).filter((v, i, a) => a.indexOf(v) === i);
   execFileSync('tar', ['-czf', archivePath, '-C', stage, ...topEntries]);
   return createHash('sha256').update(readFileSync(archivePath)).digest('hex');
@@ -60,6 +62,7 @@ function mockResponse(body: string | Uint8Array, status = 200): Response {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
@@ -116,56 +119,68 @@ describe('detectManagedLayout', () => {
   });
 });
 
+const BUNDLE = 'spillway-headless-linux-x64';
+const ENTRY_POINT = 'out/headless/index.js';
+const LAUNCHER = 'bin/spillway-headless';
+
+function managedUpdater(
+  autoInstall: UpdateInstallMode = 'off',
+  files: Record<string, string> = { [`${BUNDLE}/${ENTRY_POINT}`]: 'console.log("v1.2.0");\n', [`${BUNDLE}/${LAUNCHER}`]: '#!/usr/bin/env bash\n' },
+  addEntries?: (stage: string) => void,
+) {
+  const { privatePem, publicPem } = makeKeyPair();
+  const installRoot = makeTempDir('spillway-install-');
+  const oldRelease = path.join(installRoot, 'releases', 'v1.0.0');
+  mkdirSync(oldRelease, { recursive: true });
+  const currentLink = path.join(installRoot, 'current');
+  createSymlink(path.join('releases', 'v1.0.0'), currentLink);
+
+  const updatesDir = makeTempDir('spillway-updates-');
+  const archiveDir = makeTempDir('spillway-archive-');
+  const assetName = headlessTarballName('x64');
+  const manifestName = headlessManifestName('x64');
+  const tarballPath = path.join(archiveDir, assetName);
+  const sha256 = createTarGz(files, tarballPath, addEntries);
+  const manifest = signHeadlessManifest({ version: '1.2.0', tag: 'v1.2.0', asset: assetName, sha256 }, privatePem);
+  const tarballBytes = readFileSync(tarballPath);
+
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.endsWith('/releases/latest')) {
+      return mockResponse(JSON.stringify({
+        tag_name: 'v1.2.0',
+        draft: false,
+        prerelease: false,
+        assets: [
+          { name: manifestName, browser_download_url: `https://example.invalid/${manifestName}` },
+          { name: assetName, browser_download_url: `https://example.invalid/${assetName}` },
+        ],
+      }));
+    }
+    if (url.endsWith(`/${manifestName}`)) return mockResponse(JSON.stringify(manifest));
+    if (url.endsWith(`/${assetName}`)) return mockResponse(tarballBytes);
+    return mockResponse('not found', 404);
+  });
+
+  const onInstallRestart = vi.fn();
+  const settings = { autoInstall, installMinute: DEFAULT_UPDATE_INSTALL_MINUTE };
+  const updater = createHeadlessUpdater({
+    publicKey: publicPem,
+    channel: () => 'stable',
+    currentVersion: () => '1.0.0',
+    updatesDir,
+    appRoot: oldRelease,
+    arch: 'x64',
+    fetch: fetchMock,
+    installSettings: () => settings,
+    onInstallRestart,
+  });
+  const newRelease = path.join(installRoot, 'releases', 'v1.2.0');
+  return { updater, settings, currentLink, oldRelease, newRelease, onInstallRestart };
+}
+
 describe('createHeadlessUpdater', () => {
-  it('checks, downloads, verifies, atomically swaps current symlink, and invokes onInstallRestart', async () => {
-    const { privatePem, publicPem } = makeKeyPair();
-    const installRoot = makeTempDir('spillway-install-');
-    const oldRelease = path.join(installRoot, 'releases', 'v1.0.0');
-    mkdirSync(oldRelease, { recursive: true });
-    const currentLink = path.join(installRoot, 'current');
-    createSymlink(path.join('releases', 'v1.0.0'), currentLink);
-
-    const updatesDir = makeTempDir('spillway-updates-');
-    const archiveDir = makeTempDir('spillway-archive-');
-    const assetName = headlessTarballName('x64');
-    const manifestName = headlessManifestName('x64');
-    const tarballPath = path.join(archiveDir, assetName);
-    const sha256 = createTarGz({
-      'spillway-headless-linux-x64/out/headless/index.js': 'console.log("v1.2.0");\n',
-      'spillway-headless-linux-x64/bin/spillway-headless': '#!/usr/bin/env bash\n',
-    }, tarballPath);
-    const manifest = signHeadlessManifest({ version: '1.2.0', tag: 'v1.2.0', asset: assetName, sha256 }, privatePem);
-    const tarballBytes = readFileSync(tarballPath);
-
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url.endsWith('/releases/latest')) {
-        return mockResponse(JSON.stringify({
-          tag_name: 'v1.2.0',
-          draft: false,
-          prerelease: false,
-          assets: [
-            { name: manifestName, browser_download_url: `https://example.invalid/${manifestName}` },
-            { name: assetName, browser_download_url: `https://example.invalid/${assetName}` },
-          ],
-        }));
-      }
-      if (url.endsWith(`/${manifestName}`)) return mockResponse(JSON.stringify(manifest));
-      if (url.endsWith(`/${assetName}`)) return mockResponse(tarballBytes);
-      return mockResponse('not found', 404);
-    });
-
-    const onInstallRestart = vi.fn();
-    const updater = createHeadlessUpdater({
-      publicKey: publicPem,
-      channel: () => 'stable',
-      currentVersion: () => '1.0.0',
-      updatesDir,
-      appRoot: oldRelease,
-      arch: 'x64',
-      fetch: fetchMock,
-      onInstallRestart,
-    });
-
+  it('leaves updates available in off mode and supports manual download and install', async () => {
+    const { updater, newRelease, currentLink, onInstallRestart } = managedUpdater();
     await updater.check();
     expect(updater.status()).toEqual({ state: 'available', version: '1.2.0', nightly: false });
 
@@ -173,10 +188,80 @@ describe('createHeadlessUpdater', () => {
     expect(updater.status()).toEqual({ state: 'ready', version: '1.2.0', nightly: false });
 
     await updater.quitAndInstall();
-    const newReleaseDir = path.join(installRoot, 'releases', 'v1.2.0');
-    expect(readFileSync(path.join(newReleaseDir, 'out', 'headless', 'index.js'), 'utf8')).toContain('v1.2.0');
-    expect(realpathSync(currentLink)).toBe(realpathSync(newReleaseDir));
+    expect(readFileSync(path.join(newRelease, ENTRY_POINT), 'utf8')).toContain('v1.2.0');
+    expect(realpathSync(currentLink)).toBe(realpathSync(newRelease));
     expect(onInstallRestart).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs immediately when the download is ready in now mode', async () => {
+    const { updater, newRelease, currentLink, onInstallRestart } = managedUpdater('now');
+    await updater.check();
+    expect(realpathSync(currentLink)).toBe(realpathSync(newRelease));
+    expect(onInstallRestart).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs at the configured local minute in scheduled mode', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date(2026, 10, 6, 2, 59, 59));
+    const { updater, newRelease, currentLink, oldRelease, onInstallRestart } = managedUpdater('scheduled');
+    await updater.check();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(updater.status().state).toBe('ready');
+    expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
+    expect(onInstallRestart).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await updater.prepareShutdown(false)).toBe(true);
+    expect(realpathSync(currentLink)).toBe(realpathSync(newRelease));
+    expect(onInstallRestart).toHaveBeenCalledOnce();
+  });
+
+  it('cancels the scheduled install when auto-install is turned off', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date(2026, 10, 6, 2, 59, 59));
+    const { updater, settings, onInstallRestart } = managedUpdater('scheduled');
+    await updater.check();
+    settings.autoInstall = 'off';
+    await updater.syncAutoInstall();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(onInstallRestart).not.toHaveBeenCalled();
+  });
+
+  it.each(['restart', 'off'] as const)('prepares handoff on a signal only in restart mode (%s)', async (mode) => {
+    const { updater, newRelease, currentLink, oldRelease, onInstallRestart } = managedUpdater(mode);
+    await updater.check();
+    if (mode === 'off') await updater.download();
+    expect(updater.status().state).toBe('ready');
+    expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
+
+    expect(await updater.prepareShutdown(true)).toBe(mode === 'restart');
+    expect(realpathSync(currentLink)).toBe(realpathSync(mode === 'restart' ? newRelease : oldRelease));
+    expect(onInstallRestart).not.toHaveBeenCalled();
+  });
+
+  it.each(['symlink', 'hardlink'] as const)('rejects an archive containing a %s', async (type) => {
+    const files = { [`${BUNDLE}/${ENTRY_POINT}`]: 'entry', [`${BUNDLE}/${LAUNCHER}`]: 'launcher' };
+    const { updater, currentLink, oldRelease, onInstallRestart } = managedUpdater('off', files, (stage) => {
+      const target = path.join(stage, BUNDLE, LAUNCHER);
+      const link = path.join(stage, BUNDLE, 'bin', 'link');
+      if (type === 'symlink') symlinkSync('spillway-headless', link, 'file');
+      else linkSync(target, link);
+    });
+    await updater.check();
+    await updater.download();
+    await expect(updater.quitAndInstall()).rejects.toThrow(/unsupported tar entry type/i);
+    expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
+    expect(onInstallRestart).not.toHaveBeenCalled();
+  });
+
+  it.each([ENTRY_POINT, LAUNCHER])('rejects an archive missing %s', async (missing) => {
+    const present = missing === ENTRY_POINT ? LAUNCHER : ENTRY_POINT;
+    const { updater, currentLink, oldRelease } = managedUpdater('off', { [`${BUNDLE}/${present}`]: 'ok' });
+    await updater.check();
+    await updater.download();
+    await expect(updater.quitAndInstall()).rejects.toThrow(`missing required file: ${missing}`);
+    expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
   });
 
   it('rejects quitAndInstall when not running in a managed release layout', async () => {

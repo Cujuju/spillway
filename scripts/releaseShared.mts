@@ -41,10 +41,6 @@ export function releaseView(tag: string): ReleaseView | null {
 }
 
 export const linuxAppImageName = (version: string): string => `${APP_NAME}-${version}-x86_64.AppImage`;
-export const linuxHeadlessTarballName = (arch: string): string => `spillway-headless-linux-${arch}.tar.gz`;
-export const linuxHeadlessManifestName = (arch: string): string => `update-headless-linux-${arch}.json`;
-export const linuxHeadlessFiles = (): string[] =>
-  RELEASE_ARCHS.linux.flatMap((arch) => [linuxHeadlessTarballName(arch), linuxHeadlessManifestName(arch)]);
 
 export function updateSource(platform: string, arch: string, version: string): string {
   if (platform === 'win32') return `${APP_NAME}-Setup-${version}.exe`;

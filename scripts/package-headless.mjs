@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const PUBLIC_KEY_FILE = path.join(ROOT, 'resources', 'update-public-key.pem');
 const EXECUTABLE_MODE = 0o755;
+const SUPPORTED_ARCHS = ['x64', 'arm64'];
 
 function parseArgs(argv) {
   let arch = 'x64';
@@ -24,9 +25,10 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--require-proxy') requireProxy = true;
     else if (arg === '--skip-build') skipBuild = true;
-    else if (arg === '--arch' && argv[i + 1]) arch = argv[++i];
+    else if (arg === '--arch') arch = argv[++i];
     else if (arg.startsWith('--arch=')) arch = arg.slice('--arch='.length);
   }
+  if (!SUPPORTED_ARCHS.includes(arch)) throw new Error(`--arch must be one of: ${SUPPORTED_ARCHS.join(', ')}`);
   return { arch, requireProxy, skipBuild };
 }
 
@@ -67,6 +69,9 @@ Wants=network-online.target
 Type=simple
 EnvironmentFile=-%h/.config/spillway/headless.env
 ExecStart=%h/.local/share/spillway-headless/current/bin/spillway-headless
+# Preserve detached cli-proxy-api across supervisor restarts during proxy.handoff.
+# On normal SIGTERM, headless.ts stops the proxy.
+KillMode=process
 Restart=always
 RestartSec=2
 
@@ -92,6 +97,19 @@ for arg in "$@"; do
 done
 
 SCRIPT_DIR="$(cd -P "$(dirname "\${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
+mkdir -p -- "$INSTALL_ROOT"
+[[ "$INSTALL_ROOT" == /* ]] || INSTALL_ROOT="./$INSTALL_ROOT"
+INSTALL_ROOT="$(cd -P -- "$INSTALL_ROOT" && printf '%s/' "$PWD")"
+INSTALL_ROOT="\${INSTALL_ROOT%/}"
+if [ "$ENABLE_SYSTEMD" -eq 1 ]; then
+  # systemd rejects quotes, backslashes, globs, and control characters in ExecStart paths.
+  case "$INSTALL_ROOT" in
+    *[[:cntrl:]]*|*'\\'*|*'"'*|*"'"*|*'*'*|*'?'*|*'['*)
+      echo "systemd cannot use this install path: $INSTALL_ROOT" >&2
+      exit 1
+      ;;
+  esac
+fi
 RELEASES_DIR="$INSTALL_ROOT/releases"
 TARGET_DIR="$RELEASES_DIR/v$VERSION"
 STAGING_DIR="$RELEASES_DIR/.staging-$VERSION-$$"
@@ -112,7 +130,14 @@ echo "Active symlink: $INSTALL_ROOT/current -> releases/v$VERSION"
 if [ "$ENABLE_SYSTEMD" -eq 1 ]; then
   UNIT_DIR="$HOME/.config/systemd/user"
   mkdir -p "$UNIT_DIR"
-  cp "$INSTALL_ROOT/current/systemd/spillway-headless.service" "$UNIT_DIR/spillway-headless.service"
+  EXEC_PATH="$INSTALL_ROOT/current/bin/spillway-headless"
+  EXEC_PATH=\${EXEC_PATH//%/%%}
+  while IFS= read -r line; do
+    case "$line" in
+      ExecStart=*) printf 'ExecStart="%s"\\n' "$EXEC_PATH" ;;
+      *) printf '%s\\n' "$line" ;;
+    esac
+  done < "$TARGET_DIR/systemd/spillway-headless.service" > "$UNIT_DIR/spillway-headless.service"
   systemctl --user daemon-reload
   systemctl --user enable --now spillway-headless.service
   systemctl --user restart spillway-headless.service
@@ -132,8 +157,7 @@ function stageSqlite(stageDir, arch) {
   mkdirSync(pkgDst, { recursive: true });
   copyFileSync(path.join(pkgSrc, 'package.json'), path.join(pkgDst, 'package.json'));
   cpSync(path.join(pkgSrc, 'lib'), path.join(pkgDst, 'lib'), { recursive: true });
-  const licenseFile = path.join(pkgSrc, 'LICENSE');
-  if (existsSync(licenseFile)) copyFileSync(licenseFile, path.join(pkgDst, 'LICENSE'));
+  copyLicense(path.join(pkgSrc, 'LICENSE'), path.join(pkgDst, 'LICENSE'), 'pnpm install --frozen-lockfile');
 
   const prebuildsDst = path.join(pkgDst, 'prebuilds');
   let copiedPrebuild = false;
@@ -177,19 +201,37 @@ function readSigningKey(raw) {
   return trimmed.includes('BEGIN ') ? trimmed : readFileSync(trimmed, 'utf8');
 }
 
+function copyLicense(source, destination, fix) {
+  if (!existsSync(source)) throw new Error(`Missing license notice: ${source}. Run ${fix}.`);
+  copyFileSync(source, destination);
+}
+
+function stageLicenses(stageDir, proxyDir, hasProxy) {
+  const dest = path.join(stageDir, 'licenses');
+  mkdirSync(dest, { recursive: true });
+  copyLicense(path.join(ROOT, 'LICENSE'), path.join(dest, 'Spillway.txt'), 'git restore LICENSE');
+  const icons = 'src/renderer/src/assets/providers/LICENSE';
+  copyLicense(path.join(ROOT, icons), path.join(dest, 'LobeHub-Icons.txt'), `git restore ${icons}`);
+  for (const bundle of ['main', 'preload', 'renderer', 'headless']) {
+    const name = `npm-${bundle}.txt`;
+    copyLicense(path.join(ROOT, 'out', 'licenses', name), path.join(dest, name), 'pnpm build');
+  }
+  if (!hasProxy) return;
+  const fix = 'pnpm proxy:build for this target';
+  copyLicense(path.join(proxyDir, 'LICENSE'), path.join(dest, 'CLIProxyAPI.txt'), fix);
+  const goLicenses = path.join(proxyDir, 'licenses');
+  if (!existsSync(goLicenses) || !readdirSync(goLicenses, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile())) {
+    throw new Error(`Missing Go dependency license notices: ${goLicenses}. Run ${fix}.`);
+  }
+  cpSync(goLicenses, path.join(dest, 'CLIProxyAPI-dependencies'), { recursive: true, dereference: true });
+}
+
 const { arch, requireProxy, skipBuild } = parseArgs(process.argv.slice(2));
 const version = appVersion(ROOT);
 const headlessOut = path.join(ROOT, 'out', 'headless');
 const rendererOut = path.join(ROOT, 'out', 'renderer');
 
-if (!skipBuild) {
-  if (!existsSync(path.join(rendererOut, 'index.html'))) {
-    runCommand('pnpm', ['exec', 'electron-vite', 'build']);
-  }
-  if (!existsSync(path.join(headlessOut, 'index.js'))) {
-    runCommand('pnpm', ['build:headless']);
-  }
-}
+if (!skipBuild) runCommand('pnpm', ['build']);
 
 if (!existsSync(path.join(headlessOut, 'index.js'))) throw new Error('Missing out/headless/index.js; run pnpm build:headless first');
 if (!existsSync(path.join(rendererOut, 'index.html'))) throw new Error('Missing out/renderer/index.html; run pnpm build first');
@@ -202,8 +244,10 @@ mkdirSync(stageDir, { recursive: true });
 cpSync(headlessOut, path.join(stageDir, 'out', 'headless'), { recursive: true });
 cpSync(rendererOut, path.join(stageDir, 'out', 'renderer'), { recursive: true });
 
-const proxySrc = path.join(ROOT, 'resources', 'bin', `linux-${arch}`, 'cli-proxy-api');
-if (existsSync(proxySrc)) {
+const proxyDir = path.join(ROOT, 'resources', 'bin', `linux-${arch}`);
+const proxySrc = path.join(proxyDir, 'cli-proxy-api');
+const hasProxy = existsSync(proxySrc);
+if (hasProxy) {
   const proxyDst = path.join(stageDir, 'bin', 'cli-proxy-api');
   mkdirSync(path.dirname(proxyDst), { recursive: true });
   copyFileSync(proxySrc, proxyDst);
@@ -212,6 +256,7 @@ if (existsSync(proxySrc)) {
   throw new Error(`Missing Linux proxy binary: ${proxySrc}`);
 }
 
+stageLicenses(stageDir, proxyDir, hasProxy);
 writeLfFile(path.join(stageDir, 'bin', 'spillway-headless'), launcherScript(), true);
 writeLfFile(path.join(stageDir, 'systemd', 'spillway-headless.service'), systemdUnit(), false);
 writeLfFile(path.join(stageDir, 'install.sh'), installScript(version), true);

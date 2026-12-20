@@ -7,13 +7,17 @@ import {
 } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import type { AppSettings } from '@shared/settingsSchema';
 import type { UpdateStatus } from '@shared/types';
 import { UPDATE_REPO, UPDATE_SIGNATURE_CONTEXT, type UpdateChannel } from '@shared/updateFeed';
 import {
   compareVersions, headlessManifestName, headlessTarballName, parseHeadlessManifest,
   signHeadlessManifest, tagVersion, verifyHeadlessManifest, type HeadlessUpdateManifest,
 } from './headlessUpdateManifest';
+import { nextInstallAt } from './updateSchedule';
 
 export {
   headlessManifestName, headlessTarballName, signHeadlessManifest, verifyHeadlessManifest,
@@ -27,6 +31,7 @@ const NIGHTLY_LOOKBACK = 30;
 const HTTP_NOT_FOUND = 404;
 const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60_000;
 const STARTUP_CHECK_DELAY_MS = 60_000;
+const TAR_LISTING_OPTIONS = { maxBuffer: 16 * 1024 * 1024 };
 const MANAGED_LAYOUT_ERROR =
   'Self-update requires the packaged headless layout (<installRoot>/releases/<version> and <installRoot>/current).';
 
@@ -46,7 +51,7 @@ export interface HeadlessUpdaterDeps {
   updatesDir: string;
   appRoot: string;
   arch?: string;
-  autoDownload?: () => boolean;
+  installSettings?: () => Pick<AppSettings['updates'], 'autoInstall' | 'installMinute'>;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   onInstallRestart: () => void | Promise<void>;
 }
@@ -87,7 +92,7 @@ export function detectManagedLayout(appRoot: string): ManagedInstallLayout | nul
 
 /** Rejects empty, absolute, backslash, NUL, or `..` tar entry paths before extraction. */
 export function validateTarEntries(entries: string[]): void {
-  if (entries.length === 0) throw new Error('Update archive is empty');
+  if (!entries.some(Boolean)) throw new Error('Update archive is empty');
   for (const raw of entries) {
     const entry = raw.replace(/\r$/, '');
     if (!entry) continue;
@@ -115,36 +120,41 @@ function sha256File(file: string): Promise<string> {
   });
 }
 
-function verifyTreeWithin(rootDir: string): void {
-  const realRoot = realpathSync(rootDir);
-  const stack = [realRoot];
+function verifyExtractedTree(rootDir: string): void {
+  const stack = [rootDir];
   while (stack.length > 0) {
     const dir = stack.pop()!;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
+    for (const entry of readdirSync(dir)) {
+      const full = path.join(dir, entry);
       const stat = lstatSync(full);
-      if (stat.isSymbolicLink()) {
-        const resolved = realpathSync(full);
-        if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) {
-          throw new Error(`Archive symlink escapes release directory: ${entry.name}`);
-        }
-      } else if (stat.isDirectory()) stack.push(full);
+      if (stat.isDirectory()) stack.push(full);
+      else if (!stat.isFile() || stat.nlink !== 1) throw new Error(`Unsupported tar entry type: ${entry}`);
     }
   }
 }
 
 async function extractTarballSafely(tarball: string, releasesDir: string, version: string): Promise<string> {
-  const { stdout } = await execFileAsync('tar', ['-tzf', tarball], { maxBuffer: 16 * 1024 * 1024 });
-  validateTarEntries(stdout.split('\n').map((l) => l.trim()).filter(Boolean));
+  const { stdout: entries } = await execFileAsync('tar', ['-tzf', tarball], TAR_LISTING_OPTIONS);
+  validateTarEntries(entries.trimEnd().split('\n'));
+  const { stdout: details } = await execFileAsync('tar', ['-tvzf', tarball], TAR_LISTING_OPTIONS);
+  // GNU tar and bsdtar start each verbose entry with its type and permissions.
+  if (details.trimEnd().split('\n').some((line) => !/^[-d][rwxstST-]{9}\s/.test(line))) {
+    throw new Error('Update archive contains an unsupported tar entry type');
+  }
   const staging = path.join(releasesDir, `.staging-${version}-${randomBytes(4).toString('hex')}`);
   const targetDir = path.join(releasesDir, `v${version}`);
   mkdirSync(staging, { recursive: true });
   try {
     await execFileAsync('tar', ['-xzf', tarball, '-C', staging]);
-    verifyTreeWithin(staging);
+    verifyExtractedTree(staging);
     const top = readdirSync(staging);
     const extractedRoot = top.length === 1 && lstatSync(path.join(staging, top[0]!)).isDirectory()
       ? path.join(staging, top[0]!) : staging;
+    for (const required of ['bin/spillway-headless', 'out/headless/index.js']) {
+      if (!lstatSync(path.join(extractedRoot, required), { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`Update archive is missing required file: ${required}`);
+      }
+    }
     if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });
     renameSync(extractedRoot, targetDir);
     return targetDir;
@@ -183,10 +193,18 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
   let found: FoundHeadlessUpdate | null = null;
   let stagedTarball: string | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let installTimer: NodeJS.Timeout | undefined;
+  let installation: Promise<void> | null = null;
+  let shuttingDown = false;
   let announced: string | null = null;
 
-  const set = (next: UpdateStatus): void => { status = next; events.emit('status', next); };
+  const set = (next: UpdateStatus): void => {
+    if (next.state !== 'ready') clearTimeout(installTimer);
+    status = next;
+    events.emit('status', next);
+  };
   const offChannel = (): boolean => deps.channel() === 'stable' && (found?.release.prerelease ?? false);
+  const autoInstallMode = () => deps.installSettings?.().autoInstall ?? 'off';
 
   async function fetchJson(url: string): Promise<unknown> {
     const res = await fetchFn(url, { headers: GITHUB_JSON });
@@ -229,7 +247,7 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
   }
 
   async function check(scheduled = false): Promise<void> {
-    if (unavailable || status.state === 'checking' || status.state === 'downloading') return;
+    if (unavailable || shuttingDown || installation || status.state === 'checking' || status.state === 'downloading') return;
     if (status.state === 'ready' && !offChannel()) return;
     stagedTarball = null;
     set({ state: 'checking' });
@@ -239,12 +257,12 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
     const { version, prerelease: nightly } = found.release;
     set({ state: 'available', version, nightly });
     if (scheduled && announced !== version) events.emit('found', (announced = version));
-    if (deps.autoDownload?.()) await download();
+    if (autoInstallMode() !== 'off') await download();
   }
 
   async function download(): Promise<void> {
     const update = found;
-    if (status.state !== 'available' || !update) return;
+    if (shuttingDown || status.state !== 'available' || !update) return;
     if (offChannel()) return check(false);
     const { version, prerelease: nightly } = update.release;
     set({ state: 'downloading', version, nightly, percent: 0 });
@@ -257,22 +275,21 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
       if (!res.ok || !res.body) throw new Error(`Download failed with status ${res.status}`);
       const total = Number(res.headers.get('content-length') ?? 0);
       const hash = createHash('sha256');
-      const out = createWriteStream(partFile);
       let received = 0;
       let lastPercent = 0;
-      for await (const chunk of res.body) {
-        const buf = Buffer.from(chunk);
-        hash.update(buf);
-        out.write(buf);
-        received += buf.length;
-        if (total > 0) {
-          const percent = Math.min(100, Math.floor((received / total) * 100));
-          if (percent !== lastPercent) set({ state: 'downloading', version, nightly, percent: (lastPercent = percent) });
-        }
-      }
-      await new Promise<void>((resolve, reject) => { out.on('error', reject); out.end(() => resolve()); });
+      const measure = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          hash.update(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            const percent = Math.min(100, Math.floor((received / total) * 100));
+            if (percent !== lastPercent) set({ state: 'downloading', version, nightly, percent: (lastPercent = percent) });
+          }
+          done(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(res.body), measure, createWriteStream(partFile));
       if (hash.digest('hex').toLowerCase() !== update.manifest.sha256.toLowerCase()) {
-        await rm(partFile, { force: true });
         throw new Error('Downloaded update checksum mismatch');
       }
       await rename(partFile, finalFile);
@@ -280,30 +297,72 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
       set({ state: 'ready', version, nightly });
     } catch (err) {
       await rm(partFile, { force: true }).catch(() => undefined);
-      set({ state: 'error', message: describe(err) });
+      return set({ state: 'error', message: describe(err) });
     }
+    await syncAutoInstall();
   }
 
-  async function quitAndInstall(): Promise<void> {
-    if (status.state !== 'ready' || !found || !stagedTarball || offChannel()) return;
+  async function activate(tarball: string, { version, sha256 }: HeadlessUpdateManifest): Promise<void> {
     const layout = detectManagedLayout(deps.appRoot);
     if (!layout) throw new Error(MANAGED_LAYOUT_ERROR);
-    if ((await sha256File(stagedTarball)).toLowerCase() !== found.manifest.sha256.toLowerCase()) {
-      throw new Error('Staged update checksum mismatch');
-    }
-    const { version } = found.manifest;
+    if ((await sha256File(tarball)).toLowerCase() !== sha256.toLowerCase()) throw new Error('Staged update checksum mismatch');
     if (path.resolve(layout.releasesDir, `v${version}`) === path.resolve(layout.currentReleaseDir)) {
       throw new Error(`Version ${version} is already the active release`);
     }
-    await extractTarballSafely(stagedTarball, layout.releasesDir, version);
+    await extractTarballSafely(tarball, layout.releasesDir, version);
     swapCurrentSymlink(layout, version);
+  }
+
+  function startInstall(): Promise<void> | null {
+    if (status.state !== 'ready' || !found || !stagedTarball || offChannel()) return null;
+    clearTimeout(installTimer);
+    installation = activate(stagedTarball, found.manifest).catch((err) => {
+      installation = null;
+      throw err;
+    });
+    return installation;
+  }
+
+  async function quitAndInstall(): Promise<void> {
+    if (shuttingDown || installation) return;
+    const pending = startInstall();
+    if (!pending) return;
+    await pending;
     await deps.onInstallRestart();
+  }
+
+  function autoInstall(): Promise<void> {
+    return quitAndInstall().catch((err) => set({ state: 'error', message: describe(err) }));
+  }
+
+  async function syncAutoInstall(): Promise<void> {
+    clearTimeout(installTimer);
+    if (shuttingDown || installation) return;
+    const settings = deps.installSettings?.();
+    if (!settings || settings.autoInstall === 'off') return;
+    if (status.state === 'available') return download();
+    if (status.state !== 'ready') return;
+    if (settings.autoInstall === 'now') return autoInstall();
+    if (settings.autoInstall === 'scheduled') {
+      const now = new Date();
+      installTimer = setTimeout(() => { void autoInstall(); }, nextInstallAt(settings.installMinute, now) - now.getTime()).unref();
+    }
+  }
+
+  async function prepareShutdown(installOnRestart: boolean): Promise<boolean> {
+    shuttingDown = true;
+    setAutoCheck(false);
+    clearTimeout(installTimer);
+    const pending = installation ?? (installOnRestart && autoInstallMode() === 'restart' ? startInstall() : null);
+    if (!pending) return false;
+    await pending;
+    return true;
   }
 
   function setAutoCheck(enabled: boolean): void {
     if (timer) clearTimeout(timer);
     timer = null;
-    if (!enabled || unavailable) return;
+    if (!enabled || unavailable || shuttingDown) return;
     const tick = (): void => {
       void check(true);
       timer = setTimeout(tick, AUTO_CHECK_INTERVAL_MS);
@@ -320,7 +379,9 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
     check: (): Promise<void> => check(false),
     download,
     quitAndInstall,
+    prepareShutdown,
     setAutoCheck,
+    syncAutoInstall,
   };
 }
 

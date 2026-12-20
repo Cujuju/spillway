@@ -1,10 +1,9 @@
 import { HoverTip } from './ChartTip';
 import { createMemo, createSignal, For, onCleanup, onMount } from 'solid-js';
-import { addCounts, emptyCounts } from '@shared/activityCounts';
-import { inScope, type ActivityScope } from '@shared/activityScope';
+import type { ActivityScope } from '@shared/activityScope';
 import type { ActivityDayTotal } from '@shared/types';
-import { summarize, UNCACHED_INPUT_LABEL, type Summary } from '../lib/activityStats';
-import { periodKey, periodLabel, TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
+import { UNCACHED_INPUT_LABEL, type Summary } from '../lib/activityStats';
+import { periodTotals, periodLabel, TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
 import { costText } from './activityFormat';
 import { TokenCell } from './TokenCell';
 import { ProviderGlyph } from './ui';
@@ -35,18 +34,6 @@ function CountCells(props: { c: Summary; provider?: string }) {
   );
 }
 
-/** Sums rows of one account and model; totals are also kept per client, which this view doesn't split by. */
-function byAccountModel(rows: ActivityDayTotal[]): ActivityDayTotal[] {
-  const merged = new Map<string, ActivityDayTotal>();
-  for (const r of rows) {
-    const key = JSON.stringify([r.provider, r.authIndex, r.model, r.effectiveModel, r.reasoningEffort]);
-    const row = merged.get(key) ?? { ...r, ...emptyCounts(), client: null };
-    addCounts(row, r);
-    merged.set(key, row);
-  }
-  return [...merged.values()];
-}
-
 /** Totals for `scope` per day, week, month or year, newest first, broken down by account and model. */
 export function ActivityTotals(props: { account: (authIndex: string | null) => string; scope: ActivityScope; period: TotalsPeriod }) {
   const [totals, setTotals] = createSignal<ActivityDayTotal[]>([]);
@@ -57,17 +44,8 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
   onCleanup(window.api.onActivity(reload.schedule));
   onCleanup(reload.cancel);
 
-  const days = createMemo(() => {
-    const groups = new Map<string, ActivityDayTotal[]>();
-    for (const t of totals()) {
-      if (!inScope(props.scope, t)) continue;
-      const key = periodKey(t.day, props.period);
-      groups.set(key, [...(groups.get(key) ?? []), t]);
-    }
-    return [...groups]
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([key, rows]) => ({ key, total: summarize(rows), rows: byAccountModel(rows).sort((x, y) => y.requests - x.requests) }));
-  });
+  const days = createMemo<ReturnType<typeof periodTotals>>((previous) =>
+    periodTotals(totals(), props.scope, props.period, previous));
 
   return (
     <div class="card table-card">
@@ -103,7 +81,7 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
                       </div>
                     </td>
                     <td class="tabular" title={`Requested: ${r.model || 'Unknown'}; effective: ${r.effectiveModel ?? 'Unknown'}`}>{(r.effectiveModel ?? r.model) || '—'} · {r.reasoningEffort ?? 'Unknown effort'}</td>
-                    <CountCells c={summarize([r])} provider={r.provider} />
+                    <CountCells c={r.summary} provider={r.provider} />
                   </tr>
                 )}
               </For>

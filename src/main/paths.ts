@@ -1,11 +1,8 @@
-import { app } from 'electron';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { ACTIVITY_FILES, ActivityStorage } from './activityStorage';
 import { AGENT_API_FILE } from '@shared/sessionUsage';
-
-const userDataOverride = app.commandLine.getSwitchValue('user-data-dir');
-if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
+import { hostRuntime } from './runtime';
 
 export const USER_CONFIG_NAME = 'config.user.yaml';
 
@@ -16,7 +13,7 @@ export const activityStorage = () => storage ??= new ActivityStorage(appPaths.ro
 
 export const appPaths = {
   get root() {
-    return app.getPath('userData');
+    return hostRuntime().userDataDir();
   },
   get settingsFile() {
     return path.join(this.root, 'settings.json');
@@ -111,9 +108,10 @@ export const appPaths = {
  * dev reads the repo folder for this machine (scripts/build-proxy.mjs writes it).
  */
 function bundledBinaryPath(name: string): string {
-  const base = app.isPackaged
-    ? path.join(process.resourcesPath, 'bin')
-    : path.join(app.getAppPath(), 'resources', 'bin', `${process.platform}-${process.arch}`);
+  const rt = hostRuntime();
+  const base = rt.isPackaged()
+    ? path.join(rt.resourcesPath(), 'bin')
+    : path.join(rt.appPath(), 'resources', 'bin', `${process.platform}-${process.arch}`);
   return path.join(base, name);
 }
 
@@ -126,8 +124,10 @@ export function resolveProxyExecutable(override: string): string | null {
   return existsSync(candidate) ? candidate : null;
 }
 
-const resourcePath = (file: string) =>
-  app.isPackaged ? path.join(process.resourcesPath, file) : path.join(app.getAppPath(), 'resources', file);
+const resourcePath = (file: string) => {
+  const rt = hostRuntime();
+  return rt.isPackaged() ? path.join(rt.resourcesPath(), file) : path.join(rt.appPath(), 'resources', file);
+};
 
 /** 256 px PNG: notifications, Linux tray and the macOS menu bar. */
 export const appIconPath = () => resourcePath('icon.png');

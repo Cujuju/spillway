@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import path from 'node:path';
 import { APP_NAME, IS_DEV_BUILD } from '@shared/app';
+import { installElectronRuntime } from './electronRuntime';
 
 // Imported first by index.ts: the data folder must be set before anything reads it.
 // `pnpm dev` reads package.json's production name, so the dev build renames itself.
@@ -11,3 +12,5 @@ if (IS_DEV_BUILD && app.getName() !== APP_NAME) {
     app.setPath('userData', path.join(app.getPath('appData'), APP_NAME));
   }
 }
+
+installElectronRuntime();

@@ -12,12 +12,12 @@ import { activityStorage, appPaths } from './paths';
 import { getSecrets, getSettings } from './settingsStore';
 import type { ActivityCompactionState, ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import type { CatalogPrices } from '@shared/modelPrices';
-import { net } from 'electron';
+import { hostRuntime } from './runtime';
 import { PriceCatalog } from './priceCatalog';
 import { writeFileAtomic } from './settingsStore';
 import type { WorkerConfig, WorkerMessage } from './activityProtocol';
 
-export const priceCatalog = new PriceCatalog({ file: appPaths.priceCatalogFile, fetch: (url, init) => net.fetch(url, init), write: writeFileAtomic });
+export const priceCatalog = new PriceCatalog({ file: appPaths.priceCatalogFile, fetch: (url, init) => hostRuntime().fetch(url, init), write: writeFileAtomic });
 
 const workerConfig = (): WorkerConfig => {
   activityStorage().verifyActive();

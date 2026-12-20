@@ -101,7 +101,7 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
           <thead><tr><th>Case</th><th class="num">Revision</th></tr></thead>
           <tbody><For each={list()}>{(c) => (
             <tr classList={{ selected: selected()?.id === c.id }}>
-              <td class="fill"><button class="sort-btn" type="button" disabled={busy()} onClick={() => void run(async () => {
+              <td class="eval-title"><button class="sort-btn" type="button" disabled={busy()} onClick={() => void run(async () => {
                 if (!c.remote) return choose(c.id);
                 await reset(); setEditing(false); setRemote(c);
               })}>{shownText(c.title) || 'Untitled'}</button></td>

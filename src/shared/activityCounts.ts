@@ -1,6 +1,8 @@
 import { decodeSample, type DecodeSample } from './decodeSpeed';
 import { tokenCost } from './modelPrices';
-import type { ActivityCounts, ActivityEvent } from './types';
+import type { ActivityBucket, ActivityCounts, ActivityEvent } from './types';
+
+export const bucketKey = (b: ActivityBucket) => JSON.stringify([b.wholeDay, b.start, b.provider, b.authIndex, b.model, b.client, b.source ?? 'proxy', b.effectiveModel ?? null, b.reasoningEffort ?? null]);
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;

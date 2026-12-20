@@ -232,3 +232,21 @@ th[aria-sort] .sort-btn {
   cursor: help;
 }
 .activity-info:hover { color: var(--color-text); }
+
+.period-summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-3);
+}
+.period-scale, .period-scale > span {
+  display: block;
+  height: var(--quota-bar-height);
+  border-radius: var(--radius-pill);
+  background: var(--glass-rule);
+}
+.period-scale > span { background: var(--glass-meter), var(--color-series-1); }
+.requests-scroll tr:has(> td:first-child button[aria-expanded="true"].sort-btn) {
+  background: var(--color-accent-subtle);
+  box-shadow: inset var(--border-width-strong) 0 var(--color-accent-light);
+}

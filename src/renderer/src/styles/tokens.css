@@ -233,6 +233,8 @@
 /* The projected span overlays the fill in remaining mode and the empty track in used mode. */
 .limit-bar {
   --quota-fill: color-mix(in srgb, var(--quota-color) 83%, var(--color-background));
+}
+.limit-bar, .plans-track-projected, .forecast-sample {
   --quota-hatch: color-mix(in srgb, var(--color-background) 52%, transparent);
 }
 .pace-forecast.used {
@@ -314,4 +316,12 @@
   --light-right-strength: 34%;
   --light-base-strength: 50%;
   --light-low-strength: 13%;
+}
+
+.pace-forecast, .plans-track-projected, .forecast-sample {
+  --hatch-gap: 3px;
+  --hatch-width: 2px;
+  --forecast-stripes: repeating-linear-gradient(
+    115deg, transparent 0 var(--hatch-gap), var(--quota-hatch) var(--hatch-gap) calc(var(--hatch-gap) + var(--hatch-width))
+  );
 }

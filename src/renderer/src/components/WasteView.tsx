@@ -1,3 +1,4 @@
+import { ActivityStat } from './ActivityStat';
 import '../styles/waste.css';
 import { For, Show } from 'solid-js';
 import Flame from 'lucide-solid/icons/flame';
@@ -37,16 +38,6 @@ function driverChip(tag: WasteDriverTag, s: TopWasteSession): { label: string; t
     case 'modelSwitch': return { label: plural(s.modelSwitches, 'model switch', 'model switches'), tone: 'neutral' };
     case 'lowCache': return { label: 'low cache', tone: 'amber' };
   }
-}
-
-function Stat(props: { label: string; value: string; sub: string; title?: string }) {
-  return (
-    <div class="stat-cell" title={props.title}>
-      <div class="stat-label">{props.label}</div>
-      <div class="stat-value">{props.value}</div>
-      <div class="stat-sub truncate">{props.sub}</div>
-    </div>
-  );
 }
 
 function BarRow(props: { label: string; costUsd: number; share: number; count?: string; tone?: BarTone }) {
@@ -110,25 +101,25 @@ export function WasteView(props: { report: WasteReport | null | undefined; reten
                 </div>
               </div>
             }>
-              <div class="card stat-strip">
-                <Stat
+              <div class="activity-stats">
+                <ActivityStat
                   label="Analyzed spend"
                   value={usd(r().totalCostUsd)}
                   sub={`${r().requests.toLocaleString(appLocale())} reqs${r().unpricedRequests ? ` · ${r().unpricedRequests.toLocaleString(appLocale())} unpriced` : ''}`}
                 />
-                <Stat
+                <ActivityStat
                   label="Prompts > 200K"
                   value={shareText(r().over200kShare)}
                   sub={`${usd(r().over200kCostUsd)} · avg ${compactNumber(r().avgPromptTokens)} · p90 ${compactNumber(r().p90PromptTokens)}`}
                   title="Share of priced spend on requests with prompts over 200K tokens"
                 />
-                <Stat
+                <ActivityStat
                   label="Cold cache misses"
                   value={usd(r().coldMisses.total.costUsd)}
                   sub={`${r().coldMisses.total.requests.toLocaleString(appLocale())} reqs · ${r().coldMisses.afterIdle.requests} idle · ${r().coldMisses.midTurn.requests} ≤5m${r().coldMisses.unclassified.requests ? ` · ${r().coldMisses.unclassified.requests} no prior` : ''}`}
                   title="Uncached input and cache-write spend on prompts > 80K with > 50K cold tokens and < 70% cache hit"
                 />
-                <Stat
+                <ActivityStat
                   label="Prompt share of bill"
                   value={shareText(promptShare(r()))}
                   sub={`${usd(promptCost(r()))} prompt · ${usd(r().anatomy.outputUsd)} output`}

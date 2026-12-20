@@ -79,7 +79,8 @@ export function RequestCaptureSettings() {
         <SettingRow label="Body budget" help="Counts stored text. When full, the conversation used least recently is removed first.">
           <NumberField value={s().policy.maxBytes / MiB} {...BUDGET_MIB} unit="MiB" onCommit={(n) => save({ maxBytes: n * MiB })} />
         </SettingRow>
-        <SettingRow label="Storage">
+        <SettingRow label="Storage" stacked>
+          <meter class="capture-meter" aria-label="Stored body budget" max={s().policy.maxBytes} value={s().storedBytes} />
           <Losses status={s()} />
           <HoverTip title="Storage" rows={[
             { label: 'Exchanges', value: s().entries.toLocaleString(appLocale()) },

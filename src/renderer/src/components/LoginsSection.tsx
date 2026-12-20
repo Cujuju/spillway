@@ -165,8 +165,8 @@ export function LoginsSection() {
                       </div>
                     </div>
                   </td>
-                  <td class="nowrap">
-                    <div class="row tight">
+                  <td>
+                    <div class="row tight wrap login-plan">
                       <HoverTip title="Subscription" rows={[
                         { label: 'Provider', value: providerLabel(c.provider) },
                         ...(c.plan?.label ? [{ label: 'Plan', value: c.plan.label }] : []),

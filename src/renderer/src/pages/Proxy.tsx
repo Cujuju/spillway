@@ -81,14 +81,14 @@ export function Proxy() {
       </Show>
 
       <section class="card">
-        <div class="row wrap">
-          <h2 class="card-title spacer">Connect clients</h2>
-          <span class="chip">
+        <h2 class="card-title">Connect clients</h2>
+        <div class="connection-fields">
+          <span class="chip card-wash">
             <span class="chip-label">Endpoint</span>
             <span class="chip-value selectable">{endpoint() || '—'}</span>
             <CopyButton chip value={endpoint()} what="endpoint" disabled={!endpoint()} />
           </span>
-          <span class="chip">
+          <span class="chip card-wash">
             <span class="chip-label">Client key</span>
             <span class="chip-value selectable">{masked()}</span>
             <button class="chip-btn" title={revealed() ? 'Hide client key' : 'Show client key'} aria-label={revealed() ? 'Hide client key' : 'Show client key'} onClick={() => setRevealed(!revealed())}>

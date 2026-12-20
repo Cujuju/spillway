@@ -6,7 +6,7 @@ import { providerLabel } from '@shared/trayValues';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { dayLabel, usd } from '../lib/format';
 import { settings, snapshot, updateSettings } from '../store';
-import { NumberField, SettingRow, SettingsGroup } from './ui';
+import { ProviderGlyph, NumberField, SettingRow, SettingsGroup } from './ui';
 
 const ICON_PX = 14;
 const DOLLAR_DIGITS = 0;
@@ -53,7 +53,7 @@ export function PlanPriceSettings() {
     <>
       <For each={byProvider()} fallback={<SettingsGroup><p class="list-row-help muted">No subscription logins yet. Add one on the Providers page.</p></SettingsGroup>}>
         {([provider, accounts]) => (
-          <SettingsGroup title={providerLabel(provider)}>
+          <SettingsGroup title={<><ProviderGlyph provider={provider} size="sm" />{providerLabel(provider)}</>}>
             <For each={accounts}>{(a) => <PriceRow account={a} />}</For>
           </SettingsGroup>
         )}

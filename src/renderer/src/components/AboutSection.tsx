@@ -47,7 +47,7 @@ export function AboutSection() {
   const [build] = createResource(() => window.api.appBuild());
   return (
     <>
-      <section class="card about-hero">
+      <section class="card card-wash about-hero">
         <img class="about-logo" src="./logo.png" srcset="./logo.png 1x, ./logo@2x.png 2x, ./logo@3x.png 3x" alt={`${APP_NAME} logo`} />
         <div class="about-text">
           <div class="about-name">{APP_NAME}</div>

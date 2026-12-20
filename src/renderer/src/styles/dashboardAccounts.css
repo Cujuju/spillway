@@ -48,15 +48,11 @@
 }
 /* Forecast: striped span to the projected figure at reset. */
 .pace-forecast {
-  --hatch-gap: 3px;
-  --hatch-width: 2px;
   position: absolute;
   top: 0;
   height: 100%;
   border-radius: inherit;
-  background: repeating-linear-gradient(
-    115deg, transparent 0 var(--hatch-gap), var(--quota-hatch) var(--hatch-gap) calc(var(--hatch-gap) + var(--hatch-width))
-  );
+  background: var(--forecast-stripes);
   transition: left var(--duration-bar) ease, width var(--duration-bar) ease;
 }
 .reset-time {

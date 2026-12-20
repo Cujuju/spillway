@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type JSX } from 'solid-js';
+import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { settingKey, type SettingReport, type ThinkingQuery, type ThinkingReport } from '@shared/thinking';
 import type { ThinkingTest } from '@shared/thinkingTest';
 import { createThinkingTests } from '../lib/thinkingTests';
@@ -93,6 +93,7 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
     </Show>
   );
   const withSetting = (spec: () => ThinkingPanelSpec, body: (r: ThinkingReport, s: SettingReport) => JSX.Element) => ready((r) => <Show when={chosen(spec)} keyed>{(s) => body(r, s)}</Show>);
+  const peakMedian = createMemo(() => props.report?.settings.reduce((peak, s) => Math.max(peak, s.medianTurnCostUsd), 0) ?? 0);
   const rankOf = (spec: () => ThinkingPanelSpec) => spec().rank ?? 0;
   const at = (spec: () => ThinkingPanelSpec) => props.report?.settings[rankOf(spec)];
 
@@ -107,7 +108,7 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
           <Show when={at(spec) && props.report}>{(r) => <span class="chart-head-note num">{usd(at(spec)!.costUsdPerWeek, 0)} a week · {Math.round(perWeek(r(), at(spec)!.turns)).toLocaleString(appLocale())} turns</span>}</Show>
         </>
       ),
-      createBody: (spec) => ready(() => <Show when={at(spec)} fallback={<div class="muted">No other setting in this range.</div>}>{(s) => <Verdict s={s()} status={<TestStatus test={tests.of(s().setting)} kinds={s().kinds} onTest={() => setTesting({ s: s(), query: props.query })} onCancel={tests.cancel} onMismatches={setMismatches} />} />}</Show>),
+      createBody: (spec) => ready(() => <Show when={at(spec)} fallback={<div class="muted">No other setting in this range.</div>}>{(s) => <Verdict s={s()} peakMedian={peakMedian()} status={<TestStatus test={tests.of(s().setting)} kinds={s().kinds} onTest={() => setTesting({ s: s(), query: props.query })} onCancel={tests.cancel} onMismatches={setMismatches} />} />}</Show>),
     },
     buckets: {
       minSize: MIX_MIN,

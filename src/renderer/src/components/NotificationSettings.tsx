@@ -71,6 +71,13 @@ export function NotificationSettings() {
           <button class="btn" type="button" onClick={() => void window.api.noticePreview()}>Show sample</button>
         </SettingRow>
       </SettingsGroup>
+      <Show when={OVERLAY && deliversTo(n().delivery).overlay}>
+        <div class="card card-wash notice-sample">
+          <span class="badge compact">Example</span>
+          <span>5-hour limit reached · Resets in 24 min</span>
+          <span class="secondary">{STYLES.find((s) => s.value === n().style)?.label}</span>
+        </div>
+      </Show>
       <SettingsGroup title="Events">
         <For each={EVENTS}>
           {(r) => (

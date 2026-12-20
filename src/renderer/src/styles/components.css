@@ -142,9 +142,36 @@
 .tabs-end:empty {
   display: none;
 }
-/* A page's view tabs beside its title: the header draws the underline. */
+/* The full set of Activity destinations stays reachable at compact widths. */
 .tabs.header-tabs {
-  border-bottom: 0;
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+  border: var(--border-width) solid var(--glass-rule);
+  border-radius: var(--radius-card);
+  background: var(--glass-well);
+}
+.header-tabs .tabs-list {
+  flex: 1;
+  flex-wrap: wrap;
+  padding: var(--spacing-1);
+  gap: var(--spacing-1);
+}
+.header-tabs .tabs-list > button {
+  flex: auto;
+  border: none;
+  height: var(--nav-btn-size);
+  padding: 0 var(--spacing-2);
+  border-radius: var(--radius-btn);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-soft);
+}
+.header-tabs .tabs-list > button:hover { background: var(--color-nav-hover); }
+.header-tabs .tabs-list > button.active {
+  color: var(--color-text);
+  background: var(--glass-sheen), var(--glass-active);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-nav-active-ring), var(--glass-shadow);
 }
 
 /* Segoe UI sets capitals about 1px below the middle of the line box at control sizes (measured on screen); the lift recentres them. */

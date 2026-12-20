@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import {
-  linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,11 @@ import {
 } from './headlessUpdater';
 
 const tempDirs: string[] = [];
+const BUNDLE = 'spillway-headless-linux-x64';
+const ENTRY_POINT = 'out/headless/index.js';
+const LAUNCHER = 'bin/spillway-headless';
+const EXECUTABLE_MODE = 0o755;
+const NON_EXECUTABLE_MODE = 0o644;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -46,6 +51,7 @@ function createTarGz(files: Record<string, string>, archivePath: string, addEntr
     const full = path.join(stage, rel);
     mkdirSync(path.dirname(full), { recursive: true });
     writeFileSync(full, content, 'utf8');
+    if (rel === `${BUNDLE}/${LAUNCHER}`) chmodSync(full, EXECUTABLE_MODE);
   }
   addEntries?.(stage);
   const topEntries = Object.keys(files).map((k) => k.split('/')[0]!).filter((v, i, a) => a.indexOf(v) === i);
@@ -118,10 +124,6 @@ describe('detectManagedLayout', () => {
     expect(fromCurrent?.currentReleaseDir).toBe(realpathSync(oldRelease));
   });
 });
-
-const BUNDLE = 'spillway-headless-linux-x64';
-const ENTRY_POINT = 'out/headless/index.js';
-const LAUNCHER = 'bin/spillway-headless';
 
 function managedUpdater(
   autoInstall: UpdateInstallMode = 'off',
@@ -262,6 +264,18 @@ describe('createHeadlessUpdater', () => {
     await updater.download();
     await expect(updater.quitAndInstall()).rejects.toThrow(`missing required file: ${missing}`);
     expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects an archive with a non-executable launcher', async () => {
+    const { updater, currentLink, oldRelease, newRelease, onInstallRestart } = managedUpdater('off', undefined, (stage) => {
+      chmodSync(path.join(stage, BUNDLE, LAUNCHER), NON_EXECUTABLE_MODE);
+    });
+    await updater.check();
+    await updater.download();
+    await expect(updater.quitAndInstall()).rejects.toThrow(`launcher is not executable: ${LAUNCHER}`);
+    expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
+    expect(existsSync(newRelease)).toBe(false);
+    expect(onInstallRestart).not.toHaveBeenCalled();
   });
 
   it('rejects quitAndInstall when not running in a managed release layout', async () => {

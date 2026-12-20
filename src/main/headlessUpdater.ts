@@ -32,6 +32,8 @@ const HTTP_NOT_FOUND = 404;
 const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60_000;
 const STARTUP_CHECK_DELAY_MS = 60_000;
 const TAR_LISTING_OPTIONS = { maxBuffer: 16 * 1024 * 1024 };
+const LAUNCHER = 'bin/spillway-headless';
+const EXECUTE_PERMISSION_BITS = 0o111;
 const MANAGED_LAYOUT_ERROR =
   'Self-update requires the packaged headless layout (<installRoot>/releases/<version> and <installRoot>/current).';
 
@@ -150,9 +152,13 @@ async function extractTarballSafely(tarball: string, releasesDir: string, versio
     const top = readdirSync(staging);
     const extractedRoot = top.length === 1 && lstatSync(path.join(staging, top[0]!)).isDirectory()
       ? path.join(staging, top[0]!) : staging;
-    for (const required of ['bin/spillway-headless', 'out/headless/index.js']) {
-      if (!lstatSync(path.join(extractedRoot, required), { throwIfNoEntry: false })?.isFile()) {
+    for (const required of [LAUNCHER, 'out/headless/index.js']) {
+      const stat = lstatSync(path.join(extractedRoot, required), { throwIfNoEntry: false });
+      if (!stat?.isFile()) {
         throw new Error(`Update archive is missing required file: ${required}`);
+      }
+      if (required === LAUNCHER && process.platform !== 'win32' && (stat.mode & EXECUTE_PERMISSION_BITS) === 0) {
+        throw new Error(`Update archive launcher is not executable: ${required}`);
       }
     }
     if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });

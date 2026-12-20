@@ -147,7 +147,7 @@ async function main(): Promise<void> {
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     platform: process.platform,
     hourCycle,
-    onQuit: () => { void shutdown('quit'); },
+    onQuit: () => { void shutdown('quit', true); },
   });
 
   core = createCoreServices({

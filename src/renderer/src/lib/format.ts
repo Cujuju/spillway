@@ -86,6 +86,11 @@ export function tokPerSec(tps: number | null): string {
   return `${tps >= WHOLE_TOKENS_PER_SECOND_FROM ? Math.round(tps) : tps.toFixed(1)} tok/s`;
 }
 
+/** Full counts for table cells and tooltip descriptions, sharing the app locale formatter. */
+export function exactCount(value: number): string {
+  return numberFormat().format(value);
+}
+
 /** "1.2M", "34K", "980" for token counts. */
 export function compactNumber(v: number): string {
   return numberFormat({ notation: 'compact', maximumFractionDigits: 1 }).format(v);

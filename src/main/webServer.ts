@@ -84,6 +84,13 @@ function isSecureRequest(req: IncomingMessage): boolean {
   return proto === 'https' || Boolean((req.socket as { encrypted?: boolean }).encrypted);
 }
 
+function hasSameOrigin(req: IncomingMessage): boolean {
+  const { host, origin } = req.headers;
+  if (!host || !origin) return false;
+  const protocol = isSecureRequest(req) ? 'https' : 'http';
+  return origin === URL.parse(`${protocol}://${host}`)?.origin;
+}
+
 function cookieHeader(value: string, secure: boolean, maxAge?: number): string {
   const parts = [`${SESSION_COOKIE_NAME}=${value}`, 'HttpOnly', 'SameSite=Strict', 'Path=/'];
   if (maxAge !== undefined) parts.push(`Max-Age=${maxAge}`);
@@ -146,16 +153,9 @@ export function createWebServer(options: WebServerOptions): WebServer {
   const platform = options.platform ?? process.platform;
   const hourCycle = options.hourCycle ?? null;
   const sessions = new Set<string>();
-  const sseClients = new Set<ServerResponse>();
+  const sseClients = new Map<ServerResponse, string | null>();
   let server: Server | null = null;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
-
-  const isAuthenticated = (req: IncomingMessage): boolean => {
-    const cookie = parseSessionCookie(req.headers.cookie);
-    if (cookie && sessions.has(cookie)) return true;
-    const bearer = parseBearerToken(req.headers.authorization);
-    return bearer !== null && tokensEqual(bearer, options.getAccessToken());
-  };
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string): void {
     let decoded: string;
@@ -192,9 +192,18 @@ export function createWebServer(options: WebServerOptions): WebServer {
     sendJson(res, 200, { authenticated: true }, { 'set-cookie': cookieHeader(session, isSecureRequest(req)) });
   }
 
-  function handleLogout(req: IncomingMessage, res: ServerResponse): void {
-    const cookie = parseSessionCookie(req.headers.cookie);
-    if (cookie) sessions.delete(cookie);
+  function disconnectClient(client: ServerResponse): void {
+    sseClients.delete(client);
+    client.end();
+  }
+
+  function handleLogout(req: IncomingMessage, res: ServerResponse, sessionId: string | null): void {
+    if (sessionId) {
+      sessions.delete(sessionId);
+      for (const [client, owner] of sseClients) {
+        if (owner === sessionId) disconnectClient(client);
+      }
+    }
     sendJson(res, 200, { authenticated: false }, { 'set-cookie': cookieHeader('', isSecureRequest(req), 0) });
   }
 
@@ -227,7 +236,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     sendJson(res, 200, { ok: true });
   }
 
-  function handleEvents(req: IncomingMessage, res: ServerResponse): void {
+  function handleEvents(res: ServerResponse, sessionId: string | null): void {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
@@ -235,8 +244,8 @@ export function createWebServer(options: WebServerOptions): WebServer {
       'x-accel-buffering': 'no',
     });
     res.flushHeaders();
-    sseClients.add(res);
-    req.on('close', () => { sseClients.delete(res); });
+    sseClients.set(res, sessionId);
+    res.once('close', () => { sseClients.delete(res); });
   }
 
   async function onRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -244,24 +253,36 @@ export function createWebServer(options: WebServerOptions): WebServer {
     const method = req.method ?? 'GET';
 
     if (rawPath === '/api/auth/login' && method === 'POST') return handleLogin(req, res);
-    if (rawPath === '/api/auth/logout' && method === 'POST') return handleLogout(req, res);
+    const cookie = parseSessionCookie(req.headers.cookie);
+    const sessionId = cookie && sessions.has(cookie) ? cookie : null;
+    const bearer = parseBearerToken(req.headers.authorization);
+    const bearerAuthenticated = bearer !== null && tokensEqual(bearer, options.getAccessToken());
+    const authenticated = bearerAuthenticated || sessionId !== null;
     if (rawPath === '/api/auth/status' && method === 'GET') {
-      return isAuthenticated(req)
+      return authenticated
         ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true })
         : sendJson(res, 200, { authenticated: false });
     }
 
-    if (rawPath.startsWith('/api/rpc/') && method === 'POST') {
-      if (!isAuthenticated(req)) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
-      return handleRpc(req, res, rawPath.slice('/api/rpc/'.length));
-    }
-    if (rawPath.startsWith('/api/send/') && method === 'POST') {
-      if (!isAuthenticated(req)) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
+    const rpc = rawPath.startsWith('/api/rpc/');
+    const send = rawPath.startsWith('/api/send/');
+    const logout = rawPath === '/api/auth/logout';
+    if (method === 'POST' && (rpc || send || logout)) {
+      if (!authenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      if (!bearerAuthenticated && !hasSameOrigin(req)) {
+        return sendJson(res, 403, { error: { message: 'Invalid request origin' } });
+      }
+      if (logout) return handleLogout(req, res, sessionId);
+      const contentType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+      if (contentType !== 'application/json') {
+        return sendJson(res, 415, { error: { message: 'Content-Type must be application/json' } });
+      }
+      if (rpc) return handleRpc(req, res, rawPath.slice('/api/rpc/'.length));
       return handleSend(res, rawPath.slice('/api/send/'.length));
     }
     if (rawPath === '/api/events' && method === 'GET') {
-      if (!isAuthenticated(req)) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
-      return handleEvents(req, res);
+      if (!authenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      return handleEvents(res, sessionId);
     }
     if (rawPath.startsWith('/api/')) return sendJson(res, 404, { error: { message: 'Not found' } });
 
@@ -284,7 +305,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
           const addr = server!.address();
           const boundPort = typeof addr === 'object' && addr ? addr.port : port;
           heartbeat = setInterval(() => {
-            for (const client of sseClients) {
+            for (const client of sseClients.keys()) {
               if (!client.destroyed && !client.writableEnded) client.write(': heartbeat\n\n');
             }
           }, SSE_HEARTBEAT_MS);
@@ -296,8 +317,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     close() {
       clearInterval(heartbeat);
       heartbeat = undefined;
-      for (const client of sseClients) client.end();
-      sseClients.clear();
+      for (const client of sseClients.keys()) disconnectClient(client);
       return new Promise((resolve) => {
         if (!server) return resolve();
         const s = server;
@@ -308,12 +328,15 @@ export function createWebServer(options: WebServerOptions): WebServer {
     broadcast(channel, payload) {
       if (sseClients.size === 0) return;
       const frame = `data: ${JSON.stringify({ channel, payload })}\n\n`;
-      for (const client of sseClients) {
+      for (const client of sseClients.keys()) {
         if (!client.destroyed && !client.writableEnded) client.write(frame);
       }
     },
     revokeAllSessions() {
       sessions.clear();
+      for (const [client, owner] of sseClients) {
+        if (owner !== null) disconnectClient(client);
+      }
     },
   };
 }

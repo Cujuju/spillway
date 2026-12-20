@@ -25,6 +25,7 @@ export async function loginWithToken(token: string): Promise<void> {
 }
 
 async function rpcCall(method: string, args: unknown[]): Promise<unknown> {
+  while (args.length > 0 && args.at(-1) === undefined) args.pop();
   const res = await fetch(`/api/rpc/${encodeURIComponent(method)}`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -77,7 +78,9 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle })
 
   for (const method of Object.keys(SEND)) {
     api[method] = method === 'quit'
-      ? () => { void fetch('/api/send/quit', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined); }
+      ? () => { void fetch('/api/send/quit', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+      }).catch(() => undefined); }
       : () => undefined;
   }
 

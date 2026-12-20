@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,6 +46,19 @@ it('keeps the saved theme in memory when writing a new selection fails', () => {
 });
 
 describe('secrets', () => {
+  it.skipIf(process.platform === 'win32')('keeps secrets private on creation, reload, and mutation', async () => {
+    const privateMode = 0o600;
+    const permissionBits = 0o777;
+    const mode = () => statSync(secretsFile).mode & permissionBits;
+    await loadSecrets();
+    expect(mode()).toBe(privateMode);
+    chmodSync(secretsFile, 0o644);
+    await loadSecrets();
+    expect(mode()).toBe(privateMode);
+    await regenerateClientApiKey();
+    expect(mode()).toBe(privateMode);
+  });
+
   it('preserves main-only destination credentials across reload and concurrent key changes', async () => {
     const initial = await loadSecrets();
     await Promise.all([setClickHouseCredentials({ username: 'export-user', password: 'export-secret' }), regenerateClientApiKey()]);

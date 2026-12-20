@@ -176,8 +176,7 @@ const requireFile = () => {
 };
 
 /** Writes the policy for the current endpoint and key. The staged copy lives in a private temp folder. */
-export async function applyManagedPolicy(target: ClientTarget): Promise<void> {
-  const file = requireFile();
+export async function applyManagedPolicy(target: ClientTarget, file = requireFile()): Promise<void> {
   const staging = mkdtempSync(path.join(os.tmpdir(), 'spillway-policy-'));
   try {
     const source = path.join(staging, POLICY_FILE_NAME);

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,11 +10,13 @@ const tempDirs: string[] = [];
 const servers: WebServer[] = [];
 
 function makeStaticDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-web-'));
-  tempDirs.push(dir);
+  const parent = mkdtempSync(path.join(os.tmpdir(), 'spillway-web-'));
+  tempDirs.push(parent);
+  const dir = path.join(parent, 'static');
+  mkdirSync(dir);
   writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body>Spillway</body></html>');
   writeFileSync(path.join(dir, 'app.js'), 'console.log("ok");');
-  writeFileSync(path.join(dir, '..', 'outside-secret.txt'), 'secret-outside');
+  writeFileSync(path.join(parent, 'outside-secret.txt'), 'secret-outside');
   return dir;
 }
 
@@ -45,7 +47,19 @@ async function startTestServer(options: {
   });
   servers.push(server);
   const { port } = await server.start();
-  return { server, baseUrl: `http://127.0.0.1:${port}`, port, token, staticDir };
+  return { server, baseUrl: `http://127.0.0.1:${port}`, port, token };
+}
+
+async function login(baseUrl: string, token: string, headers?: Record<string, string>): Promise<Response> {
+  return fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ token }),
+  });
+}
+
+function sessionCookie(loginResponse: Response): string {
+  return loginResponse.headers.get('set-cookie')!.split(';')[0]!;
 }
 
 /** Raw HTTP GET without URL normalization so `..` segments reach the server verbatim. */
@@ -108,7 +122,7 @@ describe('webServer', () => {
 
     const unknown = await fetch(`${baseUrl}/api/rpc/notARealMethod`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     });
     expect(unknown.status).toBe(400);
   });
@@ -117,39 +131,78 @@ describe('webServer', () => {
     const onQuit = vi.fn();
     const { baseUrl, token } = await startTestServer({ onQuit });
 
-    const badLogin = await fetch(`${baseUrl}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: 'nope' }),
-    });
+    const badLogin = await login(baseUrl, 'nope');
     expect(badLogin.status).toBe(401);
 
-    const login = await fetch(`${baseUrl}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
-      body: JSON.stringify({ token }),
-    });
-    expect(login.status).toBe(200);
-    const setCookie = login.headers.get('set-cookie') ?? '';
+    const loginResponse = await login(baseUrl, token, { 'x-forwarded-proto': 'https' });
+    expect(loginResponse.status).toBe(200);
+    const setCookie = loginResponse.headers.get('set-cookie') ?? '';
     expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('SameSite=Strict');
     expect(setCookie).toContain('Secure');
-    const cookie = setCookie.split(';')[0]!;
+    const cookie = sessionCookie(loginResponse);
+    const httpsOrigin = baseUrl.replace('http:', 'https:');
 
     const status = await fetch(`${baseUrl}/api/auth/status`, { headers: { cookie } });
     expect(await status.json()).toEqual({ authenticated: true, platform: 'linux', hourCycle: 'h23', isWeb: true });
 
-    const sendQuit = await fetch(`${baseUrl}/api/send/quit`, { method: 'POST', headers: { cookie } });
+    const rpc = await fetch(`${baseUrl}/api/rpc/proxyStatus`, {
+      method: 'POST',
+      headers: { cookie, origin: httpsOrigin, 'x-forwarded-proto': 'https', 'content-type': 'application/json; charset=utf-8' },
+    });
+    expect(rpc.status).toBe(200);
+
+    const sendQuit = await fetch(`${baseUrl}/api/send/quit`, {
+      method: 'POST', headers: { cookie, origin: baseUrl, 'content-type': 'application/json' },
+    });
     expect(sendQuit.status).toBe(200);
     expect(onQuit).toHaveBeenCalledOnce();
 
-    const logout = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+    const logout = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie, origin: baseUrl } });
     expect(logout.status).toBe(200);
     expect(logout.headers.get('set-cookie')).toContain('Max-Age=0');
 
     const afterLogout = await fetch(`${baseUrl}/api/rpc/proxyStatus`, { method: 'POST', headers: { cookie } });
     expect(afterLogout.status).toBe(401);
+  });
+
+  it('rejects cookie POSTs with missing or mismatched origins before running handlers', async () => {
+    const proxyStatus = vi.fn();
+    const onQuit = vi.fn();
+    const { baseUrl, token } = await startTestServer({ handlers: { proxyStatus }, onQuit });
+    const cookie = sessionCookie(await login(baseUrl, token));
+
+    for (const route of ['rpc/proxyStatus', 'send/quit', 'auth/logout']) {
+      const headers = { cookie, 'content-type': 'application/json' };
+      const withoutOrigin = await fetch(`${baseUrl}/api/${route}`, { method: 'POST', headers });
+      expect(withoutOrigin.status).toBe(403);
+      const crossOrigin = await fetch(`${baseUrl}/api/${route}`, {
+        method: 'POST', headers: { ...headers, origin: 'https://other.example' },
+      });
+      expect(crossOrigin.status).toBe(403);
+    }
+
+    expect(proxyStatus).not.toHaveBeenCalled();
+    expect(onQuit).not.toHaveBeenCalled();
+    const status = await fetch(`${baseUrl}/api/auth/status`, { headers: { cookie } });
+    expect(await status.json()).toMatchObject({ authenticated: true });
+  });
+
+  it('requires JSON content types for RPC and send regardless of authentication type', async () => {
+    const { baseUrl, token } = await startTestServer();
+    const cookie = sessionCookie(await login(baseUrl, token));
+    const authHeaders: Record<string, string>[] = [{ cookie, origin: baseUrl }, { authorization: `Bearer ${token}` }];
+    for (const auth of authHeaders) {
+      for (const route of ['rpc/proxyStatus', 'send/quit']) {
+        const missing = await fetch(`${baseUrl}/api/${route}`, { method: 'POST', headers: auth });
+        expect(missing.status).toBe(415);
+        const plainText = await fetch(`${baseUrl}/api/${route}`, {
+          method: 'POST', headers: { ...auth, 'content-type': 'text/plain' }, body: '{"args":[]}',
+        });
+        expect(plainText.status).toBe(415);
+      }
+    }
   });
 
   it('delivers broadcast events over SSE', async () => {
@@ -168,6 +221,28 @@ describe('webServer', () => {
     const text = new TextDecoder().decode(chunk.value);
     expect(text).toContain('data: {"channel":"proxy:status-changed","payload":{"state":"running"}}\n\n');
     controller.abort();
+  });
+
+  it('closes every SSE stream owned by the logged-out session', async () => {
+    const { server, baseUrl, token } = await startTestServer();
+    const cookie = sessionCookie(await login(baseUrl, token));
+    const otherCookie = sessionCookie(await login(baseUrl, token));
+    const stream = async (cookie: string) => {
+      const response = await fetch(`${baseUrl}/api/events`, { headers: { cookie } });
+      expect(response.status).toBe(200);
+      return response.body!.getReader();
+    };
+    const [first, second, other] = await Promise.all([stream(cookie), stream(cookie), stream(otherCookie)]);
+    const reads = [first.read(), second.read()];
+
+    const logout = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie, origin: baseUrl } });
+    expect(logout.status).toBe(200);
+    expect((await Promise.all(reads)).map(({ done }) => done)).toEqual([true, true]);
+
+    server.broadcast('proxy:status-changed', { state: 'running' });
+    const chunk = await other.read();
+    expect(new TextDecoder().decode(chunk.value)).toContain('proxy:status-changed');
+    await other.cancel();
   });
 
   it('serves static files with nosniff and rejects path traversal', async () => {

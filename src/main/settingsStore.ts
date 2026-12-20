@@ -41,6 +41,7 @@ interface Secrets {
 }
 
 const SECRET_BYTES = 32;
+const PRIVATE_FILE_MODE = 0o600;
 
 /** Write-then-rename so a crash mid-write never leaves a truncated file. */
 export function writeFileAtomic(file: string, data: string | Buffer, options?: { mode?: number }): void {
@@ -187,8 +188,15 @@ export async function loadSecrets(recover?: SecretsRecovery): Promise<Secrets> {
   }
   secrets = decoded?.value ?? { clientApiKey: newSecret(), managementKey: newSecret(), databaseKey: newDatabaseKey() };
   // Rewrite when new, stored as plain text, or encrypted under a rotated key.
-  if (!decoded || decoded.reEncrypt) writeFileAtomic(file, await encode(secrets));
+  if (!decoded || decoded.reEncrypt) writeFileAtomic(file, await encode(secrets), { mode: PRIVATE_FILE_MODE });
+  else if (process.platform !== 'win32') chmodSync(file, PRIVATE_FILE_MODE);
   return secrets;
+}
+
+/** Reads the daemon's current token without making any changes to its profile. */
+export async function readWebAccessToken(): Promise<string | undefined> {
+  const { value } = await decode(readFileSync(appPaths.secretsFile));
+  return value.webAccessToken;
 }
 
 export function getSecrets(): Secrets {
@@ -200,7 +208,7 @@ let secretWrites = Promise.resolve();
 function mutateSecrets(change: (value: Secrets) => Secrets): Promise<void> {
   const operation = secretWrites.then(async () => {
     const next = change(getSecrets());
-    writeFileAtomic(appPaths.secretsFile, await encode(next));
+    writeFileAtomic(appPaths.secretsFile, await encode(next), { mode: PRIVATE_FILE_MODE });
     secrets = next;
   });
   secretWrites = operation.catch(() => { /* The caller receives the failure; later writes may still succeed. */ });

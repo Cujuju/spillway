@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { UpdateStatus } from '@shared/types';
+import { acquireHeadlessLock, HeadlessProfileInUseError } from './headlessLock';
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
 import { DEFAULT_WEB_HOST, DEFAULT_WEB_PORT, createWebServer } from './webServer';
@@ -25,8 +26,8 @@ async function main(): Promise<void> {
   const [
     { setHourCycle },
     { systemHourCycle },
-    { activityStorage },
-    { ensureWebAccessToken, getSecrets, loadSecrets, rotateWebAccessToken },
+    { activityStorage, appPaths },
+    { ensureWebAccessToken, getSecrets, loadSecrets, readWebAccessToken, rotateWebAccessToken },
     { createCoreServices },
     { createRpcHandlers },
   ] = await Promise.all([
@@ -38,20 +39,31 @@ async function main(): Promise<void> {
     import('./rpcHandlers'),
   ]);
 
-  if (runtime.hasCliSwitch('print-token')) {
-    await loadSecrets();
-    const token = await ensureWebAccessToken();
+  const printToken = runtime.hasCliSwitch('print-token');
+  const rotateToken = runtime.hasCliSwitch('rotate-token') && !printToken;
+  let releaseLock: () => void;
+  try {
+    releaseLock = acquireHeadlessLock(appPaths.root);
+  } catch (error) {
+    if (!printToken || !(error instanceof HeadlessProfileInUseError)) throw error;
+    const token = await readWebAccessToken();
+    if (!token) throw new Error('The web access token is not ready. Wait for the running daemon to finish starting.');
     process.stdout.write(`${token}\n`);
     return;
   }
 
-  if (runtime.hasCliSwitch('rotate-token')) {
-    await loadSecrets();
-    const token = await rotateWebAccessToken();
-    process.stdout.write(`${token}\n`);
+  if (printToken || rotateToken) {
+    try {
+      await loadSecrets();
+      const token = rotateToken ? await rotateWebAccessToken() : await ensureWebAccessToken();
+      process.stdout.write(`${token}\n`);
+    } finally {
+      releaseLock();
+    }
     return;
   }
 
+  process.once('exit', releaseLock);
   const hourCycle = systemHourCycle();
   setHourCycle(hourCycle);
 
@@ -125,11 +137,10 @@ async function main(): Promise<void> {
     isQuitting: () => quitting,
   });
 
+  const bound = await server.start();
   core.wire();
   core.start();
   core.startProxyIfConfigured();
-
-  const bound = await server.start();
   console.log(`[headless] listening on http://${bound.host}:${bound.port}`);
 
   process.once('SIGINT', () => { void shutdown('SIGINT'); });

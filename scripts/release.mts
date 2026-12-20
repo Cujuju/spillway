@@ -13,7 +13,7 @@ import { appVersion } from '../appVersion.ts';
 import { APP_NAME } from '../src/shared/app.ts';
 import { UPDATE_REPO, UPDATE_SIGNATURE_CONTEXT } from '../src/shared/updateFeed.ts';
 import { capture } from './demo/screenshots.mts';
-import { assertReleaseSiblings, ensureNightlyRelease, installerFiles, RELEASE_ARCHS, releaseDetails, updateSource } from './releaseShared.mts';
+import { assertReleaseSiblings, ensureNightlyRelease, installerFiles, linuxHeadlessFiles, RELEASE_ARCHS, releaseDetails, updateSource } from './releaseShared.mts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Nightlies ship the proxy and toolkit from these siblings; they must match their latest pushed commit. */
@@ -38,6 +38,9 @@ await runReleaseCli({
   version: () => appVersion(ROOT),
   archs: RELEASE_ARCHS,
   updateSource,
-  // Mac DMG/ZIP files accompany local nightlies; CI attaches them after promotion.
-  extraFiles: (platform, v) => (platform === 'darwin' && !process.env.SPILLWAY_UPDATE_ONLY ? installerFiles(platform, v) : []),
+  // Linux ships headless tarball + signed manifest; Mac DMG/ZIP accompany local nightlies.
+  extraFiles: (platform, v) => {
+    if (platform === 'linux') return linuxHeadlessFiles();
+    return platform === 'darwin' && !process.env.SPILLWAY_UPDATE_ONLY ? installerFiles(platform, v) : [];
+  },
 });

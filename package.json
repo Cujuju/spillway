@@ -18,6 +18,7 @@
     "proxy:build": "node scripts/build-proxy.mjs",
     "package": "pnpm build && electron-builder --publish never",
     "package:dir": "pnpm build && electron-builder --dir --publish never",
+    "package:headless": "node scripts/package-headless.mjs",
     "dev:shortcut": "node scripts/dev-shortcut.mts",
     "release": "node scripts/release.mts",
     "data:merge": "node scripts/merge-data.mts",

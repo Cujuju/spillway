@@ -1,0 +1,327 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import {
+  createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync,
+  readdirSync, realpathSync, renameSync, rmSync, symlinkSync,
+} from 'node:fs';
+import { mkdir, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { UpdateStatus } from '@shared/types';
+import { UPDATE_REPO, UPDATE_SIGNATURE_CONTEXT, type UpdateChannel } from '@shared/updateFeed';
+import {
+  compareVersions, headlessManifestName, headlessTarballName, parseHeadlessManifest,
+  signHeadlessManifest, tagVersion, verifyHeadlessManifest, type HeadlessUpdateManifest,
+} from './headlessUpdateManifest';
+
+export {
+  headlessManifestName, headlessTarballName, signHeadlessManifest, verifyHeadlessManifest,
+  type HeadlessUpdateManifest,
+};
+
+const execFileAsync = promisify(execFile);
+const GITHUB_API = 'https://api.github.com';
+const GITHUB_JSON = { accept: 'application/vnd.github+json', 'user-agent': 'spillway-headless-updater' };
+const NIGHTLY_LOOKBACK = 30;
+const HTTP_NOT_FOUND = 404;
+const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60_000;
+const STARTUP_CHECK_DELAY_MS = 60_000;
+const MANAGED_LAYOUT_ERROR =
+  'Self-update requires the packaged headless layout (<installRoot>/releases/<version> and <installRoot>/current).';
+
+export interface ManagedInstallLayout {
+  installRoot: string;
+  releasesDir: string;
+  currentLink: string;
+  currentReleaseDir: string;
+}
+
+export interface HeadlessUpdaterDeps {
+  repo?: string;
+  publicKey: string;
+  signatureContext?: string;
+  channel: () => UpdateChannel;
+  currentVersion: () => string;
+  updatesDir: string;
+  appRoot: string;
+  arch?: string;
+  autoDownload?: () => boolean;
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  onInstallRestart: () => void | Promise<void>;
+}
+
+interface GitHubRelease {
+  tag_name?: unknown;
+  draft?: unknown;
+  prerelease?: unknown;
+  assets?: { name?: unknown; browser_download_url?: unknown }[];
+}
+
+interface ParsedRelease {
+  version: string;
+  tag: string;
+  prerelease: boolean;
+  assets: Map<string, string>;
+}
+
+interface FoundHeadlessUpdate {
+  release: ParsedRelease;
+  manifest: HeadlessUpdateManifest;
+  assetUrl: string;
+}
+
+const describe = (err: unknown): string => String((err as Error)?.message ?? err).split('\n')[0] ?? '';
+
+/** Detects `<installRoot>/releases/<ver>` + `<installRoot>/current` symlink; null for non-managed checkouts. */
+export function detectManagedLayout(appRoot: string): ManagedInstallLayout | null {
+  let realAppRoot: string;
+  try { realAppRoot = realpathSync(appRoot); } catch { return null; }
+  const releasesDir = path.dirname(realAppRoot);
+  if (path.basename(releasesDir) !== 'releases') return null;
+  const installRoot = path.dirname(releasesDir);
+  const currentLink = path.join(installRoot, 'current');
+  try { if (!lstatSync(currentLink).isSymbolicLink()) return null; } catch { return null; }
+  return { installRoot, releasesDir, currentLink, currentReleaseDir: realAppRoot };
+}
+
+/** Rejects empty, absolute, backslash, NUL, or `..` tar entry paths before extraction. */
+export function validateTarEntries(entries: string[]): void {
+  if (entries.length === 0) throw new Error('Update archive is empty');
+  for (const raw of entries) {
+    const entry = raw.replace(/\r$/, '');
+    if (!entry) continue;
+    if (entry.includes('\0') || entry.includes('\\')) throw new Error(`Unsafe tar entry path: ${entry}`);
+    if (entry.startsWith('/') || /^[A-Za-z]:/.test(entry)) throw new Error(`Absolute tar entry path: ${entry}`);
+    if (entry.split('/').filter(Boolean).some((s) => s === '..')) throw new Error(`Path traversal in tar entry: ${entry}`);
+  }
+}
+
+function toRelease(r: GitHubRelease): ParsedRelease | null {
+  const tag = typeof r.tag_name === 'string' ? r.tag_name : '';
+  const version = tagVersion(tag);
+  if (!version || r.draft === true) return null;
+  const assets = new Map<string, string>();
+  for (const a of r.assets ?? []) {
+    if (typeof a.name === 'string' && typeof a.browser_download_url === 'string') assets.set(a.name, a.browser_download_url);
+  }
+  return { version, tag, prerelease: r.prerelease === true, assets };
+}
+
+function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(file).on('data', (c) => hash.update(c)).on('error', reject).on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+function verifyTreeWithin(rootDir: string): void {
+  const realRoot = realpathSync(rootDir);
+  const stack = [realRoot];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const stat = lstatSync(full);
+      if (stat.isSymbolicLink()) {
+        const resolved = realpathSync(full);
+        if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) {
+          throw new Error(`Archive symlink escapes release directory: ${entry.name}`);
+        }
+      } else if (stat.isDirectory()) stack.push(full);
+    }
+  }
+}
+
+async function extractTarballSafely(tarball: string, releasesDir: string, version: string): Promise<string> {
+  const { stdout } = await execFileAsync('tar', ['-tzf', tarball], { maxBuffer: 16 * 1024 * 1024 });
+  validateTarEntries(stdout.split('\n').map((l) => l.trim()).filter(Boolean));
+  const staging = path.join(releasesDir, `.staging-${version}-${randomBytes(4).toString('hex')}`);
+  const targetDir = path.join(releasesDir, `v${version}`);
+  mkdirSync(staging, { recursive: true });
+  try {
+    await execFileAsync('tar', ['-xzf', tarball, '-C', staging]);
+    verifyTreeWithin(staging);
+    const top = readdirSync(staging);
+    const extractedRoot = top.length === 1 && lstatSync(path.join(staging, top[0]!)).isDirectory()
+      ? path.join(staging, top[0]!) : staging;
+    if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });
+    renameSync(extractedRoot, targetDir);
+    return targetDir;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+function swapCurrentSymlink(layout: ManagedInstallLayout, version: string): void {
+  const tempLink = path.join(layout.installRoot, `.current.next.${randomBytes(4).toString('hex')}`);
+  const relTarget = path.join('releases', `v${version}`);
+  try {
+    if (process.platform === 'win32') {
+      try { symlinkSync(relTarget, tempLink, 'dir'); } catch { symlinkSync(path.join(layout.installRoot, relTarget), tempLink, 'junction'); }
+      try { renameSync(tempLink, layout.currentLink); } catch { rmSync(layout.currentLink, { recursive: true, force: true }); renameSync(tempLink, layout.currentLink); }
+    } else {
+      symlinkSync(relTarget, tempLink);
+      renameSync(tempLink, layout.currentLink);
+    }
+  } catch (err) {
+    rmSync(tempLink, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+/** Pure-Node signed tarball updater for packaged headless Linux Spillway installs. */
+export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
+  const events = new EventEmitter<{ status: [UpdateStatus]; found: [string] }>();
+  const repo = deps.repo ?? UPDATE_REPO;
+  const signatureContext = deps.signatureContext ?? UPDATE_SIGNATURE_CONTEXT;
+  const arch = deps.arch ?? process.arch;
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+  const unavailable = !deps.publicKey.trim() ? 'This build has no update public key, so it cannot verify updates.' : null;
+
+  let status: UpdateStatus = unavailable ? { state: 'unavailable', reason: unavailable } : { state: 'idle' };
+  let found: FoundHeadlessUpdate | null = null;
+  let stagedTarball: string | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  let announced: string | null = null;
+
+  const set = (next: UpdateStatus): void => { status = next; events.emit('status', next); };
+  const offChannel = (): boolean => deps.channel() === 'stable' && (found?.release.prerelease ?? false);
+
+  async function fetchJson(url: string): Promise<unknown> {
+    const res = await fetchFn(url, { headers: GITHUB_JSON });
+    if (res.status === HTTP_NOT_FOUND) return null;
+    if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${url}`);
+    return res.json();
+  }
+
+  async function listReleases(channel: UpdateChannel): Promise<ParsedRelease[]> {
+    if (channel === 'stable') {
+      const latest = (await fetchJson(`${GITHUB_API}/repos/${repo}/releases/latest`)) as GitHubRelease | null;
+      const parsed = latest ? toRelease(latest) : null;
+      return parsed && !parsed.prerelease ? [parsed] : [];
+    }
+    const all = (await fetchJson(`${GITHUB_API}/repos/${repo}/releases?per_page=${NIGHTLY_LOOKBACK}`)) as GitHubRelease[] | null;
+    return (all ?? []).map(toRelease).filter((r): r is ParsedRelease => r !== null);
+  }
+
+  async function findUpdate(channel: UpdateChannel): Promise<FoundHeadlessUpdate | null> {
+    const manifestAsset = headlessManifestName(arch);
+    const current = deps.currentVersion();
+    const releases = (await listReleases(channel))
+      .filter((r) => r.assets.has(manifestAsset) && compareVersions(r.version, current) > 0)
+      .sort((a, b) => compareVersions(b.version, a.version));
+    for (const release of releases) {
+      const res = await fetchFn(release.assets.get(manifestAsset)!, { headers: { 'user-agent': GITHUB_JSON['user-agent'] } });
+      if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${manifestAsset}`);
+      const manifest = parseHeadlessManifest(await res.text());
+      if (manifest.version !== release.version || manifest.tag !== release.tag) {
+        throw new Error(`Release ${release.tag} carries a manifest for ${manifest.tag} (${manifest.version})`);
+      }
+      if (!verifyHeadlessManifest(manifest, deps.publicKey, signatureContext)) {
+        throw new Error(`Update ${release.version} signature verification failed`);
+      }
+      const assetUrl = release.assets.get(manifest.asset);
+      if (!assetUrl) throw new Error(`Release ${release.tag} is missing asset ${manifest.asset}`);
+      return { release, manifest, assetUrl };
+    }
+    return null;
+  }
+
+  async function check(scheduled = false): Promise<void> {
+    if (unavailable || status.state === 'checking' || status.state === 'downloading') return;
+    if (status.state === 'ready' && !offChannel()) return;
+    stagedTarball = null;
+    set({ state: 'checking' });
+    try { found = await findUpdate(deps.channel()); }
+    catch (err) { found = null; return set({ state: 'error', message: describe(err) }); }
+    if (!found) return set({ state: 'up-to-date', checkedAt: new Date().toISOString() });
+    const { version, prerelease: nightly } = found.release;
+    set({ state: 'available', version, nightly });
+    if (scheduled && announced !== version) events.emit('found', (announced = version));
+    if (deps.autoDownload?.()) await download();
+  }
+
+  async function download(): Promise<void> {
+    const update = found;
+    if (status.state !== 'available' || !update) return;
+    if (offChannel()) return check(false);
+    const { version, prerelease: nightly } = update.release;
+    set({ state: 'downloading', version, nightly, percent: 0 });
+    const partFile = path.join(deps.updatesDir, `${update.manifest.asset}.part`);
+    const finalFile = path.join(deps.updatesDir, update.manifest.asset);
+    try {
+      await rm(deps.updatesDir, { recursive: true, force: true });
+      await mkdir(deps.updatesDir, { recursive: true });
+      const res = await fetchFn(update.assetUrl, { headers: { 'user-agent': GITHUB_JSON['user-agent'] } });
+      if (!res.ok || !res.body) throw new Error(`Download failed with status ${res.status}`);
+      const total = Number(res.headers.get('content-length') ?? 0);
+      const hash = createHash('sha256');
+      const out = createWriteStream(partFile);
+      let received = 0;
+      let lastPercent = 0;
+      for await (const chunk of res.body) {
+        const buf = Buffer.from(chunk);
+        hash.update(buf);
+        out.write(buf);
+        received += buf.length;
+        if (total > 0) {
+          const percent = Math.min(100, Math.floor((received / total) * 100));
+          if (percent !== lastPercent) set({ state: 'downloading', version, nightly, percent: (lastPercent = percent) });
+        }
+      }
+      await new Promise<void>((resolve, reject) => { out.on('error', reject); out.end(() => resolve()); });
+      if (hash.digest('hex').toLowerCase() !== update.manifest.sha256.toLowerCase()) {
+        await rm(partFile, { force: true });
+        throw new Error('Downloaded update checksum mismatch');
+      }
+      await rename(partFile, finalFile);
+      stagedTarball = finalFile;
+      set({ state: 'ready', version, nightly });
+    } catch (err) {
+      await rm(partFile, { force: true }).catch(() => undefined);
+      set({ state: 'error', message: describe(err) });
+    }
+  }
+
+  async function quitAndInstall(): Promise<void> {
+    if (status.state !== 'ready' || !found || !stagedTarball || offChannel()) return;
+    const layout = detectManagedLayout(deps.appRoot);
+    if (!layout) throw new Error(MANAGED_LAYOUT_ERROR);
+    if ((await sha256File(stagedTarball)).toLowerCase() !== found.manifest.sha256.toLowerCase()) {
+      throw new Error('Staged update checksum mismatch');
+    }
+    const { version } = found.manifest;
+    if (path.resolve(layout.releasesDir, `v${version}`) === path.resolve(layout.currentReleaseDir)) {
+      throw new Error(`Version ${version} is already the active release`);
+    }
+    await extractTarballSafely(stagedTarball, layout.releasesDir, version);
+    swapCurrentSymlink(layout, version);
+    await deps.onInstallRestart();
+  }
+
+  function setAutoCheck(enabled: boolean): void {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (!enabled || unavailable) return;
+    const tick = (): void => {
+      void check(true);
+      timer = setTimeout(tick, AUTO_CHECK_INTERVAL_MS);
+      timer.unref();
+    };
+    timer = setTimeout(tick, STARTUP_CHECK_DELAY_MS);
+    timer.unref();
+  }
+
+  return {
+    on: events.on.bind(events),
+    off: events.off.bind(events),
+    status: (): UpdateStatus => status,
+    check: (): Promise<void> => check(false),
+    download,
+    quitAndInstall,
+    setAutoCheck,
+  };
+}
+
+export type HeadlessUpdater = ReturnType<typeof createHeadlessUpdater>;

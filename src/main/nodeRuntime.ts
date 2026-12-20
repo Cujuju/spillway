@@ -47,7 +47,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): HostRuntime
   const switches = parseCliSwitches(argv);
   const appPath = options.appPath ?? process.cwd();
   const appVersion = options.appVersion ?? (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0');
-  const isPackaged = options.isPackaged ?? false;
+  const envResourcesDir = env.SPILLWAY_RESOURCES_DIR?.trim();
+  const isPackaged = options.isPackaged ?? Boolean(envResourcesDir);
 
   const appDataDir = (): string => {
     const xdg = env.XDG_CONFIG_HOME?.trim();
@@ -64,6 +65,7 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): HostRuntime
 
   const resourcesPath = (): string => {
     if (options.resourcesPath !== undefined) return options.resourcesPath;
+    if (envResourcesDir) return path.resolve(envResourcesDir);
     return (process as { resourcesPath?: string }).resourcesPath || path.join(appPath, 'resources');
   };
 

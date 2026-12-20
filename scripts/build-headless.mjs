@@ -55,7 +55,8 @@ await build({
   },
   ssr: {
     target: 'node',
-    noExternal: [/^@cujuju\//],
+    noExternal: true,
+    external: ['better-sqlite3-multiple-ciphers'],
   },
   define: {
     __DEV_BUILD__: JSON.stringify(devBuild),

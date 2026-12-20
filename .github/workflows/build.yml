@@ -142,6 +142,9 @@ jobs:
       - name: Smoke test on Linux
         if: matrix.platform == 'linux'
         run: xvfb-run --auto-servernum pnpm smoke
+      - name: Smoke test headless on Linux (no X11)
+        if: matrix.platform == 'linux'
+        run: pnpm build:headless && node --conditions=cujuju-source scripts/demo/smokeHeadless.mts
       - name: Package
         run: pnpm package
       # Both macOS packages start, open native SQLite and run their bundled proxy; x64 runs under Rosetta on the arm64 runner.
@@ -161,6 +164,9 @@ jobs:
           if (!process.env.UPDATE_KEY_CONTENTS) throw new Error('SPILLWAY_UPDATE_KEY is required');
           fs.writeFileSync(key, process.env.UPDATE_KEY_CONTENTS, { mode: 0o600 });
           fs.appendFileSync(process.env.GITHUB_ENV, 'SPILLWAY_UPDATE_KEY=' + key + '\n');"
+      - name: Package Linux headless tarball
+        if: matrix.platform == 'linux'
+        run: pnpm package:headless -- --require-proxy
       - name: Publish signed nightly updates
         if: needs.plan.outputs.mode == 'nightly' && !matrix.published
         env:

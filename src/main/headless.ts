@@ -1,6 +1,7 @@
 import path from 'node:path';
-import type { UpdateStatus } from '@shared/types';
+import { EVENTS } from '@shared/ipcChannels';
 import { acquireHeadlessLock, HeadlessProfileInUseError } from './headlessLock';
+import { createHeadlessUpdater } from './headlessUpdater';
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
 import { DEFAULT_WEB_HOST, DEFAULT_WEB_PORT, createWebServer } from './webServer';
@@ -27,7 +28,7 @@ async function main(): Promise<void> {
     { setHourCycle },
     { systemHourCycle },
     { activityStorage, appPaths },
-    { ensureWebAccessToken, getSecrets, loadSecrets, readWebAccessToken, rotateWebAccessToken },
+    { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken },
     { createCoreServices },
     { createRpcHandlers },
   ] = await Promise.all([
@@ -75,7 +76,44 @@ async function main(): Promise<void> {
   const port = parsePort(runtime.cliSwitch('port') ?? process.env.SPILLWAY_WEB_PORT);
   const staticDir = path.join(appRoot, 'out', 'renderer');
 
-  const idleUpdateStatus: UpdateStatus = { state: 'idle' };
+  let quitting = false;
+  let shutdownPromise: Promise<void> | null = null;
+  let server: ReturnType<typeof createWebServer>;
+  let core: ReturnType<typeof createCoreServices>;
+
+  const shutdown = (reason: string, installOnRestart = false): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    quitting = true;
+    shutdownPromise = (async () => {
+      console.log(`[headless] shutting down (${reason})`);
+      const allowHandoff = await updater.prepareShutdown(installOnRestart).catch((err) => {
+        console.error('[headless] could not install update during shutdown:', err);
+        return false;
+      });
+      try {
+        await server.close();
+      } finally {
+        await core.shutdown({ allowHandoff });
+      }
+    })().catch((err) => {
+      console.error('[headless] shutdown error:', err);
+    }).finally(() => {
+      process.exit(0);
+    });
+    return shutdownPromise;
+  };
+
+  const updater = createHeadlessUpdater({
+    publicKey: typeof __UPDATE_PUBLIC_KEY__ === 'string' ? __UPDATE_PUBLIC_KEY__ : '',
+    channel: () => getSettings().updates.channel,
+    currentVersion: () => runtime.appVersion(),
+    updatesDir: appPaths.updatesDir,
+    appRoot,
+    installSettings: () => getSettings().updates,
+    fetch: (url, init) => runtime.fetch(url, init),
+    onInstallRestart: () => { void shutdown('update-install'); },
+  });
+
   const handlers = createRpcHandlers({
     pickProxyExecutable: HEADLESS_UNAVAILABLE('File picker'),
     openExternal: async () => undefined,
@@ -95,31 +133,11 @@ async function main(): Promise<void> {
     compactActivityStorage: HEADLESS_UNAVAILABLE('Compacting activity storage'),
     importCredentials: HEADLESS_UNAVAILABLE('File picker'),
     exportCredential: HEADLESS_UNAVAILABLE('Save dialog'),
-    updateStatus: () => idleUpdateStatus,
-    checkForUpdates: async () => undefined,
-    downloadUpdate: async () => undefined,
-    installUpdate: async () => undefined,
+    updateStatus: () => updater.status(),
+    checkForUpdates: () => updater.check(),
+    downloadUpdate: () => updater.download(),
+    installUpdate: () => updater.quitAndInstall(),
   });
-
-  let quitting = false;
-  let shutdownPromise: Promise<void> | null = null;
-  let server: ReturnType<typeof createWebServer>;
-  let core: ReturnType<typeof createCoreServices>;
-
-  const shutdown = (reason: string): Promise<void> => {
-    if (shutdownPromise) return shutdownPromise;
-    quitting = true;
-    shutdownPromise = (async () => {
-      console.log(`[headless] shutting down (${reason})`);
-      await server.close();
-      await core.shutdown();
-    })().catch((err) => {
-      console.error('[headless] shutdown error:', err);
-    }).finally(() => {
-      process.exit(0);
-    });
-    return shutdownPromise;
-  };
 
   server = createWebServer({
     host,
@@ -129,7 +147,7 @@ async function main(): Promise<void> {
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     platform: process.platform,
     hourCycle,
-    onQuit: () => { void shutdown('quit'); },
+    onQuit: () => { void shutdown('quit', true); },
   });
 
   core = createCoreServices({
@@ -137,14 +155,24 @@ async function main(): Promise<void> {
     isQuitting: () => quitting,
   });
 
+  updater.on('status', (s) => server.broadcast(EVENTS.onUpdateStatus, s));
+  onSettingsChange((next, prev) => {
+    if (next.updates.autoCheck !== prev.updates.autoCheck) updater.setAutoCheck(next.updates.autoCheck);
+    if (next.updates.channel !== prev.updates.channel) void updater.check();
+    if (next.updates.autoInstall !== prev.updates.autoInstall || next.updates.installMinute !== prev.updates.installMinute) {
+      void updater.syncAutoInstall();
+    }
+  });
+
   const bound = await server.start();
   core.wire();
   core.start();
+  updater.setAutoCheck(getSettings().updates.autoCheck);
   core.startProxyIfConfigured();
   console.log(`[headless] listening on http://${bound.host}:${bound.port}`);
 
-  process.once('SIGINT', () => { void shutdown('SIGINT'); });
-  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.once('SIGINT', () => { void shutdown('SIGINT', true); });
+  process.once('SIGTERM', () => { void shutdown('SIGTERM', true); });
 }
 
 void main().catch((err) => {

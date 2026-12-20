@@ -46,4 +46,4 @@ macOS keeps both DMG and ZIP downloads for manual installation. ZIP archives pro
 
 For installer retries, choose **Run workflow → installers**, optionally naming a stable tag (otherwise the latest stable). This builds additional installers and uploads only missing assets; existing installers, update manifests and packs are preserved.
 
-For a local nightly, install and build the toolkit, build this platform's proxy, run `pnpm package`, then `pnpm release nightly` from a clean pushed commit with clean current siblings. Set `SPILLWAY_UPDATE_KEY` to the private key's path. Needs `gh` with write access; `--dry-run` previews publication commands.
+For a local nightly, install and build the toolkit, build this platform's proxy, and run `pnpm package` from a clean pushed commit with clean current siblings. Set `SPILLWAY_UPDATE_KEY` to the private key's path. On Linux, run `pnpm package:headless -- --require-proxy` to create the tarball and signed manifest. Then run `pnpm release nightly` with `gh` write access. Use `--dry-run` to preview publication commands.

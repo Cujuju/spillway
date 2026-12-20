@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import license from 'rollup-plugin-license';
 import { build } from 'vite';
 import { appVersion, gitBuild } from '../appVersion.ts';
 
@@ -48,14 +49,18 @@ await build({
   root: ROOT,
   configFile: false,
   logLevel: 'warn',
-  plugins: headlessPlugins(),
+  plugins: [
+    ...headlessPlugins(),
+    license({ thirdParty: { output: { file: path.join(ROOT, 'out', 'licenses', 'npm-headless.txt') } } }),
+  ],
   resolve: {
     alias: { '@shared': path.resolve(ROOT, 'src/shared') },
     conditions: ['cujuju-source', 'node'],
   },
   ssr: {
     target: 'node',
-    noExternal: [/^@cujuju\//],
+    noExternal: true,
+    external: ['better-sqlite3-multiple-ciphers'],
   },
   define: {
     __DEV_BUILD__: JSON.stringify(devBuild),

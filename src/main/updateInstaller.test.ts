@@ -1,10 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('electron', () => ({ powerMonitor: { on: vi.fn() } }));
-vi.mock('./settingsStore', () => ({}));
-vi.mock('./updater', () => ({}));
-
-import { nextInstallAt } from './updateInstaller';
+import { describe, expect, it } from 'vitest';
+import { nextInstallAt } from './updateSchedule';
 
 describe('nextInstallAt', () => {
   const minute = 3 * 60;

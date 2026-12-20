@@ -4,21 +4,20 @@ import type { ActivityScope } from '@shared/activityScope';
 import type { ActivityDayTotal } from '@shared/types';
 import { UNCACHED_INPUT_LABEL, type Summary } from '../lib/activityStats';
 import { periodTotals, periodLabel, TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
+import { exactCount } from '../lib/format';
 import { costText } from './activityFormat';
 import { TokenCell } from './TokenCell';
 import { ProviderGlyph } from './ui';
 import { createActivityReload } from '../lib/activityReload';
-import { appLocale } from '@shared/timeFormat';
 
-const n = (v: number) => v.toLocaleString(appLocale());
 const COLUMN_COUNT = 9;
 
 /** `provider` is unset on a day row, which sums every provider. */
 function CountCells(props: { c: Summary; provider?: string }) {
   return (
     <>
-      <td class="tabular num">{n(props.c.requests)}</td>
-      <td class="tabular num" classList={{ zero: !props.c.failed }}>{n(props.c.failed)}</td>
+      <td class="tabular num">{exactCount(props.c.requests)}</td>
+      <td class="tabular num" classList={{ zero: !props.c.failed }}>{exactCount(props.c.failed)}</td>
       <TokenCell v={props.c.uncachedInputTokens} />
       <TokenCell v={props.c.outputTokens} />
       <TokenCell v={props.c.cachedTokens} />
@@ -26,7 +25,7 @@ function CountCells(props: { c: Summary; provider?: string }) {
       <td class="tabular num">
         <HoverTip title="API cost" rows={[
           { label: 'Estimate', value: costText(props.c) },
-          { label: 'Requests excluded', value: n(props.c.unpricedRequests) },
+          { label: 'Requests excluded', value: exactCount(props.c.unpricedRequests) },
           { label: 'Reason', value: 'Models without a price' },
         ]}>{costText(props.c)}</HoverTip>
       </td>

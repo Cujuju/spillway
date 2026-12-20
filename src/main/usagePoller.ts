@@ -11,7 +11,6 @@ import { proxy } from './proxySupervisor';
 import { resetCreditLog } from './resetCreditLog';
 import { getSettings } from './settingsStore';
 import { diffUsage, type UsageEvent } from './usageEvents';
-import { notify } from './notifier';
 
 const MS_PER_SECOND = 1000;
 
@@ -84,7 +83,7 @@ class UsagePoller extends EventEmitter {
     const snapshot = this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt)));
     for (const event of diffUsage(this.last, snapshot)) {
       const notice = usageNotice(event);
-      if (notice) notify(notice);
+      if (notice) this.emit('notice', notice);
     }
     this.last = snapshot;
     this.lastError = null;

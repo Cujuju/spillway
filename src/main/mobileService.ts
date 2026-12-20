@@ -1,4 +1,3 @@
-import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +13,7 @@ import { mobileOverview } from './mobileData';
 import { startMobileServer } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
 import { startMobileLan, startMobileTailcat } from './mobileHost';
+import { hostRuntime } from './runtime';
 import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileLan, setMobileTailcat } from './settingsStore';
 import { usage } from './usagePoller';
 
@@ -21,8 +21,10 @@ const MOBILE_PORT = 47329;
 /** Fixed so a phone's saved LAN addresses survive restarts; mDNS advertises it either way. */
 const MOBILE_LAN_PORT = 47330;
 const TOKEN_BYTES = 32;
-const demo = () => !app.isPackaged && app.commandLine.hasSwitch('mobile-demo') &&
-  app.commandLine.hasSwitch('user-data-dir') && app.commandLine.hasSwitch('proxy-endpoint');
+const demo = () => {
+  const rt = hostRuntime();
+  return !rt.isPackaged() && rt.hasCliSwitch('mobile-demo') && rt.hasCliSwitch('user-data-dir') && rt.hasCliSwitch('proxy-endpoint');
+};
 let running: Awaited<ReturnType<typeof startMobileServer>> | null = null;
 let pushes: ReturnType<typeof mobileActivityPush> | null = null;
 let pairing: ReturnType<typeof createMobilePairing> | null = null;
@@ -86,14 +88,15 @@ function readMobileUiBundle(root: string) {
 }
 
 function aboutDesktop(access: ReturnType<typeof createMobilePairing>, phoneId: string | null): MobileDesktopInfo {
-  const { version, build, modified } = parseBuildInfo(app.getVersion(), __APP_BUILD__, null);
+  const { version, build, modified } = parseBuildInfo(hostRuntime().appVersion(), __APP_BUILD__, null);
   return { app: APP_NAME, dev: IS_DEV_BUILD, version, build, modified, machine: desktopMachineName(), pairedAt: access.pairedAt(phoneId) };
 }
 
 async function listen(key: string): Promise<void> {
-  const root = path.join(app.getAppPath(), 'out', 'mobile-ui');
+  const rt = hostRuntime();
+  const root = path.join(rt.appPath(), 'out', 'mobile-ui');
   // Packaged builds cache mobile UI in memory; unpackaged dev builds read fresh from disk per request.
-  const ui = app.isPackaged ? readMobileUiBundle(root) : () => readMobileUiBundle(root);
+  const ui = rt.isPackaged() ? readMobileUiBundle(root) : () => readMobileUiBundle(root);
   const access = createMobilePairing(key);
   const sender = mobileActivityPush();
   try {

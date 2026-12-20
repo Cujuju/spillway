@@ -24,7 +24,7 @@ vi.mock('electron', () => ({ safeStorage: {} }));
 vi.mock('./paths', () => ({ appPaths: { get agentApiFile() { return agentApiFile; } } }));
 vi.mock('./activityService', () => ({ activityLog: { call: serviceMocks.sessionUsage } }));
 vi.mock('./conversationNames', () => ({ t3ThreadSessions: serviceMocks.threadSessions }));
-vi.mock('./ipc', () => ({ quotaContext: () => ({}) }));
+vi.mock('./ipcActivity', () => ({ quotaContext: () => ({}) }));
 vi.mock('./settingsStore', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./settingsStore')>();
   serviceMocks.writeFileAtomic.mockImplementation(actual.writeFileAtomic);

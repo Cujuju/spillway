@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { app } from 'electron';
 import type { HourCycle } from '@shared/timeFormat';
+import { hostRuntime } from './runtime';
 
 /** Windows short time pattern: `H` is 24-hour, `h` is 12-hour (Region → Short time). */
 export function windowsHourCycle(pattern: string): HourCycle {
@@ -61,6 +61,7 @@ export function readHourCycle(systemLocale: () => string): HourCycle {
 let cached: HourCycle | undefined;
 /** The OS clock preference, read once per launch. Throws before app ready on every OS: Electron's system locale needs it. */
 export function systemHourCycle(): HourCycle {
-  if (!app.isReady()) throw new Error('systemHourCycle() called before app ready');
-  return cached === undefined ? cached = readHourCycle(() => app.getSystemLocale()) : cached;
+  const rt = hostRuntime();
+  if (!rt.isReady()) throw new Error('systemHourCycle() called before app ready');
+  return cached === undefined ? cached = readHourCycle(() => rt.systemLocale()) : cached;
 }

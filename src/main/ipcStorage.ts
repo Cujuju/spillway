@@ -1,14 +1,12 @@
-import { rm, statfs } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { dialog } from 'electron';
-import type { ActivityCompactionStatus } from '@shared/ipc';
-import { COMPACTION_REQUEST_SUFFIX, compactionRequiredFreeBytes, compactionSpaceWarning, formatGiB, requestCompaction } from './activityCompaction';
-import { activityCompactionState, activityLog } from './activityService';
+import { COMPACTION_REQUEST_SUFFIX, compactionSpaceWarning, formatGiB, requestCompaction } from './activityCompaction';
+import { activityCompactionState } from './activityService';
 import type { StorageDestination } from './activityStorage';
-import { MAX_VACUUM_FREELIST_PAGES } from './freelistVacuum';
 import { activityStorage, appPaths } from './paths';
 import { requestQuit } from './quit';
+import { activityCompactionStatus } from './rpcHandlers';
 import { isQuitting, mainWindow } from './window';
-import type { Handlers } from './ipcHandlers';
 
 const CONFIRM_BUTTON = 0;
 const CANCEL_BUTTON = 1;
@@ -16,7 +14,7 @@ let storageBusy = false;
 let storageDestination: StorageDestination | undefined;
 export const requestedStorageDestination = () => storageDestination;
 
-async function moveActivityStorage(useDefault?: boolean): Promise<void> {
+export async function moveActivityStorage(useDefault?: boolean): Promise<void> {
   if (storageBusy || storageDestination || isQuitting()) return;
   storageBusy = true;
   try {
@@ -46,19 +44,7 @@ async function moveActivityStorage(useDefault?: boolean): Promise<void> {
   } finally { storageBusy = false; }
 }
 
-async function activityCompactionStatus(): Promise<ActivityCompactionStatus> {
-  const space = await activityLog.call('databaseSpace');
-  const { bavail, bsize } = await statfs(activityStorage().directory);
-  const fileBytes = space.pageCount * space.pageSize;
-  const freeBytes = space.freePages * space.pageSize;
-  return {
-    fileBytes, freeBytes, liveBytes: fileBytes - freeBytes,
-    requiredFreeBytes: compactionRequiredFreeBytes(space), availableBytes: bavail * bsize,
-    compactable: space.freePages > MAX_VACUUM_FREELIST_PAGES,
-  };
-}
-
-async function compactActivityStorage(): Promise<void> {
+export async function compactActivityStorage(): Promise<void> {
   if (storageBusy || storageDestination || isQuitting() || activityCompactionState().state === 'compacting') return;
   storageBusy = true;
   try {
@@ -79,14 +65,3 @@ async function compactActivityStorage(): Promise<void> {
     catch (error) { await rm(file + COMPACTION_REQUEST_SUFFIX, { force: true }); throw error; }
   } finally { storageBusy = false; }
 }
-
-export const storageHandlers = {
-  activityStorageStatus: () => {
-    const { directory, defaultDirectory } = activityStorage();
-    return { directory, defaultDirectory };
-  },
-  moveActivityStorage,
-  activityCompactionState: () => activityCompactionState(),
-  activityCompactionStatus,
-  compactActivityStorage,
-} satisfies Partial<Handlers>;

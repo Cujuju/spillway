@@ -1,10 +1,10 @@
-import { safeStorage } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
 import type { MobilePhone } from '@shared/mobileCompanion';
 import { appPaths } from './paths';
+import { hostRuntime } from './runtime';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
 import { ACTIVITY_ORIGIN, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 
@@ -106,8 +106,9 @@ function validLiveActivity(activity: StoredLiveActivity | null): activity is Sto
 
 async function encode(value: Secrets): Promise<Buffer> {
   const json = JSON.stringify(value);
-  // safeStorage uses DPAPI on Windows; without it the file still stays in the user profile.
-  return (await safeStorage.isAsyncEncryptionAvailable()) ? safeStorage.encryptStringAsync(json) : Buffer.from(json, 'utf8');
+  const { secrets } = hostRuntime();
+  // Uses OS keychain/DPAPI when available; otherwise keeps the file in the user profile.
+  return (await secrets.isEncryptionAvailable()) ? secrets.encrypt(json) : Buffer.from(json, 'utf8');
 }
 
 /** Parses secrets JSON; null when the text isn't a secrets object (ciphertext, corruption). */
@@ -143,12 +144,13 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
 
 /** Reads an existing secrets file; throws when it can't (OS store locked or unavailable, corruption). */
 async function decode(buf: Buffer): Promise<{ value: Secrets; reEncrypt: boolean }> {
-  const encrypting = await safeStorage.isAsyncEncryptionAvailable();
+  const { secrets } = hostRuntime();
+  const encrypting = await secrets.isEncryptionAvailable();
   // Plain JSON was written while OS encryption was unavailable; encrypt it once it is.
   const plain = parseSecrets(buf.toString('utf8'));
   if (plain) return { value: plain.value, reEncrypt: encrypting || !plain.complete };
   if (!encrypting) throw new Error('OS encryption is unavailable');
-  const r = await safeStorage.decryptStringAsync(buf);
+  const r = await secrets.decrypt(buf);
   const decrypted = parseSecrets(r.result);
   if (!decrypted) throw new Error('decrypted secrets are malformed');
   return { value: decrypted.value, reEncrypt: r.shouldReEncrypt || !decrypted.complete };

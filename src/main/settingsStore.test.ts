@@ -7,17 +7,23 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-secrets-'));
 const secretsFile = path.join(dir, 'secrets.bin');
 const settingsFile = path.join(dir, 'settings.json');
 
+import { createNodeRuntime } from './nodeRuntime';
+import { setHostRuntime } from './runtime';
+
 // Without OS encryption the file is plain JSON, which lets the test read it. `encrypting` stands in for Keychain, DPAPI or a keyring.
-const storage = vi.hoisted(() => ({ encrypting: false, failedDecrypts: 0 }));
+const storage = { encrypting: false, failedDecrypts: 0 };
 const CIPHER = 'cipher:';
-vi.mock('electron', () => ({ safeStorage: {
-  isAsyncEncryptionAvailable: async () => storage.encrypting,
-  encryptStringAsync: async (text: string) => Buffer.from(CIPHER + text),
-  async decryptStringAsync(buf: Buffer) {
-    if (storage.failedDecrypts > 0) { storage.failedDecrypts--; throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'); }
-    return { result: buf.toString().slice(CIPHER.length), shouldReEncrypt: false };
+setHostRuntime({
+  ...createNodeRuntime(),
+  secrets: {
+    isEncryptionAvailable: async () => storage.encrypting,
+    encrypt: async (text: string) => Buffer.from(CIPHER + text),
+    async decrypt(buf: Buffer) {
+      if (storage.failedDecrypts > 0) { storage.failedDecrypts--; throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'); }
+      return { result: buf.toString().slice(CIPHER.length), shouldReEncrypt: false };
+    },
   },
-} }));
+});
 vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
 
 const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey } = await import('./settingsStore');
@@ -25,7 +31,7 @@ const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecr
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
 afterEach(() => { clearDir(); storage.encrypting = false; storage.failedDecrypts = 0; });
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => { setHostRuntime(null); rmSync(dir, { recursive: true, force: true }); });
 
 it('keeps the saved theme in memory when writing a new selection fails', () => {
   const saved = setSettings({ general: { theme: 'dark' } });

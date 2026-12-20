@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { open, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { dialog } from 'electron';
 import type { EvalExportPreview } from '@shared/evalCase';
 import { activityLog } from './activityService';
 import { EvalReplay } from './evalReplay';
@@ -46,25 +45,25 @@ export async function prepareEvalExport(id: string, revision: number, includeBod
   const preview = { token: randomUUID(), jsonl, bytes: Buffer.byteLength(jsonl), includesBodies: includeBodies === true };
   frozen = { ...preview, expires: Date.now() + 5 * 60_000 }; return preview;
 }
-export async function saveEvalExport(token: string): Promise<string | null> {
+export function prepareEvalExportSave(token: string): (filePath: string) => Promise<string> {
   const snapshot = frozen;
   if (!snapshot || snapshot.token !== token || Date.now() >= snapshot.expires) throw new Error('Prepare and review a fresh eval export');
-  const r = await dialog.showSaveDialog({ title: 'Save reviewed eval case', defaultPath: 'spillway-eval.jsonl', filters: [{ name: 'Eval case JSON Lines', extensions: ['jsonl'] }] });
-  if (r.canceled || !r.filePath) return null;
-  if (frozen !== snapshot || Date.now() >= snapshot.expires) throw new Error('Eval export was canceled or expired');
-  frozen = null;
-  const generation = exportGeneration;
-  const temp = path.join(path.dirname(r.filePath), `.spillway-eval-${token}.partial`);
-  let owned = false;
-  try {
-    const handle = await open(temp, 'wx', 0o600); owned = true;
-    try { await handle.writeFile(snapshot.jsonl, 'utf8'); await handle.sync(); } finally { await handle.close(); }
-    if (generation !== exportGeneration) throw new Error('Eval export was canceled before finalizing');
-    await rename(temp, r.filePath); owned = false; return r.filePath;
-  } finally { if (owned) await unlink(temp); }
+
+  return async (filePath) => {
+    if (frozen !== snapshot || Date.now() >= snapshot.expires) throw new Error('Eval export was canceled or expired');
+    frozen = null;
+    const generation = exportGeneration;
+    const temp = path.join(path.dirname(filePath), `.spillway-eval-${token}.partial`);
+    let owned = false;
+    try {
+      const handle = await open(temp, 'wx', 0o600); owned = true;
+      try { await handle.writeFile(snapshot.jsonl, 'utf8'); await handle.sync(); } finally { await handle.close(); }
+      if (generation !== exportGeneration) throw new Error('Eval export was canceled before finalizing');
+      await rename(temp, filePath); owned = false; return filePath;
+    } finally { if (owned) await unlink(temp); }
+  };
 }
-export async function importEvalFile() {
-  const r = await dialog.showOpenDialog({ title: 'Import eval cases or exported exchanges', properties: ['openFile'], filters: [{ name: 'Portable JSON Lines', extensions: ['jsonl'] }] });
-  if (r.canceled || !r.filePaths[0]) return [];
-  return activityLog.call('evalImport', r.filePaths[0]);
+
+export function importEvalFile(filePath: string) {
+  return activityLog.call('evalImport', filePath);
 }

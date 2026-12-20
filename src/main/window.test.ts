@@ -76,12 +76,19 @@ Object.defineProperty(process, 'platform', { value: 'darwin' });
 afterAll(() => Object.defineProperty(process, 'platform', { value: realPlatform }));
 
 it('reads the OS clock only after app ready, so importing window modules never touches ready-only APIs', async () => {
-  const { rendererPreferences } = await import('./window');
-  await import('./notifier');
-  const { systemHourCycle } = await import('./hourCycle');
-  expect(() => systemHourCycle()).toThrow(/before app ready/);
-  electron.ready = true;
-  expect(rendererPreferences().additionalArguments).toEqual([`${HOUR_CYCLE_ARG}h12`, NOTICE_OVERLAY_ARG]);
+  const { createElectronRuntime } = await import('./electronRuntime');
+  const { setHostRuntime } = await import('./runtime');
+  setHostRuntime(createElectronRuntime());
+  try {
+    const { rendererPreferences } = await import('./window');
+    await import('./notifier');
+    const { systemHourCycle } = await import('./hourCycle');
+    expect(() => systemHourCycle()).toThrow(/before app ready/);
+    electron.ready = true;
+    expect(rendererPreferences().additionalArguments).toEqual([`${HOUR_CYCLE_ARG}h12`, NOTICE_OVERLAY_ARG]);
+  } finally {
+    setHostRuntime(null);
+  }
 });
 
 const RELOAD_DELAYS_MS = [500, 1_000, 2_000] as const;

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
-  createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync,
+  accessSync, constants as fsConstants, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync,
   readdirSync, realpathSync, renameSync, rmSync, symlinkSync,
 } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
@@ -33,7 +33,6 @@ const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60_000;
 const STARTUP_CHECK_DELAY_MS = 60_000;
 const TAR_LISTING_OPTIONS = { maxBuffer: 16 * 1024 * 1024 };
 const LAUNCHER = 'bin/spillway-headless';
-const EXECUTE_PERMISSION_BITS = 0o111;
 const MANAGED_LAYOUT_ERROR =
   'Self-update requires the packaged headless layout (<installRoot>/releases/<version> and <installRoot>/current).';
 
@@ -153,12 +152,14 @@ async function extractTarballSafely(tarball: string, releasesDir: string, versio
     const extractedRoot = top.length === 1 && lstatSync(path.join(staging, top[0]!)).isDirectory()
       ? path.join(staging, top[0]!) : staging;
     for (const required of [LAUNCHER, 'out/headless/index.js']) {
-      const stat = lstatSync(path.join(extractedRoot, required), { throwIfNoEntry: false });
+      const filePath = path.join(extractedRoot, required);
+      const stat = lstatSync(filePath, { throwIfNoEntry: false });
       if (!stat?.isFile()) {
         throw new Error(`Update archive is missing required file: ${required}`);
       }
-      if (required === LAUNCHER && process.platform !== 'win32' && (stat.mode & EXECUTE_PERMISSION_BITS) === 0) {
-        throw new Error(`Update archive launcher is not executable: ${required}`);
+      if (required === LAUNCHER && process.platform !== 'win32') {
+        try { accessSync(filePath, fsConstants.X_OK); }
+        catch { throw new Error(`Update archive launcher is not executable: ${required}`); }
       }
     }
     if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });

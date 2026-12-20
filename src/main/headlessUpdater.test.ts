@@ -18,6 +18,7 @@ const ENTRY_POINT = 'out/headless/index.js';
 const LAUNCHER = 'bin/spillway-headless';
 const EXECUTABLE_MODE = 0o755;
 const NON_EXECUTABLE_MODE = 0o644;
+const OWNER_NON_EXECUTABLE_MODE = 0o655;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -266,17 +267,20 @@ describe('createHeadlessUpdater', () => {
     expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
   });
 
-  it.skipIf(process.platform === 'win32')('rejects an archive with a non-executable launcher', async () => {
-    const { updater, currentLink, oldRelease, newRelease, onInstallRestart } = managedUpdater('off', undefined, (stage) => {
-      chmodSync(path.join(stage, BUNDLE, LAUNCHER), NON_EXECUTABLE_MODE);
-    });
-    await updater.check();
-    await updater.download();
-    await expect(updater.quitAndInstall()).rejects.toThrow(`launcher is not executable: ${LAUNCHER}`);
-    expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
-    expect(existsSync(newRelease)).toBe(false);
-    expect(onInstallRestart).not.toHaveBeenCalled();
-  });
+  it.skipIf(process.platform === 'win32').each([NON_EXECUTABLE_MODE, OWNER_NON_EXECUTABLE_MODE])(
+    'rejects an archive with a non-executable launcher (mode %o)',
+    async (mode) => {
+      const { updater, currentLink, oldRelease, newRelease, onInstallRestart } = managedUpdater('off', undefined, (stage) => {
+        chmodSync(path.join(stage, BUNDLE, LAUNCHER), mode);
+      });
+      await updater.check();
+      await updater.download();
+      await expect(updater.quitAndInstall()).rejects.toThrow(`launcher is not executable: ${LAUNCHER}`);
+      expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
+      expect(existsSync(newRelease)).toBe(false);
+      expect(onInstallRestart).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects quitAndInstall when not running in a managed release layout', async () => {
     const { privatePem, publicPem } = makeKeyPair();

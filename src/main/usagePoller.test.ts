@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Credential } from '@shared/types';
-vi.mock('./notifier', () => ({ notify: vi.fn() }));
 vi.mock('./historyStore', () => ({ history: { add: vi.fn() } }));
 vi.mock('./resetCreditLog', () => ({ resetCreditLog: { observe: vi.fn(), use: vi.fn() } }));
 vi.mock('./managementClient', async (original) => ({

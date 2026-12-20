@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { BuildEnvironment, createIdResolver, parseSync, resolveConfig } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createNodeRuntime } from './nodeRuntime';
 import { hostRuntime, setHostRuntime } from './runtime';
@@ -64,28 +66,59 @@ describe('createNodeRuntime', () => {
   });
 });
 
-describe('core backend electron decoupling contract', () => {
-  const CORE_MODULES = [
-    'runtime.ts',
-    'nodeRuntime.ts',
-    'paths.ts',
-    'settingsStore.ts',
-    'activityService.ts',
-    'proxySupervisor.ts',
-    'proxyIdentity.ts',
-    'mobileService.ts',
-    'mobileActivityPush.ts',
-    'clientDriftService.ts',
-    'hourCycle.ts',
-    'coreServices.ts',
-    'rpcHandlers.ts',
-    'ipcArchive.ts',
-  ];
+describe('headless runtime dependencies', () => {
+  it('keeps Electron out of the static dependency graph', async () => {
+    const root = path.resolve(import.meta.dirname, '../..');
+    const config = await resolveConfig({
+      root,
+      configFile: false,
+      resolve: { alias: { '@shared': path.join(root, 'src/shared') } },
+      environments: { ssr: { resolve: { conditions: ['cujuju-source', 'node'], noExternal: true } } },
+    }, 'build');
+    const environment = new BuildEnvironment('ssr', config);
+    const resolveImport = createIdResolver(config);
+    const visited = new Set<string>();
+    const electronImports: string[] = [];
 
-  const STATIC_ELECTRON_IMPORT = /(?:^|\n)\s*import\b[^;]*\bfrom\s+['"]electron['"]/;
+    async function visit(file: string, parents: string[]): Promise<void> {
+      if (visited.has(file)) return;
+      visited.add(file);
+      const chain = [...parents, path.relative(root, file)];
+      const { program, errors } = parseSync(file, readFileSync(file, 'utf8'));
+      expect(errors, file).toEqual([]);
 
-  it.each(CORE_MODULES)('%s has zero static imports from electron', (file) => {
-    const source = readFileSync(path.join(import.meta.dirname, file), 'utf8');
-    expect(source).not.toMatch(STATIC_ELECTRON_IMPORT);
+      for (const declaration of program.body) {
+        switch (declaration.type) {
+          case 'ImportDeclaration':
+            if (declaration.importKind === 'type' || (declaration.specifiers.length > 0 &&
+              declaration.specifiers.every((s) => s.type === 'ImportSpecifier' && s.importKind === 'type'))) continue;
+            break;
+          case 'ExportNamedDeclaration':
+            if (declaration.exportKind === 'type' || (declaration.specifiers.length > 0 &&
+              declaration.specifiers.every((s) => s.exportKind === 'type'))) continue;
+            break;
+          case 'ExportAllDeclaration':
+            if (declaration.exportKind === 'type') continue;
+            break;
+          default:
+            continue;
+        }
+
+        const specifier = declaration.source?.value;
+        if (!specifier || isBuiltin(specifier)) continue;
+        if (specifier === 'electron') {
+          electronImports.push([...chain, specifier].join(' → '));
+          continue;
+        }
+        const dependency = await resolveImport(environment, specifier, file);
+        if (!dependency) throw new Error(`Cannot resolve ${specifier} from ${file}`);
+        await visit(path.resolve(dependency.split('?')[0]!), chain);
+      }
+    }
+
+    for (const entry of ['coreServices.ts', 'rpcHandlers.ts', 'nodeRuntime.ts']) {
+      await visit(path.join(import.meta.dirname, entry), []);
+    }
+    expect(electronImports).toEqual([]);
   });
 });

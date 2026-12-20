@@ -103,6 +103,7 @@ function startNormalApp(): void {
     const core = createCoreServices({
       emitEvent: send,
       isQuitting,
+      onUsageNotice: notify,
       onCaptureAlert: (alert) => {
         const title = alert.kind === 'error' ? 'Request capture sync failed' : 'Request capture is catching up';
         const body = alert.kind === 'error'

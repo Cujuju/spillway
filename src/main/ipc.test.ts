@@ -17,7 +17,7 @@ vi.mock('./usagePoller', () => ({ usage: { start: startUsage, latest: thinkingMo
 vi.mock('./activityService', () => ({ activityLog: { call: archiveMocks.call, on: vi.fn() } }));
 vi.mock('./archiveSync', () => ({ archiveSync: { refresh: archiveMocks.refresh, clear: archiveMocks.clear } }));
 vi.mock('./diagnosticService', () => ({ diagnosticExporter: {} }));
-vi.mock('./evalService', () => ({ evalReplay: {}, forgetEvalExport: vi.fn(), invalidateEval: vi.fn(), importEvalFile: vi.fn(), prepareEvalExport: vi.fn(), prepareEvalReplay: vi.fn(), saveEvalExport: vi.fn(), withEvalDeletion: (fn: () => Promise<unknown>) => fn() }));
+vi.mock('./evalService', () => ({ evalReplay: {}, forgetEvalExport: vi.fn(), invalidateEval: vi.fn(), importEvalFile: vi.fn(), prepareEvalExport: vi.fn(), prepareEvalReplay: vi.fn(), prepareEvalExportSave: vi.fn(), withEvalDeletion: (fn: () => Promise<unknown>) => fn() }));
 vi.mock('./upstreamModels', () => ({}));
 vi.mock('./clientSetup', () => ({}));
 vi.mock('./codexProcesses', () => ({}));

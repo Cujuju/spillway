@@ -3,7 +3,7 @@ import { INVOKE, SEND } from '@shared/ipc';
 import { activityLog } from './activityService';
 import { exportLoginFile, importLoginFiles } from './credentialFiles';
 import { diagnosticExporter } from './diagnosticService';
-import { importEvalFile, saveEvalExport } from './evalService';
+import { importEvalFile, prepareEvalExportSave } from './evalService';
 import { compactActivityStorage, moveActivityStorage, requestedStorageDestination } from './ipcStorage';
 import { previewNotice } from './notifier';
 import { PROXY_EXE_NAME } from './paths';
@@ -39,8 +39,24 @@ const uiHandlers: UiHandlers = {
   setAppTooltip: (text) => setAppTrayTooltip(text),
   taskbarDark: () => taskbarDark(),
   noticePreview: () => previewNotice(),
-  evalImport: importEvalFile,
-  evalExportSave: saveEvalExport,
+  evalImport: async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Import eval cases or exported exchanges',
+      properties: ['openFile'],
+      filters: [{ name: 'Portable JSON Lines', extensions: ['jsonl'] }],
+    });
+    const filePath = result.filePaths[0];
+    return result.canceled || !filePath ? [] : importEvalFile(filePath);
+  },
+  evalExportSave: async (token) => {
+    const save = prepareEvalExportSave(token);
+    const result = await dialog.showSaveDialog({
+      title: 'Save reviewed eval case',
+      defaultPath: 'spillway-eval.jsonl',
+      filters: [{ name: 'Eval case JSON Lines', extensions: ['jsonl'] }],
+    });
+    return result.canceled || !result.filePath ? null : save(result.filePath);
+  },
   archiveExportSave: async (id) => {
     const job = await activityLog.call('archiveExportStatus', id);
     if (job.state !== 'preview') throw new Error('Prepare a fresh export preview');

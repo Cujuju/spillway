@@ -1,3 +1,4 @@
+import type { NoticeInput } from '@cujuju/electron-notices';
 import { EVENTS } from '@shared/ipcChannels';
 import { activityLog, applyCatalogPrices, priceCatalog, stopActivityReprice } from './activityService';
 import { drainActivity, QUIT_DEADLINE_MS, settleWithin } from './activityShutdown';
@@ -22,6 +23,7 @@ import { windowStarter } from './windowStarter';
 export interface CoreServicesOptions {
   emitEvent: (channel: string, payload: unknown) => void;
   isQuitting?: () => boolean;
+  onUsageNotice?: (notice: NoticeInput) => void;
   onCaptureAlert?: (alert: { kind: 'error' | 'lag'; message: string }) => void;
   onProxyCrashed?: (code: number | null) => void;
   onClientDriftWarn?: (id: string) => void;
@@ -42,7 +44,7 @@ export interface CoreServices {
 
 /** Wires, starts, and drains Spillway's non-UI backend services with an injected event sink. */
 export function createCoreServices(options: CoreServicesOptions): CoreServices {
-  const { emitEvent, onCaptureAlert, onProxyCrashed, onClientDriftWarn } = options;
+  const { emitEvent, onUsageNotice, onCaptureAlert, onProxyCrashed, onClientDriftWarn } = options;
   const isQuitting = options.isQuitting ?? (() => false);
 
   function wire(): void {
@@ -71,6 +73,7 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
     // Snapshots follow history.add, so the newest sample is already stored.
     usage.on('snapshot', () => exportUsage(false));
     usage.on('error', (m) => emitEvent(EVENTS.onUsageError, m));
+    if (onUsageNotice) usage.on('notice', onUsageNotice);
     windowStarter.attach();
     canaryService.on('change', (s) => emitEvent(EVENTS.onCanaryChange, s));
     void canaryService.attach().catch((error) => console.error('[canary] startup failed:', error));

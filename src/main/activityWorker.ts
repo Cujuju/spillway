@@ -1,6 +1,8 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { compactIfRequested } from './activityCompaction';
+import { bucketKey } from '@shared/activityCounts';
+import type { ActivityBucket } from '@shared/types';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
@@ -17,7 +19,32 @@ if (outcome) {
   if (outcome.state === 'failed') console.error('[activity] compaction failed:', outcome.error);
 }
 const log = new ActivityLog(config, (value) => port.postMessage({ event: 'migration', value }));
-const reset = () => port.postMessage({ event: 'reset' });
+// Cap live chart renders at four per second while acknowledging each write immediately.
+const BUCKET_PUBLISH_MS = 250;
+const pendingBuckets = new Map<string, ActivityBucket>();
+let bucketTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingWatermark = 0;
+
+function discardBuckets(): void {
+  clearTimeout(bucketTimer);
+  bucketTimer = undefined;
+  pendingBuckets.clear();
+}
+
+function queueBuckets(): void {
+  // Each row replaces the full bucket. A snapshot can skip the batch only if it covers the last write.
+  for (const bucket of log.lastAppendBuckets) pendingBuckets.set(bucketKey(bucket), bucket);
+  pendingWatermark = log.lastAppendWatermark;
+  bucketTimer ??= setTimeout(() => {
+    port.postMessage({ event: 'buckets', value: { watermark: pendingWatermark, buckets: [...pendingBuckets.values()] } });
+    discardBuckets();
+  }, BUCKET_PUBLISH_MS);
+}
+
+const reset = () => {
+  discardBuckets();
+  port.postMessage({ event: 'reset' });
+};
 void log.prune();
 try { log.archiveExportReset(); }
 catch (error) { log.archiveExportStartupError(`Portable export startup cleanup failed: ${String(error)}`); }
@@ -84,7 +111,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
     try { log.archiveObserve(e); }
     finally {
       if (revision !== log.revision) reset();
-      else if (stored && log.lastAppendBuckets.length) port.postMessage({ event: 'buckets', value: { watermark: log.lastAppendWatermark, buckets: log.lastAppendBuckets } });
+      else if (stored && log.lastAppendBuckets.length) queueBuckets();
     }
     return stored;
   },
@@ -124,6 +151,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   traceQuery: (q) => log.traceQuery(q), traceAttempts: (q) => log.traceAttempts(q),
   close: async () => {
     closing = true;
+    discardBuckets();
     clearImmediate(startupMaintenance);
     clearInterval(archiveMaintenance);
     await titles.stop();

@@ -1,6 +1,5 @@
 import '../styles/activityScope.css';
-import { addCounts } from '@shared/activityCounts';
-import { bucketKey } from '../activityBucketStore';
+import { addCounts, bucketKey } from '@shared/activityCounts';
 import { ActivityImport } from '../components/ActivityImport';
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';

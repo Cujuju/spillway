@@ -1,10 +1,9 @@
+import { bucketKey } from '@shared/activityCounts';
 import type { DesktopApi } from '@shared/ipc';
 import type { ActivityBucket, ActivityBucketDelta } from '@shared/types';
 import { batch, createComputed, createRoot, createSignal, untrack, type Accessor } from 'solid-js';
 import { NO_SESSION_VALUES, sessionValues as toSessionValues, type SessionValues } from './lib/poolCapacity';
 import { localHourStart } from './lib/rhythmProfile';
-
-export const bucketKey = (b: ActivityBucket) => JSON.stringify([b.wholeDay, b.start, b.provider, b.authIndex, b.model, b.client, b.source ?? 'proxy', b.effectiveModel ?? null, b.reasoningEffort ?? null]);
 
 export function createActivityBucketStore(
   api: Pick<DesktopApi, 'activityBucketSnapshot' | 'activityPlanWindows' | 'onActivityReset' | 'onActivityBuckets'>,

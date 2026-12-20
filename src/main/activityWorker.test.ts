@@ -55,7 +55,9 @@ it('skips deferred startup maintenance when closed before the first tick', async
   expect(state.vacuumFreelist).not.toHaveBeenCalled();
 });
 
-it('emits bucket replacements on append, skips replay deltas, and prefers resets on revision changes', async () => {
+it('acknowledges writes immediately and publishes only the latest replacement per bucket until reset', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
   vi.resetModules();
   await import('./activityWorker');
   const { parentPort } = await import('node:worker_threads');
@@ -69,15 +71,27 @@ it('emits bucket replacements on append, skips replay deltas, and prefers resets
   state.watermark = 42;
   state.append.mockReturnValue(stored);
   await append();
-  expect(state.postMessage.mock.calls).toEqual([[{ event: 'buckets', value: { watermark: 42, buckets: state.buckets } }], [{ id: 1, value: stored }]]);
-
+  expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 1, value: stored });
+  const other = { start: 0, requests: 1, reasoningEffort: 'high' } as ActivityBucket;
+  const latest = { start: 0, requests: 3 } as ActivityBucket;
+  state.buckets = [other];
+  state.watermark++;
+  await append();
+  state.buckets = [latest];
+  state.watermark++;
+  await append();
   state.buckets = [];
   await append();
   expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 1, value: stored });
+  vi.advanceTimersToNextTimer();
+  expect(state.postMessage).toHaveBeenLastCalledWith({ event: 'buckets', value: { watermark: 44, buckets: [latest, other] } });
 
+  state.buckets = [latest];
+  await append();
   state.append.mockImplementationOnce(() => { state.revision++; return stored; });
   state.buckets = [{ start: 0 } as ActivityBucket];
   await append();
+  vi.runOnlyPendingTimers();
   expect(state.postMessage.mock.calls).toEqual([[{ event: 'reset' }], [{ id: 1, value: stored }]]);
 });
 

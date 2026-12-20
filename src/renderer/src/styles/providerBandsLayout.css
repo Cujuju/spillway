@@ -181,7 +181,7 @@
     --band-pad-x: var(--spacing-3_5);
     --band-row-pad-y: var(--spacing-2);
     --band-group-gap: var(--spacing-2);
-    column-gap: var(--spacing-2_5);
+    column-gap: var(--spacing-3_5);
     font-size: var(--text-body);
   }
   .wide-only {

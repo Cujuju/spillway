@@ -36,7 +36,7 @@
     [s0-reset s1-reset] max-content [s0-end s1-end] max-content [scoped] fit-content(var(--band-status-max)) [stop];
   display: grid;
   grid-template-columns: var(--cols-stacked);
-  column-gap: var(--spacing-2);
+  column-gap: var(--spacing-3);
   row-gap: var(--card-gap);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

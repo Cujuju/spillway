@@ -1,6 +1,7 @@
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
 import { RESET_CREDIT_OUTCOMES, type CredentialModel, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
 import { optStr, parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
+import { oauthCallbackBody, type OAuthCallbackInput } from './oauthCallbackInput';
 import { parseUsageSnapshot } from './usageParse';
 
 export { parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
@@ -14,6 +15,8 @@ const PING_TIMEOUT_MS = 1_500;
 const WINDOW_START_TIMEOUT_MS = 70_000;
 /** Plugin installation downloads a release asset from GitHub. */
 const PLUGIN_INSTALL_TIMEOUT_MS = 120_000;
+/** `GET /oauth/auth-url` `flow` for device-code sign-ins. */
+const DEVICE_FLOW = 'device';
 
 interface PluginEntry {
   id: string;
@@ -210,9 +213,9 @@ class ManagementClient {
   }
 
   async startOAuth(target: OAuthAuthTarget): Promise<OAuthStart> {
-    const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown };
+    const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown; flow?: unknown };
     if (typeof data?.url !== 'string' || typeof data.state !== 'string') throw new ManagementError('Proxy returned no sign-in URL', 0);
-    return { url: data.url, state: data.state };
+    return { url: data.url, state: data.state, deviceFlow: data.flow === DEVICE_FLOW };
   }
 
   async oauthStatus(state: string): Promise<OAuthStatus> {
@@ -224,6 +227,11 @@ class ManagementClient {
 
   async cancelOAuth(state: string): Promise<void> {
     await this.request('DELETE', `/oauth/session?${new URLSearchParams({ state })}`);
+  }
+
+  /** Completes a pending sign-in with a callback the browser could not deliver to the proxy, e.g. from another machine. */
+  async submitOAuthCallback(input: OAuthCallbackInput): Promise<void> {
+    await this.request('POST', '/oauth/callback', oauthCallbackBody(input));
   }
 
   async setDisabled(name: string, disabled: boolean): Promise<void> {

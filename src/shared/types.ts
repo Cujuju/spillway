@@ -172,6 +172,8 @@ export interface OAuthProvider {
 export interface OAuthStart {
   state: string;
   url: string;
+  /** The proxy polls a device code (xAI, Kimi, Meta, Copilot), so no browser callback exists to paste. */
+  deviceFlow: boolean;
 }
 
 /** A new account for `provider`, or a fresh sign-in for one existing login (renderer credential id). */

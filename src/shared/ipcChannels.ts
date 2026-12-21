@@ -75,6 +75,7 @@ export const INVOKE = {
   oauthStart: 'oauth:start',
   oauthStatus: 'oauth:status',
   oauthCancel: 'oauth:cancel',
+  oauthSubmitCallback: 'oauth:submit-callback',
   setCredentialDisabled: 'cred:disabled',
   setCredentialNote: 'cred:note',
   setCredentialPriority: 'cred:priority',

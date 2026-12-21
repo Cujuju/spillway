@@ -218,6 +218,12 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         return json(res, { preferred: Object.fromEntries(preferred) });
       }
       case 'POST /routing/move-session': return json(res, { bound: 1 });
+      case 'POST /oauth/callback': {
+        const body = await readBody(req);
+        if (typeof body.state !== 'string' || !body.state) return json(res, { status: 'error', error: 'state is required' }, 400);
+        if (!body.code && !body.redirect_url) return json(res, { status: 'error', error: 'code or error is required' }, 400);
+        return json(res, { status: 'ok' });
+      }
       case 'GET /server/lockouts': return json(res, { lockouts: [] });
       case 'GET /plugins':
         res.setHeader('X-CPA-SUPPORT-PLUGIN', '1');

@@ -239,11 +239,14 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
     usageObservedSpans: () => history.observed(),
     clearHistory: () => history.clear(),
     // The dialog opens the link: a second account for a provider needs a private window, not the signed-in browser.
-    oauthStart: (target) =>
-      management.startOAuth(
+    oauthStart: async (target) => {
+      const start = await management.startOAuth(
         target.credentialId ? { name: credentialName(target.credentialId) } : { provider: target.provider },
         target.remote ? remoteOAuthFlow(target.provider) : undefined,
-      ),
+      );
+      if (start.flow === 'complete') void usage.refresh().catch(() => usage.poll());
+      return start;
+    },
     oauthStatus: async (state) => {
       const status = await management.oauthStatus(state);
       if (status.status === 'ok') void usage.refresh().catch(() => usage.poll());

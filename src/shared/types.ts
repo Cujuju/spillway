@@ -80,6 +80,8 @@ export interface Credential {
   email: string | null;
   /** Config-backed upstream key; request counts are since the proxy started. Raw keys never cross IPC. */
   apiKey?: { masked: string; success: number; failed: number } | null;
+  /** Present when the credential is backed by a local CLI (quota-only, no OAuth tokens). */
+  authMode?: 'cli';
   lastUsedAt: string | null;
   disabled: boolean;
   /** True when POST /usage/refresh supports this credential. */
@@ -169,18 +171,18 @@ export interface OAuthProvider {
   label: string;
 }
 
-/** How a sign-in finishes. `redirect`: via the proxy's localhost callback, or pasted. `device`: user approves at `url`; the proxy polls. `code`: provider shows a code to paste. */
-export type OAuthFlow = 'redirect' | 'device' | 'code';
+/** Sign-in flow: `redirect` (localhost/pasted), `device` (proxy polls), `code` (pasted code), `complete` (already signed in via CLI). */
+export type OAuthFlow = 'redirect' | 'device' | 'code' | 'complete';
 
 /** Sign-in mode per provider for a browser that can't reach the proxy's localhost; others keep `redirect`. */
-const REMOTE_OAUTH_FLOWS: Readonly<Record<string, Exclude<OAuthFlow, 'redirect'>>> = { codex: 'device', claude: 'code' };
-export const remoteOAuthFlow = (provider: string): Exclude<OAuthFlow, 'redirect'> | undefined =>
+const REMOTE_OAUTH_FLOWS: Readonly<Record<string, Exclude<OAuthFlow, 'redirect' | 'complete'>>> = { codex: 'device', claude: 'code' };
+export const remoteOAuthFlow = (provider: string): Exclude<OAuthFlow, 'redirect' | 'complete'> | undefined =>
   Object.hasOwn(REMOTE_OAUTH_FLOWS, provider) ? REMOTE_OAUTH_FLOWS[provider] : undefined;
 
-export type OAuthStart = {
-  state: string;
-  url: string;
-} & ({ flow: 'redirect' | 'code' } | { flow: 'device'; userCode: string | null; expiresInSec: number | null });
+export type OAuthStart =
+  | { state: string; url: string; flow: 'redirect' | 'code' }
+  | { state: string; url: string; flow: 'device'; userCode: string | null; expiresInSec: number | null }
+  | { state: string; url: ''; flow: 'complete' };
 
 /** A new `provider` account, or a fresh sign-in for credential `credentialId`. `remote`: the browser can't reach the proxy's localhost. */
 export type OAuthTarget = { provider: string; credentialId?: string; remote?: boolean };

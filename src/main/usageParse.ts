@@ -154,6 +154,7 @@ function parseCredential(raw: unknown): Credential | null {
     note,
     email,
     apiKey,
+    ...(c.auth_mode === 'cli' ? { authMode: 'cli' as const } : {}),
     disabled,
     canRefresh: typeof c.can_refresh === 'boolean' ? c.can_refresh
       : !apiKey && !disabled && (provider === 'claude' || provider === 'codex'),

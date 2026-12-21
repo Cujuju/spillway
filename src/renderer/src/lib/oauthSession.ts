@@ -105,7 +105,11 @@ export function createOAuthSession(api: OAuthSessionApi, onStep: (step: OAuthSes
       const session = await api.start(target);
       // Replaced or disposed while starting: nothing will poll this session, so release it.
       if (!isCurrent(run)) {
-        void api.cancel(session.state).catch(() => undefined);
+        if (session.flow !== 'complete') void api.cancel(session.state).catch(() => undefined);
+        return;
+      }
+      if (session.flow === 'complete') {
+        finish({ kind: 'done', provider });
         return;
       }
       active = { provider, session };

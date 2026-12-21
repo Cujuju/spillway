@@ -227,6 +227,9 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         if (mode === 'device' && provider === 'codex') {
           return json(res, { status: 'ok', state, url: DEMO_DEVICE_VERIFICATION_URL, verification_uri: DEMO_DEVICE_VERIFICATION_URL, flow: 'device', user_code: 'DEMO-CODE', interval: 5, expires_in: 900 });
         }
+        if (provider === 'antigravity-cli') {
+          return json(res, { status: 'ok', state, flow: 'complete', completed: true, auth_id: 'antigravity-cli.json' });
+        }
         return json(res, { status: 'ok', state, url: 'https://example.invalid/oauth/authorize', ...(mode === 'code' && provider === 'claude' ? { flow: 'code' } : {}) });
       }
       case 'GET /oauth/status': return json(res, { status: 'wait' });

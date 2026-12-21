@@ -36,8 +36,13 @@ export function parseLockouts(data: unknown): ManagementLockout[] {
  */
 export function parseOAuthStart(data: unknown): OAuthStart | null {
   const d = data as Record<string, unknown> | null;
-  const url = optStr(d?.url), state = optStr(d?.state);
-  if (!url || !state) return null;
+  const state = optStr(d?.state);
+  if (!state) return null;
+  if (d?.flow === 'complete' || d?.completed === true) {
+    return { state, url: '', flow: 'complete' };
+  }
+  const url = optStr(d?.url);
+  if (!url) return null;
   // The proxy polls every device flow (Codex, xAI, Kimi, Meta, Copilot); some prefill the code in `url` and send none.
   if (d?.flow === 'device') {
     const expiresIn = d.expires_in;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OAuthStart, OAuthStatus } from '@shared/types';
-import { createOAuthSession, OAUTH_TIMEOUT_MESSAGE, POLL_MS, pollWindowMs, type OAuthSessionApi, type OAuthSessionStep } from './oauthSession';
+import { createOAuthSession, DEVICE_EXCHANGE_BUDGET_MS, OAUTH_TIMEOUT_MESSAGE, POLL_MS, pollWindowMs, type OAuthSessionApi, type OAuthSessionStep } from './oauthSession';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
@@ -133,4 +133,17 @@ it('reports whether a paste applied to the current sign-in', async () => {
   await expect(submitted).resolves.toBe(false);
   vi.mocked(h.api.submit).mockResolvedValue(undefined);
   await expect(h.session.submit('code#new')).resolves.toBe(true);
+});
+
+it('waits out an exchange that uses the whole budget after approval at expiry', async () => {
+  // Copilot: approved as the code expired, then two sequential requests that each run to their 30 s bound.
+  const savedAt = Date.now() + 1_000 + DEVICE_EXCHANGE_BUDGET_MS;
+  const h = harness({
+    start: vi.fn(async () => device('d', 1)),
+    status: vi.fn(async (): Promise<OAuthStatus> => (Date.now() >= savedAt ? { status: 'ok' } : { status: 'wait' })),
+  });
+  await h.session.start({ provider: 'github-copilot', remote: true });
+  await vi.advanceTimersByTimeAsync(pollWindowMs(device('d', 1)) + POLL_MS);
+  expect(h.last()).toEqual({ kind: 'done', provider: 'github-copilot' });
+  expect(h.api.cancel).not.toHaveBeenCalled();
 });

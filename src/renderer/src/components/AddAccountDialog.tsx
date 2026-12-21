@@ -192,6 +192,7 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
               </Show>
               <div class="row">
                 <Show when={w().session.userCode}>{(code) => <CopyButton value={code()} what="code" label="Copy code" />}</Show>
+                <CopyButton value={w().session.url} what="link" label="Copy link" />
                 <button class="btn primary" onClick={() => void window.api.openExternal(w().session.url)}>
                   <ExternalLink size={14} /> Open verification page
                 </button>

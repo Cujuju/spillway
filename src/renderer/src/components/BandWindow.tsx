@@ -136,9 +136,9 @@ export function Forecast(props: { forecast: AccountForecast; resetsAt: string | 
   };
   return (
     <HoverTip title={title()} rows={rows()}>
-      <Show when={props.forecast.runsOutAt} fallback={<span class="forecast-end">~{endsAt()}</span>}>
+      <Show when={props.forecast.runsOutAt} fallback={<span class="forecast-pill green">~{endsAt()}</span>}>
         {(out) => (
-          <span class="lock-pill">
+          <span class="forecast-pill red">
             <Lock size="1em" role="img" aria-label="Locked out before reset for" />
             {/* A window not yet started has no reset to measure against; show when it runs out instead. */}
             {deficit(out()) ?? `in ${compactDuration(out() - now())}`}

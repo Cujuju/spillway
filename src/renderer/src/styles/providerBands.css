@@ -287,18 +287,25 @@
 .pace-mark.amber { color: var(--color-amber); }
 .pace-mark.red { color: var(--color-red-light); }
 .pace-mark.muted { color: var(--color-text-secondary); }
-.lock-pill {
-  --lock-pill-height: 18px;
+/* Lockout column: red when the window runs out before its reset, green when it ends with quota left. Tones match `.badge`. */
+.forecast-pill {
+  --forecast-pill-height: 18px;
   display: inline-flex;
   align-items: center;
   gap: var(--icon-text-gap);
-  height: var(--lock-pill-height);
+  height: var(--forecast-pill-height);
   padding: 0 var(--spacing-1_5);
-  border-radius: calc(var(--lock-pill-height) * var(--chip-radius-ratio));
-  background: var(--color-red-subtle);
-  color: var(--color-red-light);
+  border-radius: calc(var(--forecast-pill-height) * var(--chip-radius-ratio));
   font-weight: 600;
   white-space: nowrap;
+}
+.forecast-pill.red {
+  background: var(--color-red-subtle);
+  color: var(--color-red-light);
+}
+.forecast-pill.green {
+  background: var(--color-green-subtle);
+  color: var(--color-green);
 }
 .dim {
   color: var(--color-text-muted);

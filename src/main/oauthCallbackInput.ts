@@ -9,8 +9,10 @@ export interface OAuthCallbackInput {
 /** Anthropic's hosted callback page shows the code as `code#state`. */
 const CODE_STATE_SEPARATOR = '#';
 const URL_SCHEME = /^https?:\/\//i;
+const PERCENT_ESCAPE = /%[0-9a-f]{2}/i;
 
 const MISMATCH = 'That link or code belongs to a different sign-in. Paste the one from this sign-in.';
+const NO_CODE = 'That has no sign-in code. Copy it after the browser finishes signing in.';
 
 /** Reads what the user pasted after signing in elsewhere: the redirected URL, `code#state`, or a bare code. Throws on input the active session cannot use. */
 export function parseOAuthCallbackInput(activeState: string, pasted: string): OAuthCallbackInput {
@@ -19,17 +21,34 @@ export function parseOAuthCallbackInput(activeState: string, pasted: string): OA
   if (URL_SCHEME.test(text)) {
     let url: URL;
     try { url = new URL(text); } catch { throw new Error('That address is not a valid URL.'); }
-    const urlState = url.searchParams.get('state');
-    if (urlState && urlState !== activeState) throw new Error(MISMATCH);
-    if (!url.searchParams.get('code') && !url.searchParams.get('error')) throw new Error('That address has no sign-in code. Copy it after the browser finishes signing in.');
+    const code = url.searchParams.get('code');
+    // A stale state can hide in the fragment or after `#` in the code; the proxy would exchange it against this session.
+    for (const state of [url.searchParams.get('state'), new URLSearchParams(url.hash.slice(1)).get('state')]) checkState(activeState, state);
+    if (code) splitCode(activeState, code);
+    else if (!url.searchParams.get('error')) throw new Error(NO_CODE);
     return { state: activeState, redirectUrl: text };
   }
-  const separator = text.indexOf(CODE_STATE_SEPARATOR);
-  const code = (separator < 0 ? text : text.slice(0, separator)).trim();
-  const codeState = separator < 0 ? '' : text.slice(separator + 1).trim();
-  if (codeState && codeState !== activeState) throw new Error(MISMATCH);
-  if (!code) throw new Error('That has no sign-in code.');
-  return { state: activeState, code };
+  return { state: activeState, code: splitCode(activeState, decodeOnce(text)) };
+}
+
+function checkState(activeState: string, state: string | null): void {
+  const trimmed = state?.trim();
+  if (trimmed && trimmed !== activeState) throw new Error(MISMATCH);
+}
+
+/** The code before an optional `#state`, after checking that state. */
+function splitCode(activeState: string, raw: string): string {
+  const separator = raw.indexOf(CODE_STATE_SEPARATOR);
+  if (separator >= 0) checkState(activeState, raw.slice(separator + 1));
+  const code = (separator < 0 ? raw : raw.slice(0, separator)).trim();
+  if (!code) throw new Error(NO_CODE);
+  return code;
+}
+
+/** A code copied out of an address bar keeps its escapes (`4%2Fab`). Decoded once; `+` stays literal. */
+function decodeOnce(text: string): string {
+  if (!PERCENT_ESCAPE.test(text)) return text;
+  try { return decodeURIComponent(text); } catch { return text; }
 }
 
 /** JSON body for `POST /oauth/callback`, without empty fields. */

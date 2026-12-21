@@ -15,6 +15,8 @@ const PING_TIMEOUT_MS = 1_500;
 const WINDOW_START_TIMEOUT_MS = 70_000;
 /** Plugin installation downloads a release asset from GitHub. */
 const PLUGIN_INSTALL_TIMEOUT_MS = 120_000;
+/** `GET /oauth/auth-url` `flow` for device-code sign-ins. */
+const DEVICE_FLOW = 'device';
 
 interface PluginEntry {
   id: string;
@@ -211,9 +213,9 @@ class ManagementClient {
   }
 
   async startOAuth(target: OAuthAuthTarget): Promise<OAuthStart> {
-    const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown };
+    const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown; flow?: unknown };
     if (typeof data?.url !== 'string' || typeof data.state !== 'string') throw new ManagementError('Proxy returned no sign-in URL', 0);
-    return { url: data.url, state: data.state };
+    return { url: data.url, state: data.state, deviceFlow: data.flow === DEVICE_FLOW };
   }
 
   async oauthStatus(state: string): Promise<OAuthStatus> {

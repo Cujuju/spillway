@@ -291,6 +291,6 @@ export function CopyButton(props: { value: string; what: string; label?: string;
   );
 }
 
-export function Notice(props: { tone?: 'warn' | 'error' | 'info'; class?: string; children: JSX.Element }) {
-  return <div class={props.class ? `notice ${props.class}` : 'notice'} classList={{ error: props.tone === 'error', info: props.tone === 'info' }}>{props.children}</div>;
+export function Notice(props: { tone?: 'warn' | 'error' | 'info'; class?: string; id?: string; role?: 'alert' | 'status'; children: JSX.Element }) {
+  return <div id={props.id} role={props.role} class={props.class ? `notice ${props.class}` : 'notice'} classList={{ error: props.tone === 'error', info: props.tone === 'info' }}>{props.children}</div>;
 }

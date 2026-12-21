@@ -21,6 +21,12 @@ describe('parseOAuthCallbackInput', () => {
     expect(() => parseOAuthCallbackInput(STATE, 'http://[bad')).toThrow('not a valid URL');
   });
 
+  it('rejects another sign-in state hidden in the code or fragment', () => {
+    expect(() => parseOAuthCallbackInput(STATE, 'http://localhost:1/cb?code=c%23other')).toThrow('different sign-in');
+    expect(() => parseOAuthCallbackInput(STATE, 'http://localhost:1/cb?code=c#state=other')).toThrow('different sign-in');
+    expect(parseOAuthCallbackInput(STATE, `http://localhost:1/cb?code=c%23${STATE}#state=${STATE}`).redirectUrl).toContain('code=c%23');
+  });
+
   it('splits code#state and checks the state', () => {
     expect(parseOAuthCallbackInput(STATE, `c1#${STATE}`)).toEqual({ state: STATE, code: 'c1' });
     expect(parseOAuthCallbackInput(STATE, 'c1#')).toEqual({ state: STATE, code: 'c1' });
@@ -30,6 +36,13 @@ describe('parseOAuthCallbackInput', () => {
 
   it('sends a bare code with the active state', () => {
     expect(parseOAuthCallbackInput(STATE, ' c1 ')).toEqual({ state: STATE, code: 'c1' });
+  });
+
+  it('decodes a percent-encoded bare code once and keeps literal plus signs', () => {
+    expect(parseOAuthCallbackInput(STATE, '4%2Fab+c')).toEqual({ state: STATE, code: '4/ab+c' });
+    expect(parseOAuthCallbackInput(STATE, '4%252F')).toEqual({ state: STATE, code: '4%2F' });
+    expect(parseOAuthCallbackInput(STATE, '50%off%zz')).toEqual({ state: STATE, code: '50%off%zz' });
+    expect(() => parseOAuthCallbackInput(STATE, 'c1%23other')).toThrow('different sign-in');
   });
 
   it('rejects empty input', () => {
@@ -44,8 +57,16 @@ describe('oauthCallbackBody', () => {
   });
 });
 
-describe('management.submitOAuthCallback', () => {
+describe('management OAuth calls', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('marks device-code sign-ins, which have no callback to paste', async () => {
+    management.configure('http://127.0.0.1:8317', 'test-management');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', url: 'https://x/device', state: STATE, flow: 'device' }))));
+    expect(await management.startOAuth({ provider: 'xai' })).toEqual({ url: 'https://x/device', state: STATE, deviceFlow: true });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', url: 'https://x/auth', state: STATE }))));
+    expect((await management.startOAuth({ provider: 'claude' })).deviceFlow).toBe(false);
+  });
 
   it('posts the callback and surfaces the proxy error', async () => {
     management.configure('http://127.0.0.1:8317', 'test-management');

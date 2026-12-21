@@ -69,6 +69,8 @@ export function createRestartWatch(options: RestartWatchOptions) {
     const overdue = Date.now() - pending.startedAt > RESTART_OVERDUE_MS;
     if (answer === 'signed-out') return options.reload();
     if (answer && answer.version !== from) return stale ? options.reload() : end({ kind: 'done', version: answer.version });
+    // It restarted without installing: everything this page read before that is out of date too.
+    if (answer && overdue && wentDown) return options.reload();
     if (answer && (overdue || (options.closesWindow && !stale))) return end(notInstalled(pending));
     stale = true;
     wentDown ||= answer === null;

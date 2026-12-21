@@ -96,6 +96,24 @@ it('fails when the machine keeps answering on the old version', async () => {
   expect(host.stored).toBeNull();
 });
 
+it('reloads before reporting a restart that came back on the old version', async () => {
+  const { host, page } = machine();
+  const before = page();
+  await before.watch.install(OLD, NEW);
+  host.answer = down;
+  await vi.advanceTimersByTimeAsync(RESTART_POLL_MS);
+  host.answer = up(OLD);
+  await vi.advanceTimersByTimeAsync(RESTART_OVERDUE_MS);
+  expect(before.reload).toHaveBeenCalledOnce();
+  expect(before.last()).toEqual({ kind: 'restarting', to: NEW });
+
+  const after = page();
+  after.watch.resume();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(after.last()).toMatchObject({ kind: 'failed' });
+  expect(after.reload).not.toHaveBeenCalled();
+});
+
 it('fails at once when this app itself reopens on the old version', async () => {
   const { page } = machine({ from: OLD, to: NEW, startedAt: Date.now() });
   const { watch, last } = page({ closesWindow: true });

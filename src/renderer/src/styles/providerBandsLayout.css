@@ -1,71 +1,32 @@
 /*
- * Companion layout rules for Dashboard provider bands: depleted/status cells, hover actions,
+ * Companion layout rules for Dashboard provider bands: messages, status cells, hover actions,
  * API-key strips, control bar, and container-query breakpoints.
  */
 
-/* Spans the window columns: API keys, accounts without readings, a depleted account's summary. */
+/* Spans the window columns: API keys and accounts without readings. */
 .band-msg {
-  grid-column: s0-meter / scoped;
+  grid-column: label / status;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-text-secondary);
 }
-.band-msg.spent {
-  grid-column: s0-meter / s1-reset;
-}
-.band-depleted-reset {
-  grid-column: s1-reset;
-  text-align: right;
-  color: var(--color-red-light);
-}
-.band-depleted-end {
-  grid-column: s1-end;
-  justify-self: end;
-}
 
-/* ── Scoped windows and status ── */
+/* ── Status: badges and reset credits stack, one per line ── */
 .band-status {
-  grid-column: scoped;
+  grid-column: status;
   grid-row: 1 / -1;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-1) var(--spacing-2);
-  min-width: 0;
-}
-.inline-window-btn {
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.inline-window-btn:hover {
-  background: var(--color-row-hover);
-}
-.inline-window {
-  display: inline-flex;
-  align-items: baseline;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--spacing-1);
-  white-space: nowrap;
-}
-.inline-name,
-.inline-forecast {
-  color: var(--color-text-secondary);
-}
-.inline-window .pace-mark,
-.inline-forecast {
-  display: none;
+  min-width: 0;
 }
 .band-limited {
   white-space: nowrap;
 }
-
-/* ── Row controls: revealed on hover or focus. Single-line rows reserve room at the end; stacked two-line rows tuck them under the account. ── */
+/* ── Row controls: revealed on hover or focus. Single-line rows reserve room at the end; multi-line rows tuck them under the account. ── */
 .band-actions {
   position: absolute;
   top: 50%;
@@ -93,11 +54,11 @@
 .band-actions .icon-btn[aria-pressed='true'] {
   color: var(--color-accent-light);
 }
-.band-row.two-lines .band-acct {
+.band-row.multi-line .band-acct {
   grid-row: 1;
 }
 /* Zero height, so the buttons centre on the window line without making it taller. */
-.band-row.two-lines .band-actions {
+.band-row.multi-line .band-actions {
   position: static;
   grid-column: acct;
   grid-row: 2;
@@ -164,23 +125,15 @@
   border-color: var(--color-nav-active-ring);
 }
 
-/* Medium stacked containers (e.g. 1280px window): fit status on one line while the bar still takes all spare width. */
-@container bands (min-width: 960px) {
-  .provider-bands {
-    --band-status-max: 320px;
-  }
-}
-
-/* ── Wide: an account's windows side by side on one line. Container queries take no variables; 1150px fits both window groups' figures. ── */
+/* ── Wide: roomier columns, plans, emails and longer labels. Container queries take no variables. ── */
 @container bands (min-width: 1150px) {
   .provider-bands {
     --band-prov-max: 196px;
     --band-acct-max: 170px;
+    --band-label-max: 140px;
     --band-meter-min: 64px;
-    --band-status-max: 360px;
     --band-pad-x: var(--spacing-3_5);
     --band-row-pad-y: var(--spacing-2);
-    --band-group-gap: var(--spacing-2);
     column-gap: var(--spacing-4_5);
     font-size: var(--text-body);
   }
@@ -193,58 +146,11 @@
   .band-email {
     display: block;
   }
-  .inline-window .pace-mark,
-  .inline-forecast {
-    display: inline;
-  }
-  .provider-bands:not(.one-length) {
-    grid-template-columns: var(--cols-split);
-  }
-  .provider-bands:not(.one-length) .band-row {
-    padding-inline-end: var(--band-actions-room);
-  }
-  .provider-bands:not(.one-length) .band-row.two-lines {
-    grid-template-rows: auto;
-  }
-  .provider-bands:not(.one-length) .band-row.two-lines .band-acct {
-    grid-row: 1 / -1;
-  }
-  .provider-bands:not(.one-length) .band-row.two-lines .band-actions {
-    position: absolute;
-    grid-area: auto;
-    height: auto;
-    transform: translateY(-50%);
-    padding: var(--spacing-0_5);
-  }
-  .provider-bands:not(.one-length) .line-2 .w-cell {
-    grid-row: 1;
-  }
-  .provider-bands:not(.one-length) .w-label:not(.off-head) {
-    display: none;
-  }
-  .provider-bands:not(.one-length) .w-label.off-head {
-    flex-basis: auto;
-  }
-  .provider-bands:not(.one-length) .slot-1 .w-meter,
-  .provider-bands:not(.one-length) .h-win.slot-1,
-  .band-status,
-  .h-scoped {
-    margin-left: var(--band-group-gap);
-  }
-  .provider-bands:not(.one-length) .h-wins {
-    display: contents;
-  }
-  .provider-bands:not(.one-length) .h-win.slot-0 { grid-column: s0-meter / s1-meter; }
-  .provider-bands:not(.one-length) .h-win.slot-1 { grid-column: s1-meter / scoped; }
-  .provider-bands:not(.one-length) :is(.h-reset, .h-end) {
-    display: none;
-  }
 }
 
-/* Wider desktop windows (≥1560px viewport): fit scoped summary + multiple reset chips on one line. */
+/* Wider desktop windows (≥1560px viewport): a roomier account column. */
 @container bands (min-width: 1320px) {
   .provider-bands {
     --band-acct-max: 184px;
-    --band-status-max: 430px;
   }
 }

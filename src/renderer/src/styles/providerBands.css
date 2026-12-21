@@ -1,41 +1,31 @@
 /*
  * Dashboard provider bands: a glass band per metered provider, then a strip per API key, on one column grid.
- * Rows are subgrids, so every band lines up with the head. Meter columns take all spare width (`1fr`);
- * provider, account and status columns size to their content up to their caps.
+ * Rows are subgrids, so every band lines up with the head. Each account window takes its own line; the meter
+ * column takes all spare width (`1fr`); provider, account, label and status columns size to content up to their caps.
  */
 .bands-scope {
   container: bands / inline-size;
   margin-bottom: var(--page-gap);
 }
 .provider-bands {
-  /* Column caps: provider name and plans; account label and email; status column ceiling. */
+  /* Column caps: provider name and plans; account label and email; window label ("Wk · Fable"); status column ceiling. */
   --band-prov-max: 128px;
   --band-acct-max: 96px;
+  --band-label-max: 96px;
   --band-meter-min: 56px;
   --band-status-max: 196px;
   --band-pad-x: var(--spacing-3);
   --band-row-pad-y: var(--spacing-1_5);
-  /* Room before each window group and the status column, beyond the column gap. */
-  --band-group-gap: 0px;
-  /* Stacked window lines name their window in this width ("5h", "Wk"). */
-  --w-label-width: 3ch;
   --band-btn-size: 24px;
   /* Single-line rows keep this much room at their end for the hover controls (refresh and chart), so they cover nothing. */
   --band-actions-room: calc(2 * var(--band-btn-size) + 3 * var(--spacing-0_5) + var(--spacing-1_5));
-  --band-depleted-opacity: 0.8;
   --next-dot-size: 7px;
   --next-dot-halo: 2px;
-  --cols-split:
-    [prov] fit-content(var(--band-prov-max)) [acct] fit-content(var(--band-acct-max))
-    [s0-meter] minmax(var(--band-meter-min), 1fr) [s0-pct] max-content [s0-pace] max-content [s0-reset] max-content [s0-end] max-content
-    [s1-meter] minmax(var(--band-meter-min), 1fr) [s1-pct] max-content [s1-pace] max-content [s1-reset] max-content [s1-end] max-content
-    [scoped] fit-content(var(--band-status-max)) [stop];
-  --cols-stacked:
-    [prov] fit-content(var(--band-prov-max)) [acct] fit-content(var(--band-acct-max))
-    [s0-meter s1-meter] minmax(var(--band-meter-min), 1fr) [s0-pct s1-pct] max-content [s0-pace s1-pace] max-content
-    [s0-reset s1-reset] max-content [s0-end s1-end] max-content [scoped] fit-content(var(--band-status-max)) [stop];
   display: grid;
-  grid-template-columns: var(--cols-stacked);
+  grid-template-columns:
+    [prov] fit-content(var(--band-prov-max)) [pool] max-content [acct] fit-content(var(--band-acct-max))
+    [label] fit-content(var(--band-label-max)) [meter] minmax(var(--band-meter-min), 1fr) [pct] max-content [pace] max-content
+    [reset] max-content [end] max-content [status] fit-content(var(--band-status-max)) [stop];
   column-gap: var(--spacing-4);
   row-gap: var(--card-gap);
   font-size: var(--text-xs);
@@ -83,36 +73,12 @@
   white-space: nowrap;
 }
 .h-prov { grid-column: prov; }
+.h-pool { grid-column: pool; }
 .h-acct { grid-column: acct; }
-.h-wins {
-  grid-column: s0-meter / s0-reset;
-  display: flex;
-  gap: var(--spacing-2);
-  min-width: 0;
-}
-.h-reset { grid-column: s0-reset; text-align: right; }
-.h-end { grid-column: s0-end; text-align: right; }
-.h-scoped { grid-column: scoped; }
-/* Picks the window the chart shows. */
-.h-win {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  text-align: left;
-  color: inherit;
-  cursor: pointer;
-}
-.h-win:hover {
-  color: var(--color-text);
-}
-.h-win[aria-pressed='true'] {
-  color: var(--color-accent-light);
-  text-decoration: underline;
-  text-underline-offset: var(--spacing-1);
-}
+.h-win { grid-column: label / reset; }
+.h-reset { grid-column: reset; text-align: right; }
+.h-end { grid-column: end; text-align: right; }
+.h-status { grid-column: status; }
 
 .provider-band {
   border: var(--border-width) solid var(--band-border);
@@ -129,16 +95,14 @@
 .band-row {
   position: relative;
   padding: var(--band-row-pad-y) var(--band-pad-x);
+  grid-template-rows: repeat(var(--band-lines), auto);
   row-gap: var(--spacing-1);
 }
-.band-row:not(.two-lines) {
+.band-row:not(.multi-line) {
   padding-inline-end: var(--band-actions-room);
 }
 .band-row + .band-row {
   border-top: var(--border-width) solid var(--glass-rule);
-}
-.band-row.two-lines {
-  grid-template-rows: auto auto;
 }
 .band-row.pickable,
 .band-strip.pickable {
@@ -152,9 +116,6 @@
 .band-strip.selected {
   background-color: var(--color-accent-subtle);
   box-shadow: inset var(--border-width-accent) 0 var(--color-accent-light);
-}
-.band-row.depleted :is(.band-acct, .band-msg, .band-depleted-reset, .band-status) {
-  opacity: var(--band-depleted-opacity);
 }
 
 /* ── Provider and account ── */
@@ -182,8 +143,7 @@
 }
 .band-prov:focus-visible,
 .band-strip-prov:focus-visible,
-.h-win:focus-visible,
-.inline-window-btn:focus-visible {
+.w-label-btn:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-accent-border);
   outline-offset: var(--focus-ring-offset);
 }
@@ -236,35 +196,56 @@
   box-shadow: 0 0 0 var(--next-dot-halo) var(--color-green-subtle);
 }
 
-/* ── Window cells: a slot's cells sit on its own columns; stacked, the second window takes line 2 ── */
+/* ── Window lines: each window and its pool figures sit on line `--line` of the row ── */
 .band-window {
   display: contents;
 }
-.slot-0 .w-meter { grid-column: s0-meter; }
-.slot-0 .w-pct { grid-column: s0-pct; }
-.slot-0 .w-pace { grid-column: s0-pace; }
-.slot-0 .w-reset { grid-column: s0-reset; }
-.slot-0 .w-end { grid-column: s0-end; }
-.slot-1 .w-meter { grid-column: s1-meter; }
-.slot-1 .w-pct { grid-column: s1-pct; }
-.slot-1 .w-pace { grid-column: s1-pace; }
-.slot-1 .w-reset { grid-column: s1-reset; }
-.slot-1 .w-end { grid-column: s1-end; }
-.line-1 .w-cell { grid-row: 1; }
-.line-2 .w-cell { grid-row: 2; }
+.w-cell,
+.band-pool {
+  grid-row: var(--line);
+}
+.band-pool {
+  grid-column: pool;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+.band-pool strong {
+  color: var(--color-text);
+}
+.w-label { grid-column: label; }
+.w-meter { grid-column: meter; }
+.band-window .w-pct { grid-column: pct; }
+.w-pace { grid-column: pace; }
+.w-reset { grid-column: reset; }
+.w-end { grid-column: end; }
 .w-meter {
   display: flex;
   align-items: center;
-  gap: var(--spacing-1_5);
   min-width: 0;
 }
 .w-label {
-  flex: 0 0 var(--w-label-width);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  min-width: 0;
   font-size: var(--text-xxs);
   color: var(--color-text-muted);
+}
+/* Charts this window. */
+.w-label-btn {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.w-label-btn:hover {
+  color: var(--color-text);
+}
+.w-label-btn[aria-pressed='true'] {
+  color: var(--color-accent-light);
 }
 .w-meter .limit-bar {
   flex: 1;
@@ -292,8 +273,6 @@
   white-space: nowrap;
 }
 .band-window.spent .w-pct,
-.inline-window.spent,
-.band-msg.spent,
 .band-limited {
   color: var(--color-red-light);
 }
@@ -308,18 +287,27 @@
 .pace-mark.amber { color: var(--color-amber); }
 .pace-mark.red { color: var(--color-red-light); }
 .pace-mark.muted { color: var(--color-text-secondary); }
-.lock-pill {
-  --lock-pill-height: 18px;
-  display: inline-flex;
+/* Lockout column: red when the window runs out before its reset, green when it ends with quota left. Tones match `.badge`.
+   Pills fill the column, so all share the widest one's width: icon left, text right. */
+.forecast-pill {
+  --forecast-pill-height: 18px;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--icon-text-gap);
-  height: var(--lock-pill-height);
+  height: var(--forecast-pill-height);
   padding: 0 var(--spacing-1_5);
-  border-radius: calc(var(--lock-pill-height) * var(--chip-radius-ratio));
-  background: var(--color-red-subtle);
-  color: var(--color-red-light);
+  border-radius: calc(var(--forecast-pill-height) * var(--chip-radius-ratio));
   font-weight: 600;
   white-space: nowrap;
+}
+.forecast-pill.red {
+  background: var(--color-red-subtle);
+  color: var(--color-red-light);
+}
+.forecast-pill.green {
+  background: var(--color-green-subtle);
+  color: var(--color-green);
 }
 .dim {
   color: var(--color-text-muted);

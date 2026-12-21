@@ -95,11 +95,14 @@ describe('remote session against real web servers', () => {
   it('keeps clipboard, browser and instance calls local, and freezes the tray while a remote is shown', async () => {
     const a = await startInstance('a', 'token-a');
     const { session } = startSession([a.stored]);
+    const localPage = session.generation();
     session.select('a');
-    const stalePage = -1;
-    expect(session.route('copyText', ['x'], stalePage)).toBeUndefined();
-    expect(session.route('remoteInstances', [], stalePage)).toBeUndefined();
-    await expect(session.route('setLimitTrays', [[]], stalePage)).resolves.toBeUndefined();
+    const page = session.generation();
+    expect(session.route('copyText', ['x'], page)).toBeUndefined();
+    expect(session.route('remoteInstances', [], page)).toBeUndefined();
+    await expect(session.route('setLimitTrays', [[]], page)).resolves.toBeUndefined();
+    // A page from before the switch reaches nothing, local tray included.
+    await expect(session.route('setAppTooltip', ['old'], localPage)).rejects.toThrow(STALE_PAGE_ERROR);
     expect(a.calls).toEqual([]);
   });
 
@@ -127,6 +130,27 @@ describe('linking instances', () => {
     expect(store.list()[0]).toMatchObject({ label: 'Renamed', token: 'token-a' });
     expect(JSON.stringify(session.state())).not.toContain('token-a');
     await vi.waitFor(() => expect(connection(session, id)).toBe('online'));
+  });
+
+  it('never sends a saved token to a changed address', async () => {
+    const a = await startInstance('a', 'token-a');
+    const other = await startInstance('other', 'token-other');
+    const { session, store } = startSession([a.stored]);
+    const moved = { id: 'a', label: 'a', url: other.stored.url, token: '' };
+    await expect(session.test(moved)).rejects.toThrow('new address');
+    await expect(session.save(moved)).rejects.toThrow('new address');
+    expect(other.calls).toEqual([]);
+    expect(store.list()).toEqual([a.stored]);
+  });
+
+  it('keeps the shown instance connected and its status through a rename', async () => {
+    const a = await startInstance('a', 'token-a');
+    const { session, reload } = startSession([a.stored]);
+    session.select('a');
+    await waitOnline(session, 'a');
+    await session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' });
+    expect(session.state().instances[0]).toMatchObject({ label: 'Renamed', connection: 'online' });
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it('removing the shown instance switches back to this Spillway', async () => {

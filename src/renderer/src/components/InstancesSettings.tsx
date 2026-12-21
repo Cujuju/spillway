@@ -55,7 +55,7 @@ export function InstancesSettings() {
           <button class="btn danger" disabled={busy()} onClick={() => setRemoving(i)}>Remove</button>
         </SettingRow>
       )}</For>
-      <SettingRow label="Link an instance" help="Another Spillway serving its web UI, such as spillway-headless on a server. Its access token stays encrypted on this computer.">
+      <SettingRow label="Link an instance" help="Another Spillway serving its web UI, such as spillway-headless on a server. Its access token stays in this computer's secrets file, never in settings.">
         <button class="btn primary" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
       </SettingRow>
       <Show when={message()}><p class="notice info" role="status">{message()}</p></Show>

@@ -95,10 +95,12 @@ export function createRemoteSession(options: RemoteSessionOptions) {
   }
 
   function targetFor(draft: RemoteInstanceDraft): RemoteTarget {
+    const url = normalizeRemoteUrl(draft.url);
     const saved = draft.id === null ? undefined : find(draft.id);
-    const token = draft.token.trim() || saved?.token;
-    if (!token) throw new Error('Enter the access token');
-    return { url: normalizeRemoteUrl(draft.url), token };
+    // A saved token only ever goes to the address it was saved for.
+    const token = draft.token.trim() || (saved?.url === url ? saved.token : undefined);
+    if (!token) throw new Error(saved ? 'Enter the access token for the new address' : 'Enter the access token');
+    return { url, token };
   }
 
   return {
@@ -124,8 +126,8 @@ export function createRemoteSession(options: RemoteSessionOptions) {
      * Rejects calls from a page loaded before the last switch.
      */
     route(method: Method, args: unknown[], pageGeneration: unknown): Promise<unknown> | undefined {
-      if (LOCAL_METHODS.has(method)) return activeId !== null && TRAY_METHODS.has(method) ? Promise.resolve(undefined) : undefined;
       if (pageGeneration !== generation) return Promise.reject(new Error(STALE_PAGE_ERROR));
+      if (LOCAL_METHODS.has(method)) return activeId !== null && TRAY_METHODS.has(method) ? Promise.resolve(undefined) : undefined;
       if (activeId === null) return undefined;
       const target = find(activeId);
       return target ? remoteRpc(options.fetch, target, method, args) : Promise.reject(new Error('The shown instance was removed'));
@@ -137,11 +139,12 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       const { url, token } = targetFor(draft);
       const next: StoredRemoteInstance = { id: existing?.id ?? randomUUID(), label: normalizeRemoteLabel(draft.label), url, token };
       await options.store.save(existing ? list.map((r) => (r.id === next.id ? next : r)) : [...list, next]);
-      status.delete(next.id);
-      if (next.id === activeId && (next.url !== existing?.url || next.token !== existing.token)) show(next.id);
+      const reconnect = next.url !== existing?.url || next.token !== existing.token;
+      if (reconnect) status.delete(next.id);
+      if (reconnect && next.id === activeId) show(next.id);
       else {
         publish();
-        if (next.id !== activeId) void probe(next);
+        if (reconnect) void probe(next);
       }
       return state();
     },

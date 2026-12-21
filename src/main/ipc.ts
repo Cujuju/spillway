@@ -1,5 +1,5 @@
 import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
-import { INVOKE, SEND } from '@shared/ipc';
+import { INVOKE, PAGE_GENERATION, SEND } from '@shared/ipc';
 import { activityLog } from './activityService';
 import { exportLoginFile, importLoginFiles } from './credentialFiles';
 import { diagnosticExporter } from './diagnosticService';
@@ -8,6 +8,7 @@ import { compactActivityStorage, moveActivityStorage, requestedStorageDestinatio
 import { previewNotice } from './notifier';
 import { PROXY_EXE_NAME } from './paths';
 import { requestQuit } from './quit';
+import { remoteSession } from './remoteService';
 import { createRpcHandlers, credentialName, OPEN_PATHS, type UiHandlers } from './rpcHandlers';
 import { setAppTrayTooltip, syncLimitTrays, taskbarDark } from './tray';
 import { updates } from './updater';
@@ -87,18 +88,27 @@ const uiHandlers: UiHandlers = {
   downloadUpdate: () => updates.download(),
   // Quitting stops the proxy (before-quit) before the update replaces its binary.
   installUpdate: () => updates.quitAndInstall(),
+  remoteInstances: () => remoteSession.state(),
+  saveRemoteInstance: (draft) => remoteSession.save(draft),
+  removeRemoteInstance: (id) => remoteSession.remove(id),
+  testRemoteInstance: (draft) => remoteSession.test(draft),
+  selectRemoteInstance: (id) => remoteSession.select(id),
 };
 
 const handlers = createRpcHandlers(uiHandlers);
 
 export function registerIpc(): void {
+  ipcMain.on(PAGE_GENERATION, (e) => { e.returnValue = remoteSession.generation(); });
   for (const [method, channel] of Object.entries(INVOKE) as [keyof typeof INVOKE, string][]) {
     const handler = handlers[method] as (...args: unknown[]) => unknown;
-    ipcMain.handle(channel, (_e, ...args: unknown[]) => {
+    ipcMain.handle(channel, (e, generation: unknown, ...args: unknown[]) => {
       if (requestedStorageDestination() && isQuitting()) throw new Error('Spillway is moving activity storage');
-      return handler(...args);
+      // Other pages (the notice overlay) always use this app's own instance.
+      const routed = e?.sender && e.sender === mainWindow()?.webContents ? remoteSession.route(method, args, generation) : undefined;
+      return routed ?? handler(...args);
     });
   }
+  remoteSession.start();
   const fromSender = (e: Electron.IpcMainEvent) => BrowserWindow.fromWebContents(e.sender);
   ipcMain.on(SEND.windowMinimize, (e) => fromSender(e)?.minimize());
   ipcMain.on(SEND.windowToggleMaximize, (e) => {

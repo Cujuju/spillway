@@ -257,3 +257,15 @@
 .build-modified {
   color: var(--color-amber);
 }
+
+/* The shown Spillway instance, above the page groups; appears once an instance is linked. */
+.instance-switcher {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding-left: var(--spacing-2);
+}
+.instance-switcher .instance-select {
+  flex: 1;
+  min-width: 0;
+}

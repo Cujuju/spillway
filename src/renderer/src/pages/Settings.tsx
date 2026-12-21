@@ -12,11 +12,14 @@ import CircleDollarSign from 'lucide-solid/icons/circle-dollar-sign';
 import Smartphone from 'lucide-solid/icons/smartphone';
 import Download from 'lucide-solid/icons/download';
 import Info from 'lucide-solid/icons/info';
+import ServerIcon from 'lucide-solid/icons/server';
 import { createSignal, Match, Show, Switch } from 'solid-js';
 import type { ApiKeyOrder, AppSettings, RoutingStrategy, ServerErrorAction } from '@shared/settings';
 import { AboutSection } from '../components/AboutSection';
 import { ActivityStorageSettings } from '../components/ActivityStorage';
 import { ClickHouseSettings } from '../components/ClickHouseSettings';
+import { InstancesSettings } from '../components/InstancesSettings';
+import { instancesSupported } from '../lib/instances';
 import { RequestCaptureSettings } from '../components/RequestCapture';
 import { MobileSettings } from '../components/MobileSettings';
 import { NotificationSettings } from '../components/NotificationSettings';
@@ -53,6 +56,7 @@ const NAV: NavGroup<SettingsSection>[] = [
   ] },
   { group: 'System', items: [
     { id: 'mobile', icon: Smartphone, label: 'Mobile' },
+    ...(instancesSupported() ? [{ id: 'instances' as const, icon: ServerIcon, label: 'Instances' }] : []),
     { id: 'updates', icon: Download, label: 'Updates' },
     { id: 'about', icon: Info, label: 'About', gapBefore: true },
   ] },
@@ -238,6 +242,7 @@ export function Settings() {
         <Match when={section() === 'storage'}><ActivityStorageSettings /></Match>
         <Match when={section() === 'clickhouse'}><ClickHouseSettings /></Match>
         <Match when={section() === 'planPrices'}><PlanPriceSettings /></Match>
+        <Match when={section() === 'instances' && instancesSupported()}><InstancesSettings /></Match>
         <Match when={section() === 'about'}><AboutSection /></Match>
       </Switch>
     </SectionedPage>

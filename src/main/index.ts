@@ -71,6 +71,7 @@ function startNormalApp(): void {
       { installAppMenu },
       { createCoreServices },
       { registerIpc, requestedStorageDestination },
+      { remoteSession },
       { startDevControl, stopDevControl },
       { stopDiagnosticExport },
       { invalidateEval },
@@ -84,6 +85,7 @@ function startNormalApp(): void {
       import('./appMenu'),
       import('./coreServices'),
       import('./ipc'),
+      import('./remoteService'),
       import('./devControl'),
       import('./diagnosticService'),
       import('./evalService'),
@@ -97,7 +99,8 @@ function startNormalApp(): void {
     if (earlyQuit) return;
     finishSplashStep('app');
 
-    const send = (channel: string, payload: unknown) => mainWindow()?.webContents.send(channel, payload);
+    // While a linked instance is shown, its events replace this app's own (remoteSession.ts).
+    const send = (channel: string, payload: unknown) => { if (remoteSession.passesLocalEvent(channel)) mainWindow()?.webContents.send(channel, payload); };
     const openSettingsSection = (section: string) => showWindowAndSend(EVENTS.onOpenSettings, section);
 
     const core = createCoreServices({
@@ -186,6 +189,7 @@ function startNormalApp(): void {
     async function shutDown(): Promise<void> {
       closeSplashWindow();
       stopDevControl();
+      remoteSession.dispose();
       // Writes the renderer's saved view state (localStorage) to disk before exit.
       session.defaultSession.flushStorageData();
       const { drained } = await core.shutdown({

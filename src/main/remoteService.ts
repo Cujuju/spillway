@@ -1,0 +1,12 @@
+import { createRemoteSession } from './remoteSession';
+import { hostRuntime } from './runtime';
+import { getSecrets, setRemoteInstances } from './settingsStore';
+import { mainWindow, reloadMainWindow } from './window';
+
+/** The main window's instance session; linked instances live in secrets.bin. */
+export const remoteSession = createRemoteSession({
+  store: { list: () => getSecrets().remoteInstances ?? [], save: setRemoteInstances },
+  fetch: (url, init) => hostRuntime().fetch(url, init),
+  emit: (channel, payload) => mainWindow()?.webContents.send(channel, payload),
+  reload: reloadMainWindow,
+});

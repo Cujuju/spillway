@@ -151,68 +151,61 @@
 }
 
 /* ── Plugin store ───────────────────────────────────────────────── */
-/* Rows keep a standard dialog's width; the category column is added beside them. */
+/* Rows keep a standard dialog's width; the section list is added beside them. */
 .dialog.plugin-store-dialog {
-  --plugin-store-nav-width: 180px;
-  --plugin-store-nav-gap: var(--spacing-4);
-  --dialog-max-width: calc(var(--dialog-standard-width) + var(--plugin-store-nav-width) + var(--plugin-store-nav-gap));
+  --plugin-store-gap: var(--spacing-4);
+  --dialog-max-width: calc(var(--dialog-standard-width) + var(--sectioned-nav-width) + var(--plugin-store-gap));
 }
 .plugin-store {
-  /* About five rows; the dialog still fits a short window. */
-  --plugin-store-max-height: min(420px, 50vh);
+  /* About six rows; the dialog still fits the minimum window. */
+  --plugin-store-height: min(520px, 60vh);
   display: grid;
-  grid-template-columns: var(--plugin-store-nav-width) minmax(0, 1fr);
-  gap: var(--plugin-store-nav-gap);
-  height: var(--plugin-store-max-height);
-  margin-top: var(--spacing-3);
-  border-top: var(--border-width) solid var(--glass-rule);
+  grid-template-columns: var(--sectioned-nav-width) minmax(0, 1fr);
+  gap: var(--plugin-store-gap);
+  height: var(--plugin-store-height);
 }
-.plugin-store-nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-0_5);
+/* Settings' section list, scrolling inside the dialog instead of sticking to the page. */
+.sectioned-nav.plugin-store-nav {
+  position: static;
+  max-height: none;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) 0;
-  border-right: var(--border-width) solid var(--glass-rule);
 }
 .plugin-store-nav .nav-btn {
   flex: none;
-  min-height: var(--nav-btn-size);
-  height: auto;
-  padding-block: var(--spacing-1);
-  font-size: var(--text-sm);
 }
-.plugin-store-nav .nav-btn:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 .plugin-store-nav-label {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.plugin-store-nav-heading {
-  padding: var(--spacing-3) var(--spacing-2) var(--spacing-1);
+.plugin-store-count {
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
+.plugin-store-nav .nav-btn.active .plugin-store-count {
+  color: var(--color-text-soft);
+}
+.plugin-store-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .plugin-store-list {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
-}
-/* The name wraps rather than truncates; version and tags never take its room. */
-.plugin-store-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--spacing-2);
-}
-.plugin-store-name {
-  overflow-wrap: anywhere;
+  border-top: var(--border-width) solid var(--glass-rule);
 }
 .plugin-store-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--spacing-3);
-  padding: var(--spacing-3) 0;
+  padding: var(--spacing-3) var(--spacing-2);
   border-bottom: var(--border-width) solid var(--glass-rule);
+}
+.plugin-store-row:is(:hover, :focus-within) {
+  background: var(--color-row-hover);
 }
 .plugin-store-text {
   flex: 1;
@@ -222,6 +215,49 @@
   min-width: 0;
   font-size: var(--text-sm);
 }
+.plugin-store-text p {
+  margin: 0;
+}
+/* The name wraps rather than truncates; the version follows it. */
+.plugin-store-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--spacing-2);
+}
+.plugin-store-name {
+  overflow-wrap: anywhere;
+}
+.plugin-store-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  margin-top: var(--spacing-0_5);
+}
+.plugin-store-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+/* One width for Install, Update and Installed, so the column lines up; fits "Installed" with its icon. */
+.plugin-store-install {
+  --plugin-store-action-width: 88px;
+  min-width: var(--plugin-store-action-width);
+  justify-content: center;
+}
+.plugin-store-installed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  height: var(--control-height);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.plugin-store-installed svg {
+  color: var(--color-green);
+}
 .plugin-store-empty {
-  padding: var(--spacing-4) 0;
+  padding: var(--spacing-4) var(--spacing-2);
 }

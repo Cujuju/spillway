@@ -13,14 +13,14 @@
   color: var(--color-text-secondary);
 }
 
-/* ── Status ── */
+/* ── Status: badges and reset credits stack, one per line ── */
 .band-status {
   grid-column: status;
   grid-row: 1 / -1;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-1) var(--spacing-2);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-1);
   min-width: 0;
 }
 .band-limited {
@@ -125,13 +125,6 @@
   border-color: var(--color-nav-active-ring);
 }
 
-/* Medium containers (e.g. 1280px window): status fits one line while the meter still takes all spare width. */
-@container bands (min-width: 960px) {
-  .provider-bands {
-    --band-status-max: 320px;
-  }
-}
-
 /* ── Wide: roomier columns, plans, emails and longer labels. Container queries take no variables. ── */
 @container bands (min-width: 1150px) {
   .provider-bands {
@@ -139,7 +132,6 @@
     --band-acct-max: 170px;
     --band-label-max: 140px;
     --band-meter-min: 64px;
-    --band-status-max: 360px;
     --band-pad-x: var(--spacing-3_5);
     --band-row-pad-y: var(--spacing-2);
     column-gap: var(--spacing-4_5);
@@ -156,10 +148,9 @@
   }
 }
 
-/* Wider desktop windows (≥1560px viewport): roomier account and status columns. */
+/* Wider desktop windows (≥1560px viewport): a roomier account column. */
 @container bands (min-width: 1320px) {
   .provider-bands {
     --band-acct-max: 184px;
-    --band-status-max: 430px;
   }
 }

@@ -28,9 +28,11 @@ async function main(): Promise<void> {
     { setHourCycle },
     { systemHourCycle },
     { activityStorage, appPaths },
-    { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken },
+    { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken, saveWebLink },
     { createCoreServices },
     { createRpcHandlers },
+    { loginUrlText, saveWebEndpoint, webAccessHandlers },
+    { clearLoginCodes, redeemLoginCode },
   ] = await Promise.all([
     import('@shared/timeFormat'),
     import('./hourCycle'),
@@ -38,7 +40,17 @@ async function main(): Promise<void> {
     import('./settingsStore'),
     import('./coreServices'),
     import('./rpcHandlers'),
+    import('./headlessAccess'),
+    import('./webLoginCodes'),
   ]);
+
+  const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
+  const port = parsePort(runtime.cliSwitch('port') ?? process.env.SPILLWAY_WEB_PORT);
+  // Takes no lock: it runs beside the daemon, and must not block one that is starting.
+  if (runtime.hasCliSwitch('login-url')) {
+    process.stdout.write(`${await loginUrlText({ host, port })}\n`);
+    return;
+  }
 
   const printToken = runtime.hasCliSwitch('print-token');
   const rotateToken = runtime.hasCliSwitch('rotate-token') && !printToken;
@@ -57,6 +69,7 @@ async function main(): Promise<void> {
     try {
       await loadSecrets();
       const token = rotateToken ? await rotateWebAccessToken() : await ensureWebAccessToken();
+      if (rotateToken) clearLoginCodes(appPaths.webLoginCodesDir);
       process.stdout.write(`${token}\n`);
     } finally {
       releaseLock();
@@ -72,8 +85,7 @@ async function main(): Promise<void> {
   await loadSecrets();
   const initialToken = await ensureWebAccessToken();
 
-  const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
-  const port = parsePort(runtime.cliSwitch('port') ?? process.env.SPILLWAY_WEB_PORT);
+  let endpoint = { host, port };
   const staticDir = path.join(appRoot, 'out', 'renderer');
 
   let quitting = false;
@@ -142,6 +154,7 @@ async function main(): Promise<void> {
     removeRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
     testRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
     selectRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
+    ...webAccessHandlers(() => server, () => endpoint),
   });
 
   server = createWebServer({
@@ -150,6 +163,8 @@ async function main(): Promise<void> {
     staticDir,
     handlers,
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
+    links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
+    redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),
     platform: process.platform,
     hourCycle,
     onQuit: () => { void shutdown('quit', true); },
@@ -170,6 +185,8 @@ async function main(): Promise<void> {
   });
 
   const bound = await server.start();
+  endpoint = bound;
+  saveWebEndpoint(bound);
   core.wire();
   core.start();
   updater.setAutoCheck(getSettings().updates.autoCheck);

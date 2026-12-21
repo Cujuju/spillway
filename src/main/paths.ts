@@ -75,6 +75,14 @@ export const appPaths = {
   get proxyHandoffFile() {
     return path.join(this.proxyDir, 'handoff.json');
   },
+  /** Where the headless web server listens, for the CLI (headlessAccess.ts). */
+  get webEndpointFile() {
+    return path.join(this.root, 'web-endpoint.json');
+  },
+  /** Unspent one-time sign-in codes (webLoginCodes.ts). */
+  get webLoginCodesDir() {
+    return path.join(this.root, 'web-login-codes');
+  },
   /** Loopback dev-launcher control endpoint (unpackaged dev builds only). */
   get devControlFile() {
     return path.join(this.root, 'dev-control.json');

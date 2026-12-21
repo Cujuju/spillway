@@ -4,37 +4,45 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVENTS } from '@shared/ipcChannels';
 import type { Handlers } from './ipcHandlers';
+import { REMOTE_EVENTS_RETRY_MS } from './remoteClient';
 import { createRemoteSession, STALE_PAGE_ERROR, type RemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
+import type { StoredWebLink } from './webLinks';
 import { createWebServer, type WebServer } from './webServer';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 /** A real Spillway web server whose handlers name the instance answering. */
-async function startInstance(name: string, token: string) {
+async function startInstance(name: string, token: string, { keepsLinks = true } = {}) {
   const staticDir = mkdtempSync(path.join(os.tmpdir(), 'spillway-remote-'));
   const calls: { method: string; args: unknown[] }[] = [];
   const handlers = new Proxy({}, {
     get: (_t, method: string) => (...args: unknown[]) => { calls.push({ method, args }); return { instance: name, method }; },
   }) as unknown as Handlers;
-  const server = createWebServer({ host: '127.0.0.1', port: 0, staticDir, handlers, getAccessToken: () => token });
+  const access = { token, links: [] as StoredWebLink[] };
+  const server = createWebServer({
+    host: '127.0.0.1', port: 0, staticDir, handlers, getAccessToken: () => access.token,
+    links: keepsLinks ? { list: () => access.links, save: async (link) => { access.links = [...access.links.filter((l) => l.id !== link.id), link]; } } : undefined,
+  });
   const { port } = await server.start();
   cleanups.push(async () => { await server.close(); rmSync(staticDir, { recursive: true, force: true }); });
-  return { server, calls, stored: { id: name, label: name, url: `http://127.0.0.1:${port}`, token } satisfies StoredRemoteInstance };
+  return { server, calls, access, stored: { id: name, label: name, url: `http://127.0.0.1:${port}`, token } satisfies StoredRemoteInstance };
 }
 
 function startSession(list: StoredRemoteInstance[]) {
   const emitted: { channel: string; payload: unknown }[] = [];
   const reload = vi.fn();
   const store = { list: () => list, save: vi.fn(async (next: StoredRemoteInstance[]) => { list = next; }) };
-  const session = createRemoteSession({ store, fetch: (url, init) => fetch(url, init), emit: (channel, payload) => emitted.push({ channel, payload }), reload });
+  const session = createRemoteSession({ store, machineName: () => 'desk', fetch: (url, init) => fetch(url, init), emit: (channel, payload) => emitted.push({ channel, payload }), reload });
   cleanups.push(() => session.dispose());
   return { session, emitted, reload, store };
 }
 
 const instanceEvents = (emitted: { channel: string; payload: unknown }[]) => emitted.filter((e) => e.channel !== EVENTS.onRemoteInstances);
 const connection = (session: RemoteSession, id: string) => session.state().instances.find((i) => i.id === id)?.connection;
+const waitLinked = (store: { list(): StoredRemoteInstance[] }, id: string) =>
+  vi.waitFor(() => expect(store.list().find((r) => r.id === id)?.linked).toBe(true));
 const waitOnline = (session: RemoteSession, id: string) => vi.waitFor(() => expect(connection(session, id)).toBe('online'));
 
 describe('remote session against real web servers', () => {
@@ -117,6 +125,56 @@ describe('remote session against real web servers', () => {
   });
 });
 
+describe('lasting links', () => {
+  it('replaces the access token with its own credential, which survives rotation', async () => {
+    const a = await startInstance('a', 'token-a');
+    const { session, store, emitted } = startSession([a.stored]);
+    session.select('a');
+    await waitLinked(store, 'a');
+    expect(store.list()[0]!.token).not.toBe('token-a');
+    expect(a.access.links).toMatchObject([{ id: 'a', name: 'desk' }]);
+    expect(JSON.stringify(a.access.links)).not.toContain(store.list()[0]!.token);
+
+    a.access.token = 'rotated';
+    a.server.revokeTokenAccess();
+    await expect(session.route('proxyStatus', [], session.generation())).resolves.toMatchObject({ instance: 'a' });
+    // The stream opened with the old token drops, then returns on the new credential.
+    await vi.waitFor(() => expect(connection(session, 'a')).toBe('offline'));
+    await vi.waitFor(() => expect(connection(session, 'a')).toBe('online'), { timeout: REMOTE_EVENTS_RETRY_MS * 2 });
+    a.server.broadcast(EVENTS.onProxyStatus, 'after rotation');
+    await vi.waitFor(() => expect(instanceEvents(emitted).map((e) => e.payload)).toContain('after rotation'));
+  });
+
+  it('gets its own credential before rotating the token through the link', async () => {
+    const a = await startInstance('a', 'token-a');
+    const { session, store } = startSession([a.stored]);
+    session.select('a');
+    await session.route('rotateWebToken', [], session.generation());
+    expect(store.list()[0]!.linked).toBe(true);
+    expect(a.calls.at(-1)!.method).toBe('rotateWebToken');
+  });
+
+  it('refuses to rotate while the link depends on the token, and keeps it working', async () => {
+    const old = await startInstance('old', 'token-old', { keepsLinks: false });
+    const { session, store } = startSession([old.stored]);
+    session.select('old');
+    await expect(session.route('rotateWebToken', [], session.generation())).rejects.toThrow('Not rotated');
+    expect(old.calls).toEqual([]);
+    expect(store.list()).toEqual([old.stored]);
+    await expect(session.route('proxyStatus', [], session.generation())).resolves.toMatchObject({ instance: 'old' });
+  });
+
+  it('links several instances at once without losing any', async () => {
+    const a = await startInstance('a', 'token-a');
+    const b = await startInstance('b', 'token-b');
+    const { session, store } = startSession([a.stored, b.stored]);
+    session.start();
+    await waitLinked(store, 'a');
+    await waitLinked(store, 'b');
+    expect(store.list().map((r) => r.id)).toEqual(['a', 'b']);
+  });
+});
+
 describe('linking instances', () => {
   it('validates drafts, keeps a saved token on edit, and never exposes tokens', async () => {
     const a = await startInstance('a', 'token-a');
@@ -125,10 +183,12 @@ describe('linking instances', () => {
     await expect(session.save({ id: null, label: 'a', url: a.stored.url, token: ' ' })).rejects.toThrow('access token');
     const added = await session.save({ id: null, label: ' Debian ', url: `${a.stored.url}/`, token: 'token-a' });
     const id = added.instances[0]!.id;
-    expect(store.list()).toEqual([{ id, label: 'Debian', url: a.stored.url, token: 'token-a' }]);
+    expect(store.save.mock.calls[0]![0]).toEqual([{ id, label: 'Debian', url: a.stored.url, token: 'token-a' }]);
+    await waitLinked(store, id);
+    const credential = store.list()[0]!.token;
     await session.save({ id, label: 'Renamed', url: a.stored.url, token: '' });
-    expect(store.list()[0]).toMatchObject({ label: 'Renamed', token: 'token-a' });
-    expect(JSON.stringify(session.state())).not.toContain('token-a');
+    expect(store.list()[0]).toEqual({ id, label: 'Renamed', url: a.stored.url, token: credential, linked: true });
+    expect(JSON.stringify(session.state())).not.toContain(credential);
     await vi.waitFor(() => expect(connection(session, id)).toBe('online'));
   });
 

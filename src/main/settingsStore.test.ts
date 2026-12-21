@@ -26,7 +26,7 @@ setHostRuntime({
 });
 vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, setRemoteInstances } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, saveWebLink, removeWebLink, setRemoteInstances } = await import('./settingsStore');
 
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
@@ -91,6 +91,17 @@ describe('secrets', () => {
     const rotated = await rotateWebAccessToken();
     expect(rotated).not.toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(rotated);
+  });
+
+  it('keeps linked Spillways through a token rotation and reload', async () => {
+    const link = { id: 'desk', name: 'Desk', linkedAt: 1, tokenHash: 'a'.repeat(64) };
+    await loadSecrets();
+    await saveWebLink(link);
+    await saveWebLink({ ...link, name: 'Renamed' });
+    await rotateWebAccessToken();
+    expect((await loadSecrets()).webLinks).toEqual([{ ...link, name: 'Renamed' }]);
+    await removeWebLink('desk');
+    expect((await loadSecrets()).webLinks).toEqual([]);
   });
 });
 

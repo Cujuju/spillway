@@ -65,6 +65,9 @@ export type UiHandlers = Pick<
   | 'removeRemoteInstance'
   | 'testRemoteInstance'
   | 'selectRemoteInstance'
+  | 'webAccess'
+  | 'rotateWebToken'
+  | 'removeWebLink'
 >;
 
 export const OPEN_PATHS = {

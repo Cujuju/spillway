@@ -55,6 +55,11 @@ done
 DIR="$(cd -P "$(dirname "$SOURCE")/.." >/dev/null 2>&1 && pwd)"
 
 export SPILLWAY_RESOURCES_DIR="$DIR"
+# systemd passes this file to the daemon; commands run from a shell need the same data directory, host and port.
+ENV_FILE="\${HOME:-}/.config/spillway/headless.env"
+if [ -r "$ENV_FILE" ]; then
+  exec node --env-file="$ENV_FILE" "$DIR/out/headless/index.js" "$@"
+fi
 exec node "$DIR/out/headless/index.js" "$@"
 `;
 }
@@ -144,9 +149,35 @@ if [ "$ENABLE_SYSTEMD" -eq 1 ]; then
   echo "Enabled and started systemd user unit: spillway-headless.service"
 fi
 
+CLI_TARGET="$INSTALL_ROOT/current/bin/spillway-headless"
+CLI_DIR="$HOME/.local/bin"
+CLI_LINK="$CLI_DIR/spillway-headless"
+CLI_COMMAND="$CLI_TARGET"
+if [ -e "$CLI_LINK" ] && [ ! -L "$CLI_LINK" ]; then
+  echo "Kept the existing file $CLI_LINK; remove it and rerun to link the command there."
+else
+  mkdir -p "$CLI_DIR"
+  ln -sfn "$CLI_TARGET" "$CLI_LINK"
+  case ":$PATH:" in
+    *":$CLI_DIR:"*) CLI_COMMAND="spillway-headless" ;;
+    *)
+      CLI_COMMAND="$CLI_LINK"
+      echo "$CLI_DIR is not on PATH; add it to run spillway-headless by name."
+      ;;
+  esac
+fi
+
 echo ""
-echo "Print the initial web access token:"
-echo "  $INSTALL_ROOT/current/bin/spillway-headless --print-token"
+if [ "$ENABLE_SYSTEMD" -eq 1 ]; then
+  "$CLI_TARGET" --login-url || echo "Could not make a sign-in link." >&2
+  echo ""
+  echo "Print another sign-in link any time:"
+else
+  echo "Start Spillway:"
+  echo "  $CLI_COMMAND"
+  echo "Then print a sign-in link:"
+fi
+echo "  $CLI_COMMAND --login-url"
 `;
 }
 

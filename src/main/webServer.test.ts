@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Handlers } from './ipcHandlers';
+import type { StoredWebLink } from './webLinks';
 import { createWebServer, SESSION_COOKIE_NAME, type WebServer } from './webServer';
 
 const tempDirs: string[] = [];
@@ -32,7 +33,9 @@ async function startTestServer(options: {
   token?: string;
   handlers?: Partial<Record<keyof Handlers, (...args: unknown[]) => unknown>>;
   onQuit?: () => void;
+  redeemLoginCode?: (code: string) => boolean;
 } = {}) {
+  const links: StoredWebLink[] = [];
   const staticDir = makeStaticDir();
   const token = options.token ?? 'test-web-token-12345';
   const server = createWebServer({
@@ -44,10 +47,12 @@ async function startTestServer(options: {
     platform: 'linux',
     hourCycle: 'h23',
     onQuit: options.onQuit,
+    links: { list: () => links, save: async (link) => { links.splice(0, links.length, ...links.filter((l) => l.id !== link.id), link); } },
+    redeemLoginCode: options.redeemLoginCode,
   });
   servers.push(server);
   const { port } = await server.start();
-  return { server, baseUrl: `http://127.0.0.1:${port}`, port, token };
+  return { server, links, baseUrl: `http://127.0.0.1:${port}`, port, token };
 }
 
 async function login(baseUrl: string, token: string, headers?: Record<string, string>): Promise<Response> {
@@ -243,6 +248,52 @@ describe('webServer', () => {
     const chunk = await other.read();
     expect(new TextDecoder().decode(chunk.value)).toContain('proxy:status-changed');
     await other.cancel();
+  });
+
+  it('exchanges a sign-in code for a session', async () => {
+    const codes = new Set(['one-time']);
+    const { baseUrl } = await startTestServer({ redeemLoginCode: (code) => codes.delete(code) });
+    const withCode = (code: string) => fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const first = await withCode('one-time');
+    expect(first.status).toBe(200);
+    const status = await fetch(`${baseUrl}/api/auth/status`, { headers: { cookie: sessionCookie(first) } });
+    expect(await status.json()).toMatchObject({ authenticated: true });
+    expect((await withCode('one-time')).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', body: '{}' })).status).toBe(401);
+  });
+
+  it('keeps linked credentials separate, replaceable only by their owner', async () => {
+    const { server, baseUrl, token, links } = await startTestServer();
+    const credential = (letter: string) => letter.repeat(43);
+    const link = (bearer: string, body: unknown) => fetch(`${baseUrl}/api/auth/link`, {
+      method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const status = async (bearer: string) => (await (await fetch(`${baseUrl}/api/auth/status`, { headers: { authorization: `Bearer ${bearer}` } })).json() as { authenticated: boolean }).authenticated;
+
+    expect((await link('wrong', { id: 'a', name: 'A', token: credential('a') })).status).toBe(401);
+    const cookie = sessionCookie(await login(baseUrl, token));
+    expect((await fetch(`${baseUrl}/api/auth/link`, { method: 'POST', headers: { cookie, origin: baseUrl }, body: '{}' })).status).toBe(401);
+    expect((await link(token, { id: 'a', name: 'A', token: 'short' })).status).toBe(400);
+    expect((await link(token, { id: 'a', name: 'A', token: credential('a') })).status).toBe(200);
+    expect((await link(token, { id: 'b', name: 'B', token: credential('b') })).status).toBe(200);
+    expect((await link(credential('a'), { id: 'b', name: 'B', token: credential('c') })).status).toBe(403);
+    expect((await link(credential('a'), { id: 'a', name: 'A', token: credential('d') })).status).toBe(200);
+    expect([await status(credential('a')), await status(credential('b')), await status(credential('d'))]).toEqual([false, true, true]);
+
+    const open = async (headers: Record<string, string>) => (await fetch(`${baseUrl}/api/events`, { headers })).body!.getReader();
+    const [browser, direct, a, b] = [await open({ cookie }), await open({ authorization: `Bearer ${token}` }),
+      await open({ authorization: `Bearer ${credential('d')}` }), await open({ authorization: `Bearer ${credential('b')}` })];
+    server.revokeTokenAccess();
+    expect([(await browser.read()).done, (await direct.read()).done]).toEqual([true, true]);
+    links.splice(links.findIndex((l) => l.id === 'a'), 1);
+    server.disconnectLink('a');
+    expect((await a.read()).done).toBe(true);
+    expect(await status(credential('d'))).toBe(false);
+    server.broadcast('proxy:status-changed', { state: 'running' });
+    expect((await b.read()).done).toBe(false);
+    await b.cancel();
   });
 
   it('serves static files with nosniff and rejects path traversal', async () => {

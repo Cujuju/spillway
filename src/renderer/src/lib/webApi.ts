@@ -11,17 +11,35 @@ export async function fetchAuthStatus(): Promise<WebAuthStatus> {
   return res.json() as Promise<WebAuthStatus>;
 }
 
-export async function loginWithToken(token: string): Promise<void> {
+/** A one-time code comes from a `--login-url` link. */
+export async function signIn(credential: { token: string } | { code: string }): Promise<void> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify(credential),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new Error(body?.error?.message ?? `Sign-in failed (${res.status})`);
   }
+}
+
+async function copyText(text: string): Promise<void> {
+  if (window.isSecureContext) return navigator.clipboard.writeText(text);
+  // Browsers withhold the Clipboard API over plain HTTP, which a LAN address uses.
+  const focused = document.activeElement;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.readOnly = true;
+  field.style.position = 'fixed';
+  field.style.opacity = '0';
+  document.body.append(field);
+  field.select();
+  const copied = document.execCommand('copy');
+  field.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  if (!copied) throw new Error('This browser blocked copying');
 }
 
 async function rpcCall(method: string, args: unknown[]): Promise<unknown> {
@@ -66,9 +84,7 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle })
     api[method] = (...args: unknown[]) => rpcCall(method, args);
   }
 
-  api.copyText = async (text: string) => {
-    await navigator.clipboard.writeText(text);
-  };
+  api.copyText = copyText;
   api.openExternal = async (url: string) => {
     if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
   };

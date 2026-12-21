@@ -4,7 +4,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from 'node:path';
 import { INVOKE, SEND } from '@shared/ipcChannels';
 import type { HourCycle } from '@shared/timeFormat';
+import { WEB_LINK_PATH } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
+import { linkForToken, parseLinkRequest, storedLink, type WebLinkStore } from './webLinks';
 
 export const DEFAULT_WEB_HOST = '127.0.0.1';
 /** Adjacent to the mobile server's 47330 so both Spillway listeners stay grouped. */
@@ -38,6 +40,10 @@ export interface WebServerOptions {
   staticDir: string;
   handlers: Handlers;
   getAccessToken: () => string;
+  /** Linked Spillways' own credentials; without it only the access token works. */
+  links?: WebLinkStore;
+  /** Spends a one-time sign-in code; false when unknown, used or expired. */
+  redeemLoginCode?: (code: string) => boolean;
   platform?: string;
   hourCycle?: HourCycle;
   onQuit?: () => void;
@@ -47,8 +53,13 @@ export interface WebServer {
   start(): Promise<{ host: string; port: number }>;
   close(): Promise<void>;
   broadcast(channel: string, payload: unknown): void;
-  revokeAllSessions(): void;
+  /** Ends every session and stream opened with the access token. Linked Spillways stay connected. */
+  revokeTokenAccess(): void;
+  disconnectLink(id: string): void;
 }
+
+/** Whose credential opened a request; both null for the access token itself. */
+interface Caller { session: string | null; link: string | null }
 
 class PayloadTooLargeError extends Error {
   constructor() { super('Request body too large'); }
@@ -153,7 +164,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
   const platform = options.platform ?? process.platform;
   const hourCycle = options.hourCycle ?? null;
   const sessions = new Set<string>();
-  const sseClients = new Map<ServerResponse, string | null>();
+  const sseClients = new Map<ServerResponse, Caller>();
   let server: Server | null = null;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
@@ -183,8 +194,10 @@ export function createWebServer(options: WebServerOptions): WebServer {
     try { body = await readJsonBody(req); } catch (err) {
       return sendJson(res, err instanceof PayloadTooLargeError ? 413 : 400, { error: { message: (err as Error).message } });
     }
-    const token = typeof (body as { token?: unknown })?.token === 'string' ? (body as { token: string }).token : '';
-    if (!tokensEqual(token, options.getAccessToken())) {
+    const { token, code } = (body ?? {}) as { token?: unknown; code?: unknown };
+    if (typeof code === 'string') {
+      if (!options.redeemLoginCode?.(code)) return sendJson(res, 401, { error: { message: 'This sign-in link expired or was already used' } });
+    } else if (typeof token !== 'string' || !tokensEqual(token, options.getAccessToken())) {
       return sendJson(res, 401, { error: { message: 'Invalid access token' } });
     }
     const session = randomBytes(SESSION_TOKEN_BYTES).toString('base64url');
@@ -197,12 +210,28 @@ export function createWebServer(options: WebServerOptions): WebServer {
     client.end();
   }
 
+  function disconnectWhere(matches: (caller: Caller) => boolean): void {
+    for (const [client, caller] of sseClients) if (matches(caller)) disconnectClient(client);
+  }
+
+  /** Gives a Spillway its own credential. A linked one may only replace its own. */
+  async function handleLink(req: IncomingMessage, res: ServerResponse, caller: Caller): Promise<void> {
+    if (!options.links) return sendJson(res, 404, { error: { message: 'Not found' } });
+    let body: unknown;
+    try { body = await readJsonBody(req); } catch (err) {
+      return sendJson(res, err instanceof PayloadTooLargeError ? 413 : 400, { error: { message: (err as Error).message } });
+    }
+    const request = parseLinkRequest(body);
+    if (!request) return sendJson(res, 400, { error: { message: 'Invalid link request' } });
+    if (caller.link !== null && caller.link !== request.id) return sendJson(res, 403, { error: { message: 'Forbidden' } });
+    await options.links.save(storedLink(request));
+    sendJson(res, 200, { linked: true });
+  }
+
   function handleLogout(req: IncomingMessage, res: ServerResponse, sessionId: string | null): void {
     if (sessionId) {
       sessions.delete(sessionId);
-      for (const [client, owner] of sseClients) {
-        if (owner === sessionId) disconnectClient(client);
-      }
+      disconnectWhere((caller) => caller.session === sessionId);
     }
     sendJson(res, 200, { authenticated: false }, { 'set-cookie': cookieHeader('', isSecureRequest(req), 0) });
   }
@@ -236,7 +265,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     sendJson(res, 200, { ok: true });
   }
 
-  function handleEvents(res: ServerResponse, sessionId: string | null): void {
+  function handleEvents(res: ServerResponse, caller: Caller): void {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
@@ -244,7 +273,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       'x-accel-buffering': 'no',
     });
     res.flushHeaders();
-    sseClients.set(res, sessionId);
+    sseClients.set(res, caller);
     res.once('close', () => { sseClients.delete(res); });
   }
 
@@ -256,12 +285,18 @@ export function createWebServer(options: WebServerOptions): WebServer {
     const cookie = parseSessionCookie(req.headers.cookie);
     const sessionId = cookie && sessions.has(cookie) ? cookie : null;
     const bearer = parseBearerToken(req.headers.authorization);
-    const bearerAuthenticated = bearer !== null && tokensEqual(bearer, options.getAccessToken());
+    const link = bearer === null ? null : linkForToken(options.links?.list() ?? [], bearer);
+    const bearerAuthenticated = bearer !== null && (link !== null || tokensEqual(bearer, options.getAccessToken()));
+    const caller: Caller = { session: bearerAuthenticated ? null : sessionId, link };
     const authenticated = bearerAuthenticated || sessionId !== null;
     if (rawPath === '/api/auth/status' && method === 'GET') {
       return authenticated
         ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true })
         : sendJson(res, 200, { authenticated: false });
+    }
+
+    if (rawPath === WEB_LINK_PATH && method === 'POST') {
+      return bearerAuthenticated ? handleLink(req, res, caller) : sendJson(res, 401, { error: { message: 'Unauthorized' } });
     }
 
     const rpc = rawPath.startsWith('/api/rpc/');
@@ -282,7 +317,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     }
     if (rawPath === '/api/events' && method === 'GET') {
       if (!authenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
-      return handleEvents(res, sessionId);
+      return handleEvents(res, caller);
     }
     if (rawPath.startsWith('/api/')) return sendJson(res, 404, { error: { message: 'Not found' } });
 
@@ -332,11 +367,12 @@ export function createWebServer(options: WebServerOptions): WebServer {
         if (!client.destroyed && !client.writableEnded) client.write(frame);
       }
     },
-    revokeAllSessions() {
+    revokeTokenAccess() {
       sessions.clear();
-      for (const [client, owner] of sseClients) {
-        if (owner !== null) disconnectClient(client);
-      }
+      disconnectWhere((caller) => caller.link === null);
+    },
+    disconnectLink(id) {
+      disconnectWhere((caller) => caller.link === id);
     },
   };
 }

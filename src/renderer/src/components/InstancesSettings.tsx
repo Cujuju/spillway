@@ -1,15 +1,24 @@
 import { createSignal, For, Show } from 'solid-js';
 import { REMOTE_LABEL_MAX, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
-import { CONNECTION_LABELS, instances, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
+import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
 import { Dialog, SettingRow, SettingsGroup } from './ui';
+import { WebAccessSettings } from './WebAccessSettings';
 
 // Saved tokens never return to the renderer; the placeholder marks one saved.
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Settings → Instances: link other Spillways serving their web UI, and choose which one this window shows. */
+/** Settings → Instances: how to reach the shown instance and, in the desktop app, the instances linked to it. */
 export function InstancesSettings() {
+  return <>
+    <Show when={instancesSupported()}><LinkedInstances /></Show>
+    <Show when={window.api.isWeb || activeInstance()}><WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} /></Show>
+  </>;
+}
+
+/** Links other Spillways serving their web UI, and chooses which one this window shows. */
+function LinkedInstances() {
   const [draft, setDraft] = createSignal<RemoteInstanceDraft | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal(''), [error, setError] = createSignal('');
@@ -69,7 +78,7 @@ export function InstancesSettings() {
         <SettingRow label="Address" help="Its web UI address, e.g. https://server.tailnet.ts.net or http://100.64.0.2:47331.">
           <input class="input origin-field" aria-label="Instance address" value={d().url} onInput={(e) => update('url', e.currentTarget.value)} />
         </SettingRow>
-        <SettingRow label="Access token" help={d().id ? 'Saved; type to replace.' : 'Printed by spillway-headless --print-token on that machine.'}>
+        <SettingRow label="Access token" help={d().id ? 'Saved; type to replace.' : 'Shown in Settings → Instances on that Spillway, or printed by spillway-headless --print-token. Once linked, it can be rotated without linking again.'}>
           <input class="input" aria-label="Instance access token" type="password" autocomplete="off" placeholder={d().id ? SAVED_TOKEN_PLACEHOLDER : ''} value={d().token} onInput={(e) => update('token', e.currentTarget.value)} />
         </SettingRow>
         <SettingRow label="Apply">

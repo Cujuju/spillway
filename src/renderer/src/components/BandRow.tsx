@@ -8,16 +8,20 @@ import type { Credential, LimitWindow } from '@shared/types';
 import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
 import { appLocale } from '@shared/timeFormat';
 import type { AccountForecast } from '../lib/forecast';
-import { compactDuration, dateTime, timeAgo } from '../lib/format';
-import { bandEmail, bandLines, windowLineId } from '../lib/providerBands';
+import { compactDuration, dateTime, quotaPercent, timeAgo } from '../lib/format';
+import { bandEmail, bandSlots, windowLineId } from '../lib/providerBands';
 import { isExhausted } from '../lib/quotaColor';
 import { hasResetCredits } from '../lib/resetGrants';
-import { now, proxyStatus, setPage } from '../store';
-import { BandWindow, ResetIn, type WindowReading } from './BandWindow';
+import { now, proxyStatus, setPage, settings } from '../store';
+import { BandWindow, MissingWindow, ResetIn, type WindowReading } from './BandWindow';
 import { HoverTip } from './ChartTip';
+import type { PoolLine } from './poolModel';
 import { ResetCreditButton } from './ResetCreditButton';
 
 const ICON_PX = 13;
+const HOUR_MS = 3_600_000;
+/** Drain rates read to a tenth of a percent per hour. */
+const RATE_DIGITS = 1;
 /** Controls inside a row keep their own clicks; the rest of the row picks the account. */
 const ROW_CONTROLS = 'button, a, input, select';
 
@@ -88,11 +92,14 @@ export function RowActions(props: { credential: Credential; selected: boolean; o
   );
 }
 
-/** One account on its provider's band: provider and pool (first row only), account, a line per window, then status. */
-export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: (w: LimitWindow) => JSX.Element; chosenLine: string | null }) {
+/**
+ * One account on its provider's band: provider and pool (first row only), account, a line per window, then status.
+ * Given `pool`, adds the pool lines it lacks.
+ */
+export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: PoolLine[]; chosenLine: string | null }) {
   const c = () => props.credential;
   const reading = (w: LimitWindow): WindowReading => ({ window: w, cappedBy: exhaustedBlocker(w, c().windows), forecast: props.forecastOf(w.key) });
-  const lines = createMemo(() => (c().apiKey ? [] : bandLines(c().windows)));
+  const lines = createMemo(() => (c().apiKey ? [] : bandSlots(c().windows, props.pool ?? [])));
   const state = () => accountState(c(), now());
   const email = () => bandEmail(c());
   /** Windows the provider reset ahead of schedule; one badge per row. */
@@ -112,7 +119,7 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: (w: L
     >
       <div class="band-prov-cell">{props.provider}</div>
       <Show when={props.pool}>
-        {(pool) => <Index each={lines()}>{(w, i) => <span class="band-pool" style={{ '--line': i + 1 }}>{pool()(w())}</span>}</Index>}
+        <Index each={lines()}>{(slot, i) => <span class="band-pool" style={{ '--line': i + 1 }}><PoolCell line={slot().pool} /></span>}</Index>
       </Show>
       <HoverTip title={c().label} rows={accountRows(c(), now())} layout="contents">
         <span class="band-acct">
@@ -123,10 +130,16 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: (w: L
       </HoverTip>
       <Switch fallback={
         <Index each={lines()}>
-          {(w, i) => {
-            const id = () => windowLineId(w());
-            return <BandWindow reading={reading(w())} line={i + 1} chartId={id()} charted={!!id() && id() === props.chosenLine} onLine={props.onLine} />;
-          }}
+          {(slot, i) => (
+            <Show when={slot().window} fallback={
+              <MissingWindow label={slot().pool!.label()} line={i + 1} chartId={slot().pool!.id} charted={slot().pool!.id === props.chosenLine} onLine={props.onLine} />
+            }>
+              {(w) => {
+                const id = () => windowLineId(w());
+                return <BandWindow reading={reading(w())} line={i + 1} chartId={id()} charted={!!id() && id() === props.chosenLine} onLine={props.onLine} />;
+              }}
+            </Show>
+          )}
         </Index>
       }>
         <Match when={c().apiKey}>
@@ -165,5 +178,30 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: (w: L
       </div>
       <RowActions credential={c()} selected={props.selected} onSelect={props.onSelect} onNotice={props.onNotice} />
     </div>
+  );
+}
+
+/** The provider's pool left and drain rate for one window line; a dash when the pool has no reading for it. */
+function PoolCell(props: { line: PoolLine | null }) {
+  const left = () => props.line?.model.summary()?.remaining ?? null;
+  const rate = () => props.line?.model.rate() ?? null;
+  const rateText = () => `~${rate()!.toFixed(RATE_DIGITS)}%/h`;
+  const rows = () => [
+    { label: 'Pool left', value: quotaPercent(left()) },
+    ...(rate() !== null ? [
+      { label: 'Rate', value: rateText() },
+      { label: 'Lookback', value: compactDuration(settings().dashboard.drainLookbackHours * HOUR_MS) },
+    ] : []),
+  ];
+  return (
+    <Show when={props.line} fallback={<span class="dim">—</span>}>
+      {(line) => (
+        <HoverTip title={`${line().label()} pool`} rows={rows()}>
+          <span class="band-pool-figures">
+            <strong>{quotaPercent(left())}</strong> left<Show when={rate() !== null}><span class="dim"> · {rateText()}</span></Show>
+          </span>
+        </HoverTip>
+      )}
+    </Show>
   );
 }

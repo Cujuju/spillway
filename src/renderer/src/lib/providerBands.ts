@@ -27,3 +27,33 @@ export const lineLabel = (label: string) => label.split(LABEL_SEPARATOR).map(sho
 /** Chart and pool line id for a window, or null when no chart series represents it. */
 export const windowLineId = (w: LimitWindow): string | null =>
   w.scoped ? scopedLineId(w.key) : w.durationMs !== null ? lengthLineId(String(w.durationMs)) : null;
+
+/** What `bandSlots` needs of a provider pool line. */
+export interface PoolLineRef {
+  id: string;
+  scoped: boolean;
+  /** Window length of an account-wide line; null for scoped lines. */
+  lengthMs: number | null;
+}
+
+/** One band line: the account's window, the provider's pool line, or both on the same line. */
+export type BandSlot<P extends PoolLineRef> = { window: LimitWindow; pool: P | null } | { window: null; pool: P };
+
+/**
+ * An account's windows and its provider's pool lines, each once, a pool line beside its window.
+ * Order follows `bandLines`; a missing pool line goes by length, or after scoped lines.
+ */
+export function bandSlots<P extends PoolLineRef>(windows: readonly LimitWindow[], pool: readonly P[]): BandSlot<P>[] {
+  const unmatched = new Map(pool.map((p) => [p.id, p]));
+  const own = bandLines(windows).map((w): BandSlot<P> => {
+    const id = windowLineId(w);
+    const p = id === null ? null : unmatched.get(id) ?? null;
+    if (p) unmatched.delete(p.id);
+    return { window: w, pool: p };
+  });
+  const extra = [...unmatched.values()].map((p): BandSlot<P> => ({ window: null, pool: p }));
+  const isScoped = (s: BandSlot<P>) => (s.window ? s.window.scoped : s.pool.scoped);
+  const lengthOf = (s: BandSlot<P>) => (s.window ? s.window.durationMs : s.pool.lengthMs) ?? Infinity;
+  const wide = [...own, ...extra].filter((s) => !isScoped(s)).sort((a, b) => lengthOf(a) - lengthOf(b));
+  return [...wide, ...own.filter(isScoped), ...extra.filter(isScoped)];
+}

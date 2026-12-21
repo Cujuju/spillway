@@ -142,6 +142,8 @@ export interface PoolLine {
   id: string;
   /** Model, feature or spend window; the card folds these away. */
   scoped: boolean;
+  /** Window length of an account-wide line; null for scoped lines. */
+  lengthMs: number | null;
   label: () => string;
   model: PoolModel;
 }
@@ -166,12 +168,14 @@ export function createProviderPools(ids: () => string[], credsOf: (id: string) =
     const byLength = mapArray(values, (ms): PoolLine => ({
       id: lengthLineId(ms),
       scoped: false,
+      lengthMs: Number(ms),
       label: () => lengths().find((l) => l.value === ms)?.label ?? '',
       model: createPoolModel(pool, () => keyForDuration(credsOf(id), Number(ms)), strategy, rhythm),
     }));
     const byKey = mapArray(scopedKeys, (key): PoolLine => ({
       id: scopedLineId(key),
       scoped: true,
+      lengthMs: null,
       label: () => scoped().find((s) => s.value === key)?.label ?? key,
       model: createPoolModel(pool, () => key, strategy, rhythm),
     }));

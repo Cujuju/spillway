@@ -5,18 +5,12 @@ import { providerLabel } from '@shared/trayValues';
 import { appLocale } from '@shared/timeFormat';
 import type { EarlyReset } from '@shared/usageWindows';
 import type { AccountForecast } from '../lib/forecast';
-import { compactDuration, quotaPercent } from '../lib/format';
-import { windowLineId } from '../lib/providerBands';
 import { providerVar } from '../lib/providers';
-import { now, settings } from '../store';
+import { now } from '../store';
 import { accountRows, BandRow, pickRow, RowActions, type Notify, type RowProps } from './BandRow';
 import { HoverTip } from './ChartTip';
-import type { PoolLine, ProviderPool } from './poolModel';
+import type { ProviderPool } from './poolModel';
 import { ProviderGlyph } from './ui';
-
-const HOUR_MS = 3_600_000;
-/** Drain rates read to a tenth of a percent per hour. */
-const RATE_DIGITS = 1;
 
 export interface BandsProps {
   pools: ProviderPool[];
@@ -69,7 +63,7 @@ export function ProviderBands(props: BandsProps) {
                 {(c, i) => (
                   <BandRow {...rowProps(c)} chosenLine={props.chosenLine}
                     provider={i() === 0 ? <ProviderCell pool={p} active={props.selected === p.id} canFilter={props.canFilter} onSelect={() => props.onProvider(p.id)} /> : undefined}
-                    pool={i() === 0 ? (w) => <PoolCell line={p.lines().find((l) => l.id === windowLineId(w))} /> : undefined} />
+                    pool={i() === 0 ? p.lines() : undefined} />
                 )}
               </For>
             </div>
@@ -107,30 +101,6 @@ function ProviderCell(props: { pool: ProviderPool; active: boolean; canFilter: b
   );
 }
 
-/** The provider's pool left and drain rate for one window line; a dash when the pool has no reading for it. */
-function PoolCell(props: { line: PoolLine | undefined }) {
-  const left = () => props.line?.model.summary()?.remaining ?? null;
-  const rate = () => props.line?.model.rate() ?? null;
-  const rateText = () => `~${rate()!.toFixed(RATE_DIGITS)}%/h`;
-  const rows = () => [
-    { label: 'Pool left', value: quotaPercent(left()) },
-    ...(rate() !== null ? [
-      { label: 'Rate', value: rateText() },
-      { label: 'Lookback', value: compactDuration(settings().dashboard.drainLookbackHours * HOUR_MS) },
-    ] : []),
-  ];
-  return (
-    <Show when={props.line} fallback={<span class="dim">—</span>}>
-      {(line) => (
-        <HoverTip title={`${line().label()} pool`} rows={rows()}>
-          <span class="band-pool-figures">
-            <strong>{quotaPercent(left())}</strong> left<Show when={rate() !== null}><span class="dim"> · {rateText()}</span></Show>
-          </span>
-        </HoverTip>
-      )}
-    </Show>
-  );
-}
 /** An API key's slim strip: keys report no quota, only request counts. */
 function KeyStrip(props: RowProps & { active: boolean; onProvider: () => void }) {
   const c = () => props.credential;

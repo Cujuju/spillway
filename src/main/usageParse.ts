@@ -83,7 +83,7 @@ function parseResetGrant(raw: unknown): ResetCreditGrant | null {
   const id = s(g.id);
   const available = n(g.available);
   if (!id || available === null || available < 0 || !Number.isInteger(available)) return null;
-  const scope = g.scope === 'fable' || g.scope === 'general' ? g.scope : 'unknown';
+  const scope = s(g.scope) ?? 'unknown';
   const expiry = s(g.expires_at);
   const validExpiry = g.expires_at === null || (expiry !== null && Number.isFinite(Date.parse(expiry)));
   const applicable = Math.min(available, Math.max(0, Math.floor(n(g.applicable) ?? 0)));

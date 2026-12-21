@@ -3,11 +3,17 @@ import type { Credential, LimitWindow, ResetCreditGrant, ResetCreditOutcome } fr
 
 export type GrantScope = ResetCreditGrant['scope'];
 
-/** Display order: the narrow Fable grant first, unknown last. */
-const SCOPE_ORDER: readonly GrantScope[] = ['fable', 'general', 'unknown'];
+/** Display order: narrow model grants first, then general, unknown last. */
+const scopeRank = (scope: GrantScope): number => (scope === 'unknown' ? 2 : scope === 'general' ? 1 : 0);
 
-/** Lower-case noun for a scope's reset; Fable is a proper noun. */
-export const SCOPE_NOUN: Record<GrantScope, string> = { fable: 'Fable reset', general: 'general reset', unknown: 'unknown reset' };
+const capitalized = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** Mid-sentence name; model names are proper nouns. */
+export const scopeName = (scope: GrantScope): string => (scope === 'general' || scope === 'unknown' ? scope : capitalized(scope));
+
+export const scopeNoun = (scope: GrantScope): string => `${scopeName(scope)} reset`;
+
+export const scopeTitle = (scope: GrantScope): string => `${scope === 'unknown' ? 'Unrecognized' : capitalized(scope)} resets`;
 
 /**
  * How an account's credits can be spent. `grants`: per-scope Claude grants. `untyped`: Claude
@@ -54,7 +60,8 @@ export interface GrantGroup {
 
 /** Held grants grouped by scope, each with its own total and spend target. */
 export function groupGrants(grants: readonly ResetCreditGrant[], at: number): GrantGroup[] {
-  return SCOPE_ORDER.flatMap((scope) => {
+  const scopes = [...new Set(grants.map((g) => g.scope))].toSorted((a, b) => scopeRank(a) - scopeRank(b) || a.localeCompare(b));
+  return scopes.flatMap((scope) => {
     const held = grants.filter((g) => g.scope === scope && g.available > 0).toSorted(spendOrder);
     if (!held.length) return [];
     const usable = held.filter((g) => isGrantUsable(g, at));
@@ -74,6 +81,8 @@ const RESTORED_USAGE: Record<string, string> = {
   five_hour: '5-hour usage',
   seven_day: 'weekly usage',
   seven_day_overage_included: 'Fable weekly usage',
+  seven_day_oauth_apps: 'connected apps weekly usage',
+  seven_day_cowork: 'Cowork weekly usage',
 };
 
 /** The usage a grant restores, in plain words; an unrecognized key falls back to the account's window label. */
@@ -91,10 +100,10 @@ export function unusableNote(group: GrantGroup, at: number): string {
 
 /** Outcome text; `scope` is the spent grant's scope, absent for Codex's provider-default credit. */
 export function outcomeText(outcome: ResetCreditOutcome, account: string, scope?: GrantScope): string {
-  const noun = scope ? SCOPE_NOUN[scope] : null;
+  const noun = scope ? scopeNoun(scope) : null;
   switch (outcome) {
     case 'reset':
-      return noun ? `${noun.charAt(0).toUpperCase()}${noun.slice(1)} applied to ${account}; its limits were re-read.` : `Reset applied to ${account}; its limits were re-read.`;
+      return noun ? `${capitalized(noun)} applied to ${account}; its limits were re-read.` : `Reset applied to ${account}; its limits were re-read.`;
     case 'nothing_to_reset':
       return `${account} has no limit to clear, so no credit was spent.`;
     case 'no_credit':

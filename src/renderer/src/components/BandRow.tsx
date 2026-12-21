@@ -1,7 +1,7 @@
 import ChartLine from 'lucide-solid/icons/chart-line';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Settings2 from 'lucide-solid/icons/settings-2';
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js';
+import { createMemo, createSignal, Index, Match, Show, Switch, type JSX } from 'solid-js';
 import { accountState } from '@shared/accountState';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { Credential, LimitWindow } from '@shared/types';
@@ -9,11 +9,11 @@ import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
 import { appLocale } from '@shared/timeFormat';
 import type { AccountForecast } from '../lib/forecast';
 import { compactDuration, dateTime, timeAgo } from '../lib/format';
-import { bandEmail, bandWindows, depletedUntil, extraLineId, isDepleted, scopeName, shortWindowLabel, type BandSlot } from '../lib/providerBands';
+import { bandEmail, bandLines, windowLineId } from '../lib/providerBands';
 import { isExhausted } from '../lib/quotaColor';
 import { hasResetCredits } from '../lib/resetGrants';
 import { now, proxyStatus, setPage } from '../store';
-import { BandWindow, InlineWindow, ResetIn, type WindowReading } from './BandWindow';
+import { BandWindow, ResetIn, type WindowReading } from './BandWindow';
 import { HoverTip } from './ChartTip';
 import { ResetCreditButton } from './ResetCreditButton';
 
@@ -88,17 +88,13 @@ export function RowActions(props: { credential: Credential; selected: boolean; o
   );
 }
 
-/** One account on its provider's band: provider (first row only), account, two window columns, then scoped windows and status. */
-export function BandRow(props: RowProps & { provider?: JSX.Element; heads: [string | null, string | null]; shortMs: number | null }) {
+/** One account on its provider's band: provider and pool (first row only), account, a line per window, then status. */
+export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: (w: LimitWindow) => JSX.Element; chosenLine: string | null }) {
   const c = () => props.credential;
   const reading = (w: LimitWindow): WindowReading => ({ window: w, cappedBy: exhaustedBlocker(w, c().windows), forecast: props.forecastOf(w.key) });
-  const split = createMemo(() => bandWindows(c().windows, props.shortMs));
-  /** Windows shown in columns, each with its slot and stacked line (the first shown window takes line 1). */
-  const slots = createMemo(() => split().slots.flatMap((w, i) => (w ? [{ w, slot: i as BandSlot }] : [])).map((s, i) => ({ ...s, line: (i + 1) as 1 | 2 })));
+  const lines = createMemo(() => (c().apiKey ? [] : bandLines(c().windows)));
   const state = () => accountState(c(), now());
-  const depleted = () => isDepleted(c());
   const email = () => bandEmail(c());
-  const credits = () => hasResetCredits(c());
   /** Windows the provider reset ahead of schedule; one badge per row. */
   const earlyResets = () => c().windows.flatMap((w) => {
     const early = props.earlyResetOf(w.key);
@@ -106,26 +102,18 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; heads: [stri
   });
   /** Limited with no spent window to show it (a cooldown after errors): the status column gives the reset. */
   const limitedUnshown = () => state() === 'limited' && !c().windows.some((w) => isExhausted(w.usedPercent, w.status === 'rejected'));
-  const spentLabels = () => c().windows.filter((w) => !w.scoped).map((w) => shortWindowLabel(w.label)).join(' & ');
-  const until = () => depletedUntil(c());
-  const credit = () => (
-    <ResetCreditButton
-      credential={c()}
-      disabled={proxyStatus()?.state !== 'running'}
-      showExpiry={false}
-      shortLabel
-      onDone={(m) => props.onNotice('info', m)}
-      onError={(m) => props.onNotice('error', m)}
-    />
-  );
 
   return (
     <div
       class="band-row"
-      classList={{ pickable: !!props.onSelect, selected: props.selected, depleted: depleted(), 'two-lines': !depleted() && slots().length > 1 }}
+      classList={{ pickable: !!props.onSelect, selected: props.selected, 'multi-line': lines().length > 1 }}
+      style={{ '--band-lines': Math.max(1, lines().length) }}
       onClick={(e) => pickRow(props.onSelect, e)}
     >
       <div class="band-prov-cell">{props.provider}</div>
+      <Show when={props.pool}>
+        {(pool) => <Index each={lines()}>{(w, i) => <span class="band-pool" style={{ '--line': i + 1 }}>{pool()(w())}</span>}</Index>}
+      </Show>
       <HoverTip title={c().label} rows={accountRows(c(), now())} layout="contents">
         <span class="band-acct">
           <Show when={state() === 'next-pick'}><span class="next-dot" role="img" aria-label="Next pick" /></Show>
@@ -134,9 +122,12 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; heads: [stri
         </span>
       </HoverTip>
       <Switch fallback={
-        <For each={slots()}>
-          {(s) => <BandWindow reading={reading(s.w)} slot={s.slot} line={s.line} headLabel={props.heads[s.slot]} />}
-        </For>
+        <Index each={lines()}>
+          {(w, i) => {
+            const id = () => windowLineId(w());
+            return <BandWindow reading={reading(w())} line={i + 1} chartId={id()} charted={!!id() && id() === props.chosenLine} onLine={props.onLine} />;
+          }}
+        </Index>
       }>
         <Match when={c().apiKey}>
           {(key) => (
@@ -145,38 +136,11 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; heads: [stri
             </HoverTip>
           )}
         </Match>
-        <Match when={c().windows.length === 0}>
+        <Match when={lines().length === 0}>
           <span class="band-msg">{c().canRefresh ? 'No limit data yet — refresh to look it up.' : 'No quota reported'}</span>
-        </Match>
-        <Match when={slots().length === 0}>
-          <span class="band-msg">Per-model limits only</span>
-        </Match>
-        <Match when={depleted()}>
-          <span class="band-msg spent"><strong>0%</strong> depleted ({spentLabels()})</span>
-          <span class="band-depleted-reset">
-            <Show when={until()} fallback={<span class="dim">No reset pending</span>}>
-              {(at) => <ResetIn at={at()} />}
-            </Show>
-          </span>
-          <span class="band-depleted-end"><Show when={credits()}>{credit()}</Show></span>
         </Match>
       </Switch>
       <div class="band-status">
-        <For each={split().extra}>
-          {(w) => {
-            const line = () => extraLineId(w);
-            const name = () => (w.scoped ? scopeName(w.label) : w.label);
-            return (
-              <Show when={line()} fallback={<InlineWindow reading={reading(w)} name={name()} />}>
-                {(id) => (
-                  <button type="button" class="inline-window-btn" aria-label={`Chart the ${w.label} window`} onClick={() => props.onLine(id())}>
-                    <InlineWindow reading={reading(w)} name={name()} />
-                  </button>
-                )}
-              </Show>
-            );
-          }}
-        </For>
         <Show when={earlyResets().length > 0}>
           <HoverTip title="Provider reset early" rows={earlyResets().flatMap(({ label, early }) => [
             { label, value: dateTime(early.detectedAt) },
@@ -188,9 +152,15 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; heads: [stri
         <Show when={limitedUnshown()}>
           <span class="band-limited">Limited · <ResetIn at={c().cooldownUntil} /></span>
         </Show>
-        <Show when={credits() && !depleted()}>{credit()}</Show>
-        <Show when={depleted() && split().extra.length === 0 && earlyResets().length === 0}>
-          <span class="dim">Depleted</span>
+        <Show when={hasResetCredits(c())}>
+          <ResetCreditButton
+            credential={c()}
+            disabled={proxyStatus()?.state !== 'running'}
+            showExpiry={false}
+            shortLabel
+            onDone={(m) => props.onNotice('info', m)}
+            onError={(m) => props.onNotice('error', m)}
+          />
         </Show>
       </div>
       <RowActions credential={c()} selected={props.selected} onSelect={props.onSelect} onNotice={props.onNotice} />

@@ -295,7 +295,6 @@ export function Dashboard() {
           <ProviderBands
             pools={cards()}
             rowsOf={rowsOf}
-            lengths={lengths()}
             canFilter={multi()}
             selected={multi() && provider() !== ALL ? provider() : null}
             chosenLine={lineId()}

@@ -58,7 +58,7 @@ async function checkDashboard(cdp: Cdp): Promise<void> {
   await waitForSelector('.pool-charts');
   await cdp.eval(`document.querySelector('button[data-provider="claude"]').click()`);
   await waitForSelector('.pool-charts');
-  await cdp.eval(`document.querySelector('.h-win')?.click()`);
+  await cdp.eval(`document.querySelector('.w-label-btn')?.click()`);
   await waitForSelector('.pool-charts');
   await cdp.eval(`document.querySelector('button[data-provider="gemini"]').click()`);
   await waitForSelector(bars);

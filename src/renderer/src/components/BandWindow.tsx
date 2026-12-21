@@ -5,7 +5,7 @@ import type { LimitWindow } from '@shared/types';
 import { shownPercent } from '@shared/trayValues';
 import { compactDuration, dateTime, pct, quotaPercent } from '../lib/format';
 import type { AccountForecast } from '../lib/forecast';
-import { shortWindowLabel, type BandSlot } from '../lib/providerBands';
+import { lineLabel } from '../lib/providerBands';
 import { isExhausted, quotaColor } from '../lib/quotaColor';
 import { now, settings } from '../store';
 import { HoverTip } from './ChartTip';
@@ -29,8 +29,8 @@ const usedOf = (r: WindowReading) => (r.cappedBy ? BAR_FULL : r.window.usedPerce
 const spentOf = (r: WindowReading) => isExhausted(usedOf(r), r.window.status === 'rejected' || !!r.cappedBy);
 const paceOf = (r: WindowReading, at: number) => (r.cappedBy ? null : windowPace(r.window, at));
 
-/** One window's cells in a band row: bar, percent, pace, reset, then forecast or lockout. They sit on the grid's `s<slot>-*` columns. */
-export function BandWindow(props: { reading: WindowReading; slot: BandSlot; line: 1 | 2; headLabel: string | null }) {
+/** One window's cells on line `line` of a band row: label, bar, percent, pace, reset, then forecast or lockout. */
+export function BandWindow(props: { reading: WindowReading; line: number; chartId: string | null; charted: boolean; onLine: (id: string) => void }) {
   const r = () => props.reading;
   const w = () => r().window;
   const unit = () => settings().trayIcons.value;
@@ -50,11 +50,18 @@ export function BandWindow(props: { reading: WindowReading; slot: BandSlot; line
     ];
   };
   return (
-    <span class={`band-window slot-${props.slot} line-${props.line}`} classList={{ empty: used() === null, spent: spent() }}>
+    <span class="band-window" classList={{ empty: used() === null, spent: spent() }} style={{ '--line': props.line }}>
+      <span class="w-cell w-label">
+        <Show when={props.chartId} fallback={<span class="truncate">{lineLabel(w().label)}</span>}>
+          {(id) => (
+            <button type="button" class="w-label-btn truncate" aria-pressed={props.charted} aria-label={`Chart the ${w().label} window`} onClick={() => props.onLine(id())}>
+              {lineLabel(w().label)}
+            </button>
+          )}
+        </Show>
+      </span>
       <HoverTip title={w().label} rows={tipRows()} layout="contents">
         <span class="w-cell w-meter">
-          {/* Named in the column head; shown when this window is not the one the head names, and always when stacked. */}
-          <span class="w-label" classList={{ 'off-head': w().label !== props.headLabel }}>{shortWindowLabel(w().label)}</span>
           <span class="limit-bar" style={{ '--quota-color': quotaColor(used(), spent()) }}>
             <span class="limit-fill" style={{ width: `${Math.min(BAR_FULL, shown() ?? 0)}%` }} />
             <Show when={used() !== null && r().forecast}>
@@ -139,26 +146,5 @@ export function Forecast(props: { forecast: AccountForecast; resetsAt: string | 
         )}
       </Show>
     </HoverTip>
-  );
-}
-
-/** A window compactly inline, for the status column: name, percent, then pace and forecast, or its reset once spent. */
-export function InlineWindow(props: { reading: WindowReading; name: string }) {
-  const r = () => props.reading;
-  const shown = () => shownPercent(usedOf(r()), settings().trayIcons.value);
-  const pace = () => paceOf(r(), now());
-  return (
-    <span class="inline-window" classList={{ spent: spentOf(r()) }}>
-      <span class="inline-name">{props.name}</span>
-      <strong class="w-pct">{quotaPercent(shown())}</strong>
-      <Show when={spentOf(r())} fallback={
-        <>
-          <Show when={pace()}>{(p) => <PaceMark pace={p()} runsOut={r().forecast?.runsOutAt != null} />}</Show>
-          <Show when={r().forecast}>{(f) => <span class="inline-forecast"><Forecast forecast={f()} resetsAt={r().window.resetsAt} /></span>}</Show>
-        </>
-      }>
-        <span class="inline-reset">· <ResetIn at={r().window.resetsAt} /></span>
-      </Show>
-    </span>
   );
 }

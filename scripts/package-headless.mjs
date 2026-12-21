@@ -231,7 +231,10 @@ const version = appVersion(ROOT);
 const headlessOut = path.join(ROOT, 'out', 'headless');
 const rendererOut = path.join(ROOT, 'out', 'renderer');
 
-if (!skipBuild) runCommand('pnpm', ['build']);
+if (!skipBuild) {
+  runCommand('pnpm', ['exec', 'electron-vite', 'build']);
+  runCommand('pnpm', ['build:headless']);
+}
 
 if (!existsSync(path.join(headlessOut, 'index.js'))) throw new Error('Missing out/headless/index.js; run pnpm build:headless first');
 if (!existsSync(path.join(rendererOut, 'index.html'))) throw new Error('Missing out/renderer/index.html; run pnpm build first');

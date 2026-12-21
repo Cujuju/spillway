@@ -33,9 +33,22 @@ const DEMO_PLUGINS_DIR = '/demo/plugins';
 const INITIAL_CONFIG_GENERATION = 0;
 const AUDIT_MAX_ENTRIES_FIELD = 'max-entries';
 const AUDIT_MIN_ENTRIES = 1;
-const DEMO_PLUGINS = [
-  { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli' },
-  { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit' },
+/** Store entries. Tags repeat so the store sidebar groups them; `installedVersion` seeds an installed plugin, older than `version` for an update. */
+const DEMO_PLUGINS: { id: string; name: string; description: string; author: string; version: string; repository: string; tags: string[]; installedVersion?: string }[] = [
+  { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli', tags: ['Provider', 'Sign-in'] },
+  { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit', tags: ['Observability', 'Logging'] },
+  {
+    id: 'usage-export', name: 'Usage Export', description: 'Write hourly token totals to CSV.', author: 'Demo', version: '1.2.0',
+    repository: 'https://example.com/usage-export', tags: ['observability', 'Export'], installedVersion: '1.2.0',
+  },
+  {
+    id: 'header-rewrite', name: 'Header Rewrite', description: 'Add, replace or drop request headers per client.', author: 'Demo', version: '1.1.0',
+    repository: 'https://example.com/header-rewrite', tags: ['Routing', 'Interceptor'], installedVersion: '0.9.0',
+  },
+  {
+    id: 'model-alias-router', name: 'Model Alias Router with Per-Client Fallback Chains and Weighted Balancing Across Providers',
+    description: 'Map model aliases to ordered fallbacks.', author: 'Demo', version: '2.0.0', repository: 'https://example.com/model-alias-router', tags: ['Routing', 'Provider'],
+  },
 ];
 const AUDIT_CONFIG_FIELDS = [
   { name: 'include-bodies', type: 'boolean', default: false, description: 'Include request bodies in audit records.' },
@@ -89,7 +102,8 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
     }
   };
   const usage = () => usageWindows(data, preferred, spent, new Set([...disabled, ...offKeys()]));
-  const installedPlugins = new Set<string>();
+  /** Installed version by plugin ID. */
+  const installedPlugins = new Map(DEMO_PLUGINS.flatMap(({ id, installedVersion }) => (installedVersion ? [[id, installedVersion] as const] : [])));
   const pluginConfig = () => {
     try {
       if (!userConfigPath) return undefined;
@@ -103,7 +117,8 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
   const installedPluginList = () => {
     const { doc, configGeneration = INITIAL_CONFIG_GENERATION } = pluginConfig() ?? {};
     const plugins_enabled = doc?.getIn(['plugins', 'enabled']) === true;
-    const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, version, author, repository }) => {
+    const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, author, repository }) => {
+      const version = installedPlugins.get(id);
       const enabled = doc?.getIn(['plugins', 'configs', id, 'enabled']) !== false;
       const effectiveEnabled = plugins_enabled && enabled;
       const provider = id === 'gemini-cli' ? id : '';
@@ -244,9 +259,13 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
       case 'GET /plugins':
         res.setHeader('X-CPA-SUPPORT-PLUGIN', '1');
         return json(res, installedPluginList());
-      case 'GET /plugins/store': return json(res, { plugins: DEMO_PLUGINS.map((plugin) => ({
-        ...plugin, installed: installedPlugins.has(plugin.id), installed_version: installedPlugins.has(plugin.id) ? plugin.version : '', update_available: false,
-      })) });
+      case 'GET /plugins/store': return json(res, { plugins: DEMO_PLUGINS.map(({ id, name, description, author, version, repository, tags }) => {
+        const installed = installedPlugins.get(id);
+        return {
+          id, name, description, author, version, repository, tags,
+          installed: installed !== undefined, installed_version: installed ?? '', update_available: installed !== undefined && installed !== version,
+        };
+      }) });
       case 'PUT /observability/captures/lease': {
         captureEnabled = (await readBody(req)).enabled === true;
         return json(res, { leaseSeconds: 0, version: 2, bodyLimit: CAPTURE_BODY_LIMIT });
@@ -285,7 +304,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         const storePlugin = DEMO_PLUGINS.find(({ id }) => id === installId);
         if (storePlugin) {
           const { id, version } = storePlugin;
-          installedPlugins.add(id);
+          installedPlugins.set(id, version);
           return json(res, { status: 'installed', id, version, path: pluginPath(id), restart_required: false });
         }
         const configId = /^GET \/config\/plugins\/configs\/([^/]+)$/.exec(route)?.[1];

@@ -65,6 +65,51 @@ async function checkDashboard(cdp: Cdp): Promise<void> {
   await cdp.eval(`document.querySelector('button.band-all').click()`);
 }
 
+const PLUGIN_STORE_DIALOG = '.dialog.plugin-store-dialog';
+/** Buttons after the second group heading ("Tags"); the first heads the status views. */
+const PLUGIN_STORE_TAG_VIEWS = `${PLUGIN_STORE_DIALOG} .plugin-store-nav div.sidebar-group:nth-of-type(2) ~ .nav-btn`;
+/** Names and sidebar labels wrap; any wider than its box is clipped or spills. */
+const PLUGIN_STORE_OVERFLOW_JS = `(() => {
+  const texts = [...document.querySelectorAll('${PLUGIN_STORE_DIALOG} :is(.plugin-store-name, .plugin-store-nav-label)')];
+  return { checked: texts.length, clipped: texts.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent) };
+})()`;
+
+/** Providers → Plugin store: every tag view opens, and no plugin name or sidebar label overflows. */
+async function checkPluginStore(cdp: Cdp, errors: string[], exited: () => string | null): Promise<void> {
+  const seen = errors.length;
+  const fail = (step: string) => new Error(`plugin store, ${step}${errors.length > seen ? `: ${errors.slice(seen).join('\n')}` : ''}`);
+  const truthy = (js: string) => () => cdp.eval<boolean>(js).then((ok) => ok || null);
+  const overflowing = async (view: string) => {
+    const { checked, clipped } = await cdp.eval<{ checked: number; clipped: string[] }>(PLUGIN_STORE_OVERFLOW_JS);
+    if (!checked) throw fail(`${view} shows no plugin names or sidebar labels`);
+    if (clipped.length) throw fail(`${view} overflows: ${clipped.join(', ')}`);
+  };
+  await until('the Plugin store button', truthy(`(() => {
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Plugin store' && !b.disabled);
+    button?.click();
+    return !!button;
+  })()`), exited);
+  const tags = await until('plugin store tag views', () => cdp.eval<string[]>(`[...document.querySelectorAll(${JSON.stringify(PLUGIN_STORE_TAG_VIEWS)})]
+    .map((b) => b.querySelector('.plugin-store-nav-label').textContent)`).then((labels) => (labels.length && labels) || null), exited);
+  await overflowing('All');
+  for (const tag of tags) {
+    await cdp.eval(`[...document.querySelectorAll(${JSON.stringify(PLUGIN_STORE_TAG_VIEWS)})]
+      .find((b) => b.querySelector('.plugin-store-nav-label').textContent === ${JSON.stringify(tag)}).click()`);
+    await sleep(PAGE_SETTLE_MS);
+    const opened = await cdp.eval<boolean>(`(() => {
+      const active = document.querySelector('${PLUGIN_STORE_DIALOG} .plugin-store-nav .nav-btn[aria-current="true"]');
+      const rows = document.querySelectorAll('${PLUGIN_STORE_DIALOG} .plugin-store-row');
+      return active?.querySelector('.plugin-store-nav-label').textContent === ${JSON.stringify(tag)}
+        && rows.length === Number(active.querySelector('.plugin-store-count').textContent);
+    })()`);
+    if (errors.length > seen || !opened) throw fail(`the ${tag} view did not open`);
+    await overflowing(tag);
+  }
+  await cdp.eval(`[...document.querySelectorAll('${PLUGIN_STORE_DIALOG} button')].find((b) => b.textContent === 'Done').click()`);
+  await until('the plugin store to close', truthy(`!document.querySelector('${PLUGIN_STORE_DIALOG}')`), exited);
+  if (errors.length > seen) throw fail('closing');
+}
+
 /** The agent API answers a live session-set query: the newest demo subagent's root, complete and with that subagent. */
 async function checkAgentApi(app: DemoApp, exited: () => string | null): Promise<void> {
   const root = app.data.events.findLast((e) => e.session_kind === 'subagent')?.parent_session_id;
@@ -244,6 +289,7 @@ export async function smoke(): Promise<string[]> {
       if (page === 'Dashboard') await checkDashboard(cdp);
       await sleep(PAGE_SETTLE_MS);
       if (errors.length > seenPage) throw new Error(`opening ${page}: ${errors.slice(seenPage).join('\n')}`);
+      if (page === 'Providers') await checkPluginStore(cdp, errors, exited);
       const tabs = await cdp.eval<string[]>(VIEW_TAB_LABELS_JS);
       for (const tab of tabs) {
         const seen = errors.length;

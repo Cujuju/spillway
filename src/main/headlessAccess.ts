@@ -38,11 +38,14 @@ export async function loginUrlText(configured: WebEndpoint): Promise<string> {
 
 /** The Instances page's view of this daemon's web server, and the changes it can make. */
 export function webAccessHandlers(server: () => WebServer, endpoint: () => WebEndpoint): Pick<Handlers, 'webAccess' | 'rotateWebToken' | 'removeWebLink'> {
-  const read = async (): Promise<WebAccess> => ({
-    addresses: await webAddresses(endpoint()),
-    token: getSecrets().webAccessToken ?? '',
-    links: (getSecrets().webLinks ?? []).map(({ id, name, linkedAt }) => ({ id, name, linkedAt })),
-  });
+  const read = async (): Promise<WebAccess> => {
+    const { webAccessToken, webLinks } = getSecrets();
+    return {
+      addresses: await webAddresses(endpoint()),
+      token: webAccessToken ?? '',
+      links: (webLinks ?? []).map(({ id, name, linkedAt }) => ({ id, name, linkedAt })),
+    };
+  };
   return {
     webAccess: read,
     rotateWebToken: async () => {

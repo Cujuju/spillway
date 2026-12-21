@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVENTS } from '@shared/ipcChannels';
 import type { Handlers } from './ipcHandlers';
-import { REMOTE_EVENTS_RETRY_MS } from './remoteClient';
+import type { RemoteFetch } from './remoteClient';
 import { createRemoteSession, STALE_PAGE_ERROR, type RemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
 import type { StoredWebLink } from './webLinks';
@@ -30,13 +30,16 @@ async function startInstance(name: string, token: string, { keepsLinks = true } 
   return { server, calls, access, stored: { id: name, label: name, url: `http://127.0.0.1:${port}`, token } satisfies StoredRemoteInstance };
 }
 
-function startSession(list: StoredRemoteInstance[]) {
+function startSession(list: StoredRemoteInstance[], remoteFetch: RemoteFetch = fetch) {
   const emitted: { channel: string; payload: unknown }[] = [];
   const reload = vi.fn();
   const store = { list: () => list, save: vi.fn(async (next: StoredRemoteInstance[]) => { list = next; }) };
-  const session = createRemoteSession({ store, machineName: () => 'desk', fetch: (url, init) => fetch(url, init), emit: (channel, payload) => emitted.push({ channel, payload }), reload });
-  cleanups.push(() => session.dispose());
-  return { session, emitted, reload, store };
+  const open = () => {
+    const session = createRemoteSession({ store, machineName: () => 'desk', fetch: remoteFetch, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
+    cleanups.push(() => session.dispose());
+    return session;
+  };
+  return { session: open(), open, emitted, reload, store };
 }
 
 const instanceEvents = (emitted: { channel: string; payload: unknown }[]) => emitted.filter((e) => e.channel !== EVENTS.onRemoteInstances);
@@ -128,21 +131,64 @@ describe('remote session against real web servers', () => {
 describe('lasting links', () => {
   it('replaces the access token with its own credential, which survives rotation', async () => {
     const a = await startInstance('a', 'token-a');
-    const { session, store, emitted } = startSession([a.stored]);
+    const remoteFetch = vi.fn<RemoteFetch>(fetch);
+    const { session, store, emitted, reload } = startSession([a.stored], remoteFetch);
     session.select('a');
+    const page = session.generation();
     await waitLinked(store, 'a');
     expect(store.list()[0]!.token).not.toBe('token-a');
     expect(a.access.links).toMatchObject([{ id: 'a', name: 'desk' }]);
     expect(JSON.stringify(a.access.links)).not.toContain(store.list()[0]!.token);
+    await vi.waitFor(() => expect(remoteFetch).toHaveBeenCalledWith(`${a.stored.url}/api/events`, expect.objectContaining({
+      headers: { authorization: `Bearer ${store.list()[0]!.token}` },
+    })));
+    await waitOnline(session, 'a');
+    expect(session.generation()).toBe(page);
+    expect(reload).toHaveBeenCalledOnce();
 
     a.access.token = 'rotated';
     a.server.revokeTokenAccess();
     await expect(session.route('proxyStatus', [], session.generation())).resolves.toMatchObject({ instance: 'a' });
-    // The stream opened with the old token drops, then returns on the new credential.
-    await vi.waitFor(() => expect(connection(session, 'a')).toBe('offline'));
-    await vi.waitFor(() => expect(connection(session, 'a')).toBe('online'), { timeout: REMOTE_EVENTS_RETRY_MS * 2 });
     a.server.broadcast(EVENTS.onProxyStatus, 'after rotation');
     await vi.waitFor(() => expect(instanceEvents(emitted).map((e) => e.payload)).toContain('after rotation'));
+    a.access.links = [];
+    a.server.disconnectLink('a');
+    await vi.waitFor(() => expect(connection(session, 'a')).toBe('offline'));
+  });
+
+  it.each(['probe', 'stream'])('recovers a lost registration reply after restart via %s', async (trigger) => {
+    const a = await startInstance('a', 'token-a');
+    let sent: string | undefined;
+    let savedBeforePost: unknown;
+    const { session, open, store } = startSession([a.stored], async (url, init) => {
+      if (!url.endsWith('/api/auth/link') || sent) return fetch(url, init);
+      sent = (JSON.parse(String(init?.body)) as { token: string }).token;
+      savedBeforePost = store.list()[0];
+      await (await fetch(url, init)).text();
+      throw new Error('Reply lost');
+    });
+    session.select('a');
+    await expect(session.route('rotateWebToken', [], session.generation())).rejects.toThrow('Not rotated');
+    expect(a.access.links).toHaveLength(1);
+    expect(savedBeforePost).toMatchObject({ token: 'token-a', pending: sent });
+    session.dispose();
+    a.access.token = 'rotated';
+    a.server.revokeTokenAccess();
+    const restarted = open();
+    if (trigger === 'probe') restarted.start();
+    else restarted.select('a');
+    await waitLinked(store, 'a');
+    expect(store.list()[0]).toEqual({ ...a.stored, token: sent, linked: true });
+    await waitOnline(restarted, 'a');
+  });
+
+  it('rejects a successful HTTP response containing an HTML fallback', async () => {
+    const a = await startInstance('a', 'token-a');
+    const { session, store } = startSession([a.stored], (url, init) => url.endsWith('/api/auth/link')
+      ? Promise.resolve(new Response('<html>Fallback</html>')) : fetch(url, init));
+    session.select('a');
+    await expect(session.route('rotateWebToken', [], session.generation())).rejects.toThrow('Not rotated');
+    expect(store.list()[0]!.linked).toBeUndefined();
   });
 
   it('gets its own credential before rotating the token through the link', async () => {
@@ -160,7 +206,7 @@ describe('lasting links', () => {
     session.select('old');
     await expect(session.route('rotateWebToken', [], session.generation())).rejects.toThrow('Not rotated');
     expect(old.calls).toEqual([]);
-    expect(store.list()).toEqual([old.stored]);
+    expect(store.list()).toEqual([{ ...old.stored, pending: expect.any(String) }]);
     await expect(session.route('proxyStatus', [], session.generation())).resolves.toMatchObject({ instance: 'old' });
   });
 
@@ -182,6 +228,8 @@ describe('linking instances', () => {
     await expect(session.save({ id: null, label: 'a', url: 'ftp://host', token: 't' })).rejects.toThrow('http');
     await expect(session.save({ id: null, label: 'a', url: a.stored.url, token: ' ' })).rejects.toThrow('access token');
     const added = await session.save({ id: null, label: ' Debian ', url: `${a.stored.url}/`, token: 'token-a' });
+    expect(store.list()[0]!.linked).toBe(true);
+    expect(added.instances[0]).toMatchObject({ linked: true });
     const id = added.instances[0]!.id;
     expect(store.save.mock.calls[0]![0]).toEqual([{ id, label: 'Debian', url: a.stored.url, token: 'token-a' }]);
     await waitLinked(store, id);

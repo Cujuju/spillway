@@ -31,6 +31,7 @@ function makeHandlers(overrides: Partial<Record<keyof Handlers, (...args: unknow
 
 async function startTestServer(options: {
   token?: string;
+  getAccessToken?: () => string;
   handlers?: Partial<Record<keyof Handlers, (...args: unknown[]) => unknown>>;
   onQuit?: () => void;
   redeemLoginCode?: (code: string) => boolean;
@@ -43,7 +44,7 @@ async function startTestServer(options: {
     port: 0,
     staticDir,
     handlers: makeHandlers(options.handlers),
-    getAccessToken: () => token,
+    getAccessToken: options.getAccessToken ?? (() => token),
     platform: 'linux',
     hourCycle: 'h23',
     onQuit: options.onQuit,
@@ -86,6 +87,27 @@ afterEach(async () => {
 });
 
 describe('webServer', () => {
+  it.each(['rpc/proxyStatus', 'auth/link'])('rejects revoked access while reading the body for %s', async (route) => {
+    let checked!: () => void;
+    const authorized = new Promise<void>((resolve) => { checked = resolve; });
+    let token = 'before';
+    const proxyStatus = vi.fn();
+    const { port, links } = await startTestServer({ handlers: { proxyStatus }, getAccessToken: () => { checked(); return token; } });
+    const status = new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest({ host: '127.0.0.1', port, path: `/api/${route}`, method: 'POST',
+        headers: { authorization: 'Bearer before', 'content-type': 'application/json' } }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject);
+      req.write('{');
+      void authorized.then(() => {
+        token = 'after';
+        req.end(`"id":"desk","name":"Desk","token":"${'a'.repeat(43)}"}`);
+      });
+    });
+    expect(await status).toBe(401);
+    expect(proxyStatus).not.toHaveBeenCalled();
+    expect(links).toEqual([]);
+  });
+
   it('rejects unauthenticated RPC, send, and SSE requests with 401', async () => {
     const { baseUrl } = await startTestServer();
     expect((await fetch(`${baseUrl}/api/rpc/proxyStatus`, { method: 'POST' })).status).toBe(401);

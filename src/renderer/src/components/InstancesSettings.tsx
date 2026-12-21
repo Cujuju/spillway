@@ -7,6 +7,7 @@ import { WebAccessSettings } from './WebAccessSettings';
 // Saved tokens never return to the renderer; the placeholder marks one saved.
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
+const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it.';
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Settings → Instances: how to reach the shown instance and, in the desktop app, the instances linked to it. */
@@ -40,9 +41,10 @@ function LinkedInstances() {
     else setError(result.message);
   });
   const save = (d: RemoteInstanceDraft) => action(async () => {
-    await window.api.saveRemoteInstance(d);
+    const { instances: saved } = await window.api.saveRemoteInstance(d);
     setDraft(null);
-    setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
+    const linked = (d.id ? saved.find((i) => i.id === d.id) : saved.at(-1))?.linked;
+    setMessage(linked ? (d.id ? 'Instance saved.' : 'Instance linked.') : NOT_LINKED_MESSAGE);
   });
   const remove = (i: RemoteInstanceInfo) => action(async () => {
     await window.api.removeRemoteInstance(i.id);
@@ -58,7 +60,7 @@ function LinkedInstances() {
     <SettingsGroup title="Instances">
       <SettingRow label={LOCAL_INSTANCE_LABEL} help="This computer's proxy, accounts and activity.">{showButton(null)}</SettingRow>
       <For each={instances().instances}>{(i) => (
-        <SettingRow label={i.label} help={`${i.url} · ${CONNECTION_LABELS[i.connection]}${i.error ? `: ${i.error}` : ''}`}>
+        <SettingRow label={i.label} help={`${i.url} · ${CONNECTION_LABELS[i.connection]}${i.error ? `: ${i.error}` : ''}${i.linked ? '' : ' · Not linked yet'}`}>
           {showButton(i.id)}
           <button class="btn" disabled={busy()} onClick={() => edit(i)}>Edit</button>
           <button class="btn danger" disabled={busy()} onClick={() => setRemoving(i)}>Remove</button>

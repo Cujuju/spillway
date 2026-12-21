@@ -8,6 +8,7 @@ export interface RemoteInstanceInfo {
   id: string;
   label: string;
   url: string;
+  linked: boolean;
   connection: RemoteConnection;
   error: string | null;
 }

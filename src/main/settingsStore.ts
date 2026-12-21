@@ -46,7 +46,7 @@ interface Secrets {
 }
 
 /** A linked instance as saved; only remoteSession.ts reads the token. `linked`: the token is this app's own credential there, not the access token. */
-export interface StoredRemoteInstance { id: string; label: string; url: string; token: string; linked?: true }
+export interface StoredRemoteInstance { id: string; label: string; url: string; token: string; linked?: true; pending?: string }
 const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
   !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
 

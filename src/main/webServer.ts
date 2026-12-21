@@ -214,13 +214,25 @@ export function createWebServer(options: WebServerOptions): WebServer {
     for (const [client, caller] of sseClients) if (matches(caller)) disconnectClient(client);
   }
 
+  function authenticate(req: IncomingMessage) {
+    const cookie = parseSessionCookie(req.headers.cookie);
+    const sessionId = cookie && sessions.has(cookie) ? cookie : null;
+    const bearer = parseBearerToken(req.headers.authorization);
+    const link = bearer === null ? null : linkForToken(options.links?.list() ?? [], bearer);
+    const bearerAuthenticated = bearer !== null && (link !== null || tokensEqual(bearer, options.getAccessToken()));
+    const caller: Caller | null = bearerAuthenticated || sessionId !== null ? { session: bearerAuthenticated ? null : sessionId, link } : null;
+    return { caller, bearerAuthenticated, sessionId };
+  }
+
   /** Gives a Spillway its own credential. A linked one may only replace its own. */
-  async function handleLink(req: IncomingMessage, res: ServerResponse, caller: Caller): Promise<void> {
+  async function handleLink(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!options.links) return sendJson(res, 404, { error: { message: 'Not found' } });
     let body: unknown;
     try { body = await readJsonBody(req); } catch (err) {
       return sendJson(res, err instanceof PayloadTooLargeError ? 413 : 400, { error: { message: (err as Error).message } });
     }
+    const { caller, bearerAuthenticated } = authenticate(req);
+    if (!caller || !bearerAuthenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
     const request = parseLinkRequest(body);
     if (!request) return sendJson(res, 400, { error: { message: 'Invalid link request' } });
     if (caller.link !== null && caller.link !== request.id) return sendJson(res, 403, { error: { message: 'Forbidden' } });
@@ -244,6 +256,8 @@ export function createWebServer(options: WebServerOptions): WebServer {
     try { body = await readJsonBody(req); } catch (err) {
       return sendJson(res, err instanceof PayloadTooLargeError ? 413 : 400, { error: { message: (err as Error).message } });
     }
+    const { caller, bearerAuthenticated } = authenticate(req);
+    if (!caller || (!bearerAuthenticated && !hasSameOrigin(req))) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
     const args = (body as { args?: unknown })?.args;
     if (args !== undefined && !Array.isArray(args)) {
       return sendJson(res, 400, { error: { message: 'RPC args must be an array' } });
@@ -282,28 +296,22 @@ export function createWebServer(options: WebServerOptions): WebServer {
     const method = req.method ?? 'GET';
 
     if (rawPath === '/api/auth/login' && method === 'POST') return handleLogin(req, res);
-    const cookie = parseSessionCookie(req.headers.cookie);
-    const sessionId = cookie && sessions.has(cookie) ? cookie : null;
-    const bearer = parseBearerToken(req.headers.authorization);
-    const link = bearer === null ? null : linkForToken(options.links?.list() ?? [], bearer);
-    const bearerAuthenticated = bearer !== null && (link !== null || tokensEqual(bearer, options.getAccessToken()));
-    const caller: Caller = { session: bearerAuthenticated ? null : sessionId, link };
-    const authenticated = bearerAuthenticated || sessionId !== null;
+    const { caller, bearerAuthenticated, sessionId } = authenticate(req);
     if (rawPath === '/api/auth/status' && method === 'GET') {
-      return authenticated
+      return caller
         ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true })
         : sendJson(res, 200, { authenticated: false });
     }
 
     if (rawPath === WEB_LINK_PATH && method === 'POST') {
-      return bearerAuthenticated ? handleLink(req, res, caller) : sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      return bearerAuthenticated ? handleLink(req, res) : sendJson(res, 401, { error: { message: 'Unauthorized' } });
     }
 
     const rpc = rawPath.startsWith('/api/rpc/');
     const send = rawPath.startsWith('/api/send/');
     const logout = rawPath === '/api/auth/logout';
     if (method === 'POST' && (rpc || send || logout)) {
-      if (!authenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      if (!caller) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
       if (!bearerAuthenticated && !hasSameOrigin(req)) {
         return sendJson(res, 403, { error: { message: 'Invalid request origin' } });
       }
@@ -316,7 +324,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       return handleSend(res, rawPath.slice('/api/send/'.length));
     }
     if (rawPath === '/api/events' && method === 'GET') {
-      if (!authenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      if (!caller) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
       return handleEvents(res, caller);
     }
     if (rawPath.startsWith('/api/')) return sendJson(res, 404, { error: { message: 'Not found' } });

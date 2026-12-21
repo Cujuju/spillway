@@ -53,11 +53,15 @@ export async function probeRemote(fetch: RemoteFetch, target: RemoteTarget): Pro
 
 /** Registers this app's own credential there. False when that Spillway is too old to keep one. */
 export async function claimRemoteLink(fetch: RemoteFetch, target: RemoteTarget, request: WebLinkRequest): Promise<boolean> {
-  const res = await fetch(`${target.url}${WEB_LINK_PATH}`, {
-    method: 'POST', headers: headers(target, true), body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
+  const post = (bearer: RemoteTarget) => fetch(`${target.url}${WEB_LINK_PATH}`, {
+    method: 'POST', headers: headers(bearer, true), body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
   });
+  let res = await post(target);
+  if (res.status === 401) res = await post({ ...target, token: request.token });
   if (res.status === 404) return false;
   if (!res.ok) throw new Error(`Linking failed (HTTP ${res.status})`);
+  const body = await res.json().catch(() => null) as { linked?: unknown } | null;
+  if (body?.linked !== true) throw new Error(`Invalid link response (HTTP ${res.status})`);
   return true;
 }
 
@@ -80,12 +84,14 @@ export function followRemoteEvents(
     try {
       const target = currentTarget();
       const res = await fetch(`${target.url}/api/events`, { headers: headers(target), signal: abort.signal });
+      if (abort.signal.aborted) return;
       if (res.status === 401) return onState('unauthorized', 'The access token was rejected');
       if (!res.ok || !res.body) throw new Error(`Event stream failed (HTTP ${res.status})`);
       onState('online', null);
       const parser = new SseParser();
       const decoder = new TextDecoder();
       for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+        if (abort.signal.aborted) return;
         for (const message of parser.push(decoder.decode(chunk, { stream: true }))) {
           let frame: { channel?: unknown; payload?: unknown };
           try { frame = JSON.parse(message.data) as typeof frame; } catch { continue; }

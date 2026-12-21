@@ -26,7 +26,7 @@ setHostRuntime({
 });
 vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, setRemoteInstances } = await import('./settingsStore');
 
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
@@ -91,6 +91,25 @@ describe('secrets', () => {
     const rotated = await rotateWebAccessToken();
     expect(rotated).not.toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(rotated);
+  });
+});
+
+describe('linked remote instances', () => {
+  const linked = { id: 'debian', label: 'Debian', url: 'https://debian.tailnet.ts.net', token: 'remote-web-token' };
+
+  it('keeps instances and their tokens only in the encrypted secrets file, across reloads', async () => {
+    storage.encrypting = true;
+    await loadSecrets();
+    setSettings({ general: { theme: 'dark' } });
+    await setRemoteInstances([linked]);
+    expect(readFileSync(secretsFile, 'utf8').startsWith(CIPHER)).toBe(true);
+    expect(readFileSync(settingsFile, 'utf8')).not.toContain(linked.token);
+    expect((await loadSecrets()).remoteInstances).toEqual([linked]);
+  });
+
+  it('drops malformed entries and keeps the rest', async () => {
+    writeFileSync(secretsFile, JSON.stringify({ clientApiKey: 'k', remoteInstances: [linked, { id: 'no-token', label: 'x', url: 'http://h' }, null] }));
+    expect((await loadSecrets()).remoteInstances).toEqual([linked]);
   });
 });
 

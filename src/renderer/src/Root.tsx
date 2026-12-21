@@ -1,8 +1,9 @@
-import { createEffect, ErrorBoundary, Match, Switch } from 'solid-js';
+import { createEffect, ErrorBoundary, Match, Show, Switch } from 'solid-js';
 import { App } from './App';
 import { TitleBar } from './components/TitleBar';
 import { Notice } from './components/ui';
 import { applyTheme, retryStartup, settings, shownText, storeStartup } from './store';
+import { activeInstance, LOCAL_INSTANCE_LABEL, showInstance } from './lib/instances';
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -17,6 +18,10 @@ function Failure(props: { title: string; message: string; action: string; onActi
         <Notice tone="error" class="boot-notice">
           <span class="spacer" role="alert">{props.title}{props.message ? `: ${shownText(props.message)}` : ''}</span>
           <button type="button" class="btn" onClick={() => props.onAction()}>{props.action}</button>
+          {/* A linked instance that is down must not trap the window on it. */}
+          <Show when={activeInstance()}>
+            <button type="button" class="btn" onClick={() => void showInstance(null)}>Show {LOCAL_INSTANCE_LABEL}</button>
+          </Show>
         </Notice>
       </div>
     </div>

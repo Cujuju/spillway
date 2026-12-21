@@ -1,6 +1,9 @@
 import type { DesktopApi } from './ipc';
 
-/** invoke channels: name → method on DesktopApi. */
+/** Sync query each page's preload makes once: the instance generation its invokes are bound to (remoteSession.ts). */
+export const PAGE_GENERATION = 'remote:page-generation';
+
+/** invoke channels: name → method on DesktopApi. Every invoke carries the page generation before its arguments. */
 export const INVOKE = {
   mobileRetryTailcat: 'mobile:retry-tailcat',
   mobileStatus: 'mobile:status', mobileEnable: 'mobile:enable',
@@ -100,6 +103,11 @@ export const INVOKE = {
   noticePreview: 'notice:preview',
   managementLockouts: 'mgmt:lockouts',
   resetManagementLockouts: 'mgmt:lockouts-reset',
+  remoteInstances: 'remote:list',
+  saveRemoteInstance: 'remote:save',
+  removeRemoteInstance: 'remote:remove',
+  testRemoteInstance: 'remote:test',
+  selectRemoteInstance: 'remote:select',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;
 
 export const SEND = {
@@ -131,4 +139,5 @@ export const EVENTS = {
   onPriceCatalog: 'prices:catalog-changed',
   onUpdateStatus: 'update:status-changed',
   onTaskbarDark: 'tray:taskbar-dark-changed',
+  onRemoteInstances: 'remote:changed',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;

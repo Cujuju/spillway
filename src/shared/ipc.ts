@@ -1,5 +1,6 @@
 import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
+import type { RemoteInstanceDraft, RemoteInstancesState, RemoteTestResult } from './remoteInstances';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
 export interface ActivityCompactionState {
   state: 'idle' | 'compacting' | 'done' | 'skipped' | 'failed';
@@ -139,6 +140,14 @@ export interface DesktopApi {
   /** Lifts every lockout; returns the list after. */
   resetManagementLockouts(): Promise<ManagementLockout[]>;
 
+  /** Linked Spillway instances and which one this window shows; always answered by this app. */
+  remoteInstances(): Promise<RemoteInstancesState>;
+  saveRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteInstancesState>;
+  removeRemoteInstance(id: string): Promise<RemoteInstancesState>;
+  testRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteTestResult>;
+  /** Shows another instance (null: this app's own) and reloads the window against it. */
+  selectRemoteInstance(id: string | null): Promise<void>;
+
   updateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): Promise<void>;
@@ -263,6 +272,7 @@ export interface DesktopApi {
   onActivityBuckets(cb: (delta: ActivityBucketDelta) => void): () => void;
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
   onTaskbarDark(cb: (dark: boolean) => void): () => void;
+  onRemoteInstances(cb: (state: RemoteInstancesState) => void): () => void;
 }
 
-export { INVOKE, SEND, EVENTS } from './ipcChannels';
+export { INVOKE, SEND, EVENTS, PAGE_GENERATION } from './ipcChannels';

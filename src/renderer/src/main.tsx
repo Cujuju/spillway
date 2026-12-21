@@ -22,6 +22,7 @@ import './styles/providerDialogs.css';
 import { APP_NAME } from '@shared/app';
 import { setHourCycle } from '@shared/timeFormat';
 import { createWebApi, fetchAuthStatus, loginWithToken } from './lib/webApi';
+import { watchInstances } from './lib/instances';
 
 function WebLogin() {
   const [token, setToken] = createSignal('');
@@ -76,6 +77,8 @@ async function bootApp(): Promise<void> {
   document.documentElement.dataset.platform = window.api.platform;
 
   const [{ Root }, { initStore }] = await Promise.all([import('./Root'), import('./store')]);
+  // Before the store: a failed startup offers switching back to this Spillway.
+  watchInstances();
   // Never rejects; Root shows its failure with a Retry.
   void initStore();
   render(() => <Root />, document.getElementById('root')!);

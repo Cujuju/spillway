@@ -38,7 +38,14 @@ interface Secrets {
   /** Bearer/session login token for the headless web UI server. */
   webAccessToken?: string;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
+  /** Linked Spillway instances with their web access tokens (remoteSession.ts). */
+  remoteInstances?: StoredRemoteInstance[];
 }
+
+/** A linked instance as saved; only remoteSession.ts reads the token. */
+export interface StoredRemoteInstance { id: string; label: string; url: string; token: string }
+const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
+  !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
 
 const SECRET_BYTES = 32;
 const PRIVATE_FILE_MODE = 0o600;
@@ -140,6 +147,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
       ...(clickhouse ? { clickhouse } : {}),
+      ...(Array.isArray(parsed.remoteInstances) ? { remoteInstances: parsed.remoteInstances.filter(validRemoteInstance) } : {}),
     },
     // Files from older versions lack later keys; they get them and are rewritten.
     complete: present(parsed.managementKey) && present(parsed.databaseKey),
@@ -222,6 +230,10 @@ export async function regenerateClientApiKey(): Promise<string> {
 export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endpoint = ''): Promise<void> {
   const credentials = raw === null ? undefined : { ...validateClickHouseCredentials(raw), endpoint };
   return mutateSecrets((value) => ({ ...value, clickhouse: credentials }));
+}
+
+export function setRemoteInstances(remoteInstances: StoredRemoteInstance[]): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, remoteInstances }));
 }
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {

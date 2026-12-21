@@ -59,6 +59,11 @@ export type UiHandlers = Pick<
   | 'checkForUpdates'
   | 'downloadUpdate'
   | 'installUpdate'
+  | 'remoteInstances'
+  | 'saveRemoteInstance'
+  | 'removeRemoteInstance'
+  | 'testRemoteInstance'
+  | 'selectRemoteInstance'
 >;
 
 export const OPEN_PATHS = {

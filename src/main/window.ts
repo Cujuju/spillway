@@ -160,6 +160,12 @@ export function loadRendererPage(w: BrowserWindow, page: 'index.html' | 'notice.
   void load.catch(() => {});
 }
 
+/** Loads the main page afresh; its state and subscriptions start over. */
+export function reloadMainWindow(): void {
+  const w = mainWindow();
+  if (w) loadRendererPage(w, 'index.html');
+}
+
 /** Shows the window and sends it one event once its renderer entry script has mounted. */
 export function showWindowAndSend(channel: string, payload?: unknown): void {
   showMainWindow();

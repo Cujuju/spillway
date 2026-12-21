@@ -12,6 +12,7 @@ import { For, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { activityCompaction, activityImport, archiveMigration, page, setPage, settings, snapshot, updateSettings, type Page } from '../store';
 import { isMac } from '../lib/platform';
 import { BuildCard } from './BuildCard';
+import { InstanceSwitcher } from './InstanceSwitcher';
 import { ProxyStateIcon, proxyStatusText } from './ProxyState';
 import { appLocale } from '@shared/timeFormat';
 import { byteSize } from '../lib/format';
@@ -83,6 +84,7 @@ export function Sidebar() {
       ] : [];
   return (
     <nav class="sidebar" classList={{ collapsed: collapsed() }}>
+      <InstanceSwitcher collapsed={collapsed()} />
       <For each={NAV}>
         {(group, i) => (
           <>

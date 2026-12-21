@@ -137,6 +137,11 @@ async function main(): Promise<void> {
     checkForUpdates: () => updater.check(),
     downloadUpdate: () => updater.download(),
     installUpdate: () => updater.quitAndInstall(),
+    remoteInstances: () => ({ activeId: null, instances: [] }),
+    saveRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
+    removeRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
+    testRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
+    selectRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
   });
 
   server = createWebServer({

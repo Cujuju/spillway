@@ -23,6 +23,7 @@ import { APP_NAME } from '@shared/app';
 import { setHourCycle } from '@shared/timeFormat';
 import { createWebApi, fetchAuthStatus, loginWithToken } from './lib/webApi';
 import { watchInstances } from './lib/instances';
+import { ownRestartPending, resumeUpdateRestart } from './lib/updateRestart';
 
 function WebLogin() {
   const [token, setToken] = createSignal('');
@@ -49,6 +50,9 @@ function WebLogin() {
       <form class="card" style={{ width: 'min(100%, 380px)', display: 'grid', gap: 'var(--spacing-3)' }} onSubmit={(e) => void submit(e)}>
         <div style={{ 'font-size': 'var(--text-header)', 'font-weight': '600' }}>{APP_NAME}</div>
         <div class="muted" style={{ 'font-size': 'var(--text-body)' }}>Enter the web access token to continue.</div>
+        <Show when={ownRestartPending()}>
+          <div class="notice info" role="status">Spillway is answering again after the update restart. Sign in to see the result.</div>
+        </Show>
         <input
           class="input"
           type="password"
@@ -79,6 +83,7 @@ async function bootApp(): Promise<void> {
   const [{ Root }, { initStore }] = await Promise.all([import('./Root'), import('./store')]);
   // Before the store: a failed startup offers switching back to this Spillway.
   watchInstances();
+  void resumeUpdateRestart().catch((err) => console.error('[updates] could not resume the restart check:', err));
   // Never rejects; Root shows its failure with a Retry.
   void initStore();
   render(() => <Root />, document.getElementById('root')!);

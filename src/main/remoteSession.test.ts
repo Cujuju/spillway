@@ -182,6 +182,31 @@ describe('lasting links', () => {
     await waitOnline(restarted, 'a');
   });
 
+  it('keeps retrying the shown instance until it is linked', async () => {
+    const a = await startInstance('a', 'token-a');
+    let lost = 0;
+    let losing = true;
+    const { session, open, store } = startSession([a.stored], async (url, init) => {
+      const res = await fetch(url, init);
+      if (!losing || !url.endsWith('/api/auth/link') || !res.ok) return res;
+      await res.text();
+      lost++;
+      throw new Error('Reply lost');
+    });
+    session.select('a');
+    await vi.waitFor(() => expect(lost).toBe(1));
+    session.dispose();
+    a.access.token = 'rotated';
+    const restarted = open();
+    restarted.select('a');
+    await vi.waitFor(() => expect(lost).toBe(2));
+    expect(connection(restarted, 'a')).toBe('unauthorized');
+    losing = false;
+    restarted.start();
+    await waitLinked(store, 'a');
+    await waitOnline(restarted, 'a');
+  });
+
   it('rejects a successful HTTP response containing an HTML fallback', async () => {
     const a = await startInstance('a', 'token-a');
     const { session, store } = startSession([a.stored], (url, init) => url.endsWith('/api/auth/link')

@@ -137,7 +137,8 @@ export function createRemoteSession(options: RemoteSessionOptions) {
   async function probeAll(): Promise<void> {
     if (probing) return;
     probing = true;
-    try { await Promise.all(options.store.list().filter((r) => r.id !== activeId).map(probe)); }
+    // The shown instance's stream covers it, except for retrying a link that isn't confirmed yet.
+    try { await Promise.all(options.store.list().filter((r) => r.id !== activeId || !r.linked).map(probe)); }
     finally { probing = false; }
   }
 

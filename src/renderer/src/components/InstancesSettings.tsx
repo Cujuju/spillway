@@ -24,8 +24,10 @@ function LinkedInstances() {
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal(''), [error, setError] = createSignal('');
   const [removing, setRemoving] = createSignal<RemoteInstanceInfo | null>(null);
+  const [savedId, setSavedId] = createSignal<string | null>(null);
+  const awaitingLink = () => instances().instances.some((i) => i.id === savedId() && !i.linked);
   const action = async (work: () => Promise<void>) => {
-    setBusy(true); setError(''); setMessage('');
+    setBusy(true); setError(''); setMessage(''); setSavedId(null);
     try { await work(); }
     catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
@@ -43,8 +45,9 @@ function LinkedInstances() {
   const save = (d: RemoteInstanceDraft) => action(async () => {
     const { instances: saved } = await window.api.saveRemoteInstance(d);
     setDraft(null);
-    const linked = (d.id ? saved.find((i) => i.id === d.id) : saved.at(-1))?.linked;
-    setMessage(linked ? (d.id ? 'Instance saved.' : 'Instance linked.') : NOT_LINKED_MESSAGE);
+    const instance = d.id ? saved.find((i) => i.id === d.id) : saved.at(-1);
+    if (instance?.linked) setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
+    else setSavedId(instance?.id ?? null);
   });
   const remove = (i: RemoteInstanceInfo) => action(async () => {
     await window.api.removeRemoteInstance(i.id);
@@ -70,6 +73,7 @@ function LinkedInstances() {
         <button class="btn primary" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
       </SettingRow>
       <Show when={message()}><p class="notice info" role="status">{message()}</p></Show>
+      <Show when={awaitingLink()}><p class="notice info" role="status">{NOT_LINKED_MESSAGE}</p></Show>
       <Show when={!draft() && error()}><p class="notice error" role="alert">{error()}</p></Show>
     </SettingsGroup>
     <Show when={draft()}>{(d) => (

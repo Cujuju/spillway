@@ -21,6 +21,7 @@ import { archiveHandlers } from './ipcArchive';
 import type { Handlers } from './ipcHandlers';
 import { applyManagedPolicy, managedPolicyStatus, undoManagedPolicy } from './managedPolicy';
 import { management } from './managementClient';
+import { parseOAuthCallbackInput } from './oauthCallbackInput';
 import { mobilePairingCode, mobileRevokePhone, mobileStatus, mobileTailscaleAddress, retryMobileTailcat, setMobileEnabled } from './mobileService';
 import { activityStorage, appPaths } from './paths';
 import { deletePlugin, installPlugin, listPlugins, pluginStore, setPluginEnabled, setPluginSettings } from './plugins';
@@ -246,6 +247,7 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
       return status;
     },
     oauthCancel: (state) => management.cancelOAuth(state),
+    oauthSubmitCallback: (state, input) => management.submitOAuthCallback(parseOAuthCallbackInput(state, input)),
     setCredentialDisabled: async (id, disabled) => {
       await management.setDisabled(credentialName(id), disabled);
       await usage.poll();

@@ -1,6 +1,7 @@
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
 import { RESET_CREDIT_OUTCOMES, type CredentialModel, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
 import { optStr, parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
+import { oauthCallbackBody, type OAuthCallbackInput } from './oauthCallbackInput';
 import { parseUsageSnapshot } from './usageParse';
 
 export { parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
@@ -224,6 +225,11 @@ class ManagementClient {
 
   async cancelOAuth(state: string): Promise<void> {
     await this.request('DELETE', `/oauth/session?${new URLSearchParams({ state })}`);
+  }
+
+  /** Completes a pending sign-in with a callback the browser could not deliver to the proxy, e.g. from another machine. */
+  async submitOAuthCallback(input: OAuthCallbackInput): Promise<void> {
+    await this.request('POST', '/oauth/callback', oauthCallbackBody(input));
   }
 
   async setDisabled(name: string, disabled: boolean): Promise<void> {

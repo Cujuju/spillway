@@ -47,6 +47,13 @@
   padding: var(--spacing-3_5) 0;
   font-size: var(--text-md);
 }
+/* Pasted redirect address or code, for sign-ins finished on another computer. */
+.oauth-callback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-2);
+}
 
 /* ── AI Providers sections ──────────────────────────────────────── */
 /* A section's head mirrors .dash-header's gap. */

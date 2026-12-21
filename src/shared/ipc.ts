@@ -205,6 +205,8 @@ export interface DesktopApi {
   oauthStart(target: OAuthTarget): Promise<OAuthStart>;
   oauthStatus(state: string): Promise<OAuthStatus>;
   oauthCancel(state: string): Promise<void>;
+  /** Completes sign-in `state` with the pasted redirect URL, `code#state`, or bare code. */
+  oauthSubmitCallback(state: string, input: string): Promise<void>;
   setCredentialDisabled(credentialId: string, disabled: boolean): Promise<void>;
   setCredentialNote(credentialId: string, note: string): Promise<void>;
   setCredentialPriority(credentialId: string, priority: number): Promise<void>;

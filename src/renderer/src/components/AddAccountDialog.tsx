@@ -4,6 +4,7 @@ import LoaderCircle from 'lucide-solid/icons/loader-circle';
 import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import type { Credential, OAuthStart } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
+import { activeInstance } from '../lib/instances';
 import { OAUTH_PROVIDERS } from '../lib/providers';
 import { CopyButton, Dialog, Notice, ProviderGlyph } from './ui';
 
@@ -33,6 +34,11 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
   });
   const providers = createMemo(() => [...OAUTH_PROVIDERS, ...(pluginProviders() ?? [])]);
   const labelOf = (id: string | null) => providers().find((p) => p.id === id)?.label ?? providerLabel(id ?? '');
+  const [callbackInput, setCallbackInput] = createSignal('');
+  const [callbackError, setCallbackError] = createSignal<string | null>(null);
+  const [submitting, setSubmitting] = createSignal(false);
+  /** The browser can't reach this proxy's localhost callback, so pasting is the usual way to finish. */
+  const signingInRemotely = () => !!window.api.isWeb || activeInstance() !== undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let deadline = 0;
 
@@ -69,8 +75,25 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
     }
   };
 
+  /** A failed paste keeps the session polling so a typo can be fixed and retried. */
+  const submitCallback = async (provider: string, session: OAuthStart) => {
+    setSubmitting(true);
+    setCallbackError(null);
+    try {
+      await window.api.oauthSubmitCallback(session.state, callbackInput());
+      setCallbackInput('');
+      void poll(provider, session);
+    } catch (e) {
+      setCallbackError((e as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const start = async (provider: string) => {
     setStep({ kind: 'starting', provider });
+    setCallbackInput('');
+    setCallbackError(null);
     try {
       const target = props.target;
       const session = await window.api.oauthStart(target ? { credentialId: target.id } : { provider });
@@ -97,6 +120,30 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
     const s = step();
     return s.kind === 'waiting' ? s : null;
   };
+
+  const manualCallback = (w: { provider: string; session: OAuthStart }) => (
+    <form class="oauth-callback" onSubmit={(e) => { e.preventDefault(); void submitCallback(w.provider, w.session); }}>
+      <p class="secondary">
+        Signing in from another computer? When the browser finishes, it lands on a page that may not load, or shows a code. Copy that page's
+        address, or the code, and paste it here.
+      </p>
+      <div class="row">
+        <input
+          class="input wide"
+          aria-label="Redirected address or code"
+          placeholder="http://localhost:…/callback?code=… or code"
+          autocomplete="off"
+          spellcheck={false}
+          value={callbackInput()}
+          onInput={(e) => setCallbackInput(e.currentTarget.value)}
+        />
+        <button type="submit" class="btn primary" disabled={submitting() || !callbackInput().trim()}>
+          Complete sign-in
+        </button>
+      </div>
+      <Show when={callbackError()}>{(message) => <Notice tone="error">{message()}</Notice>}</Show>
+    </form>
+  );
 
   return (
     <Dialog
@@ -167,6 +214,9 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
               <div class="oauth-wait">
                 <LoaderCircle size={ICON_PX} class="spin" /> Waiting for you to finish signing in to {labelOf(w().provider)}…
               </div>
+              <Show when={signingInRemotely()} fallback={<details class="inspect-details"><summary>Signing in on another computer?</summary>{manualCallback(w())}</details>}>
+                {manualCallback(w())}
+              </Show>
             </>
           )}
         </Match>

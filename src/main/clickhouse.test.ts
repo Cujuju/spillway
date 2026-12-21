@@ -4,7 +4,7 @@ import { CAPTURE_BODY_LIMIT, DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
 import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_OUTBOX_BYTES, CLICKHOUSE_SOURCE_LABEL_MAX, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig, validateClickHouseCredentials } from '@shared/clickhouse';
 import { openActivityDb } from './activityDb';
 import { ArchiveStore } from './archiveStore';
-import { CLICKHOUSE_SCHEMA, ClickHouseStore } from './clickhouseStore';
+import { CLICKHOUSE_SCHEMA, ClickHouseStore, defaultClickHouseConfig, defaultClickHouseSourceLabel, installClickHouseSchema } from './clickhouseStore';
 import { encodeClickHouseLine, type OutboxRow } from './clickhouseLine';
 import { ActivityLog } from './activityStore';
 import { parseActivityEvent } from './sse';
@@ -211,7 +211,7 @@ it('resets local v2 exporter state once and leaves the archive intact', () => {
   db.exec("DELETE FROM archive_meta WHERE key='clickhouseV1'"); db.close();
   const reopened = openActivityDb(file, 'ab'.repeat(32)); dbs.push(reopened);
   const restored = new ArchiveStore(reopened), exporter = new ClickHouseStore(reopened, restored);
-  expect(exporter.status().queued).toBe(0); expect(exporter.config()).toEqual(DEFAULT_CLICKHOUSE_CONFIG);
+  expect(exporter.status().queued).toBe(0); expect(exporter.config()).toEqual(defaultClickHouseConfig());
   expect(reopened.prepare('SELECT source_id FROM clickhouse_export').get()).not.toEqual(source);
   expect(restored.detail('full-trace-0001')?.request).toBe(record().request);
 });
@@ -257,4 +257,27 @@ it('keeps the source label across a reopen', () => {
   let again: ClickHouseStore;
   const archive = new ArchiveStore(reopened, { append: (f) => again.append(f) }); again = new ClickHouseStore(reopened, archive);
   expect(again.config().sourceLabel).toBe('desktop-dev');
+});
+
+it('defaults database to spillway and source label to spillway-<machine> without overwriting configured installs', () => {
+  expect(DEFAULT_CLICKHOUSE_CONFIG.database).toBe('spillway');
+  expect(defaultClickHouseSourceLabel('Workstation.local')).toBe('spillway-Workstation');
+  expect(defaultClickHouseSourceLabel("Shawn's-Mac.local")).toBe("spillway-Shawn's-Mac");
+  expect(defaultClickHouseSourceLabel('')).toBe('');
+  expect(defaultClickHouseSourceLabel('a'.repeat(80)).length).toBe(CLICKHOUSE_SOURCE_LABEL_MAX);
+
+  const { db, store } = setup();
+  expect(store.config()).toEqual(defaultClickHouseConfig());
+
+  // Legacy unconfigured row migrates once to spillway + machine label.
+  db.prepare("DELETE FROM archive_meta WHERE key='clickhouseDefaults'").run();
+  db.prepare('UPDATE clickhouse_export SET config=? WHERE singleton=1').run(JSON.stringify({ ...DEFAULT_CLICKHOUSE_CONFIG, database: 'default', sourceLabel: '' }));
+  installClickHouseSchema(db, 'Studio-Mac.local');
+  expect(store.config()).toMatchObject({ database: 'spillway', sourceLabel: 'spillway-Studio-Mac' });
+
+  // A configured install keeps its saved database and source label.
+  db.prepare("DELETE FROM archive_meta WHERE key='clickhouseDefaults'").run();
+  store.configure({ ...DEFAULT_CLICKHOUSE_CONFIG, endpoint: 'http://127.0.0.1:8123', database: 'default', sourceLabel: '' });
+  installClickHouseSchema(db, 'Studio-Mac.local');
+  expect(store.config()).toMatchObject({ database: 'default', sourceLabel: '' });
 });

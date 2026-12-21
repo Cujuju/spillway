@@ -69,6 +69,15 @@ export function ClickHouseSettings() {
   const setStore = (name: ClickHouseStoreName, on: boolean) => setDraft((d) => ({ ...d, stores: { ...d.stores, [name]: on } }));
   return <>
     <SettingsGroup title="ClickHouse destination">
+      <SettingRow label="Username" help={status()?.hasCredentials ? 'ClickHouse server login. Saved; type to replace.' : 'ClickHouse server login. Blank uses the default user.'}>
+        <input class="input" aria-label="ClickHouse username" autocomplete="off" placeholder={savedPlaceholder()} value={username()} onInput={(e) => setUsername(e.currentTarget.value)} />
+      </SettingRow>
+      <SettingRow label="Password"><input class="input" aria-label="ClickHouse password" type="password" autocomplete="new-password" placeholder={savedPlaceholder()} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} /></SettingRow>
+      <SettingRow label="Apply" help="Enabling export or a store uploads what is stored locally. A new destination discards unsent rows, then re-sends everything stored locally.">
+        <Show when={unsaved()}><span class="secondary" role="status">Unsaved changes</span></Show>
+        <button class="btn primary" disabled={busy() || !unsaved()} onClick={() => void save()}>Save</button>
+        <button class="btn" disabled={busy() || !status()?.hasCredentials} onClick={() => void save(true)}>Forget credentials</button>
+      </SettingRow>
       <SettingRow label="Export to ClickHouse" help="Activity combines this device with history from every device sharing the database and prefix. These switches control uploads.">
         <Toggle value={draft().enabled} onChange={setEnabled} />
       </SettingRow>
@@ -100,15 +109,6 @@ export function ClickHouseSettings() {
       </SettingRow>
       <SettingRow label="Source label" help="Optional. Names this install on every row.">
         <input class="input" aria-label="ClickHouse source label" maxLength={CLICKHOUSE_SOURCE_LABEL_MAX} value={draft().sourceLabel} onInput={(e) => update('sourceLabel', e.currentTarget.value)} />
-      </SettingRow>
-      <SettingRow label="Username" help={status()?.hasCredentials ? 'ClickHouse server login. Saved; type to replace.' : 'ClickHouse server login. Blank uses the default user.'}>
-        <input class="input" aria-label="ClickHouse username" autocomplete="off" placeholder={savedPlaceholder()} value={username()} onInput={(e) => setUsername(e.currentTarget.value)} />
-      </SettingRow>
-      <SettingRow label="Password"><input class="input" aria-label="ClickHouse password" type="password" autocomplete="new-password" placeholder={savedPlaceholder()} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} /></SettingRow>
-      <SettingRow label="Apply" help="Enabling export or a store uploads what is stored locally. A new destination discards unsent rows, then re-sends everything stored locally.">
-        <Show when={unsaved()}><span class="secondary" role="status">Unsaved changes</span></Show>
-        <button class="btn primary" disabled={busy() || !unsaved()} onClick={() => void save()}>Save</button>
-        <button class="btn" disabled={busy() || !status()?.hasCredentials} onClick={() => void save(true)}>Forget credentials</button>
       </SettingRow>
     </SettingsGroup>
     <SettingsGroup title="Delivery">

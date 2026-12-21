@@ -3,7 +3,7 @@ import { splitAntigravityModelEffort } from './clientLogParser';
 import { clientLogKey, isClientLogFile } from './clientLogPaths';
 import { migrateAntigravityCheckpointSessions } from './activityRelink';
 import { installArchiveSchema } from './archiveStore';
-import { CLICKHOUSE_SCHEMA } from './clickhouseStore';
+import { installClickHouseSchema } from './clickhouseStore';
 import { installClickHouseRecords } from './clickhouseRecords';
 import { TRACE_SCHEMA } from './traceStore';
 import { EVAL_SCHEMA } from './evalCaseStore';
@@ -148,9 +148,9 @@ export function openActivityDb(file: string, hexKey: string): Db {
       installArchiveSchema(db);
       for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'clickhouse_*'").all() as { name: string }[]) db.exec(`DROP TRIGGER "${row.name.replaceAll('"', '""')}"`);
       if (!db.prepare("SELECT 1 FROM archive_meta WHERE key='clickhouseV1'").get()) {
-        db.exec("DROP TABLE IF EXISTS clickhouse_export; DROP TABLE IF EXISTS clickhouse_outbox; INSERT INTO archive_meta VALUES('clickhouseV1','true')");
+        db.exec("DROP TABLE IF EXISTS clickhouse_export; DROP TABLE IF EXISTS clickhouse_outbox; DELETE FROM archive_meta WHERE key='clickhouseDefaults'; INSERT INTO archive_meta VALUES('clickhouseV1','true')");
       }
-      db.exec(CLICKHOUSE_SCHEMA);
+      installClickHouseSchema(db);
       db.exec(TRACE_SCHEMA);
       db.exec(EVAL_SCHEMA);
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thinking_tests'").get()) {

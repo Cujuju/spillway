@@ -9,7 +9,7 @@ export interface ClickHouseConfig {
   enabled: boolean; deliveryPaused: boolean; endpoint: string; database: string; tablePrefix: string; includeBodies: boolean; rawWire: boolean; cdcWire: boolean; sourceLabel: string; stores: ClickHouseStores;
 }
 export interface ClickHouseCredentials { username: string; password: string }
-export const DEFAULT_CLICKHOUSE_CONFIG: ClickHouseConfig = { enabled: false, deliveryPaused: false, endpoint: '', database: 'default', tablePrefix: 'spillway', includeBodies: false, rawWire: false, cdcWire: true, sourceLabel: '', stores: ALL_STORES };
+export const DEFAULT_CLICKHOUSE_CONFIG: ClickHouseConfig = { enabled: false, deliveryPaused: false, endpoint: '', database: 'spillway', tablePrefix: 'spillway', includeBodies: false, rawWire: false, cdcWire: true, sourceLabel: '', stores: ALL_STORES };
 // The outbox holds at least as much content as the archive can retain.
 export const CLICKHOUSE_OUTBOX_BYTES = ARCHIVE_MAX_BYTES;
 export const CLICKHOUSE_SOURCE_LABEL_MAX = 64;

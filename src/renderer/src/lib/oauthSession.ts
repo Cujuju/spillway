@@ -9,7 +9,7 @@ const SESSION_TIMEOUT_MS = 5 * 60_000;
 /** OpenAI device codes last 15 minutes; used when the proxy omits `expires_in`. */
 const DEVICE_CODE_TIMEOUT_MS = 15 * 60_000;
 /** Slowest proxy exchange after a device code is approved: Copilot's two sequential requests, 30 s each. */
-export const DEVICE_EXCHANGE_BUDGET_MS = 2 * 30_000;
+const DEVICE_EXCHANGE_BUDGET_MS = 2 * 30_000;
 
 /** How long the proxy may keep this sign-in pending, plus grace. */
 export function pollWindowMs(session: OAuthStart): number {

@@ -151,13 +151,61 @@
 }
 
 /* ── Plugin store ───────────────────────────────────────────────── */
-.plugin-store-list {
+/* Rows keep a standard dialog's width; the category column is added beside them. */
+.dialog.plugin-store-dialog {
+  --plugin-store-nav-width: 180px;
+  --plugin-store-nav-gap: var(--spacing-4);
+  --dialog-max-width: calc(var(--dialog-standard-width) + var(--plugin-store-nav-width) + var(--plugin-store-nav-gap));
+}
+.plugin-store {
   /* About five rows; the dialog still fits a short window. */
   --plugin-store-max-height: min(420px, 50vh);
-  max-height: var(--plugin-store-max-height);
-  overflow-y: auto;
+  display: grid;
+  grid-template-columns: var(--plugin-store-nav-width) minmax(0, 1fr);
+  gap: var(--plugin-store-nav-gap);
+  height: var(--plugin-store-max-height);
   margin-top: var(--spacing-3);
   border-top: var(--border-width) solid var(--glass-rule);
+}
+.plugin-store-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0_5);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) 0;
+  border-right: var(--border-width) solid var(--glass-rule);
+}
+.plugin-store-nav .nav-btn {
+  flex: none;
+  min-height: var(--nav-btn-size);
+  height: auto;
+  padding-block: var(--spacing-1);
+  font-size: var(--text-sm);
+}
+.plugin-store-nav .nav-btn:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
+.plugin-store-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-store-nav-heading {
+  padding: var(--spacing-3) var(--spacing-2) var(--spacing-1);
+  font-size: var(--text-xs);
+}
+.plugin-store-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+/* The name wraps rather than truncates; version and tags never take its room. */
+.plugin-store-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--spacing-2);
+}
+.plugin-store-name {
+  overflow-wrap: anywhere;
 }
 .plugin-store-row {
   display: flex;

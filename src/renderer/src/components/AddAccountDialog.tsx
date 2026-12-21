@@ -84,7 +84,7 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
 
   const restart = () => {
     const target = props.target;
-    if (target) start(target.provider);
+    if (target) start(target.authMode === 'cli' ? 'antigravity-cli' : target.provider);
     else setStep({ kind: 'pick' });
   };
   onMount(() => { if (props.target) restart(); });
@@ -114,13 +114,13 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
           </p>
         }
       >
-        <p class="secondary">After you sign in, {labelOf(w.provider)} shows a code. Copy it and paste it here.</p>
+        <p class="secondary">After you sign in, {labelOf(w.provider)} shows an authorization code or callback URL. Copy it and paste it here.</p>
       </Show>
       <div class="row">
         <input
           class="input wide"
-          aria-label={w.session.flow === 'code' ? 'Sign-in code' : 'Redirected address or code'}
-          placeholder={w.session.flow === 'code' ? 'Paste the code' : 'http://localhost:…/callback?code=… or code'}
+          aria-label={w.session.flow === 'code' ? 'Sign-in code or callback URL' : 'Redirected address or code'}
+          placeholder={w.session.flow === 'code' ? 'Paste the code or callback URL' : 'http://localhost:…/callback?code=… or code'}
           autocomplete="off"
           spellcheck={false}
           aria-invalid={callbackError() !== null}
@@ -217,8 +217,18 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
               >
                 {(t) => (
                   <p>
-                    Open the {labelOf(w().provider)} sign-in link and sign in as <strong>{t().email ?? t().label}</strong>. The proxy replaces this login's
-                    tokens and keeps its settings; another account is refused. If your browser is signed in to a different account, use a private window.
+                    <Show
+                      when={t().authMode === 'cli'}
+                      fallback={
+                        <>
+                          Open the {labelOf(w().provider)} sign-in link and sign in as <strong>{t().email ?? t().label}</strong>. The proxy replaces this login's
+                          tokens and keeps its settings; another account is refused. If your browser is signed in to a different account, use a private window.
+                        </>
+                      }
+                    >
+                      Open the {labelOf(w().provider)} sign-in link and sign in as <strong>{t().email ?? t().label}</strong>. This refreshes the official{' '}
+                      <code>agy</code> CLI login used for Antigravity quota lookups.
+                    </Show>
                   </p>
                 )}
               </Show>

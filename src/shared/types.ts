@@ -80,6 +80,8 @@ export interface Credential {
   email: string | null;
   /** Config-backed upstream key; request counts are since the proxy started. Raw keys never cross IPC. */
   apiKey?: { masked: string; success: number; failed: number } | null;
+  /** Present when the credential is backed by a local CLI (quota-only, no OAuth tokens). */
+  authMode?: 'cli';
   lastUsedAt: string | null;
   disabled: boolean;
   /** True when POST /usage/refresh supports this credential. */

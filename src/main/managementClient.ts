@@ -10,6 +10,8 @@ export { parseCredentialModels, parseLockouts, parseRenewAll } from './managemen
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Usage refresh calls Anthropic once per account, so it gets more room. */
 const REFRESH_TIMEOUT_MS = 60_000;
+/** OAuth start can run `agy login --status` (10s) and `agy login --no-browser` (15s). */
+const OAUTH_START_TIMEOUT_MS = 30_000;
 const PING_TIMEOUT_MS = 1_500;
 /** The proxy bounds a window start at one minute (docs/desktop-api.md); this leaves room for its reply. */
 const WINDOW_START_TIMEOUT_MS = 70_000;
@@ -211,7 +213,7 @@ class ManagementClient {
   }
 
   async startOAuth(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect' | 'complete'>): Promise<OAuthStart> {
-    const start = parseOAuthStart(await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target, mode)}`));
+    const start = parseOAuthStart(await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target, mode)}`, undefined, OAUTH_START_TIMEOUT_MS));
     if (!start) throw new ManagementError('Proxy returned no sign-in URL', 0);
     return start;
   }

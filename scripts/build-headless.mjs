@@ -61,6 +61,7 @@ await build({
     target: 'node',
     noExternal: true,
     external: ['better-sqlite3-multiple-ciphers'],
+    resolve: { conditions: ['cujuju-source', 'node'] },
   },
   define: {
     __DEV_BUILD__: JSON.stringify(devBuild),

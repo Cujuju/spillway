@@ -1,3 +1,4 @@
+import Hourglass from 'lucide-solid/icons/hourglass';
 import Lock from 'lucide-solid/icons/lock';
 import { Show } from 'solid-js';
 import { windowPace, type WindowPace } from '@shared/pace';
@@ -135,8 +136,13 @@ export function Forecast(props: { forecast: AccountForecast; resetsAt: string | 
     return [{ label: 'Runs out', value: dateTime(out) }, { label: 'Runs out in', value: compactDuration(out - now()) }, ...reset];
   };
   return (
-    <HoverTip title={title()} rows={rows()}>
-      <Show when={props.forecast.runsOutAt} fallback={<span class="forecast-pill green">~{endsAt()}</span>}>
+    <HoverTip title={title()} rows={rows()} layout="block">
+      <Show when={props.forecast.runsOutAt} fallback={
+        <span class="forecast-pill green">
+          <Hourglass size="1em" role="img" aria-label="Lasts until reset, ending near" />
+          ~{endsAt()}
+        </span>
+      }>
         {(out) => (
           <span class="forecast-pill red">
             <Lock size="1em" role="img" aria-label="Locked out before reset for" />

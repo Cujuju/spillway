@@ -287,11 +287,13 @@
 .pace-mark.amber { color: var(--color-amber); }
 .pace-mark.red { color: var(--color-red-light); }
 .pace-mark.muted { color: var(--color-text-secondary); }
-/* Lockout column: red when the window runs out before its reset, green when it ends with quota left. Tones match `.badge`. */
+/* Lockout column: red when the window runs out before its reset, green when it ends with quota left. Tones match `.badge`.
+   Pills fill the column, so all share the widest one's width: icon left, text right. */
 .forecast-pill {
   --forecast-pill-height: 18px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--icon-text-gap);
   height: var(--forecast-pill-height);
   padding: 0 var(--spacing-1_5);

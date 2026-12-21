@@ -210,7 +210,7 @@ class ManagementClient {
     return { build, parentPid: params.parentPid };
   }
 
-  async startOAuth(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect'>): Promise<OAuthStart> {
+  async startOAuth(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect' | 'complete'>): Promise<OAuthStart> {
     const start = parseOAuthStart(await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target, mode)}`));
     if (!start) throw new ManagementError('Proxy returned no sign-in URL', 0);
     return start;

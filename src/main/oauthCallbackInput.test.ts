@@ -68,6 +68,10 @@ describe('management OAuth calls', () => {
     expect(await management.startOAuth({ provider: 'xai' })).toEqual({ url: 'https://x/device', state: STATE, flow: 'device', userCode: null, expiresInSec: null });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', url: 'https://x/auth', state: STATE }))));
     expect((await management.startOAuth({ provider: 'claude' })).flow).toBe('redirect');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', state: STATE, flow: 'complete', completed: true }))));
+    expect(await management.startOAuth({ provider: 'antigravity-cli' })).toEqual({ url: '', state: STATE, flow: 'complete' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', url: 'https://accounts.google.com/o/oauth2/auth', state: STATE, flow: 'code' }))));
+    expect(await management.startOAuth({ provider: 'antigravity-cli' })).toEqual({ url: 'https://accounts.google.com/o/oauth2/auth', state: STATE, flow: 'code' });
   });
 
   it('posts the callback and surfaces the proxy error', async () => {

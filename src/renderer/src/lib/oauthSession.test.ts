@@ -148,3 +148,14 @@ it('waits out an exchange that uses the whole budget after approval at expiry', 
   expect(h.last()).toEqual({ kind: 'done', provider: 'github-copilot' });
   expect(h.api.cancel).not.toHaveBeenCalled();
 });
+
+it('finishes immediately when the proxy already bound a CLI login', async () => {
+  const h = harness({
+    start: vi.fn(async (): Promise<OAuthStart> => ({ state: 'cli-1', url: '', flow: 'complete' })),
+  });
+  await h.session.start({ provider: 'antigravity-cli' });
+  expect(h.last()).toEqual({ kind: 'done', provider: 'antigravity-cli' });
+  await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+  expect(h.api.status).not.toHaveBeenCalled();
+  expect(h.api.cancel).not.toHaveBeenCalled();
+});

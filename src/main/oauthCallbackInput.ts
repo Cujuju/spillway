@@ -21,11 +21,11 @@ export function parseOAuthCallbackInput(activeState: string, pasted: string): OA
   if (URL_SCHEME.test(text)) {
     let url: URL;
     try { url = new URL(text); } catch { throw new Error('That address is not a valid URL.'); }
-    const code = url.searchParams.get('code');
-    // A stale state can hide in the fragment or after `#` in the code; the proxy would exchange it against this session.
-    for (const state of [url.searchParams.get('state'), new URLSearchParams(url.hash.slice(1)).get('state')]) checkState(activeState, state);
-    if (code) splitCode(activeState, code);
-    else if (!url.searchParams.get('error')) throw new Error(NO_CODE);
+    // A stale state can hide in a repeated parameter, the fragment, or after `#` in the code; the proxy would exchange it against this session.
+    for (const state of [...url.searchParams.getAll('state'), ...new URLSearchParams(url.hash.slice(1)).getAll('state')]) checkState(activeState, state);
+    const codes = url.searchParams.getAll('code');
+    for (const code of codes) splitCode(activeState, code);
+    if (!codes.length && !url.searchParams.get('error')) throw new Error(NO_CODE);
     return { state: activeState, redirectUrl: text };
   }
   return { state: activeState, code: splitCode(activeState, decodeOnce(text)) };

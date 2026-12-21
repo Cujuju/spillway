@@ -24,6 +24,8 @@ describe('parseOAuthCallbackInput', () => {
   it('rejects another sign-in state hidden in the code or fragment', () => {
     expect(() => parseOAuthCallbackInput(STATE, 'http://localhost:1/cb?code=c%23other')).toThrow('different sign-in');
     expect(() => parseOAuthCallbackInput(STATE, 'http://localhost:1/cb?code=c#state=other')).toThrow('different sign-in');
+    expect(() => parseOAuthCallbackInput(STATE, `http://localhost:1/cb?code=c&state=${STATE}&state=other`)).toThrow('different sign-in');
+    expect(() => parseOAuthCallbackInput(STATE, 'http://localhost:1/cb?code=c&code=d%23other')).toThrow('different sign-in');
     expect(parseOAuthCallbackInput(STATE, `http://localhost:1/cb?code=c%23${STATE}#state=${STATE}`).redirectUrl).toContain('code=c%23');
   });
 

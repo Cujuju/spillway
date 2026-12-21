@@ -1,7 +1,6 @@
 /* ── Sectioned pages (Settings, Help) ─────────────────────────────── */
 .sectioned {
   display: grid;
-  --sectioned-nav-width: 180px;
   grid-template-columns: var(--sectioned-nav-width) minmax(0, 1fr);
   gap: var(--spacing-6);
   align-items: start;

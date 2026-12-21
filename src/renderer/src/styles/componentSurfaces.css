@@ -135,7 +135,8 @@
   --dialog-gap: var(--card-gap);
   align-self: start;
   /* Widest a dialog grows, and the window margin it keeps across and down. */
-  --dialog-max-width: 560px;
+  --dialog-standard-width: 560px;
+  --dialog-max-width: var(--dialog-standard-width);
   --dialog-clearance-x: var(--spacing-6);
   --dialog-clearance-y: 48px;
   width: min(var(--dialog-max-width), calc(100vw - 2 * var(--dialog-clearance-x)));

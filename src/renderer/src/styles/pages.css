@@ -47,6 +47,15 @@
   padding: var(--spacing-3_5) 0;
   font-size: var(--text-md);
 }
+/* Device-code sign-in: the code the user types on the provider's page. */
+.device-code {
+  margin: var(--spacing-2) 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  letter-spacing: var(--tracking-section);
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
 /* Pasted redirect address or code, for sign-ins finished on another computer. */
 .oauth-callback {
   display: flex;

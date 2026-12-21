@@ -18,6 +18,8 @@ const KEEPALIVE_MS = 15_000;
 const THINKING_DEMO_TURNS = 40;
 // Archive ingestion accepts four captures per page.
 const DEMO_CAPTURE_PAGE_SIZE = 4;
+/** OpenAI's device-code page, as the fork's Codex device sign-in returns it. */
+const DEMO_DEVICE_VERIFICATION_URL = 'https://auth.openai.com/codex/device';
 // Every fifth synthetic turn differs, deterministically.
 const THINKING_DEMO_DIFFER_EVERY = 5;
 const LOOPBACK = '127.0.0.1';
@@ -218,6 +220,17 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         return json(res, { preferred: Object.fromEntries(preferred) });
       }
       case 'POST /routing/move-session': return json(res, { bound: 1 });
+      case 'GET /oauth/auth-url': {
+        const state = `demo-${Date.now()}`, mode = url.searchParams.get('mode');
+        // A re-sign-in names its auth file instead of a provider.
+        const provider = url.searchParams.get('provider') ?? ACCOUNTS.find((a) => a.id === url.searchParams.get('name'))?.provider;
+        if (mode === 'device' && provider === 'codex') {
+          return json(res, { status: 'ok', state, url: DEMO_DEVICE_VERIFICATION_URL, verification_uri: DEMO_DEVICE_VERIFICATION_URL, flow: 'device', user_code: 'DEMO-CODE', interval: 5, expires_in: 900 });
+        }
+        return json(res, { status: 'ok', state, url: 'https://example.invalid/oauth/authorize', ...(mode === 'code' && provider === 'claude' ? { flow: 'code' } : {}) });
+      }
+      case 'GET /oauth/status': return json(res, { status: 'wait' });
+      case 'DELETE /oauth/session': return json(res, { status: 'ok' });
       case 'POST /oauth/callback': {
         const body = await readBody(req);
         if (typeof body.state !== 'string' || !body.state) return json(res, { status: 'error', error: 'state is required' }, 400);

@@ -1,4 +1,4 @@
-import type { CredentialModel, CredentialRenewResult, ManagementLockout } from '@shared/types';
+import type { CredentialModel, CredentialRenewResult, ManagementLockout, OAuthStart } from '@shared/types';
 
 export const optStr = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
@@ -28,4 +28,20 @@ export function parseLockouts(data: unknown): ManagementLockout[] {
       ? [{ ip: r.ip, failures: r.failures, failuresAllowed: r.failures_allowed, lockedUntil: typeof r.locked_until === 'string' ? r.locked_until : null }]
       : [],
   );
+}
+
+/**
+ * Reads `GET /oauth/auth-url`. `flow` names what the proxy started; a proxy without `mode` support omits it,
+ * so the sign-in falls back to `redirect`. Returns null without a URL and state.
+ */
+export function parseOAuthStart(data: unknown): OAuthStart | null {
+  const d = data as Record<string, unknown> | null;
+  const url = optStr(d?.url), state = optStr(d?.state);
+  if (!url || !state) return null;
+  // The proxy polls every device flow (Codex, xAI, Kimi, Meta, Copilot); some prefill the code in `url` and send none.
+  if (d?.flow === 'device') {
+    const expiresIn = d.expires_in;
+    return { url, state, flow: 'device', userCode: optStr(d.user_code), expiresInSec: typeof expiresIn === 'number' && expiresIn > 0 ? expiresIn : null };
+  }
+  return { url, state, flow: d?.flow === 'code' ? 'code' : 'redirect' };
 }

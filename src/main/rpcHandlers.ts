@@ -4,7 +4,7 @@ import type { ApiProviderList } from '@shared/apiProviders';
 import { parseBuildInfo } from '@shared/buildInfo';
 import type { ActivityCompactionStatus } from '@shared/ipc';
 import { proxyConfigChanged, proxyRestartNeeded, type AppSettings } from '@shared/settings';
-import type { ClientId } from '@shared/types';
+import { remoteOAuthFlow, type ClientId } from '@shared/types';
 import { compactionRequiredFreeBytes } from './activityCompaction';
 import { activityCompactionState, activityLog } from './activityService';
 import { applyDraft, modelListKey, parseForEdit, readGroups, removeGroup, setKeyEnabled } from './apiProviders';
@@ -240,7 +240,10 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
     clearHistory: () => history.clear(),
     // The dialog opens the link: a second account for a provider needs a private window, not the signed-in browser.
     oauthStart: (target) =>
-      management.startOAuth('credentialId' in target ? { name: credentialName(target.credentialId) } : { provider: target.provider }),
+      management.startOAuth(
+        target.credentialId ? { name: credentialName(target.credentialId) } : { provider: target.provider },
+        target.remote ? remoteOAuthFlow(target.provider) : undefined,
+      ),
     oauthStatus: async (state) => {
       const status = await management.oauthStatus(state);
       if (status.status === 'ok') void usage.refresh().catch(() => usage.poll());

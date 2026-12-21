@@ -169,15 +169,21 @@ export interface OAuthProvider {
   label: string;
 }
 
-export interface OAuthStart {
+/** How a sign-in finishes. `redirect`: via the proxy's localhost callback, or pasted. `device`: user approves at `url`; the proxy polls. `code`: provider shows a code to paste. */
+export type OAuthFlow = 'redirect' | 'device' | 'code';
+
+/** Sign-in mode per provider for a browser that can't reach the proxy's localhost; others keep `redirect`. */
+const REMOTE_OAUTH_FLOWS: Readonly<Record<string, Exclude<OAuthFlow, 'redirect'>>> = { codex: 'device', claude: 'code' };
+export const remoteOAuthFlow = (provider: string): Exclude<OAuthFlow, 'redirect'> | undefined =>
+  Object.hasOwn(REMOTE_OAUTH_FLOWS, provider) ? REMOTE_OAUTH_FLOWS[provider] : undefined;
+
+export type OAuthStart = {
   state: string;
   url: string;
-  /** The proxy polls a device code (xAI, Kimi, Meta, Copilot), so no browser callback exists to paste. */
-  deviceFlow: boolean;
-}
+} & ({ flow: 'redirect' | 'code' } | { flow: 'device'; userCode: string | null; expiresInSec: number | null });
 
-/** A new account for `provider`, or a fresh sign-in for one existing login (renderer credential id). */
-export type OAuthTarget = { provider: string } | { credentialId: string };
+/** A new `provider` account, or a fresh sign-in for credential `credentialId`. `remote`: the browser can't reach the proxy's localhost. */
+export type OAuthTarget = { provider: string; credentialId?: string; remote?: boolean };
 
 export type OAuthStatus =
   | { status: 'wait' }

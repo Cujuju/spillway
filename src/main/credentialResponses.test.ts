@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { remoteOAuthFlow } from '@shared/types';
 import { oauthStartQuery, parseCredentialModels, parseRenewAll } from './managementClient';
+import { parseOAuthStart } from './managementResponses';
 
 describe('parseCredentialModels', () => {
   it('maps the proxy rows and drops rows without an id', () => {
@@ -39,5 +41,44 @@ describe('oauthStartQuery', () => {
     const q = oauthStartQuery({ name: 'claude-1a2b3c4d-a@b.c.json' });
     expect(q.get('name')).toBe('claude-1a2b3c4d-a@b.c.json');
     expect(q.has('provider')).toBe(false);
+  });
+
+  it('asks for a mode only when given one', () => {
+    expect(oauthStartQuery({ provider: 'codex' }, 'device').get('mode')).toBe('device');
+    expect(oauthStartQuery({ name: 'claude-a.json' }, 'code').get('mode')).toBe('code');
+    expect(oauthStartQuery({ provider: 'codex' }).has('mode')).toBe(false);
+  });
+});
+
+describe('remoteOAuthFlow', () => {
+  it('maps providers with a no-localhost flow and nothing else', () => {
+    expect(remoteOAuthFlow('codex')).toBe('device');
+    expect(remoteOAuthFlow('claude')).toBe('code');
+    expect(remoteOAuthFlow('antigravity')).toBeUndefined();
+    expect(remoteOAuthFlow('constructor')).toBeUndefined();
+  });
+});
+
+describe('parseOAuthStart', () => {
+  it('reads a device sign-in', () => {
+    const data = { status: 'ok', url: 'https://auth.openai.com/codex/device', state: 's1', flow: 'device', user_code: 'ABCD-EFGH', verification_uri: 'https://auth.openai.com/codex/device', interval: 5, expires_in: 899 };
+    expect(parseOAuthStart(data)).toEqual({ url: 'https://auth.openai.com/codex/device', state: 's1', flow: 'device', userCode: 'ABCD-EFGH', expiresInSec: 899 });
+  });
+
+  it('reads a hosted-code sign-in', () => {
+    expect(parseOAuthStart({ url: 'https://claude.ai/oauth/authorize', state: 's2', flow: 'code' })).toEqual({ url: 'https://claude.ai/oauth/authorize', state: 's2', flow: 'code' });
+  });
+
+  it('falls back to a redirect sign-in for a proxy without modes', () => {
+    expect(parseOAuthStart({ url: 'https://x', state: 's3' })?.flow).toBe('redirect');
+  });
+
+  it('keeps a device sign-in whose code is prefilled in the URL', () => {
+    expect(parseOAuthStart({ url: 'https://x/device?code=AB', state: 's4', flow: 'device' })).toEqual({ url: 'https://x/device?code=AB', state: 's4', flow: 'device', userCode: null, expiresInSec: null });
+  });
+
+  it('rejects an answer without a URL or state', () => {
+    expect(parseOAuthStart({ state: 's' })).toBeNull();
+    expect(parseOAuthStart(null)).toBeNull();
   });
 });

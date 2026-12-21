@@ -1,6 +1,6 @@
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
-import { RESET_CREDIT_OUTCOMES, type CredentialModel, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
-import { optStr, parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
+import { RESET_CREDIT_OUTCOMES, type CredentialModel, type OAuthFlow, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
+import { optStr, parseCredentialModels, parseLockouts, parseOAuthStart, parseRenewAll } from './managementResponses';
 import { oauthCallbackBody, type OAuthCallbackInput } from './oauthCallbackInput';
 import { parseUsageSnapshot } from './usageParse';
 
@@ -15,8 +15,6 @@ const PING_TIMEOUT_MS = 1_500;
 const WINDOW_START_TIMEOUT_MS = 70_000;
 /** Plugin installation downloads a release asset from GitHub. */
 const PLUGIN_INSTALL_TIMEOUT_MS = 120_000;
-/** `GET /oauth/auth-url` `flow` for device-code sign-ins. */
-const DEVICE_FLOW = 'device';
 
 interface PluginEntry {
   id: string;
@@ -212,10 +210,10 @@ class ManagementClient {
     return { build, parentPid: params.parentPid };
   }
 
-  async startOAuth(target: OAuthAuthTarget): Promise<OAuthStart> {
-    const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown; flow?: unknown };
-    if (typeof data?.url !== 'string' || typeof data.state !== 'string') throw new ManagementError('Proxy returned no sign-in URL', 0);
-    return { url: data.url, state: data.state, deviceFlow: data.flow === DEVICE_FLOW };
+  async startOAuth(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect'>): Promise<OAuthStart> {
+    const start = parseOAuthStart(await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target, mode)}`));
+    if (!start) throw new ManagementError('Proxy returned no sign-in URL', 0);
+    return start;
   }
 
   async oauthStatus(state: string): Promise<OAuthStatus> {
@@ -344,7 +342,7 @@ export const management = new ManagementClient();
 /** A new account for a provider, or a re-sign-in bound to one auth file. */
 export type OAuthAuthTarget = { provider: string } | { name: string };
 
-/** `GET /oauth/auth-url` query. A `name` binds the session to that auth file: the proxy refuses another account and overwrites the file. */
-export function oauthStartQuery(target: OAuthAuthTarget): URLSearchParams {
-  return new URLSearchParams({ ...('name' in target ? { name: target.name } : { provider: target.provider }), is_webui: 'true' });
+/** `GET /oauth/auth-url` query. `name` binds the session to that auth file, refusing other accounts. `mode` asks for a flow without a localhost redirect. */
+export function oauthStartQuery(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect'>): URLSearchParams {
+  return new URLSearchParams({ ...('name' in target ? { name: target.name } : { provider: target.provider }), is_webui: 'true', ...(mode ? { mode } : {}) });
 }

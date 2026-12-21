@@ -65,9 +65,9 @@ describe('management OAuth calls', () => {
   it('marks device-code sign-ins, which have no callback to paste', async () => {
     management.configure('http://127.0.0.1:8317', 'test-management');
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', url: 'https://x/device', state: STATE, flow: 'device' }))));
-    expect(await management.startOAuth({ provider: 'xai' })).toEqual({ url: 'https://x/device', state: STATE, deviceFlow: true });
+    expect(await management.startOAuth({ provider: 'xai' })).toEqual({ url: 'https://x/device', state: STATE, flow: 'device', userCode: null, expiresInSec: null });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok', url: 'https://x/auth', state: STATE }))));
-    expect((await management.startOAuth({ provider: 'claude' })).deviceFlow).toBe(false);
+    expect((await management.startOAuth({ provider: 'claude' })).flow).toBe('redirect');
   });
 
   it('posts the callback and surfaces the proxy error', async () => {

@@ -9,7 +9,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Lock from 'lucide-solid/icons/lock';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import {
-  AWAITING_REFRESH_NOTE, createHoldBinding, groupGrants, hasResetCredits, isAwaitingRefresh, outcomeText, resetMode, restoresText, unusableNote, type GrantScope,
+  AWAITING_REFRESH_NOTE, createHoldBinding, groupGrants, hasResetCredits, isAwaitingRefresh, outcomeText, resetMode, restoresText, scopeTitle, unusableNote, type GrantScope,
 } from '@/lib/resetGrants';
 import { desktop } from './desktop';
 
@@ -22,8 +22,6 @@ const BUTTON_ICON_PX = 15;
 
 /** Codex spends by provider default, so its hold binds to this fixed key instead of a grant ID. */
 const PROVIDER_DEFAULT = 'provider-default';
-
-const SCOPE_TITLE: Record<GrantScope, string> = { fable: 'Fable resets', general: 'General resets', unknown: 'Unrecognized resets' };
 
 const credentialOf = (a: MobileAccount) => ({ provider: a.provider, resetCredits: a.resetCredits ?? null });
 const upcoming = (expiries: readonly string[], at: number) => expiries.filter((t) => Date.parse(t) > at);
@@ -58,7 +56,7 @@ function heldKinds(account: MobileAccount, at: number): ResetKind[] {
       return groupGrants(credits.grants ?? [], at).map((g) => {
         const shown = g.target ?? g.grants[0];
         return {
-          key: g.scope, title: SCOPE_TITLE[g.scope], held: g.available, usable: g.target ? g.applicable : 0,
+          key: g.scope, title: scopeTitle(g.scope), held: g.available, usable: g.target ? g.applicable : 0,
           target: g.target?.id ?? null, grantId: g.target?.id, scope: g.scope,
           restores: shown?.clears.length ? restoresText(shown.clears, account.windows) : null,
           expiries: g.expiries, note: unusableNote(g, at),

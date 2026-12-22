@@ -2,15 +2,12 @@ import { createMemo, For, Match, Show, Switch } from 'solid-js';
 import type { Credential, ResetCredits } from '@shared/types';
 import { appLocale } from '@shared/timeFormat';
 import { dateTime } from '../lib/format';
-import { AWAITING_REFRESH_NOTE, groupGrants, isAwaitingRefresh, outcomeText, resetMode, restoresText, SCOPE_NOUN, unusableNote, type GrantGroup, type GrantScope } from '../lib/resetGrants';
+import { AWAITING_REFRESH_NOTE, groupGrants, isAwaitingRefresh, outcomeText, resetMode, restoresText, scopeName, scopeNoun, scopeTitle, unusableNote, type GrantGroup, type GrantScope } from '../lib/resetGrants';
 import { now } from '../store';
 import { ResetHoldBadge } from './ResetHoldBadge';
 
 /** Codex spends by provider default, so its hold binds to this fixed key instead of a grant ID. */
 const PROVIDER_DEFAULT = 'provider-default';
-
-const TIP_TITLE: Record<GrantScope, string> = { fable: 'Fable resets', general: 'General resets', unknown: 'Unrecognized resets' };
-const SCOPE_LABEL: Record<GrantScope, string> = { fable: 'Fable', general: 'general', unknown: 'unknown' };
 
 const count = (n: number) => n.toLocaleString(appLocale());
 const plural = (n: number, noun: string) => `${count(n)} ${noun}${n === 1 ? '' : 's'}`;
@@ -68,14 +65,14 @@ export function ResetCreditButton(props: {
             return (
               <Show when={groups().some((x) => x.scope === scope)}>
                 <ResetHoldBadge
-                  text={plural(g().available, SCOPE_NOUN[scope])}
-                  label={props.shortLabel ? `${count(g().available)} ${SCOPE_LABEL[scope]}` : undefined}
+                  text={plural(g().available, scopeNoun(scope))}
+                  label={props.shortLabel ? `${count(g().available)} ${scopeName(scope)}` : undefined}
                   target={locked() ? null : g().target?.id ?? null}
                   disabled={props.disabled}
-                  tipTitle={TIP_TITLE[scope]}
+                  tipTitle={scopeTitle(scope)}
                   tipRows={grantRows(g())}
                   unusableNote={locked() ? AWAITING_REFRESH_NOTE : unusableNote(g(), now())}
-                  spends={`a ${SCOPE_NOUN[scope]}`}
+                  spends={`a ${scopeNoun(scope)}`}
                   expiries={g().expiries}
                   showExpiry={props.showExpiry}
                   onSpend={(id) => spend(id, scope)}

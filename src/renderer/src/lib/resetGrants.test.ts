@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemo, createRoot, createSignal } from 'solid-js';
 import type { Credential, ResetCreditGrant, ResetCredits } from '@shared/types';
-import { createHoldBinding, groupGrants, restoresText, type GrantGroup, hasResetCredits, outcomeText, resetMode, unusableNote } from './resetGrants';
+import { createHoldBinding, groupGrants, restoresText, type GrantGroup, hasResetCredits, outcomeText, resetMode, unusableNote, scopeTitle } from './resetGrants';
 
 const AT = Date.parse('2026-11-15T12:00:00Z');
 const SOON = '2026-11-20T00:00:00Z';
@@ -55,6 +55,11 @@ describe('groupGrants', () => {
     const unknown = first(groupGrants([grant('u1', 'unknown')], AT));
     expect(unknown).toMatchObject({ scope: 'unknown', available: 1, target: null });
     expect(unusableNote(unknown, AT)).toMatch(/Unrecognized/);
+  });
+
+  it('names any model scope and orders it before general', () => {
+    const groups = groupGrants([grant('g1', 'general'), grant('o1', 'opus')], AT);
+    expect(groups.map((g) => [scopeTitle(g.scope), g.target?.id])).toEqual([['Opus resets', 'o1'], ['General resets', 'g1']]);
   });
 
   it('drops grants with nothing held and lists only future expiries', () => {

@@ -34,7 +34,8 @@ export interface CredentialPlan {
 export interface ResetCreditGrant {
   id: string;
   label: string;
-  scope: 'fable' | 'general' | 'unknown';
+  /** 'general' or a model name, e.g. 'fable'; 'unknown' comes only from older proxies. */
+  scope: string;
   available: number;
   applicable: number;
   expiresAt: string | null;

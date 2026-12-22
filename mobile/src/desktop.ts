@@ -6,7 +6,7 @@ import {
   type QuotaActivityContent,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
-import type { MobileDesktopInfo, MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
+import type { MobileDesktopInfo, MobileLinkReply, MobileLinkResult, MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 import type { ResetCreditOutcome } from '@shared/types';
 
 export type MobileTab = 'dashboard' | 'graphs' | 'activity' | 'connection';
@@ -19,6 +19,8 @@ type Chrome = {
   accent: string;
   background: string;
   editing: 'true' | 'false';
+  /** A link form is open: the iPhone app keeps this page until Settings closes. Older apps ignore it. */
+  form: 'true' | 'false';
   refresh: 'hidden' | 'ready' | 'busy';
 };
 
@@ -46,9 +48,12 @@ type Command =
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
   | { action: 'useResetCredit'; payload: string }
+  | { action: 'linkSpillway'; id: string; link?: string }
   | { action: 'resume' }
   | ({ action: 'chrome' } & Chrome);
 
+/** What an iPhone app older than an action answers. */
+const UNKNOWN_ACTION = 'Unknown app request.';
 const LEGACY_NAME = 'Spillway desktop';
 const ORDER_STORAGE_KEY = 'spillway.mobile.displayOrder';
 
@@ -113,7 +118,7 @@ export const desktop = {
       });
     } catch (error) {
       // Older iOS builds lack `setActivityPreferences`; fall back to `setActivity` while active.
-      if (active && content.providers.length > 0 && error instanceof Error && error.message === 'Unknown app request.') {
+      if (active && content.providers.length > 0 && error instanceof Error && error.message === UNKNOWN_ACTION) {
         await invoke<null>({ action: 'setActivity', hidden: JSON.stringify(hidden), content: JSON.stringify(content), style });
         return;
       }
@@ -135,11 +140,20 @@ export const desktop = {
   async useResetCredit(desktopId: string, accountId: string, grantId?: string): Promise<ResetCreditOutcome> {
     const request: MobileResetCreditRequest = { desktopId, accountId, grantId };
     const reply = await invoke<MobileResetCreditReply>({ action: 'useResetCredit', payload: JSON.stringify(request) }).catch((error: unknown) => {
-      if (error instanceof Error && error.message === 'Unknown app request.') throw new Error('Update Spillway on iPhone to use resets.');
+      if (error instanceof Error && error.message === UNKNOWN_ACTION) throw new Error('Update Spillway on iPhone to use resets.');
       throw error;
     });
     if ('error' in reply) throw new Error(reply.error);
     return reply.outcome;
+  },
+  /** Links another Spillway to paired desktop `id`. A null link scans its QR code; resolves null when that is cancelled. */
+  async linkSpillway(id: string, link: string | null): Promise<MobileLinkResult | null> {
+    const reply = await invoke<MobileLinkReply | null>({ action: 'linkSpillway', id, ...(link === null ? {} : { link }) }).catch((error: unknown) => {
+      if (error instanceof Error && error.message === UNKNOWN_ACTION) throw new Error('Update Spillway on iPhone to link others.');
+      throw error;
+    });
+    if (reply && 'error' in reply) throw new Error(reply.error);
+    return reply;
   },
   resume: () => invoke<MobileResume | null>({ action: 'resume' }).catch(() => null),
   chrome: (state: Chrome) => invoke<null>({ action: 'chrome', ...state }),

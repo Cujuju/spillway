@@ -10,6 +10,7 @@ import { cancelClickHouse, clickhouseUploader } from './clickhouseService';
 import { startClientDrift, stopClientDrift } from './clientDriftService';
 import { stopHistory, updateHistoryPrices } from './historyService';
 import { history } from './historyStore';
+import type { LinkFromPhone } from './mobileServer';
 import { restoreMobileAccess, stopMobileAccess } from './mobileService';
 import { emailAccountMap, planAccounts } from './planAccounts';
 import { syncPreferredAccounts } from './preferredAccounts';
@@ -23,6 +24,8 @@ import { windowStarter } from './windowStarter';
 export interface CoreServicesOptions {
   emitEvent: (channel: string, payload: unknown) => void;
   isQuitting?: () => boolean;
+  /** Links another Spillway for a paired phone; headless holds no links. */
+  linkFromPhone?: LinkFromPhone;
   onUsageNotice?: (notice: NoticeInput) => void;
   onCaptureAlert?: (alert: { kind: 'error' | 'lag'; message: string }) => void;
   onProxyCrashed?: (code: number | null) => void;
@@ -130,7 +133,7 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
     priceCatalog.start();
     activityLog.start();
     void startAgentApiService();
-    restoreMobileAccess();
+    restoreMobileAccess(options.linkFromPhone);
     clickhouseUploader.start();
     exportUsage(true);
     startClientDrift({

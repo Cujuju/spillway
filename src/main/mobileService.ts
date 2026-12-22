@@ -10,7 +10,7 @@ import {
 import { mobileActivityPush } from './mobileActivityPush';
 import { createMobilePairing, desktopMachineName } from './mobilePairing';
 import { mobileOverview } from './mobileData';
-import { startMobileServer } from './mobileServer';
+import { startMobileServer, type LinkFromPhone } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
 import { startMobileLan, startMobileTailcat } from './mobileHost';
 import { hostRuntime } from './runtime';
@@ -25,6 +25,7 @@ const demo = () => {
   const rt = hostRuntime();
   return !rt.isPackaged() && rt.hasCliSwitch('mobile-demo') && rt.hasCliSwitch('user-data-dir') && rt.hasCliSwitch('proxy-endpoint');
 };
+let linkFromPhone: LinkFromPhone | undefined;
 let running: Awaited<ReturnType<typeof startMobileServer>> | null = null;
 let pushes: ReturnType<typeof mobileActivityPush> | null = null;
 let pairing: ReturnType<typeof createMobilePairing> | null = null;
@@ -104,7 +105,7 @@ async function listen(key: string): Promise<void> {
     running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, overview, ui, sender.register, async ({ accountId, grantId }) => {
       if (!usage.latest()?.credentials.some((c) => c.authIndex === accountId && !c.disabled && !c.apiKey)) throw new Error('Account not found');
       return usage.useResetCredit(accountId, grantId);
-    }, (phoneId) => aboutDesktop(access, phoneId));
+    }, (phoneId) => aboutDesktop(access, phoneId), linkFromPhone);
   } catch (error) { sender.close(); throw error; }
   pushes = sender;
   pairing = access;
@@ -187,7 +188,8 @@ export async function setMobileEnabled(enabled: boolean): Promise<MobileServerSt
   return mobileStatus();
 }
 
-export function restoreMobileAccess(): void {
+export function restoreMobileAccess(link?: LinkFromPhone): void {
+  linkFromPhone = link;
   if (demo() || getSecrets().mobileAccess) {
     void setMobileEnabled(true).catch((error: unknown) => console.error('[mobile] could not start:', error));
   }

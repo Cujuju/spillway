@@ -2,9 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { gzip } from 'node:zlib';
 import {
-  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_PATH, MOBILE_RANGES, MOBILE_RESET_CREDIT_PATH,
+  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_LINK_PATH, MOBILE_PATH, MOBILE_RANGES, MOBILE_RESET_CREDIT_PATH,
   MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileRange, type MobileResetCreditReply, type MobileResetCreditRequest,
-  type MobileDesktopInfo, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
+  type MobileDesktopInfo, type MobileLinkReply, type MobileLinkRequest, type MobileLinkResult, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
 } from '@shared/mobileCompanion';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { ResetCreditOutcome } from '@shared/types';
@@ -115,6 +115,36 @@ async function acceptResetCredit(
   return isAuthorized() ? reply(res, 200, result) : unauthorized(res);
 }
 
+export type LinkFromPhone = (link: string) => Promise<MobileLinkResult>;
+
+const isLinkRequest = (payload: unknown): payload is MobileLinkRequest => typeof (payload as Partial<MobileLinkRequest> | null)?.link === 'string';
+
+async function acceptLink(
+  req: IncomingMessage, res: ServerResponse, link: LinkFromPhone | undefined, phoneId: string | null, isAuthorized: () => boolean,
+): Promise<void> {
+  const invalid = () => reply(res, 400, { error: 'Invalid link request.' });
+  let payload: unknown;
+  try {
+    const body = await readPostBody(req);
+    if (!isAuthorized()) return unauthorized(res);
+    if (!body) return reply(res, 413, {});
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return isAuthorized() ? invalid() : unauthorized(res);
+  }
+  if (!isLinkRequest(payload)) return invalid();
+  // Phones paired before each had its own key share one, which can't be revoked per phone.
+  if (phoneId === null) return reply(res, 200, { error: 'Pair this iPhone again to link Spillways.' });
+  if (!link) return reply(res, 200, { error: 'This Spillway runs headless, so it can’t control others. Choose a desktop.' });
+  let result: MobileLinkReply;
+  try {
+    result = await link(payload.link);
+  } catch (error) {
+    result = { error: error instanceof Error ? error.message : String(error) };
+  }
+  return isAuthorized() ? reply(res, 200, result) : unauthorized(res);
+}
+
 export async function startMobileServer(
   port: number,
   access: { authorize: (header: string) => string | null | false; confirm: (header: string, invitation: string) => Promise<boolean> },
@@ -123,6 +153,7 @@ export async function startMobileServer(
   register?: ActivityRegister,
   spendReset?: SpendReset,
   about?: (phoneId: string | null) => MobileDesktopInfo,
+  link?: LinkFromPhone,
 ) {
   const desktopId = randomUUID();
   const staticUI = ui && typeof ui !== 'function' ? versionUI(ui) : undefined;
@@ -149,6 +180,10 @@ export async function startMobileServer(
         void acceptResetCredit(req, res, desktopId, spendReset, isAuthorized);
         return;
       }
+    }
+    if (req.method === 'POST' && req.url === MOBILE_LINK_PATH) {
+      void acceptLink(req, res, link, caller, () => access.authorize(authorization) === caller);
+      return;
     }
     if (req.method !== 'GET') return reply(res, 405, { error: 'Use GET.' });
     if (!req.url?.startsWith('/')) return reply(res, 404, { error: 'Unknown path.' });

@@ -62,6 +62,8 @@ Any Spillway can show and control any other: accounts, proxy, settings and activ
 2. On the computer to add, select the QR button beside its address and copy the sign-in link. It works once, within 10 minutes.
 3. On any computer already in the group, paste the link into **Link another Spillway**. The new computer and the others there are then linked to each other.
 
+With the iPhone app you can do step 3 by scanning: in **Settings**, tap a paired desktop that is already in the group, then **Link another Spillway**, and scan the QR code from step 2. The iPhone asks for Face ID or your passcode first.
+
 Pick the Spillway to show at the top of the sidebar. If a computer was off or unreachable, select **Link all** once it is back. Headless installs can be controlled, but can't show other computers. [Security](security.md) covers what a linked computer can do.
 
 ## iPhone companion

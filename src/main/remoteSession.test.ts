@@ -286,6 +286,23 @@ describe('linking instances', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it('reports a rename as saved when the link finishes meanwhile', async () => {
+    const a = await startInstance('a', 'token-a');
+    const { session, store } = startSession([a.stored]);
+    const save = store.save.getMockImplementation()!;
+    let finishClaim: (() => void) | undefined;
+    store.save.mockImplementation(async (next) => {
+      if (next[0]?.linked && !finishClaim) await new Promise<void>((resolve) => { finishClaim = resolve; });
+      await save(next);
+    });
+    session.start();
+    await vi.waitFor(() => expect(finishClaim).toBeDefined());
+    const renamed = session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' }, null);
+    finishClaim!();
+    await expect(renamed).resolves.toMatchObject({ outcome: 'saved' });
+    expect(store.list()[0]).toMatchObject({ label: 'Renamed', linked: true });
+  });
+
   it('removing the shown instance switches back to this Spillway', async () => {
     const a = await startInstance('a', 'token-a');
     const { session, reload } = startSession([a.stored]);

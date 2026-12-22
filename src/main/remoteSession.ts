@@ -204,7 +204,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
         // A rename keeps whatever credential is saved by then; a claim may have just replaced it.
         await links.update((list) => list.map((r) => (r.id === existing.id ? { ...r, label } : r)));
         publish();
-        return { id: existing.id, outcome: existing.linked ? 'saved' : 'unlinked', problems: [] };
+        return { id: existing.id, outcome: find(existing.id)?.linked ? 'saved' : 'unlinked', problems: [] };
       }
       const next: StoredRemoteInstance = { id: existing?.id ?? randomUUID(), label, ...target };
       const answer = await links.connect(next, !existing);

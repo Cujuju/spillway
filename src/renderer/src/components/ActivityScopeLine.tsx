@@ -28,6 +28,7 @@ const RANGE_OPTIONS: readonly { value: Range; label: string; phrase: string }[] 
   { value: 'all', label: 'All time', phrase: 'all time' },
   { value: 'custom', label: 'Custom dates', phrase: 'custom dates' },
 ];
+export const rangeLabel = (range: Range): string => RANGE_OPTIONS.find((o) => o.value === range)!.label;
 
 const shortDay = (day: string) => {
   const [y, m, d] = day.split('-').map(Number);

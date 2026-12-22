@@ -51,7 +51,8 @@ export interface TraceNode {
 export interface TraceCoverage {
   from: string; to: string; source: TraceSource; scanned: number; limit: number; limited: boolean; rejected: number;
 }
-export interface TracePage { nodes: TraceNode[]; more: boolean; next: string | null; coverage: TraceCoverage }
+/** `total`: matching nodes across every page, within the scanned requests. */
+export interface TracePage { nodes: TraceNode[]; total: number; more: boolean; next: string | null; coverage: TraceCoverage }
 export interface TraceAttemptPage { attempts: TraceAttempt[]; more: boolean; next: string | null; from: string; to: string }
 export const traceNodeId = (a: Pick<TraceAttempt, 'sessionId' | 'traceId' | 'id'>): string =>
   a.sessionId ? `session:${a.sessionId}` : a.traceId ? `trace:${a.traceId}` : `attempt:${a.id}`;

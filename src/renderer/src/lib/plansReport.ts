@@ -11,6 +11,24 @@ export interface PlansReportState {
   retry: () => void;
 }
 
+/** The report from its two reads, with the current accounts, prices and time. */
+export function buildPlansReport(measurements: PlanMeasurements, totals: ActivityDayTotal[]): PlanValueReport {
+  const accounts = (snapshot()?.credentials ?? []).filter(isSubscriptionLogin).map((c) => ({
+    id: c.id, authIndex: c.authIndex, provider: c.provider, label: c.label, plan: c.plan,
+  }));
+  const currentTime = now();
+  return planValueReport({
+    summaries: measurements.summaries,
+    source: measurements.source,
+    unmatched: measurements.unmatched,
+    sourceLabels: measurements.sourceLabels,
+    accounts,
+    spendByAuth: monthToDateByAuth([...totals, ...measurements.remoteSpend], currentTime),
+    overrides: settings().activity.planPrices,
+    now: currentTime,
+  });
+}
+
 const isHidden = () => typeof document !== 'undefined' && document.hidden;
 
 export function createPlansReport(active: Accessor<boolean>): PlansReportState {
@@ -183,20 +201,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     const current = measurements(), dayTotals = totals();
     if (current === null || dayTotals === null) return null;
     if (!current || !dayTotals) return undefined;
-    const accounts = (snapshot()?.credentials ?? []).filter(isSubscriptionLogin).map((c) => ({
-      id: c.id, authIndex: c.authIndex, provider: c.provider, label: c.label, plan: c.plan,
-    }));
-    const currentTime = now();
-    return planValueReport({
-      summaries: current.summaries,
-      source: current.source,
-      unmatched: current.unmatched,
-      sourceLabels: current.sourceLabels,
-      accounts,
-      spendByAuth: monthToDateByAuth([...dayTotals, ...current.remoteSpend], currentTime),
-      overrides: settings().activity.planPrices,
-      now: currentTime,
-    });
+    return buildPlansReport(current, dayTotals);
   });
 
   const retry = () => {

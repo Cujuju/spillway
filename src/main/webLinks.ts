@@ -23,9 +23,10 @@ export function linkForToken(links: readonly StoredWebLink[], token: string): st
 
 /** Null when the body isn't a link request. */
 export function parseLinkRequest(body: unknown): WebLinkRequest | null {
-  const { id, name, token } = (body ?? {}) as Partial<Record<keyof WebLinkRequest, unknown>>;
-  if (typeof id !== 'string' || !LINK_ID.test(id) || typeof token !== 'string' || !LINK_TOKEN.test(token) || typeof name !== 'string') return null;
-  return { id, token, name: Array.from(name.trim()).slice(0, WEB_LINK_NAME_MAX).join('') || 'Spillway' };
+  const { id, name, token, code } = (body ?? {}) as Partial<Record<keyof WebLinkRequest, unknown>>;
+  if (typeof id !== 'string' || !LINK_ID.test(id) || typeof token !== 'string' || !LINK_TOKEN.test(token) || typeof name !== 'string'
+    || (code !== undefined && typeof code !== 'string')) return null;
+  return { id, token, name: Array.from(name.trim()).slice(0, WEB_LINK_NAME_MAX).join('') || 'Spillway', code };
 }
 
 export function storedLink({ id, name, token }: WebLinkRequest): StoredWebLink {

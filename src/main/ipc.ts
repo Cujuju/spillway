@@ -1,10 +1,12 @@
 import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { INVOKE, PAGE_GENERATION, SEND } from '@shared/ipc';
+import { parseWebLoginUrl } from '@shared/webAccess';
 import { activityLog } from './activityService';
 import { exportLoginFile, importLoginFiles } from './credentialFiles';
 import { diagnosticExporter } from './diagnosticService';
 import { importEvalFile, prepareEvalExportSave } from './evalService';
 import { compactActivityStorage, moveActivityStorage, requestedStorageDestination } from './ipcStorage';
+import { desktopMachineName } from './mobilePairing';
 import { previewNotice } from './notifier';
 import { PROXY_EXE_NAME } from './paths';
 import { requestQuit } from './quit';
@@ -13,11 +15,16 @@ import { createRpcHandlers, credentialName, OPEN_PATHS, type UiHandlers } from '
 import { setAppTrayTooltip, syncLimitTrays, taskbarDark } from './tray';
 import { updates } from './updater';
 import { usage } from './usagePoller';
+import { webService } from './webService';
 import { isQuitting, mainWindow } from './window';
 export { quotaContext } from './ipcActivity';
 export { requestedStorageDestination } from './ipcStorage';
 
-const noWebServer = () => { throw new Error('This Spillway does not serve its web UI'); };
+const introduceInstances = (id: string | null) => remoteSession.introduce(id, {
+  name: desktopMachineName(),
+  invite: () => webService.handlers.webInvite(),
+  accept: null,
+});
 
 const uiHandlers: UiHandlers = {
   pickProxyExecutable: async () => {
@@ -95,10 +102,15 @@ const uiHandlers: UiHandlers = {
   removeRemoteInstance: (id) => remoteSession.remove(id),
   testRemoteInstance: (draft) => remoteSession.test(draft),
   selectRemoteInstance: (id) => remoteSession.select(id),
-  // Only headless serves the web UI.
-  webAccess: () => null,
-  rotateWebToken: noWebServer,
-  removeWebLink: noWebServer,
+  linkInstance: async (link) => {
+    const invite = parseWebLoginUrl(link);
+    if (!invite) throw new Error('Paste a sign-in link from Settings → Instances on the other Spillway');
+    const { id, label } = await remoteSession.accept(invite);
+    return { label, problems: await introduceInstances(id) };
+  },
+  introduceInstances,
+  acceptInvite: (invite) => remoteSession.accept(invite).then(() => undefined),
+  ...webService.handlers,
 };
 
 const handlers = createRpcHandlers(uiHandlers);

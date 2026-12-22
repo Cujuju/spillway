@@ -1,10 +1,10 @@
 import QrCode from 'lucide-solid/icons/qr-code';
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { MOBILE_TAILSCALE_PORT, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
+import { MOBILE_TAILSCALE_PORT, mobilePairingUrl, type MobilePairingCode, type MobileTransport } from '@shared/mobileCompanion';
 import { DEFAULT_ACTIVITY_RELAY_URL, normalizeActivityRelayUrl } from '@shared/mobileQuotaActivity';
 import { dateTimeFormat } from '@shared/timeFormat';
 import { settings, updateSettings } from '../store';
-import { MobilePairingQr } from './MobilePairingQr';
+import { QrImage } from './QrImage';
 import { Dialog, Notice, SettingRow, SettingsGroup } from './ui';
 
 const SAMPLE_LEFT = 72;
@@ -131,12 +131,12 @@ export function MobileSettings() {
         </SettingsGroup>
       )}</Show>
       <Show when={qr()}>{(pending) => (
-        <Dialog class="mobile-pairing-dialog" title="Pair Spillway on iPhone" onClose={() => setQr(undefined)} actions={<>
+        <Dialog class="qr-dialog" title="Pair Spillway on iPhone" onClose={() => setQr(undefined)} actions={<>
           <button type="button" class="btn" disabled={busy()} onClick={() => void run(() => copy(pending().code))}>Copy code</button>
           <button type="button" class="btn" onClick={() => setQr(undefined)}>Done</button>
         </>}>
           <p>Point your iPhone Camera at this QR code, or open Settings → Scan QR code in Spillway on iPhone. Older iPhone builds can use Copy code.</p>
-          <MobilePairingQr code={pending().code} />
+          <QrImage value={mobilePairingUrl(pending().code)} label="Spillway pairing QR code" />
           <Show when={message()}>{(notice) => <Notice tone={notice().error ? 'error' : 'info'}>{notice().text}</Notice>}</Show>
         </Dialog>
       )}</Show>

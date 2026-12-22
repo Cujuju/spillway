@@ -1,12 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { LOGIN_CODE_TTL_MINUTES } from '@shared/webAccess';
 
 const CODE_BYTES = 32;
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
-export const LOGIN_CODE_TTL_MINUTES = 10;
-/** Long enough to carry the URL from an SSH session to a browser. */
 export const LOGIN_CODE_TTL_MS = LOGIN_CODE_TTL_MINUTES * 60_000;
 
 const codeFile = (dir: string, code: string) => path.join(dir, createHash('sha256').update(code).digest('hex'));

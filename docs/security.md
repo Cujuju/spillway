@@ -20,8 +20,9 @@ Spillway lets you use several of your own subscription accounts without signing 
 | Management key | `secrets.bin` (encrypted); the proxy keeps only a hash | read every account login (auth-file download, `api-call` with any account's token) and change the proxy's config, from this machine only |
 | Supervisor password | the proxy's environment, new each launch, never on disk | the same as the management key |
 | Client key | `secrets.bin`, and in plain text in `~/.claude/settings.json` and anywhere you paste it | spend every pooled account's quota |
-| Headless web access token | `secrets.bin` | control that Spillway over its web server, accounts included, until it is rotated |
-| Linked Spillway credential | `secrets.bin` on the linking machine; only a hash on the headless one | the same as the web access token, until the link is removed |
+| Web access token | `secrets.bin` | control that Spillway over its web server, accounts included, until it is rotated |
+| Sign-in link | nowhere; only a hash of its code is kept | the same as the web access token, once, within 10 minutes |
+| Linked Spillway credential | `secrets.bin` on the linking machine; only a hash on the linked one | the same as the web access token, until the link is removed |
 | Codex's own ChatGPT login | `~/.codex/auth.json`, written by Codex | its usual ChatGPT access, and, while that account is in the pool, the client key's access too |
 
 The client key can't reach a ChatGPT account's data. Codex's account calls (usage, plan, plugins, cloud tasks) go to chatgpt.com with Codex's own login; the proxy serves only model, image and search calls, plus Codex's model list.
@@ -29,6 +30,7 @@ The client key can't reach a ChatGPT account's data. Codex's account calls (usag
 ## Exposure
 
 - **Network.** The proxy listens on 127.0.0.1. **Allow LAN connections** makes it listen on every interface over plain HTTP: the client key crosses the network unencrypted, and anyone who has it can use the pool. Management stays local-only either way.
+- **Linked Spillways.** Headless always serves its web server; the desktop app only while **Let other Spillways control this computer** is on (off by default). The desktop answers this machine and Tailscale, plus the local network over plain HTTP if you allow it. Linking joins a group: each desktop in it gets its own credential for every other machine in it, so anyone who controls one can control them all. Removing an instance only forgets it on that computer. To cut a computer off, remove it from **Instances** and from the **Linked to** list on every machine.
 - **This machine.** Any program running as you can read the account logins and the client key. Spillway doesn't defend against malware on your machine.
 - **Codex accounts.** Codex's model calls run on whichever pooled account routing picks, not necessarily the one Codex is signed in to. Pool only your own accounts.
 - **Outside tools.** T3 Code's usage hub gets the management key, so it can read every account login.

@@ -65,7 +65,11 @@ export type UiHandlers = Pick<
   | 'removeRemoteInstance'
   | 'testRemoteInstance'
   | 'selectRemoteInstance'
+  | 'linkInstance'
+  | 'introduceInstances'
+  | 'acceptInvite'
   | 'webAccess'
+  | 'webInvite'
   | 'rotateWebToken'
   | 'removeWebLink'
 >;

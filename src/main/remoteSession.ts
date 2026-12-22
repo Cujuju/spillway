@@ -1,10 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EVENTS, INVOKE } from '@shared/ipcChannels';
 import {
-  normalizeRemoteLabel, normalizeRemoteUrl,
+  normalizeRemoteLabel, normalizeRemoteUrl, REMOTE_LABEL_MAX,
   type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteTestResult,
 } from '@shared/remoteInstances';
-import { claimRemoteLink, followRemoteEvents, probeRemote, remoteRpc, type RemoteEvents, type RemoteFetch, type RemoteTarget } from './remoteClient';
+import type { WebInvite } from '@shared/webAccess';
+import { introduce, type GroupMember } from './remoteGroup';
+import { claimRemoteLink, followRemoteEvents, linkWithCode, probeRemote, remoteRpc, type RemoteEvents, type RemoteFetch, type RemoteTarget } from './remoteClient';
 import type { StoredRemoteInstance } from './settingsStore';
 
 type Method = keyof typeof INVOKE;
@@ -15,6 +17,7 @@ export const REMOTE_PROBE_INTERVAL_MS = 30_000;
 /** Methods this app answers itself while a remote instance is shown: the instance list, clipboard, browser and tray. */
 const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
   'remoteInstances', 'saveRemoteInstance', 'removeRemoteInstance', 'testRemoteInstance', 'selectRemoteInstance',
+  'linkInstance', 'introduceInstances', 'acceptInvite',
   'openExternal', 'copyText', 'taskbarDark', 'setLimitTrays', 'setAppTooltip',
 ]);
 /** The tray shows this app's own limits; while a remote is shown they keep their last local values. */
@@ -41,6 +44,8 @@ export interface RemoteSessionOptions {
   fetch: RemoteFetch;
   /** Names this app in the linked instance's list. */
   machineName(): string;
+  /** This app's own id (webInstanceId), so it never links to itself; undefined until it first serves its web API. */
+  instanceId(): string | undefined;
   /** Sends one event to the window this session drives. */
   emit(channel: string, payload: unknown): void;
   /** Reloads that window, so its state and subscriptions start over against the shown instance. */
@@ -60,6 +65,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
 
   const claims = new Map<string, { target: RemoteTarget; result: Promise<boolean> }>();
   let writes: Promise<void> = Promise.resolve();
+  let accepting: Promise<unknown> = Promise.resolve();
 
   /** Applies one change at a time, so a finished claim and an edit never overwrite each other. */
   function updateList(change: (list: StoredRemoteInstance[]) => StoredRemoteInstance[]): Promise<void> {
@@ -81,10 +87,12 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     publish();
   };
 
+  const newCredential = () => randomBytes(CREDENTIAL_BYTES).toString('base64url');
+
   /** Swaps the access token for this app's own credential, so rotating that token never unlinks it. */
   async function claimNow(target: StoredRemoteInstance): Promise<boolean> {
     const { id, pending } = target;
-    const token = pending ?? randomBytes(CREDENTIAL_BYTES).toString('base64url');
+    const token = pending ?? newCredential();
     if (!pending) await updateList((list) => list.map((r) => r.id === id && sameTarget(r, target) ? { ...r, pending: token } : r));
     if (find(id)?.pending !== token) return false;
     if (!await claimRemoteLink(options.fetch, target, { id, name: options.machineName(), token })) return false;
@@ -127,6 +135,8 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     const result = await probeRemote(options.fetch, target);
     const current = find(target.id);
     if (!current || !sameTarget(current, target)) return;
+    const instance = result.connection === 'online' ? result.instance?.id : undefined;
+    if (instance && current.instance !== instance) await updateList((list) => list.map((r) => (r.id === target.id && sameTarget(r, target) ? { ...r, instance } : r)));
     // The shown instance's state comes from its event stream.
     if (target.id !== activeId) setStatus(target.id, result.connection, result.connection === 'online' ? null : result.message);
     const pending = claims.get(target.id);
@@ -153,6 +163,40 @@ export function createRemoteSession(options: RemoteSessionOptions) {
         const current = find(target.id);
         if (current && canClaim(current, connection)) void claim(current);
       });
+  }
+
+  /** Links the Spillway an invite came from. A link that still works is kept, and one that doesn't is replaced. */
+  async function acceptNow({ urls, code, instance: expected }: WebInvite): Promise<StoredRemoteInstance> {
+    const probes = await Promise.all(urls.map((url) => probeRemote(options.fetch, { url, token: '' })));
+    const reached = probes.findIndex(({ connection, instance }) => connection !== 'offline' && (expected === null || instance?.id === expected));
+    if (reached < 0) throw new Error(`Couldn't reach that Spillway: ${probes.find(({ connection }) => connection === 'offline')?.message ?? 'another one answered at its address'}`);
+    const instance = probes[reached]!.instance?.id;
+    if (!instance) throw new Error('Update that Spillway, then try again');
+    if (instance === options.instanceId()) throw new Error('That link is for this Spillway. Get one from the Spillway you want to add');
+    const url = normalizeRemoteUrl(urls[reached]!);
+    const list = options.store.list();
+    const saved = list.find((r) => r.instance === instance) ?? list.find((r) => r.url === url);
+    if (saved?.linked && (await probeRemote(options.fetch, saved)).connection === 'online') return saved;
+
+    const id = saved?.id ?? randomUUID();
+    const token = newCredential();
+    await linkWithCode(options.fetch, url, { id, name: options.machineName(), token, code });
+    const linked = await probeRemote(options.fetch, { url, token });
+    if (linked.connection !== 'online') throw new Error(`Not linked: ${linked.message}`);
+    const label = saved?.label ?? (Array.from(linked.instance?.name ?? '').slice(0, REMOTE_LABEL_MAX).join('') || new URL(url).hostname);
+    const next: StoredRemoteInstance = { id, label, url, token, linked: true, instance };
+    await updateList((current) => (current.some((r) => r.id === id) ? current.map((r) => (r.id === id ? next : r)) : [...current, next]));
+    if (id === activeId) openEvents(next);
+    else status.set(id, { connection: 'online', error: null });
+    publish();
+    return next;
+  }
+
+  /** One at a time, so two invites from the same Spillway never add it twice. */
+  function accept(invite: WebInvite): Promise<StoredRemoteInstance> {
+    const result = accepting.then(() => acceptNow(invite));
+    accepting = result.catch(() => undefined);
+    return result;
   }
 
   function show(id: string | null): void {
@@ -229,6 +273,26 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       return state();
     },
     test: async (draft: RemoteInstanceDraft): Promise<RemoteTestResult> => probeRemote(options.fetch, targetFor(draft)),
+    accept,
+    /** Links the instances here, and this app when `self` is given, to each other: all, or only `id` with the rest. */
+    async introduce(id: string | null, self: GroupMember | null): Promise<string[]> {
+      const problems: string[] = [];
+      const members = new Map<string, GroupMember>();
+      await Promise.all(options.store.list().map(async (target) => {
+        const { connection, message, instance } = await probeRemote(options.fetch, target);
+        if (connection !== 'online') return void problems.push(`${target.label}: ${message}`);
+        if (!instance) return void problems.push(`${target.label} needs an update before it can join the others`);
+        const call = (method: Method, args: unknown[]) => remoteRpc(options.fetch, find(target.id) ?? target, method, args);
+        members.set(target.id, {
+          name: target.label,
+          invite: () => call('webInvite', []) as Promise<WebInvite | null>,
+          accept: instance.linksOthers ? (invite) => call('acceptInvite', [invite]) : null,
+        });
+      }));
+      const joining = id === null ? undefined : members.get(id);
+      if (id !== null && !joining) return problems;
+      return [...problems, ...await introduce([...(self ? [self] : []), ...members.values()], joining)];
+    },
     select(id: string | null): void {
       if (id !== null && !find(id)) throw new Error('That instance was removed');
       show(id);

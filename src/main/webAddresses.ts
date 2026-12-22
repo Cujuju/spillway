@@ -1,20 +1,42 @@
+import type { Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import type { WebAddress } from '@shared/webAccess';
 import { servedTailscaleOrigin } from './mobileTailscale';
 
 const WILDCARD_HOSTS: ReadonlySet<string> = new Set(['0.0.0.0', '::']);
+type Interfaces = ReturnType<typeof networkInterfaces>;
 const isLoopback = (host: string) => host === 'localhost' || host === '::1' || host.startsWith('127.');
 const httpUrl = (host: string, port: number) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`;
+
+/** Tailscale's own interface: `Tailscale` on Windows, `tailscale0` on Linux, a `utun` on macOS. */
+const TAILSCALE_INTERFACE = /^(tailscale|utun)/i;
+/** 100.64.0.0/10, where Tailscale assigns IPv4 addresses. Some internet providers use it too, so the interface must match as well. */
+const TAILSCALE_IPV4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+const IPV4_MAPPED = /^::ffff:/;
+
+/** The interface holding `address`, and whether WireGuard encrypts what reaches it. */
+function addressKind(address: string, interfaces: Interfaces): 'tailnet' | 'network' {
+  const name = Object.keys(interfaces).find((key) => interfaces[key]?.some((entry) => entry.address === address));
+  return name !== undefined && TAILSCALE_INTERFACE.test(name) && TAILSCALE_IPV4.test(address) ? 'tailnet' : 'network';
+}
+
+/** Whether a connection came from this machine or over Tailscale. Checks both ends: a LAN device can route to this machine's Tailscale address. */
+export function reachesPrivately(socket: Pick<Socket, 'localAddress' | 'remoteAddress'>, interfaces: Interfaces = networkInterfaces()): boolean {
+  const local = socket.localAddress?.replace(IPV4_MAPPED, ''), remote = socket.remoteAddress?.replace(IPV4_MAPPED, '');
+  if (!local || !remote) return false;
+  return (isLoopback(local) && isLoopback(remote)) || (TAILSCALE_IPV4.test(remote) && addressKind(local, interfaces) === 'tailnet');
+}
 
 export interface WebEndpoint { host: string; port: number }
 
 /** Addresses the server answers on for its listening host, before any Tailscale Serve proxy. */
 export function listenAddresses({ host, port }: WebEndpoint, interfaces = networkInterfaces()): WebAddress[] {
   if (isLoopback(host)) return [{ kind: 'local', url: httpUrl(host, port), interface: null }];
-  if (!WILDCARD_HOSTS.has(host)) return [{ kind: 'network', url: httpUrl(host, port), interface: null }];
+  if (!WILDCARD_HOSTS.has(host)) return [{ kind: addressKind(host, interfaces), url: httpUrl(host, port), interface: null }];
   return Object.entries(interfaces).flatMap(([name, entries = []]) => entries
     .filter((entry) => entry.family === 'IPv4' && !entry.internal)
-    .map((entry): WebAddress => ({ kind: 'network', url: httpUrl(entry.address, port), interface: name })));
+    .map((entry): WebAddress => ({ kind: addressKind(entry.address, interfaces), url: httpUrl(entry.address, port), interface: name })))
+    .sort((a, b) => Number(b.kind === 'tailnet') - Number(a.kind === 'tailnet'));
 }
 
 /** Every address that reaches the server, best first. The loopback one is listed only when nothing else is. */

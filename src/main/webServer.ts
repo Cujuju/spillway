@@ -1,20 +1,30 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import path from 'node:path';
 import { INVOKE, SEND } from '@shared/ipcChannels';
 import type { HourCycle } from '@shared/timeFormat';
-import { WEB_LINK_PATH } from '@shared/webAccess';
+import { WEB_LINK_PATH, type WebInstance } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
 import { linkForToken, parseLinkRequest, storedLink, type WebLinkStore } from './webLinks';
 
 export const DEFAULT_WEB_HOST = '127.0.0.1';
 /** Adjacent to the mobile server's 47330 so both Spillway listeners stay grouped. */
 export const DEFAULT_WEB_PORT = 47331;
+const MAX_PORT = 65_535;
+/** The port in `raw` (a flag or SPILLWAY_WEB_PORT), or the default when it is empty. */
+export function webPort(raw: string | null | undefined): number {
+  if (!raw?.trim()) return DEFAULT_WEB_PORT;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_PORT) throw new Error(`Invalid web port: ${raw}`);
+  return parsed;
+}
 export const SSE_HEARTBEAT_MS = 25_000;
 export const SESSION_COOKIE_NAME = 'spillway_session';
 export const MAX_RPC_BODY_BYTES = 10 * 1024 * 1024;
 const SESSION_TOKEN_BYTES = 32;
+const SPENT_CODE_ERROR = 'This sign-in link expired or was already used';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -44,6 +54,10 @@ export interface WebServerOptions {
   links?: WebLinkStore;
   /** Spends a one-time sign-in code; false when unknown, used or expired. */
   redeemLoginCode?: (code: string) => boolean;
+  /** Identifies this Spillway to the ones linking to it. */
+  instance?: () => WebInstance;
+  /** Drops connections it rejects before reading them; without it all are served. */
+  acceptsConnection?: (socket: Socket) => boolean;
   platform?: string;
   hourCycle?: HourCycle;
   onQuit?: () => void;
@@ -51,7 +65,8 @@ export interface WebServerOptions {
 
 export interface WebServer {
   start(): Promise<{ host: string; port: number }>;
-  close(): Promise<void>;
+  /** Stops listening. Requests being answered finish first, unless `cut` drops them. */
+  close(cut?: boolean): Promise<void>;
   broadcast(channel: string, payload: unknown): void;
   /** Ends every session and stream opened with the access token. Linked Spillways stay connected. */
   revokeTokenAccess(): void;
@@ -196,7 +211,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     }
     const { token, code } = (body ?? {}) as { token?: unknown; code?: unknown };
     if (typeof code === 'string') {
-      if (!options.redeemLoginCode?.(code)) return sendJson(res, 401, { error: { message: 'This sign-in link expired or was already used' } });
+      if (!options.redeemLoginCode?.(code)) return sendJson(res, 401, { error: { message: SPENT_CODE_ERROR } });
     } else if (typeof token !== 'string' || !tokensEqual(token, options.getAccessToken())) {
       return sendJson(res, 401, { error: { message: 'Invalid access token' } });
     }
@@ -224,7 +239,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     return { caller, bearerAuthenticated, sessionId };
   }
 
-  /** Gives a Spillway its own credential. A linked one may only replace its own. */
+  /** Gives a Spillway its own credential, for the access token or a one-time code. A linked one may only replace its own. */
   async function handleLink(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!options.links) return sendJson(res, 404, { error: { message: 'Not found' } });
     let body: unknown;
@@ -232,10 +247,14 @@ export function createWebServer(options: WebServerOptions): WebServer {
       return sendJson(res, err instanceof PayloadTooLargeError ? 413 : 400, { error: { message: (err as Error).message } });
     }
     const { caller, bearerAuthenticated } = authenticate(req);
-    if (!caller || !bearerAuthenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
     const request = parseLinkRequest(body);
-    if (!request) return sendJson(res, 400, { error: { message: 'Invalid link request' } });
-    if (caller.link !== null && caller.link !== request.id) return sendJson(res, 403, { error: { message: 'Forbidden' } });
+    if (request?.code !== undefined) {
+      if (!options.redeemLoginCode?.(request.code)) return sendJson(res, 401, { error: { message: SPENT_CODE_ERROR } });
+    } else {
+      if (!caller || !bearerAuthenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      if (!request) return sendJson(res, 400, { error: { message: 'Invalid link request' } });
+      if (caller.link !== null && caller.link !== request.id) return sendJson(res, 403, { error: { message: 'Forbidden' } });
+    }
     await options.links.save(storedLink(request));
     sendJson(res, 200, { linked: true });
   }
@@ -298,13 +317,15 @@ export function createWebServer(options: WebServerOptions): WebServer {
     if (rawPath === '/api/auth/login' && method === 'POST') return handleLogin(req, res);
     const { caller, bearerAuthenticated, sessionId } = authenticate(req);
     if (rawPath === '/api/auth/status' && method === 'GET') {
+      // The id alone is public: a Spillway about to link checks it for a link it already has.
+      const instance = options.instance?.();
       return caller
-        ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true })
-        : sendJson(res, 200, { authenticated: false });
+        ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true, instance })
+        : sendJson(res, 200, { authenticated: false, instance: instance && { id: instance.id } });
     }
 
     if (rawPath === WEB_LINK_PATH && method === 'POST') {
-      return bearerAuthenticated ? handleLink(req, res) : sendJson(res, 401, { error: { message: 'Unauthorized' } });
+      return handleLink(req, res);
     }
 
     const rpc = rawPath.startsWith('/api/rpc/');
@@ -342,6 +363,8 @@ export function createWebServer(options: WebServerOptions): WebServer {
             else res.end();
           });
         });
+        const { acceptsConnection } = options;
+        if (acceptsConnection) server.on('connection', (socket) => { if (!acceptsConnection(socket)) socket.destroy(); });
         server.once('error', reject);
         server.listen(port, host, () => {
           server!.off('error', reject);
@@ -357,7 +380,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
         });
       });
     },
-    close() {
+    close(cut = false) {
       clearInterval(heartbeat);
       heartbeat = undefined;
       for (const client of sseClients.keys()) disconnectClient(client);
@@ -366,6 +389,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
         const s = server;
         server = null;
         s.close(() => resolve());
+        if (cut) s.closeAllConnections();
       });
     },
     broadcast(channel, payload) {

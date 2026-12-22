@@ -109,7 +109,11 @@ export const INVOKE = {
   removeRemoteInstance: 'remote:remove',
   testRemoteInstance: 'remote:test',
   selectRemoteInstance: 'remote:select',
+  linkInstance: 'remote:link',
+  introduceInstances: 'remote:introduce',
+  acceptInvite: 'remote:accept-invite',
   webAccess: 'web:access',
+  webInvite: 'web:invite',
   rotateWebToken: 'web:rotate-token',
   removeWebLink: 'web:remove-link',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;

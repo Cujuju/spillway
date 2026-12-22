@@ -1,11 +1,16 @@
 import type { RemoteConnection, RemoteTestResult } from '@shared/remoteInstances';
-import { WEB_LINK_PATH, type WebLinkRequest } from '@shared/webAccess';
+import { WEB_LINK_PATH, type WebInstance, type WebLinkRequest } from '@shared/webAccess';
 import { SseParser } from './sse';
 
 /** Where one linked instance's web server listens, and the bearer credential it accepts. */
 export interface RemoteTarget {
   url: string;
   token: string;
+}
+
+/** `instance` is missing from older versions; without a valid credential it holds only the id. */
+export interface RemoteProbe extends RemoteTestResult {
+  instance?: Partial<WebInstance>;
 }
 
 export type RemoteFetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -37,15 +42,16 @@ export async function remoteRpc(fetch: RemoteFetch, target: RemoteTarget, method
 }
 
 /** Checks the address and token without changing anything on the remote. */
-export async function probeRemote(fetch: RemoteFetch, target: RemoteTarget): Promise<RemoteTestResult> {
+export async function probeRemote(fetch: RemoteFetch, target: RemoteTarget): Promise<RemoteProbe> {
   try {
     const res = await fetch(`${target.url}/api/auth/status`, { headers: headers(target), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) });
-    const body = await res.json().catch(() => null) as { authenticated?: unknown; platform?: unknown } | null;
+    const body = await res.json().catch(() => null) as { authenticated?: unknown; platform?: unknown; instance?: Partial<WebInstance> } | null;
     if (!res.ok || typeof body?.authenticated !== 'boolean') {
       return { connection: 'offline', message: `Not a Spillway web server (HTTP ${res.status})` };
     }
-    if (!body.authenticated) return { connection: 'unauthorized', message: 'The access token was rejected' };
-    return { connection: 'online', message: typeof body.platform === 'string' ? `Connected (${body.platform})` : 'Connected' };
+    const { instance } = body;
+    if (!body.authenticated) return { connection: 'unauthorized', message: 'The access token was rejected', instance };
+    return { connection: 'online', message: typeof body.platform === 'string' ? `Connected (${body.platform})` : 'Connected', instance };
   } catch (err) {
     return { connection: 'offline', message: errorText(err) };
   }
@@ -63,6 +69,16 @@ export async function claimRemoteLink(fetch: RemoteFetch, target: RemoteTarget, 
   const body = await res.json().catch(() => null) as { linked?: unknown } | null;
   if (body?.linked !== true) throw new Error(`Invalid link response (HTTP ${res.status})`);
   return true;
+}
+
+/** Spends a one-time code to register this app's own credential. A lost reply may still have registered it. */
+export async function linkWithCode(fetch: RemoteFetch, url: string, request: WebLinkRequest): Promise<void> {
+  const res = await fetch(`${url}${WEB_LINK_PATH}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
+  }).catch(() => null);
+  if (!res || res.ok) return;
+  const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+  throw new Error(body?.error?.message ?? `Linking failed (HTTP ${res.status})`);
 }
 
 export interface RemoteEvents {

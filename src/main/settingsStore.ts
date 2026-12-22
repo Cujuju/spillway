@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
@@ -38,6 +38,8 @@ interface Secrets {
   mobileLan?: Record<string, unknown>;
   /** Bearer/session login token for the headless web UI server. */
   webAccessToken?: string;
+  /** Names this Spillway to linked ones, so two addresses are never taken for two instances. */
+  webInstanceId?: string;
   /** Spillways linked to this one, each with its own credential (webLinks.ts). */
   webLinks?: StoredWebLink[];
   clickhouse?: ClickHouseCredentials & { endpoint: string };
@@ -45,8 +47,11 @@ interface Secrets {
   remoteInstances?: StoredRemoteInstance[];
 }
 
-/** A linked instance as saved; only remoteSession.ts reads the token. `linked`: the token is this app's own credential there, not the access token. */
-export interface StoredRemoteInstance { id: string; label: string; url: string; token: string; linked?: true; pending?: string }
+/**
+ * A linked instance as saved. `linked`: the token is this app's own credential there, not the access token.
+ * `instance`: that Spillway's webInstanceId.
+ */
+export interface StoredRemoteInstance { id: string; label: string; url: string; token: string; linked?: true; pending?: string; instance?: string }
 const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
   !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
 
@@ -154,6 +159,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
+      ...(present(parsed.webInstanceId) ? { webInstanceId: parsed.webInstanceId } : {}),
       ...(Array.isArray(parsed.webLinks) ? { webLinks: parsed.webLinks.filter(validWebLink) } : {}),
       ...(clickhouse ? { clickhouse } : {}),
       ...(Array.isArray(parsed.remoteInstances) ? { remoteInstances: parsed.remoteInstances.filter(validRemoteInstance) } : {}),
@@ -286,11 +292,12 @@ export function removeWebLink(id: string): Promise<void> {
   return mutateSecrets((value) => ({ ...value, webLinks: value.webLinks?.filter((link) => link.id !== id) }));
 }
 
+/** The access token, and the instance id made with it. */
 export async function ensureWebAccessToken(): Promise<string> {
-  const existing = getSecrets().webAccessToken;
-  if (existing) return existing;
+  const { webAccessToken, webInstanceId } = getSecrets();
+  if (webAccessToken && webInstanceId) return webAccessToken;
   const token = newSecret();
-  await mutateSecrets((value) => (value.webAccessToken ? value : { ...value, webAccessToken: token }));
+  await mutateSecrets((value) => ({ ...value, webAccessToken: value.webAccessToken ?? token, webInstanceId: value.webInstanceId ?? randomUUID() }));
   return getSecrets().webAccessToken!;
 }
 

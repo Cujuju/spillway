@@ -145,6 +145,12 @@ export interface AppSettings {
     /** HTTPS relay endpoint that signs Apple Push updates for iPhone Live Activities. */
     activityRelayUrl: string;
   };
+  /** The desktop app's web API, which linked Spillways control it through; headless always serves it. */
+  webAccess: {
+    enabled: boolean;
+    /** Also answers local network addresses, over plain HTTP; otherwise only this machine and Tailscale. */
+    lan: boolean;
+  };
 }
 
 /** Proxy default port, matching upstream config.example.yaml. */
@@ -239,5 +245,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   mobile: {
     activityRelayUrl: DEFAULT_ACTIVITY_RELAY_URL,
+  },
+  webAccess: {
+    enabled: false,
+    lan: false,
   },
 };

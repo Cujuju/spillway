@@ -10,6 +10,7 @@ const settingsFile = path.join(dir, 'settings.json');
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
 import { webAddresses } from './webAddresses';
+import type { WebServer } from './webServer';
 
 // Without OS encryption the file is plain JSON, which lets the test read it. `encrypting` stands in for Keychain, DPAPI or a keyring.
 const storage = { encrypting: false, failedDecrypts: 0 };
@@ -90,10 +91,10 @@ describe('secrets', () => {
     expect(await ensureWebAccessToken()).toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(first);
 
-    const { webAccessHandlers } = await import('./headlessAccess');
+    const { webAccessHandlers } = await import('./webAccessHandlers');
     let discovered!: () => void;
     vi.mocked(webAddresses).mockReturnValue(new Promise((resolve) => { discovered = () => resolve([]); }));
-    const { webAccess } = webAccessHandlers(() => { throw new Error('Unexpected server access'); }, () => ({ host: 'localhost', port: 0 }));
+    const { webAccess } = webAccessHandlers({ server: () => ({}) as WebServer, addresses: () => webAddresses({ host: 'localhost', port: 0 }) });
     const reading = webAccess();
     const rotated = await rotateWebAccessToken();
     discovered();

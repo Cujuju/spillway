@@ -4,20 +4,7 @@ import { acquireHeadlessLock, HeadlessProfileInUseError } from './headlessLock';
 import { createHeadlessUpdater } from './headlessUpdater';
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
-import { DEFAULT_WEB_HOST, DEFAULT_WEB_PORT, createWebServer } from './webServer';
-
-const HEADLESS_UNAVAILABLE = (feature: string) => () => {
-  throw new Error(`${feature} is not available in headless mode`);
-};
-
-function parsePort(raw: string | null | undefined): number {
-  if (raw === null || raw === undefined || raw.trim() === '') return DEFAULT_WEB_PORT;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
-    throw new Error(`Invalid web port: ${raw}`);
-  }
-  return parsed;
-}
+import { DEFAULT_WEB_HOST, createWebServer, webPort } from './webServer';
 
 async function main(): Promise<void> {
   const appRoot = path.resolve(import.meta.dirname, '../..');
@@ -31,8 +18,11 @@ async function main(): Promise<void> {
     { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken, saveWebLink },
     { createCoreServices },
     { createRpcHandlers },
-    { loginUrlText, saveWebEndpoint, webAccessHandlers },
+    { loginUrlText, saveWebEndpoint },
     { clearLoginCodes, redeemLoginCode },
+    { webAccessHandlers, webInstance },
+    { webAddresses },
+    { unattendedUi },
   ] = await Promise.all([
     import('@shared/timeFormat'),
     import('./hourCycle'),
@@ -42,10 +32,13 @@ async function main(): Promise<void> {
     import('./rpcHandlers'),
     import('./headlessAccess'),
     import('./webLoginCodes'),
+    import('./webAccessHandlers'),
+    import('./webAddresses'),
+    import('./unattendedUi'),
   ]);
 
   const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
-  const port = parsePort(runtime.cliSwitch('port') ?? process.env.SPILLWAY_WEB_PORT);
+  const port = webPort(runtime.cliSwitch('port') ?? process.env.SPILLWAY_WEB_PORT);
   // Takes no lock: it runs beside the daemon, and must not block one that is starting.
   if (runtime.hasCliSwitch('login-url')) {
     process.stdout.write(`${await loginUrlText({ host, port })}\n`);
@@ -127,34 +120,13 @@ async function main(): Promise<void> {
   });
 
   const handlers = createRpcHandlers({
-    pickProxyExecutable: HEADLESS_UNAVAILABLE('File picker'),
-    openExternal: async () => undefined,
-    openPath: HEADLESS_UNAVAILABLE('Opening local paths'),
-    copyText: async () => undefined,
-    setLimitTrays: async () => undefined,
-    setAppTooltip: async () => undefined,
-    taskbarDark: () => true,
-    noticePreview: async () => undefined,
-    evalImport: HEADLESS_UNAVAILABLE('File picker'),
-    evalExportSave: HEADLESS_UNAVAILABLE('Save dialog'),
-    archiveExportSave: HEADLESS_UNAVAILABLE('Save dialog'),
-    diagnosticPrepare: HEADLESS_UNAVAILABLE('Diagnostic export'),
-    diagnosticSave: HEADLESS_UNAVAILABLE('Diagnostic export'),
-    diagnosticDiscard: async () => undefined,
-    moveActivityStorage: HEADLESS_UNAVAILABLE('Moving activity storage'),
-    compactActivityStorage: HEADLESS_UNAVAILABLE('Compacting activity storage'),
-    importCredentials: HEADLESS_UNAVAILABLE('File picker'),
-    exportCredential: HEADLESS_UNAVAILABLE('Save dialog'),
+    ...unattendedUi('in headless mode'),
     updateStatus: () => updater.status(),
     checkForUpdates: () => updater.check(),
     downloadUpdate: () => updater.download(),
     installUpdate: () => updater.quitAndInstall(),
-    remoteInstances: () => ({ activeId: null, instances: [] }),
-    saveRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
-    removeRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
-    testRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
-    selectRemoteInstance: HEADLESS_UNAVAILABLE('Linking remote instances'),
-    ...webAccessHandlers(() => server, () => endpoint),
+    acceptInvite: () => { throw new Error('Linking remote instances is not available in headless mode'); },
+    ...webAccessHandlers({ server: () => server, addresses: () => webAddresses(endpoint) }),
   });
 
   server = createWebServer({
@@ -165,6 +137,7 @@ async function main(): Promise<void> {
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
     redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),
+    instance: () => webInstance(false),
     platform: process.platform,
     hourCycle,
     onQuit: () => { void shutdown('quit', true); },

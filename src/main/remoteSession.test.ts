@@ -35,7 +35,7 @@ function startSession(list: StoredRemoteInstance[], remoteFetch: RemoteFetch = f
   const reload = vi.fn();
   const store = { list: () => list, save: vi.fn(async (next: StoredRemoteInstance[]) => { list = next; }) };
   const open = () => {
-    const session = createRemoteSession({ store, machineName: () => 'desk', fetch: remoteFetch, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
+    const session = createRemoteSession({ store, machineName: () => 'desk', instanceId: () => 'id-desk', fetch: remoteFetch, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
     cleanups.push(() => session.dispose());
     return session;
   };

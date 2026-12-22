@@ -81,6 +81,7 @@ function startNormalApp(): void {
       { startUpdateInstaller },
       { createMainWindow, isQuitting, mainWindow, markQuitting, onRendererCrashCap, showMainWindow, showWindowAndSend, syncWindowBackground },
       { notify, noticeOverlay, startNotices },
+      { webService },
     ] = await Promise.all([
       import('./appMenu'),
       import('./coreServices'),
@@ -95,6 +96,7 @@ function startNormalApp(): void {
       import('./updateInstaller'),
       import('./window'),
       import('./notifier'),
+      import('./webService'),
     ]);
     if (earlyQuit) return;
     finishSplashStep('app');
@@ -103,8 +105,11 @@ function startNormalApp(): void {
     const send = (channel: string, payload: unknown) => { if (remoteSession.passesLocalEvent(channel)) mainWindow()?.webContents.send(channel, payload); };
     const openSettingsSection = (section: string) => showWindowAndSend(EVENTS.onOpenSettings, section);
 
+    // Linked Spillways showing this app follow it whichever instance its own window shows.
+    const emit = (channel: string, payload: unknown) => { send(channel, payload); webService.broadcast(channel, payload); };
+
     const core = createCoreServices({
-      emitEvent: send,
+      emitEvent: emit,
       isQuitting,
       onUsageNotice: notify,
       onCaptureAlert: (alert) => {
@@ -142,7 +147,7 @@ function startNormalApp(): void {
         body: 'It kept crashing, so automatic reloads stopped. Click to reload it.',
         short: 'Window crashed',
       })));
-      updates.on('status', (s) => send(EVENTS.onUpdateStatus, s));
+      updates.on('status', (s) => emit(EVENTS.onUpdateStatus, s));
       updates.on('found', (version) => {
         const { autoInstall, installMinute } = getSettings().updates;
         const time = minuteToClock(installMinute);
@@ -195,7 +200,7 @@ function startNormalApp(): void {
       const { drained } = await core.shutdown({
         allowHandoff: consumeProxyHandoffIntent() && !requestedStorageDestination(),
         beforeDrain: invalidateEval,
-        extraClosing: [stopDiagnosticExport()],
+        extraClosing: [stopDiagnosticExport(), webService.stop()],
       });
       const destination = requestedStorageDestination();
       if (!destination) return;
@@ -243,6 +248,7 @@ function startNormalApp(): void {
     wireEvents();
     installAppMenu(() => openSettingsSection('about'));
     core.start();
+    webService.start();
     if (!app.isPackaged) void startDevControl().catch((error) => console.error('[dev-control] startup failed:', error));
     applyLoginItem();
     startTrays();

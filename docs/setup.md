@@ -54,6 +54,16 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 - Keys are encrypted with the macOS Keychain; the first launch may ask for access.
 - Data lives in `~/Library/Application Support/Spillway`.
 
+## Control several computers
+
+Any Spillway can show and control any other: accounts, proxy, settings and activity.
+
+1. On each computer with the desktop app, open **Settings → Instances** and turn on **Let other Spillways control this computer**. It is reachable over Tailscale only, unless you also allow the local network. A firewall may ask to allow Spillway incoming connections. Headless installs need no setting; see [Linking from Another Spillway](headless-linux.md#linking-from-another-spillway).
+2. On the computer to add, select the QR button beside its address and copy the sign-in link. It works once, within 10 minutes.
+3. On any computer already in the group, paste the link into **Link another Spillway**. The new computer and the others there are then linked to each other.
+
+Pick the Spillway to show at the top of the sidebar. If a computer was off or unreachable, select **Link all** once it is back. Headless installs can be controlled, but can't show other computers. [Security](security.md) covers what a linked computer can do.
+
 ## iPhone companion
 
 The [iPhone app](../mobile/ios/Spillway.xcodeproj) requires iOS 26 or later and shows quota windows, estimated API costs, tokens, and the Rhythm and heat map from Activity Overview. On iPhone, Quota starts with a table of remaining quota by provider. Pull down on Quota or Activity to refresh. Spillway desktop supplies the data while it runs. Building the companion or the desktop Tailcat host requires Go 1.27.1 or newer.

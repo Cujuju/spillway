@@ -82,6 +82,12 @@ export function UpdateSettings() {
     return step !== null && !ENDED.includes(step.kind);
   };
 
+  /** The notice already gives a failed install's reason; any other error still shows beside the version. */
+  const inNotice = (message: string) => {
+    const step = restartStep();
+    return step?.kind === 'failed' && step.message === message;
+  };
+
   return (
     <>
       <Show when={restartStep()}>{(step) => <RestartNotice step={step()} />}</Show>
@@ -105,8 +111,7 @@ export function UpdateSettings() {
             <Match when={when('error')}>
               {(e) => (
                 <>
-                  {/* The notice above already gives a failed install's reason. */}
-                  <Show when={restartStep()?.kind !== 'failed'}><span class="list-row-help error">{e().message}</span></Show>
+                  <Show when={!inNotice(e().message)}><span class="list-row-help error">{e().message}</span></Show>
                   {checkButton()}
                 </>
               )}

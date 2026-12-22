@@ -8,7 +8,7 @@ import { WebAccessSettings } from './WebAccessSettings';
 // Saved tokens never return to the renderer; the placeholder marks one saved.
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
-const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it.';
+const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it. Select Link all afterwards to link it to the others.';
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Settings → Instances: the instances linked to this app, and how others reach the shown one. */
@@ -67,8 +67,9 @@ function LinkedInstances() {
     const { instances: saved } = await window.api.saveRemoteInstance(d);
     setDraft(null);
     const instance = d.id ? saved.find((i) => i.id === d.id) : saved.at(-1);
-    if (instance?.linked) setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
-    else setSavedId(instance?.id ?? null);
+    if (!instance?.linked) return void setSavedId(instance?.id ?? null);
+    if (!d.id) setProblems(await window.api.introduceInstances(instance.id));
+    setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
   });
   const linkInstance = (pasted: string) => action(async () => {
     const result = await window.api.linkInstance(pasted);

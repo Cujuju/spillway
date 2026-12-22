@@ -68,15 +68,24 @@ async function run(): Promise<void> {
       const unauth = await fetch(`${origin}/api/rpc/proxyStatus`, { method: 'POST' });
       if (unauth.status !== 401) throw new Error(`Unauthenticated RPC returned ${unauth.status}, expected 401`);
 
-      const authed = await fetch(`${origin}/api/rpc/proxyStatus`, {
+      const rpc = (method: string, args: unknown[] = []) => fetch(`${origin}/api/rpc/${method}`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ args: [] }),
+        body: JSON.stringify({ args }),
       });
+      const authed = await rpc('proxyStatus');
       if (authed.status !== 200) throw new Error(`Authenticated RPC returned ${authed.status}`);
       const payload = await authed.json() as { result?: { state?: string; endpoint?: string } };
       if (!payload.result || typeof payload.result.state !== 'string') {
         throw new Error(`Unexpected proxyStatus payload: ${JSON.stringify(payload)}`);
+      }
+
+      const settingsReply = await (await rpc('getSettings')).json() as { result: { proxy: { executablePath: string } } };
+      const settings = settingsReply.result;
+      const changed = await rpc('setSettings', [{ ...settings, proxy: { ...settings.proxy, executablePath: path.join(scratch, 'other.exe') } }]);
+      const kept = await changed.json() as typeof settingsReply;
+      if (changed.status !== 200 || kept.result.proxy.executablePath !== settings.proxy.executablePath) {
+        throw new Error('A remote caller could change the proxy executable');
       }
 
       const signInText = execFileSync(process.execPath, [HEADLESS_ENTRY, `--user-data-dir=${profile}`, '--login-url'], { cwd: ROOT, encoding: 'utf8' });

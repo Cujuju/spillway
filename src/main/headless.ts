@@ -20,7 +20,7 @@ async function main(): Promise<void> {
     { createRpcHandlers },
     { loginUrlText, saveWebEndpoint },
     { clearLoginCodes, redeemLoginCode },
-    { webAccessHandlers, webInstance },
+    { remoteHandlers, webAccessHandlers, webInstance },
     { webAddresses },
     { unattendedUi },
   ] = await Promise.all([
@@ -133,7 +133,7 @@ async function main(): Promise<void> {
     host,
     port,
     staticDir,
-    handlers,
+    handlers: remoteHandlers(handlers),
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
     redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),

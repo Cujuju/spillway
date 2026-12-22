@@ -239,3 +239,102 @@ describe('changes while linking', () => {
     expect(await a.paste(b.signInLink())).toEqual([expect.stringContaining("Other computers can't control a")]);
   });
 });
+
+/** A fetch that reaches the server, but whose replies are lost while `lost` says so. */
+function lossyFetch() {
+  const control = { lost: (_path: string): boolean => false };
+  const lossy: RemoteFetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (!control.lost(new URL(url).pathname)) return response;
+    await response.text();
+    throw new Error('Reply lost');
+  };
+  return { fetch: lossy, control };
+}
+
+describe('losing replies while linking', () => {
+  it('recovers a working link whose replacement was never confirmed', async () => {
+    const { fetch: lossy, control } = lossyFetch();
+    const [a, b] = [await startSpillway('a', { fetch: lossy }), await startSpillway('b')];
+    await a.paste(b.signInLink());
+    const invite = (await b.invite())!;
+    // Only the first look at the address, which picks it, gets through.
+    let probes = 0;
+    control.lost = (path) => path !== '/api/auth/status' || ++probes > 1;
+    await expect(a.session.accept(invite)).rejects.toThrow("Couldn't confirm the link");
+    control.lost = () => false;
+    b.rotate();
+    a.session.start();
+    await vi.waitFor(() => expect(a.remotes()).toEqual([{ id: expect.any(String), label: 'b', url: b.url, token: expect.any(String), linked: true, instance: b.id }]));
+    expect(await a.answers()).toEqual({ b: 'b' });
+    expect(b.links()).toHaveLength(1);
+  });
+
+  it('keeps a first link whose reply was lost, and finishes it later', async () => {
+    const { fetch: lossy, control } = lossyFetch();
+    const [a, b] = [await startSpillway('a', { fetch: lossy }), await startSpillway('b')];
+    let probes = 0;
+    control.lost = (path) => path !== '/api/auth/status' || ++probes > 1;
+    await expect(a.paste(b.signInLink())).rejects.toThrow("Couldn't confirm the link");
+    expect(a.session.state().instances).toMatchObject([{ linked: false }]);
+    control.lost = () => false;
+    a.session.start();
+    await vi.waitFor(() => expect(a.session.state().instances).toMatchObject([{ linked: true }]));
+    expect(await a.answers()).toEqual({ [a.linkedTo()[0]!]: 'b' });
+  });
+
+  it('keeps a working link when the new code is refused', async () => {
+    const [a, b] = [await startSpillway('a'), await startSpillway('b')];
+    a.setRemotes([{ id: 'b', label: 'b', url: b.url, token: 'removed-there', linked: true, instance: b.id }]);
+    const before = a.remotes();
+    await expect(a.session.accept({ ...(await b.invite())!, code: 'spent' })).rejects.toThrow('expired or was already used');
+    expect(a.remotes()).toEqual(before);
+  });
+});
+
+describe('one entry per Spillway', () => {
+  it('stays removed when removed while an invite waits for its credential', async () => {
+    const hold = heldFetch('/api/auth/link');
+    const a = await startSpillway('a', { fetch: hold.fetch });
+    const b = await startSpillway('b');
+    a.setRemotes([{ id: 'b', label: 'b', url: b.url, token: b.token(), instance: b.id }]);
+    a.session.start();
+    await hold.waiting;
+    const outcome = a.session.accept((await b.invite())!).then(() => 'linked', (error: Error) => error.message);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await a.session.remove('b');
+    hold.release();
+    expect(await outcome).toContain('changed or removed');
+    expect(a.remotes()).toEqual([]);
+  });
+
+  it.each(['a', 'b'] as const)('gives no credential to an entry saved offline that turns out to be %s', async (name) => {
+    let online = false;
+    const a = await startSpillway('a', { fetch: (url, init) => (online || !url.includes('localhost') ? fetch(url, init) : Promise.reject(new Error('Offline'))) });
+    const b = await startSpillway('b');
+    await a.paste(b.signInLink());
+    const target = name === 'a' ? a : b;
+    const links = target.links().length;
+    await a.session.save({ id: null, label: 'Later', url: target.url.replace('127.0.0.1', 'localhost'), token: target.token() });
+    online = true;
+    a.session.start();
+    const message = name === 'a' ? 'That is this Spillway' : 'already linked as “b”';
+    await vi.waitFor(() => expect(a.session.state().instances[1]).toMatchObject({ linked: false, error: expect.stringContaining(message) }));
+    expect(target.links()).toHaveLength(links);
+    a.session.select(a.remotes()[1]!.id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(target.links()).toHaveLength(links);
+    expect(a.session.state().instances[1]).toMatchObject({ linked: false });
+  });
+
+  it('adds one entry for a token and an invite used at once', async () => {
+    const [a, b] = [await startSpillway('a'), await startSpillway('b')];
+    const invite = (await b.invite())!;
+    await Promise.allSettled([
+      a.session.save({ id: null, label: 'Token', url: b.url.replace('127.0.0.1', 'localhost'), token: b.token() }),
+      a.session.accept(invite),
+    ]);
+    expect(a.remotes()).toMatchObject([{ instance: b.id, linked: true }]);
+    expect(b.links()).toHaveLength(1);
+  });
+});

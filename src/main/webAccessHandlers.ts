@@ -3,7 +3,7 @@ import type { WebAccess, WebAddress, WebInstance } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
 import { desktopMachineName } from './mobilePairing';
 import { appPaths } from './paths';
-import { getSecrets, removeWebLink, rotateWebAccessToken } from './settingsStore';
+import { getSecrets, getSettings, removeWebLink, rotateWebAccessToken } from './settingsStore';
 import { clearLoginCodes, issueLoginCode } from './webLoginCodes';
 import type { WebServer } from './webServer';
 
@@ -14,8 +14,13 @@ export const webInstance = (linksOthers: boolean): WebInstance => ({ id: getSecr
  * What a remote caller's settings can't change here: web access, which would need a trip to this machine to turn back on,
  * and the program run as the proxy.
  */
-export const keepLocalSettings = (next: AppSettings, current: AppSettings): AppSettings => ({
+const keepLocalSettings = (next: AppSettings, current: AppSettings): AppSettings => ({
   ...next, webAccess: current.webAccess, proxy: { ...next.proxy, executablePath: current.proxy.executablePath },
+});
+
+/** The handlers as remote callers get them, on the desktop and headless alike. */
+export const remoteHandlers = (handlers: Handlers): Handlers => ({
+  ...handlers, setSettings: (next) => handlers.setSettings(keepLocalSettings(next, getSettings())),
 });
 
 export interface WebAccessSource {

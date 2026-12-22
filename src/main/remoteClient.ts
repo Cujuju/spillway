@@ -71,13 +71,14 @@ export async function claimRemoteLink(fetch: RemoteFetch, target: RemoteTarget, 
   return true;
 }
 
-/** Spends a one-time code to register this app's own credential. A lost reply may still have registered it. */
-export async function linkWithCode(fetch: RemoteFetch, url: string, request: WebLinkRequest): Promise<void> {
+/** Spends a one-time code to register this app's own credential. False when no reply confirmed it: it may still be registered. */
+export async function linkWithCode(fetch: RemoteFetch, url: string, request: WebLinkRequest): Promise<boolean> {
   const res = await fetch(`${url}${WEB_LINK_PATH}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
   }).catch(() => null);
-  if (!res || res.ok) return;
-  const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+  if (!res) return false;
+  const body = await res.json().catch(() => null) as { linked?: unknown; error?: { message?: string } } | null;
+  if (res.ok) return body?.linked === true;
   throw new Error(body?.error?.message ?? `Linking failed (HTTP ${res.status})`);
 }
 

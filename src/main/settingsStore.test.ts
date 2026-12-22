@@ -9,6 +9,7 @@ const settingsFile = path.join(dir, 'settings.json');
 const webLoginCodesDir = path.join(dir, 'login-codes');
 
 import { DEFAULT_SETTINGS } from '@shared/settings';
+import type { Handlers } from './ipcHandlers';
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
 import { webAddresses } from './webAddresses';
@@ -122,10 +123,13 @@ describe('secrets', () => {
   });
 
   it('keeps web access and the proxy program from remote settings changes', async () => {
-    const { keepLocalSettings } = await import('./webAccessHandlers');
-    const current = { ...DEFAULT_SETTINGS, webAccess: { enabled: true, lan: true }, proxy: { ...DEFAULT_SETTINGS.proxy, executablePath: 'C:/local.exe' } };
+    const { remoteHandlers } = await import('./webAccessHandlers');
+    const saved = { ...DEFAULT_SETTINGS, webAccess: { enabled: true, lan: true }, proxy: { ...DEFAULT_SETTINGS.proxy, executablePath: 'C:/local.exe' } };
     const next = { ...DEFAULT_SETTINGS, proxy: { ...DEFAULT_SETTINGS.proxy, port: 9000, executablePath: '//elsewhere/other.exe' } };
-    expect(keepLocalSettings(next, current)).toEqual({ ...next, webAccess: current.webAccess, proxy: { ...next.proxy, executablePath: 'C:/local.exe' } });
+    const current = setSettings(saved);
+    const received = vi.fn();
+    void remoteHandlers({ setSettings: received } as unknown as Handlers).setSettings(next);
+    expect(received).toHaveBeenCalledExactlyOnceWith({ ...next, webAccess: current.webAccess, proxy: { ...next.proxy, executablePath: 'C:/local.exe' } });
   });
 
   it('reports token and link changes once they are saved', async () => {

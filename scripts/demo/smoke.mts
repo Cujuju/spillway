@@ -24,7 +24,9 @@ const EXIT_EVENT_GRACE_MS = 2_000;
 const NAV_LABELS_JS = `[...document.querySelectorAll('button.nav-btn[aria-label]')].map((b) => b.getAttribute('aria-label'))`;
 /** A page's header view tabs (Activity's Overview, Plans, …); smoke opens each one. */
 const VIEW_TABS = '.header-tabs [role="tab"]';
-const VIEW_TAB_LABELS_JS = `[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].map((t) => t.textContent)`;
+/** A tab also shows a live figure, so its label identifies it. */
+const VIEW_TAB_LABEL = '.view-tab-label';
+const VIEW_TAB_LABELS_JS = `[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].map((t) => t.querySelector('${VIEW_TAB_LABEL}').textContent)`;
 
 interface ExceptionThrown { exceptionDetails: { text: string; exception?: { description?: string } } }
 
@@ -294,7 +296,7 @@ export async function smoke(): Promise<string[]> {
       for (const tab of tabs) {
         const seen = errors.length;
         const fail = (detail: string, cause?: unknown) => new Error(`opening ${page} → ${tab}: ${detail}`, { cause });
-        const find = `[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].find((t) => t.textContent === ${JSON.stringify(tab)})`;
+        const find = `[...document.querySelectorAll(${JSON.stringify(VIEW_TABS)})].find((t) => t.querySelector('${VIEW_TAB_LABEL}').textContent === ${JSON.stringify(tab)})`;
         await cdp.eval(`${find}.click()`).catch((cause: unknown) => { throw fail(errors.slice(seen).join('\n') || String(cause), cause); });
         await sleep(PAGE_SETTLE_MS);
         if (errors.length > seen) throw fail(errors.slice(seen).join('\n'));

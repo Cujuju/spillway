@@ -1,4 +1,4 @@
-import { DRIFT_BASELINE_DAYS, DRIFT_FLAG_Z, DRIFT_METRICS, driftPoints, driftValue, type DriftChange, type DriftDay, type DriftMetric, type DriftPoint, type DriftSeries } from '@shared/drift';
+import { DRIFT_BASELINE_DAYS, DRIFT_FLAG_Z, DRIFT_METRICS, driftPoints, driftValue, type DriftChange, type DriftDay, type DriftMetric, type DriftPoint, type DriftReport, type DriftSeries } from '@shared/drift';
 import { compactNumber, pct, tokPerSec } from './format';
 
 /** The summary's "recent" window: one week evens out the weekday mix of work. */
@@ -64,6 +64,10 @@ export function summarizeMetric(series: DriftSeries, metric: DriftMetric): Metri
 }
 
 export const summarizeSeries = (s: DriftSeries) => DRIFT_METRICS.map((m) => summarizeMetric(s, m));
+
+/** Series offered as chips; the rest are rare model/effort pairs with too few replies to judge. */
+const MAX_SERIES_CHIPS = 8;
+export const shownSeries = (r: DriftReport | null | undefined): DriftSeries[] => (r?.series ?? []).slice(0, MAX_SERIES_CHIPS);
 
 export const seriesLabel = (s: Pick<DriftSeries, 'model' | 'effort'>) => `${s.model || 'Unknown model'} · ${s.effort ?? 'unknown effort'}`;
 

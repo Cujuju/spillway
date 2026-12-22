@@ -169,14 +169,14 @@ export class TraceStore {
     const needle = (typeof q.text === 'string' ? q.text.slice(0, 256) : '').toLowerCase();
     const children = new Set(observations.filter((a) => a?.parentSessionId === q.parentSessionId && a?.sessionId).map((a) => a!.sessionId));
     const score = (n: ReturnType<typeof traceNodes>[number]): number | string => sort === 'recent' ? n.lastAt : sort === 'failed' ? n.metrics.failed : n.metrics.costUsd ?? -1;
-    const nodes = traceNodes(observations.filter((a): a is TraceAttempt => a !== null))
+    const matching = traceNodes(observations.filter((a): a is TraceAttempt => a !== null))
       .filter((n) => !q.nodeId || n.id === q.nodeId)
       .filter((n) => !q.parentSessionId || children.has(n.sessionId))
       .filter((n) => !needle || recorded.has(n.id) || [n.id, ...n.models, ...n.efforts].some((s) => s.toLowerCase().includes(needle)))
-      .sort((a, b) => score(a) < score(b) ? 1 : score(a) > score(b) ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
-      .filter((n) => !c || score(n) < c.after[0] || score(n) === c.after[0] && n.id < c.after[1]);
+      .sort((a, b) => score(a) < score(b) ? 1 : score(a) > score(b) ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+    const nodes = matching.filter((n) => !c || score(n) < c.after[0] || score(n) === c.after[0] && n.id < c.after[1]);
     const page = nodes.slice(0, TRACE_PAGE_SIZE), last = page.at(-1), more = nodes.length > TRACE_PAGE_SIZE;
-    return { nodes: page, more, next: more && last ? JSON.stringify({ range: bounds, key, after: [score(last), last.id] }) : null, coverage };
+    return { nodes: page, total: matching.length, more, next: more && last ? JSON.stringify({ range: bounds, key, after: [score(last), last.id] }) : null, coverage };
   }
   attempts(q: TraceAttemptQuery | undefined): TraceAttemptPage {
     if (!q || typeof q !== 'object' || typeof q.nodeId !== 'string' || !q.nodeId) throw new Error('Trace node is required');

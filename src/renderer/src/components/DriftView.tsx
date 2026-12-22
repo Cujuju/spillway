@@ -9,7 +9,7 @@ import type { ActivityScope } from '@shared/activityScope';
 import type { DriftSeries } from '@shared/drift';
 import { dayLabel } from '../lib/format';
 import { persistedSignal, isStringOrNull } from '../lib/persisted';
-import { seriesLabel, summarizeSeries, verdict } from '../lib/driftView';
+import { seriesLabel, shownSeries, summarizeSeries, verdict } from '../lib/driftView';
 import { rangeDays } from '../lib/canaryView';
 import { createHealthReport } from '../lib/healthReport';
 import { settings } from '../store';
@@ -21,8 +21,6 @@ import { Notice, ProviderGlyph } from './ui';
 import { appLocale } from '@shared/timeFormat';
 
 const ICON_PX = 18;
-/** Series offered as chips; the rest are rare model/effort pairs with too few replies to judge. */
-const MAX_SERIES_CHIPS = 8;
 const VERDICT_ICON = { steady: CircleCheck, unusual: CircleAlert, unknown: CircleDashed } as const;
 
 function SeriesChip(props: { s: DriftSeries; selected: boolean; flagged: number; onPick: () => void }) {
@@ -43,7 +41,7 @@ export function DriftView(props: { scope: ActivityScope; from: string; to: strin
   const health = createHealthReport(() => props.scope);
   const [report] = createResource(() => (revision(), { from: props.from, to: props.to, scope: props.scope }), (q) => window.api.driftQuery(q));
   const [picked, setPicked] = persistedSignal<string | null>('activity.driftSeries', null, isStringOrNull);
-  const list = () => (report.latest?.series ?? []).slice(0, MAX_SERIES_CHIPS);
+  const list = () => shownSeries(report.latest);
   const series = createMemo(() => list().find((s) => s.key === picked()) ?? list()[0] ?? null);
   const summaries = createMemo(() => (series() ? summarizeSeries(series()!) : []));
   const flaggedDays = (s: DriftSeries) => summarizeSeries(s).reduce((n, m) => n + m.flaggedDays, 0);

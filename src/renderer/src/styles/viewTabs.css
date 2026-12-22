@@ -1,0 +1,123 @@
+/* Activity's view tabs: named groups, each tab with its headline figure. */
+.header-tabs {
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+.view-tabs {
+  display: flex;
+  gap: var(--spacing-2);
+}
+/* Groups share the row by tab count, so every tab is about the same width. */
+.view-tab-group {
+  --group-hue: var(--color-text-soft);
+  --group-fill: var(--group-hue);
+  flex: var(--tab-count) 1 0;
+  display: flex;
+  gap: var(--spacing-0_5);
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--spacing-1) var(--spacing-1);
+  border: var(--border-width) solid var(--glass-border);
+  border-radius: var(--radius-card);
+  /* Starts at the top border, which the name sits across. */
+  background: linear-gradient(var(--glass-panel), var(--glass-panel)) 0 var(--spacing-1_5) no-repeat;
+}
+/* Neutral text colour is far stronger than the hues, so it fills more lightly. */
+.view-tab-group.plain { --group-fill: color-mix(in srgb, var(--group-hue) 50%, var(--color-surface)); }
+.view-tab-group.spend { --group-hue: var(--color-accent-light); }
+.view-tab-group.traffic { --group-hue: var(--color-series-2); }
+.view-tab-group.models { --group-hue: color-mix(in oklch, var(--color-accent-light) 70%, var(--color-red-light)); }
+.view-tab-group > legend {
+  margin-left: var(--spacing-1_5);
+  padding: 0 var(--spacing-1);
+  font-size: var(--text-xxs);
+  line-height: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+.view-tab-group:has(.active) {
+  border-color: color-mix(in srgb, var(--group-hue) 60%, transparent);
+}
+.view-tab-group:has(.active) > legend {
+  color: color-mix(in srgb, var(--group-hue) 85%, var(--color-text));
+}
+
+.view-tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 46px;
+  padding: 0 0 0 var(--spacing-2);
+  border: 0;
+  border-radius: var(--radius-btn);
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.view-tab-label,
+.view-tab-figure {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.view-tab-label {
+  font-size: var(--text-xs);
+  line-height: 15px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.view-tab-figure {
+  font-size: var(--text-header);
+  line-height: 21px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-soft);
+}
+.view-tab > svg {
+  position: absolute;
+  right: var(--spacing-2);
+  bottom: var(--spacing-2);
+  width: 32%;
+  height: 17px;
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-width: 1.3;
+}
+.view-tab:hover:not(.active) { background: var(--color-nav-hover); }
+.view-tab:hover .view-tab-label { color: var(--color-text); }
+.view-tab.active {
+  background: var(--glass-sheen), linear-gradient(110deg,
+    color-mix(in srgb, var(--group-fill) 42%, var(--color-surface)),
+    color-mix(in srgb, var(--group-fill) 20%, var(--color-surface)));
+  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--group-hue) 38%, transparent), var(--glass-shadow);
+}
+.view-tab.active :is(.view-tab-label, .view-tab-figure) { color: var(--color-text); }
+.view-tab.active > svg { stroke: color-mix(in srgb, var(--group-hue) 80%, var(--color-text)); }
+.view-tab.warn .view-tab-figure {
+  color: light-dark(color-mix(in srgb, var(--color-amber) 75%, var(--color-text)), var(--color-amber));
+}
+.view-tab.warn .view-tab-label::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-amber);
+  vertical-align: 1.5px;
+}
+.view-tab.stale :is(.view-tab-figure, svg) { opacity: 0.45; }
+
+@container (max-width: 1050px) {
+  .view-tabs { gap: var(--spacing-1); }
+  .view-tab-group { padding-inline: var(--spacing-0_5); }
+  .view-tab { padding-left: var(--spacing-1_5); }
+  .view-tab-figure { font-size: var(--text-md); }
+  .view-tab > svg { display: none; }
+}

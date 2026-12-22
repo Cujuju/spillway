@@ -79,6 +79,15 @@ async function run(): Promise<void> {
         throw new Error(`Unexpected proxyStatus payload: ${JSON.stringify(payload)}`);
       }
 
+      const signInText = execFileSync(process.execPath, [HEADLESS_ENTRY, `--user-data-dir=${profile}`, '--login-url'], { cwd: ROOT, encoding: 'utf8' });
+      const code = signInText.split(/\s+/).find((word) => word.startsWith(`${origin}/#login=`))?.split('#login=')[1];
+      if (!code) throw new Error(`--login-url did not print a link to ${origin}: ${signInText}`);
+      const signIn = () => fetch(`${origin}/api/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+      });
+      const signInStatuses = [(await signIn()).status, (await signIn()).status];
+      if (signInStatuses.join() !== '200,401') throw new Error(`Sign-in code returned ${signInStatuses.join()}, expected 200 then 401`);
+
       console.log(`smoke:headless: ok, ${origin}, proxyStatus=${payload.result.state}`);
     } finally {
       if (child.exitCode === null) {

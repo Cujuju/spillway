@@ -17,6 +17,8 @@ import { isQuitting, mainWindow } from './window';
 export { quotaContext } from './ipcActivity';
 export { requestedStorageDestination } from './ipcStorage';
 
+const noWebServer = () => { throw new Error('This Spillway does not serve its web UI'); };
+
 const uiHandlers: UiHandlers = {
   pickProxyExecutable: async () => {
     const w = mainWindow();
@@ -93,6 +95,10 @@ const uiHandlers: UiHandlers = {
   removeRemoteInstance: (id) => remoteSession.remove(id),
   testRemoteInstance: (draft) => remoteSession.test(draft),
   selectRemoteInstance: (id) => remoteSession.select(id),
+  // Only headless serves the web UI.
+  webAccess: () => null,
+  rotateWebToken: noWebServer,
+  removeWebLink: noWebServer,
 };
 
 const handlers = createRpcHandlers(uiHandlers);

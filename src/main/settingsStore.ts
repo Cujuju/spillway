@@ -6,6 +6,7 @@ import type { MobilePhone } from '@shared/mobileCompanion';
 import { appPaths } from './paths';
 import { hostRuntime } from './runtime';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
+import type { StoredWebLink } from './webLinks';
 import { ACTIVITY_ORIGIN, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
@@ -37,13 +38,15 @@ interface Secrets {
   mobileLan?: Record<string, unknown>;
   /** Bearer/session login token for the headless web UI server. */
   webAccessToken?: string;
+  /** Spillways linked to this one, each with its own credential (webLinks.ts). */
+  webLinks?: StoredWebLink[];
   clickhouse?: ClickHouseCredentials & { endpoint: string };
-  /** Linked Spillway instances with their web access tokens (remoteSession.ts). */
+  /** Linked Spillway instances with their credentials (remoteSession.ts). */
   remoteInstances?: StoredRemoteInstance[];
 }
 
-/** A linked instance as saved; only remoteSession.ts reads the token. */
-export interface StoredRemoteInstance { id: string; label: string; url: string; token: string }
+/** A linked instance as saved; only remoteSession.ts reads the token. `linked`: the token is this app's own credential there, not the access token. */
+export interface StoredRemoteInstance { id: string; label: string; url: string; token: string; linked?: true; pending?: string }
 const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
   !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
 
@@ -103,6 +106,11 @@ function validMobilePhone(phone: StoredMobilePhone | null): phone is StoredMobil
     && typeof phone.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(phone.tokenHash);
 }
 
+function validWebLink(link: StoredWebLink | null): link is StoredWebLink {
+  return !!link && present(link.id) && present(link.name) && Number.isSafeInteger(link.linkedAt)
+    && typeof link.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(link.tokenHash);
+}
+
 function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
   return !!activity && present(activity.id) && typeof activity.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(activity.token)
     && Array.isArray(activity.hidden) && activity.hidden.every((v) => typeof v === 'string') && typeof activity.sandbox === 'boolean'
@@ -146,6 +154,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
+      ...(Array.isArray(parsed.webLinks) ? { webLinks: parsed.webLinks.filter(validWebLink) } : {}),
       ...(clickhouse ? { clickhouse } : {}),
       ...(Array.isArray(parsed.remoteInstances) ? { remoteInstances: parsed.remoteInstances.filter(validRemoteInstance) } : {}),
     },
@@ -269,6 +278,14 @@ export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> 
   return mutateSecrets((value) => ({ ...value, mobileLan }));
 }
 
+export function saveWebLink(link: StoredWebLink): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, webLinks: [...(value.webLinks ?? []).filter((saved) => saved.id !== link.id), link] }));
+}
+
+export function removeWebLink(id: string): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, webLinks: value.webLinks?.filter((link) => link.id !== id) }));
+}
+
 export async function ensureWebAccessToken(): Promise<string> {
   const existing = getSecrets().webAccessToken;
   if (existing) return existing;
@@ -277,6 +294,7 @@ export async function ensureWebAccessToken(): Promise<string> {
   return getSecrets().webAccessToken!;
 }
 
+/** Linked Spillways keep working: they hold their own credentials. */
 export async function rotateWebAccessToken(): Promise<string> {
   const token = newSecret();
   await mutateSecrets((value) => ({ ...value, webAccessToken: token }));

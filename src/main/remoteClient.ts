@@ -1,7 +1,8 @@
 import type { RemoteConnection, RemoteTestResult } from '@shared/remoteInstances';
+import { WEB_LINK_PATH, type WebLinkRequest } from '@shared/webAccess';
 import { SseParser } from './sse';
 
-/** Where one linked instance's web server listens, and the bearer token it accepts. */
+/** Where one linked instance's web server listens, and the bearer credential it accepts. */
 export interface RemoteTarget {
   url: string;
   token: string;
@@ -50,14 +51,28 @@ export async function probeRemote(fetch: RemoteFetch, target: RemoteTarget): Pro
   }
 }
 
+/** Registers this app's own credential there. False when that Spillway is too old to keep one. */
+export async function claimRemoteLink(fetch: RemoteFetch, target: RemoteTarget, request: WebLinkRequest): Promise<boolean> {
+  const post = (bearer: RemoteTarget) => fetch(`${target.url}${WEB_LINK_PATH}`, {
+    method: 'POST', headers: headers(bearer, true), body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
+  });
+  let res = await post(target);
+  if (res.status === 401) res = await post({ ...target, token: request.token });
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`Linking failed (HTTP ${res.status})`);
+  const body = await res.json().catch(() => null) as { linked?: unknown } | null;
+  if (body?.linked !== true) throw new Error(`Invalid link response (HTTP ${res.status})`);
+  return true;
+}
+
 export interface RemoteEvents {
   close(): void;
 }
 
-/** Follows the remote's event stream until closed, reconnecting after drops. Frames are `{ channel, payload }` (webServer.ts). */
+/** Follows the remote's event stream until closed, reconnecting after drops with the target's current credential. Frames are `{ channel, payload }` (webServer.ts). */
 export function followRemoteEvents(
   fetch: RemoteFetch,
-  target: RemoteTarget,
+  currentTarget: () => RemoteTarget,
   onEvent: (channel: string, payload: unknown) => void,
   onState: (connection: RemoteConnection, error: string | null) => void,
 ): RemoteEvents {
@@ -67,13 +82,16 @@ export function followRemoteEvents(
   const connect = async () => {
     onState('connecting', null);
     try {
+      const target = currentTarget();
       const res = await fetch(`${target.url}/api/events`, { headers: headers(target), signal: abort.signal });
+      if (abort.signal.aborted) return;
       if (res.status === 401) return onState('unauthorized', 'The access token was rejected');
       if (!res.ok || !res.body) throw new Error(`Event stream failed (HTTP ${res.status})`);
       onState('online', null);
       const parser = new SseParser();
       const decoder = new TextDecoder();
       for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+        if (abort.signal.aborted) return;
         for (const message of parser.push(decoder.decode(chunk, { stream: true }))) {
           let frame: { channel?: unknown; payload?: unknown };
           try { frame = JSON.parse(message.data) as typeof frame; } catch { continue; }

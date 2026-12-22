@@ -1,21 +1,33 @@
 import { createSignal, For, Show } from 'solid-js';
 import { REMOTE_LABEL_MAX, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
-import { CONNECTION_LABELS, instances, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
+import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
 import { Dialog, SettingRow, SettingsGroup } from './ui';
+import { WebAccessSettings } from './WebAccessSettings';
 
 // Saved tokens never return to the renderer; the placeholder marks one saved.
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
+const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it.';
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Settings → Instances: link other Spillways serving their web UI, and choose which one this window shows. */
+/** Settings → Instances: how to reach the shown instance and, in the desktop app, the instances linked to it. */
 export function InstancesSettings() {
+  return <>
+    <Show when={instancesSupported()}><LinkedInstances /></Show>
+    <Show when={window.api.isWeb || activeInstance()}><WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} /></Show>
+  </>;
+}
+
+/** Links other Spillways serving their web UI, and chooses which one this window shows. */
+function LinkedInstances() {
   const [draft, setDraft] = createSignal<RemoteInstanceDraft | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal(''), [error, setError] = createSignal('');
   const [removing, setRemoving] = createSignal<RemoteInstanceInfo | null>(null);
+  const [savedId, setSavedId] = createSignal<string | null>(null);
+  const awaitingLink = () => instances().instances.some((i) => i.id === savedId() && !i.linked);
   const action = async (work: () => Promise<void>) => {
-    setBusy(true); setError(''); setMessage('');
+    setBusy(true); setError(''); setMessage(''); setSavedId(null);
     try { await work(); }
     catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
@@ -31,9 +43,11 @@ export function InstancesSettings() {
     else setError(result.message);
   });
   const save = (d: RemoteInstanceDraft) => action(async () => {
-    await window.api.saveRemoteInstance(d);
+    const { instances: saved } = await window.api.saveRemoteInstance(d);
     setDraft(null);
-    setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
+    const instance = d.id ? saved.find((i) => i.id === d.id) : saved.at(-1);
+    if (instance?.linked) setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
+    else setSavedId(instance?.id ?? null);
   });
   const remove = (i: RemoteInstanceInfo) => action(async () => {
     await window.api.removeRemoteInstance(i.id);
@@ -49,7 +63,7 @@ export function InstancesSettings() {
     <SettingsGroup title="Instances">
       <SettingRow label={LOCAL_INSTANCE_LABEL} help="This computer's proxy, accounts and activity.">{showButton(null)}</SettingRow>
       <For each={instances().instances}>{(i) => (
-        <SettingRow label={i.label} help={`${i.url} · ${CONNECTION_LABELS[i.connection]}${i.error ? `: ${i.error}` : ''}`}>
+        <SettingRow label={i.label} help={`${i.url} · ${CONNECTION_LABELS[i.connection]}${i.error ? `: ${i.error}` : ''}${i.linked ? '' : ' · Not linked yet'}`}>
           {showButton(i.id)}
           <button class="btn" disabled={busy()} onClick={() => edit(i)}>Edit</button>
           <button class="btn danger" disabled={busy()} onClick={() => setRemoving(i)}>Remove</button>
@@ -59,6 +73,7 @@ export function InstancesSettings() {
         <button class="btn primary" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
       </SettingRow>
       <Show when={message()}><p class="notice info" role="status">{message()}</p></Show>
+      <Show when={awaitingLink()}><p class="notice info" role="status">{NOT_LINKED_MESSAGE}</p></Show>
       <Show when={!draft() && error()}><p class="notice error" role="alert">{error()}</p></Show>
     </SettingsGroup>
     <Show when={draft()}>{(d) => (
@@ -69,7 +84,7 @@ export function InstancesSettings() {
         <SettingRow label="Address" help="Its web UI address, e.g. https://server.tailnet.ts.net or http://100.64.0.2:47331.">
           <input class="input origin-field" aria-label="Instance address" value={d().url} onInput={(e) => update('url', e.currentTarget.value)} />
         </SettingRow>
-        <SettingRow label="Access token" help={d().id ? 'Saved; type to replace.' : 'Printed by spillway-headless --print-token on that machine.'}>
+        <SettingRow label="Access token" help={d().id ? 'Saved; type to replace.' : 'Shown in Settings → Instances on that Spillway, or printed by spillway-headless --print-token. Once linked, it can be rotated without linking again.'}>
           <input class="input" aria-label="Instance access token" type="password" autocomplete="off" placeholder={d().id ? SAVED_TOKEN_PLACEHOLDER : ''} value={d().token} onInput={(e) => update('token', e.currentTarget.value)} />
         </SettingRow>
         <SettingRow label="Apply">

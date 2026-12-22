@@ -21,7 +21,8 @@ cd spillway-headless-linux-x64
 `install.sh` is idempotent:
 - Installs the release into `~/.local/share/spillway-headless/releases/v<version>`
 - Atomically flips `~/.local/share/spillway-headless/current` to the new release
-- With `--systemd`, installs `~/.config/systemd/user/spillway-headless.service`, reloads `systemd`, and enables/starts the user service
+- With `--systemd`, installs `~/.config/systemd/user/spillway-headless.service`, reloads `systemd`, and enables/starts the user service, then prints a sign-in link
+- Links the command as `~/.local/bin/spillway-headless` (an existing regular file there is kept)
 
 Override the install root with `--install-dir=/opt/spillway-headless` or `SPILLWAY_INSTALL_DIR`.
 For `--systemd`, choose a path without quotes, backslashes, glob characters, or control characters.
@@ -46,6 +47,18 @@ SPILLWAY_WEB_PORT=47331
 SPILLWAY_DATA_DIR=/var/lib/spillway
 ```
 
+`spillway-headless` commands read the same file, so they find the daemon's data directory without extra flags. Variables already set in your shell win.
+
+## Signing In
+
+Print a sign-in link and open it in a browser:
+
+```bash
+spillway-headless --login-url
+```
+
+The link works once, within 10 minutes. It carries a one-time code, not the access token. The code is in the URL fragment, which browsers don't send to servers, and the page removes it from the address bar. If only this machine can open the printed address, see [Connecting Remotely](#connecting-remotely).
+
 ## Web Access Token
 
 The web UI and RPC API require a bearer token (or a session cookie obtained via `/api/auth/login`).
@@ -53,23 +66,33 @@ The web UI and RPC API require a bearer token (or a session cookie obtained via 
 Print the current token (safe while the daemon is running):
 
 ```bash
-~/.local/share/spillway-headless/current/bin/spillway-headless --print-token
+spillway-headless --print-token
 ```
 
-Rotate the token (stop the daemon first, then restart it):
+**Settings → Instances** in the web UI also shows the token and the addresses other machines can use, and can rotate the token while the daemon runs. Rotating signs out other browsers.
+
+To rotate it from a shell, stop the daemon first, then restart it:
 
 ```bash
 systemctl --user stop spillway-headless.service
-~/.local/share/spillway-headless/current/bin/spillway-headless --rotate-token
+spillway-headless --rotate-token
 systemctl --user start spillway-headless.service
 ```
 
-If the daemon uses a custom data directory, point the token command to the same directory with either `--user-data-dir` or `SPILLWAY_DATA_DIR`. For rotation, stop and restart the daemon as shown above.
+If the daemon's custom data directory isn't set in `headless.env`, point the token command to the same directory with either `--user-data-dir` or `SPILLWAY_DATA_DIR`. For rotation, stop and restart the daemon as shown above.
 
 ```bash
-~/.local/share/spillway-headless/current/bin/spillway-headless --user-data-dir=/var/lib/spillway --print-token
-SPILLWAY_DATA_DIR=/var/lib/spillway ~/.local/share/spillway-headless/current/bin/spillway-headless --rotate-token
+spillway-headless --user-data-dir=/var/lib/spillway --print-token
+SPILLWAY_DATA_DIR=/var/lib/spillway spillway-headless --rotate-token
 ```
+
+## Linking from Another Spillway
+
+In the desktop app, open **Settings → Instances → Add** and enter this machine's address and access token. The desktop then swaps the token for a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too.
+
+- Linked Spillways are listed under **Settings → Instances** here. Remove one there to cut it off.
+- A desktop that isn't listed is too old to have its own credential, and needs the new token after a rotation.
+- A credential is only sent to the address it was saved for. If this machine's address changes, enter the new address and the access token. A Tailscale name avoids that.
 
 ## Connecting Remotely
 
@@ -83,7 +106,7 @@ By default Spillway listens on `http://127.0.0.1:47331`.
   ```bash
   ssh -L 47331:127.0.0.1:47331 user@your-linux-host
   ```
-  Then open `http://127.0.0.1:47331` in your local browser and paste the access token.
+  Then open `http://127.0.0.1:47331` in your local browser, or a `--login-url` link.
 - **Direct LAN bind:** set `SPILLWAY_WEB_HOST=0.0.0.0` (or pass `--host 0.0.0.0 --port 47331`) only on a trusted private network or behind a TLS reverse proxy.
 
 ## Provider Configs & Antigravity → ClickHouse

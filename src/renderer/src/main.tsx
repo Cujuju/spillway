@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js';
+import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -21,14 +21,24 @@ import './styles/sectionedPages.css';
 import './styles/providerDialogs.css';
 import { APP_NAME } from '@shared/app';
 import { setHourCycle } from '@shared/timeFormat';
-import { createWebApi, fetchAuthStatus, loginWithToken } from './lib/webApi';
+import { webLoginCode } from '@shared/webAccess';
+import { createWebApi, fetchAuthStatus, signIn } from './lib/webApi';
 import { watchInstances } from './lib/instances';
 import { ownRestartPending, resumeUpdateRestart } from './lib/updateRestart';
 
-function WebLogin() {
+/** Constant username, so password managers save the token as this site's login. */
+const LOGIN_USERNAME = 'spillway';
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function WebLogin(props: { initialError: string | null }) {
   const [token, setToken] = createSignal('');
   const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
+  const [error, setError] = createSignal(props.initialError);
+
+  // Opening a sign-in link over this page only changes the fragment, which doesn't load it.
+  const onHashChange = () => { if (webLoginCode(location.hash)) location.reload(); };
+  onMount(() => window.addEventListener('hashchange', onHashChange));
+  onCleanup(() => window.removeEventListener('hashchange', onHashChange));
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -37,10 +47,10 @@ function WebLogin() {
     setBusy(true);
     setError(null);
     try {
-      await loginWithToken(value);
+      await signIn({ token: value });
       location.reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       setBusy(false);
     }
   };
@@ -53,9 +63,12 @@ function WebLogin() {
         <Show when={ownRestartPending()}>
           <div class="notice info" role="status">Spillway is answering again after the update restart. Sign in to see the result.</div>
         </Show>
+        <input type="text" name="username" autocomplete="username" value={LOGIN_USERNAME} readOnly hidden />
         <input
           class="input"
           type="password"
+          name="password"
+          aria-label="Access token"
           autocomplete="current-password"
           placeholder="Access token"
           value={token()}
@@ -90,11 +103,23 @@ async function bootApp(): Promise<void> {
   window.api.rendererMounted();
 }
 
+/** Signs in with a one-time link's code, dropping it from the address bar and history first. Returns why it failed. */
+async function signInFromLink(): Promise<string | null> {
+  const code = webLoginCode(location.hash);
+  if (!code) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    await signIn({ code });
+    return null;
+  } catch (err) { return errorText(err); }
+}
+
 async function start(): Promise<void> {
   if (typeof window.api === 'undefined') {
+    const linkError = await signInFromLink();
     const status = await fetchAuthStatus();
     if (!status.authenticated) {
-      render(() => <WebLogin />, document.getElementById('root')!);
+      render(() => <WebLogin initialError={linkError} />, document.getElementById('root')!);
       return;
     }
     window.api = createWebApi(status);

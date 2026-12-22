@@ -36,15 +36,24 @@ export function activeTailscaleOrigin(serve: Serve | null, target: string): stri
   return null;
 }
 
-export async function detectTailscaleAddress(target: string): Promise<string | null> {
+async function readTailscale(target: string): Promise<{ served: string | null; dns: string | undefined } | null> {
   for (const client of clients()) {
     const status = await json<Status>(client, ['status', '--json', '--peers=false']);
     if (status?.BackendState !== 'Running') continue;
     const serve = await json<Serve>(client, ['serve', 'status', '--json']);
-    const origin = activeTailscaleOrigin(serve, target);
-    if (origin) return origin;
-    const dns = status.Self?.DNSName?.replace(/\.$/, '');
-    return dns ? tailscaleOrigin(`https://${dns}:${MOBILE_TAILSCALE_PORT}`) : null;
+    return { served: activeTailscaleOrigin(serve, target), dns: status.Self?.DNSName?.replace(/\.$/, '') };
   }
   return null;
+}
+
+/** The HTTPS origin Tailscale Serve proxies to `target` now. */
+export async function servedTailscaleOrigin(target: string): Promise<string | null> {
+  return (await readTailscale(target))?.served ?? null;
+}
+
+/** The served origin, else the one the suggested Serve command would create. */
+export async function detectTailscaleAddress(target: string): Promise<string | null> {
+  const tailscale = await readTailscale(target);
+  if (!tailscale) return null;
+  return tailscale.served ?? (tailscale.dns ? tailscaleOrigin(`https://${tailscale.dns}:${MOBILE_TAILSCALE_PORT}`) : null);
 }

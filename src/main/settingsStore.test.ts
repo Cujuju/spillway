@@ -9,6 +9,7 @@ const settingsFile = path.join(dir, 'settings.json');
 
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
+import { webAddresses } from './webAddresses';
 
 // Without OS encryption the file is plain JSON, which lets the test read it. `encrypting` stands in for Keychain, DPAPI or a keyring.
 const storage = { encrypting: false, failedDecrypts: 0 };
@@ -25,8 +26,9 @@ setHostRuntime({
   },
 });
 vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
+vi.mock('./webAddresses', () => ({ webAddresses: vi.fn() }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, setRemoteInstances } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, saveWebLink, removeWebLink, setRemoteInstances } = await import('./settingsStore');
 
 const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
 beforeEach(clearDir);
@@ -88,9 +90,28 @@ describe('secrets', () => {
     expect(await ensureWebAccessToken()).toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(first);
 
+    const { webAccessHandlers } = await import('./headlessAccess');
+    let discovered!: () => void;
+    vi.mocked(webAddresses).mockReturnValue(new Promise((resolve) => { discovered = () => resolve([]); }));
+    const { webAccess } = webAccessHandlers(() => { throw new Error('Unexpected server access'); }, () => ({ host: 'localhost', port: 0 }));
+    const reading = webAccess();
     const rotated = await rotateWebAccessToken();
+    discovered();
+    await expect(reading).resolves.toMatchObject({ token: first });
+    await expect(webAccess()).resolves.toMatchObject({ token: rotated });
     expect(rotated).not.toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(rotated);
+  });
+
+  it('keeps linked Spillways through a token rotation and reload', async () => {
+    const link = { id: 'desk', name: 'Desk', linkedAt: 1, tokenHash: 'a'.repeat(64) };
+    await loadSecrets();
+    await saveWebLink(link);
+    await saveWebLink({ ...link, name: 'Renamed' });
+    await rotateWebAccessToken();
+    expect((await loadSecrets()).webLinks).toEqual([{ ...link, name: 'Renamed' }]);
+    await removeWebLink('desk');
+    expect((await loadSecrets()).webLinks).toEqual([]);
   });
 });
 
@@ -101,10 +122,11 @@ describe('linked remote instances', () => {
     storage.encrypting = true;
     await loadSecrets();
     setSettings({ general: { theme: 'dark' } });
-    await setRemoteInstances([linked]);
+    const remote = { ...linked, pending: 'pending-remote-token' };
+    await setRemoteInstances([remote]);
     expect(readFileSync(secretsFile, 'utf8').startsWith(CIPHER)).toBe(true);
     expect(readFileSync(settingsFile, 'utf8')).not.toContain(linked.token);
-    expect((await loadSecrets()).remoteInstances).toEqual([linked]);
+    expect((await loadSecrets()).remoteInstances).toEqual([remote]);
   });
 
   it('drops malformed entries and keeps the rest', async () => {

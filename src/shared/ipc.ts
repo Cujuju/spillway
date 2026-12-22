@@ -1,5 +1,6 @@
 import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
+import type { WebAccess } from './webAccess';
 import type { RemoteInstanceDraft, RemoteInstancesState, RemoteTestResult } from './remoteInstances';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
 export interface ActivityCompactionState {
@@ -147,6 +148,12 @@ export interface DesktopApi {
   testRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteTestResult>;
   /** Shows another instance (null: this app's own) and reloads the window against it. */
   selectRemoteInstance(id: string | null): Promise<void>;
+
+  /** How to reach the shown instance's web server; null when it doesn't run one. */
+  webAccess(): Promise<WebAccess | null>;
+  /** Replaces the access token and signs browsers out. Linked Spillways stay linked. */
+  rotateWebToken(): Promise<WebAccess>;
+  removeWebLink(id: string): Promise<WebAccess>;
 
   updateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<void>;

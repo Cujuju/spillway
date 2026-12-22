@@ -29,6 +29,9 @@ export function parseLinkRequest(body: unknown): WebLinkRequest | null {
   return { id, token, name: Array.from(name.trim()).slice(0, WEB_LINK_NAME_MAX).join('') || 'Spillway', code };
 }
 
-export function storedLink({ id, name, token }: WebLinkRequest): StoredWebLink {
-  return { id, name, linkedAt: Date.now(), tokenHash: hash(token).toString('hex') };
+/** Registering a link's own credential again keeps its date. */
+export function storedLink({ id, name, token }: WebLinkRequest, links: readonly StoredWebLink[]): StoredWebLink {
+  const tokenHash = hash(token).toString('hex');
+  const same = links.find((link) => link.id === id && link.tokenHash === tokenHash);
+  return { id, name, linkedAt: same?.linkedAt ?? Date.now(), tokenHash };
 }

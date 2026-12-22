@@ -89,10 +89,11 @@ describe('linking Spillways into a group', () => {
   it('keeps working links as they are when linking everything again', async () => {
     const [a, b] = [await startSpillway('a'), await startSpillway('b')];
     await a.paste(b.signInLink());
-    const before = [a.remotes(), b.remotes()];
+    const before = [a.remotes(), b.remotes(), a.links(), b.links()];
+    await new Promise((resolve) => setTimeout(resolve, 5));
     expect(await a.session.introduce(null, { name: 'a', invite: a.invite, accept: null })).toEqual([]);
     await a.paste(b.signInLink());
-    expect([a.remotes(), b.remotes()]).toEqual(before);
+    expect([a.remotes(), b.remotes(), a.links(), b.links()]).toEqual(before);
     expect([a.links().length, b.links().length]).toEqual([1, 1]);
   });
 
@@ -229,7 +230,7 @@ describe('changes while linking', () => {
     const outcome = linking.then(() => 'linked', (error: Error) => error.message);
     await hold.waiting;
     if (change === 'remove') await a.session.remove('b');
-    else await a.session.save({ id: 'b', label: 'Renamed', url: b.url, token: '' });
+    else await a.session.save({ id: 'b', label: 'Renamed', url: b.url, token: '' }, null);
     hold.release();
     expect(await outcome).toBe(change === 'remove' ? 'Not linked: it was changed or removed here meanwhile' : 'linked');
     expect(a.linkedTo()).toEqual(change === 'remove' ? [] : ['Renamed']);
@@ -238,10 +239,38 @@ describe('changes while linking', () => {
   it('refuses to add itself or an already linked Spillway by access token', async () => {
     const [a, b] = [await startSpillway('a'), await startSpillway('b')];
     await a.paste(b.signInLink());
-    const add = (target: typeof a) => a.session.save({ id: null, label: 'Again', url: target.url.replace('127.0.0.1', 'localhost'), token: target.token() });
+    const add = (target: typeof a) => a.session.save({ id: null, label: 'Again', url: target.url.replace('127.0.0.1', 'localhost'), token: target.token() }, null);
     await expect(add(b)).rejects.toThrow('already linked as “b”');
     await expect(add(a)).rejects.toThrow('That is this Spillway');
     expect(a.linkedTo()).toEqual(['b']);
+  });
+
+  it.each(['a new entry', 'a corrected token', 'the shown entry moved to another machine'])('links the others too when saving %s', async (kind) => {
+    const [a, b, c, old] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('c'), await startSpillway('old')];
+    await a.paste(b.signInLink());
+    const self = { name: 'a', invite: a.invite, accept: null };
+    let id: string | null = null;
+    if (kind === 'a corrected token') {
+      const wrong = await a.session.save({ id: null, label: 'c', url: c.url, token: 'wrong' }, self);
+      expect(wrong).toEqual({ id: expect.any(String), outcome: 'unlinked', problems: [] });
+      id = wrong.id;
+    }
+    if (kind.startsWith('the shown')) {
+      id = (await a.session.save({ id: null, label: 'old', url: old.url, token: old.token() }, self)).id;
+      a.session.select(id);
+    }
+    expect(await a.session.save({ id, label: 'c', url: c.url, token: c.token() }, self)).toEqual({ id: id ?? expect.any(String), outcome: 'linked', problems: [] });
+    expect(b.linkedTo()).toEqual(expect.arrayContaining(['a', 'c']));
+    expect(c.linkedTo()).toEqual(['a', 'b']);
+  });
+
+  it('introduces nobody when only the name changes', async () => {
+    const [a, b, c] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('c')];
+    await a.session.accept((await b.invite())!);
+    await a.session.accept((await c.invite())!);
+    const { id } = a.remotes()[0]!;
+    expect(await a.session.save({ id, label: 'Renamed', url: b.url, token: '' }, { name: 'a', invite: a.invite, accept: null })).toEqual({ id, outcome: 'saved', problems: [] });
+    expect([b.linkedTo(), c.linkedTo()]).toEqual([[], []]);
   });
 
   it('says when a computer cannot be controlled by the others', async () => {
@@ -405,7 +434,7 @@ describe('one entry per Spillway', () => {
     await a.paste(b.signInLink());
     const target = name === 'a' ? a : b;
     const links = target.links().length;
-    await a.session.save({ id: null, label: 'Later', url: target.url.replace('127.0.0.1', 'localhost'), token: target.token() });
+    await a.session.save({ id: null, label: 'Later', url: target.url.replace('127.0.0.1', 'localhost'), token: target.token() }, null);
     online = true;
     a.session.start();
     const message = name === 'a' ? 'That is this Spillway' : 'already linked as “b”';
@@ -421,7 +450,7 @@ describe('one entry per Spillway', () => {
     const [a, b] = [await startSpillway('a'), await startSpillway('b')];
     const invite = (await b.invite())!;
     await Promise.allSettled([
-      a.session.save({ id: null, label: 'Token', url: b.url.replace('127.0.0.1', 'localhost'), token: b.token() }),
+      a.session.save({ id: null, label: 'Token', url: b.url.replace('127.0.0.1', 'localhost'), token: b.token() }, null),
       a.session.accept(invite),
     ]);
     expect(a.remotes()).toMatchObject([{ instance: b.id, linked: true }]);

@@ -10,6 +10,7 @@ import { desktopMachineName } from './mobilePairing';
 import { previewNotice } from './notifier';
 import { PROXY_EXE_NAME } from './paths';
 import { requestQuit } from './quit';
+import type { GroupMember } from './remoteGroup';
 import { remoteSession } from './remoteService';
 import { createRpcHandlers, credentialName, OPEN_PATHS, type UiHandlers } from './rpcHandlers';
 import { setAppTrayTooltip, syncLimitTrays, taskbarDark } from './tray';
@@ -20,11 +21,13 @@ import { isQuitting, mainWindow } from './window';
 export { quotaContext } from './ipcActivity';
 export { requestedStorageDestination } from './ipcStorage';
 
-const introduceInstances = (id: string | null) => remoteSession.introduce(id, {
+/** This app when introducing. It already holds a link to each of the others. */
+const self = (): GroupMember => ({
   name: desktopMachineName(),
   invite: () => webService.handlers.webInvite(),
   accept: null,
 });
+const introduceInstances = (id: string | null) => remoteSession.introduce(id, self());
 
 const uiHandlers: UiHandlers = {
   pickProxyExecutable: async () => {
@@ -98,7 +101,7 @@ const uiHandlers: UiHandlers = {
   // Quitting stops the proxy (before-quit) before the update replaces its binary.
   installUpdate: () => updates.quitAndInstall(),
   remoteInstances: () => remoteSession.state(),
-  saveRemoteInstance: (draft) => remoteSession.save(draft),
+  saveRemoteInstance: (draft) => remoteSession.save(draft, self()),
   removeRemoteInstance: (id) => remoteSession.remove(id),
   testRemoteInstance: (draft) => remoteSession.test(draft),
   selectRemoteInstance: (id) => remoteSession.select(id),

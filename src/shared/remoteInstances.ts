@@ -33,6 +33,13 @@ export interface RemoteLinkResult {
   problems: string[];
 }
 
+/** `saved`: only its name changed. `unlinked`: it links when it next answers. `problems`: as in RemoteLinkResult, after a new link. */
+export interface RemoteSaveResult {
+  id: string;
+  outcome: 'linked' | 'saved' | 'unlinked';
+  problems: string[];
+}
+
 export interface RemoteTestResult {
   connection: RemoteConnection;
   message: string;
@@ -47,11 +54,6 @@ export function normalizeRemoteUrl(raw: string): string {
   if (parsed.username || parsed.password) throw new Error('Leave the login out of the address; use the access token');
   if (parsed.search || parsed.hash) throw new Error('Remove the query or fragment from the address');
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
-}
-
-/** Whether saving `draft` over the entry `saved` can make a new link, not just rename it. */
-export function connectsAnew(draft: RemoteInstanceDraft, saved: Pick<RemoteInstanceInfo, 'url' | 'linked'> | undefined): boolean {
-  return !saved?.linked || draft.token.trim() !== '' || normalizeRemoteUrl(draft.url) !== saved.url;
 }
 
 export function normalizeRemoteLabel(raw: string): string {

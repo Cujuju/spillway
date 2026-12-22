@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EVENTS, INVOKE } from '@shared/ipcChannels';
 import {
   normalizeRemoteLabel, normalizeRemoteUrl,
-  type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteTestResult,
+  type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteSaveResult, type RemoteTestResult,
 } from '@shared/remoteInstances';
 import type { WebInvite } from '@shared/webAccess';
 import { introduce, type GroupMember } from './remoteGroup';
@@ -136,6 +136,34 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     return { url, token };
   }
 
+  /** Links the instances here, and this app when `self` is given, to each other: all, or only `id` with the rest. */
+  async function introduceEntries(id: string | null, self: GroupMember | null): Promise<string[]> {
+    const problems: string[] = [];
+    const members = new Map<string, GroupMember>();
+    const seen = new Set([options.instanceId()]);
+    await Promise.all(options.store.list().map(async (target) => {
+      const { connection, message, instance } = await probeRemote(options.fetch, target);
+      if (connection !== 'online') return void problems.push(`${target.label}: ${message}`);
+      if (!instance) return void problems.push(`${target.label} needs an update before it can join the others`);
+      if (seen.has(instance.id)) return;
+      seen.add(instance.id);
+      // The credential may be replaced meanwhile, but only at the address probed here.
+      const call = async (method: Method, args: unknown[]) => {
+        const current = find(target.id);
+        if (current?.url !== target.url) throw new Error(CHANGED_ERROR);
+        return remoteRpc(options.fetch, current, method, args);
+      };
+      members.set(target.id, {
+        name: target.label,
+        invite: () => call('webInvite', []) as Promise<WebInvite | null>,
+        accept: instance.linksOthers ? (invite) => call('acceptInvite', [invite]) : null,
+      });
+    }));
+    const joining = id === null ? undefined : members.get(id);
+    if (id !== null && !joining) return problems;
+    return [...problems, ...await introduce([...(self ? [self] : []), ...members.values()], joining)];
+  }
+
   return {
     /** The generation a page loading now is bound to. */
     generation: () => generation,
@@ -166,7 +194,8 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       if (target && method === 'rotateWebToken') return rotateToken(target, method, args);
       return target ? remoteRpc(options.fetch, target, method, args) : Promise.reject(new Error('The shown instance was removed'));
     },
-    async save(draft: RemoteInstanceDraft): Promise<RemoteInstancesState> {
+    /** A new link is introduced to the others from here: saving the shown instance reloads the page that asked. */
+    async save(draft: RemoteInstanceDraft, self: GroupMember | null): Promise<RemoteSaveResult> {
       const existing = draft.id === null ? undefined : find(draft.id);
       if (draft.id !== null && !existing) throw new Error(REMOVED_ERROR);
       const target = targetFor(draft);
@@ -175,7 +204,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
         // A rename keeps whatever credential is saved by then; a claim may have just replaced it.
         await links.update((list) => list.map((r) => (r.id === existing.id ? { ...r, label } : r)));
         publish();
-        return state();
+        return { id: existing.id, outcome: existing.linked ? 'saved' : 'unlinked', problems: [] };
       }
       const next: StoredRemoteInstance = { id: existing?.id ?? randomUUID(), label, ...target };
       const answer = await links.connect(next, !existing);
@@ -183,7 +212,9 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       if (next.id === activeId) show(next.id);
       else publish();
       await probe(next, Promise.resolve(answer));
-      return state();
+      const { id } = next;
+      if (!find(id)?.linked) return { id, outcome: 'unlinked', problems: [] };
+      return { id, outcome: 'linked', problems: await introduceEntries(id, self) };
     },
     async remove(id: string): Promise<RemoteInstancesState> {
       await links.update((list) => list.filter((r) => r.id !== id));
@@ -198,33 +229,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       try { return await links.accept(invite); }
       finally { publish(); }
     },
-    /** Links the instances here, and this app when `self` is given, to each other: all, or only `id` with the rest. */
-    async introduce(id: string | null, self: GroupMember | null): Promise<string[]> {
-      const problems: string[] = [];
-      const members = new Map<string, GroupMember>();
-      const seen = new Set([options.instanceId()]);
-      await Promise.all(options.store.list().map(async (target) => {
-        const { connection, message, instance } = await probeRemote(options.fetch, target);
-        if (connection !== 'online') return void problems.push(`${target.label}: ${message}`);
-        if (!instance) return void problems.push(`${target.label} needs an update before it can join the others`);
-        if (seen.has(instance.id)) return;
-        seen.add(instance.id);
-        // The credential may be replaced meanwhile, but only at the address probed here.
-        const call = async (method: Method, args: unknown[]) => {
-          const current = find(target.id);
-          if (current?.url !== target.url) throw new Error(CHANGED_ERROR);
-          return remoteRpc(options.fetch, current, method, args);
-        };
-        members.set(target.id, {
-          name: target.label,
-          invite: () => call('webInvite', []) as Promise<WebInvite | null>,
-          accept: instance.linksOthers ? (invite) => call('acceptInvite', [invite]) : null,
-        });
-      }));
-      const joining = id === null ? undefined : members.get(id);
-      if (id !== null && !joining) return problems;
-      return [...problems, ...await introduce([...(self ? [self] : []), ...members.values()], joining)];
-    },
+    introduce: introduceEntries,
     select(id: string | null): void {
       if (id !== null && !find(id)) throw new Error(REMOVED_ERROR);
       show(id);

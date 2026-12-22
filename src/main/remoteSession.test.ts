@@ -250,16 +250,16 @@ describe('linking instances', () => {
   it('validates drafts, keeps a saved token on edit, and never exposes tokens', async () => {
     const a = await startInstance('a', 'token-a');
     const { session, store } = startSession([]);
-    await expect(session.save({ id: null, label: 'a', url: 'ftp://host', token: 't' })).rejects.toThrow('http');
-    await expect(session.save({ id: null, label: 'a', url: a.stored.url, token: ' ' })).rejects.toThrow('access token');
-    const added = await session.save({ id: null, label: ' Debian ', url: `${a.stored.url}/`, token: 'token-a' });
+    await expect(session.save({ id: null, label: 'a', url: 'ftp://host', token: 't' }, null)).rejects.toThrow('http');
+    await expect(session.save({ id: null, label: 'a', url: a.stored.url, token: ' ' }, null)).rejects.toThrow('access token');
+    const { id, outcome } = await session.save({ id: null, label: ' Debian ', url: `${a.stored.url}/`, token: 'token-a' }, null);
+    expect(outcome).toBe('linked');
     expect(store.list()[0]!.linked).toBe(true);
-    expect(added.instances[0]).toMatchObject({ linked: true });
-    const id = added.instances[0]!.id;
+    expect(session.state().instances[0]).toMatchObject({ id, linked: true });
     expect(store.save.mock.calls[0]![0]).toEqual([{ id, label: 'Debian', url: a.stored.url, token: 'token-a' }]);
     await waitLinked(store, id);
     const credential = store.list()[0]!.token;
-    await session.save({ id, label: 'Renamed', url: a.stored.url, token: '' });
+    await session.save({ id, label: 'Renamed', url: a.stored.url, token: '' }, null);
     expect(store.list()[0]).toEqual({ id, label: 'Renamed', url: a.stored.url, token: credential, linked: true });
     expect(JSON.stringify(session.state())).not.toContain(credential);
     await vi.waitFor(() => expect(connection(session, id)).toBe('online'));
@@ -271,7 +271,7 @@ describe('linking instances', () => {
     const { session, store } = startSession([a.stored]);
     const moved = { id: 'a', label: 'a', url: other.stored.url, token: '' };
     await expect(session.test(moved)).rejects.toThrow('new address');
-    await expect(session.save(moved)).rejects.toThrow('new address');
+    await expect(session.save(moved, null)).rejects.toThrow('new address');
     expect(other.calls).toEqual([]);
     expect(store.list()).toEqual([a.stored]);
   });
@@ -281,7 +281,7 @@ describe('linking instances', () => {
     const { session, reload } = startSession([a.stored]);
     session.select('a');
     await waitOnline(session, 'a');
-    await session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' });
+    await session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' }, null);
     expect(session.state().instances[0]).toMatchObject({ label: 'Renamed', connection: 'online' });
     expect(reload).toHaveBeenCalledOnce();
   });

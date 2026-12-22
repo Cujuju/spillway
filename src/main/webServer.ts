@@ -255,7 +255,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       if (!request) return sendJson(res, 400, { error: { message: 'Invalid link request' } });
       if (caller.link !== null && caller.link !== request.id) return sendJson(res, 403, { error: { message: 'Forbidden' } });
     }
-    await options.links.save(storedLink(request));
+    await options.links.save(storedLink(request, options.links.list()));
     sendJson(res, 200, { linked: true });
   }
 

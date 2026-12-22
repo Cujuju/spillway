@@ -1,7 +1,7 @@
 import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 import type { WebAccess, WebInvite } from './webAccess';
-import type { RemoteInstanceDraft, RemoteInstancesState, RemoteLinkResult, RemoteTestResult } from './remoteInstances';
+import type { RemoteInstanceDraft, RemoteInstancesState, RemoteLinkResult, RemoteSaveResult, RemoteTestResult } from './remoteInstances';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
 export interface ActivityCompactionState {
   state: 'idle' | 'compacting' | 'done' | 'skipped' | 'failed';
@@ -143,7 +143,8 @@ export interface DesktopApi {
 
   /** Linked Spillway instances and which one this window shows; always answered by this app. */
   remoteInstances(): Promise<RemoteInstancesState>;
-  saveRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteInstancesState>;
+  /** A new link is then linked with the others here, as linkInstance does. */
+  saveRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteSaveResult>;
   removeRemoteInstance(id: string): Promise<RemoteInstancesState>;
   testRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteTestResult>;
   /** Shows another instance (null: this app's own) and reloads the window against it. */

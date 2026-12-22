@@ -96,6 +96,17 @@ describe('linking Spillways into a group', () => {
     expect([a.links().length, b.links().length]).toEqual([1, 1]);
   });
 
+  it('spends the code of a sign-in link pasted for a Spillway that is already linked', async () => {
+    const [a, b, other] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('other')];
+    await a.paste(b.signInLink());
+    const before = a.remotes();
+    const link = b.signInLink();
+    await a.paste(link);
+    expect(a.remotes()).toEqual(before);
+    expect(await a.answers()).toEqual({ b: 'b' });
+    await expect(other.session.accept(parseWebLoginUrl(link)!)).rejects.toThrow('expired or was already used');
+  });
+
   it('replaces a link the other side removed, keeping its name', async () => {
     const [a, b] = [await startSpillway('a'), await startSpillway('b')];
     await a.paste(b.signInLink());

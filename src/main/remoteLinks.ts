@@ -161,8 +161,12 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
 
   /** Only the new credential goes to the invite's address: a saved one stays with the address it was saved for. */
   async function linkEntry(id: string, saved: StoredRemoteInstance | undefined, to: { url: string; code: string; instance: string }): Promise<StoredRemoteInstance> {
-    if (saved?.linked && saved.instance === to.instance && (await probeRemote(options.fetch, saved)).connection === 'online') return saved;
     const { url, code, instance } = to;
+    if (saved?.linked && saved.instance === instance && (await probeRemote(options.fetch, saved)).connection === 'online') {
+      // Spends the code, which would otherwise still sign anyone in. Registering the same credential again changes nothing.
+      await linkWithCode(options.fetch, saved.url, { id, name: options.machineName(), token: saved.token, code });
+      return saved;
+    }
     const token = saved?.pending && (saved.pendingUrl ?? saved.url) === url ? saved.pending : newCredential();
     const isPending = (r: StoredRemoteInstance) => r.id === id && r.url === saved?.url && r.pending === token;
     // Kept until confirmed: if only the reply is lost, the saved credential no longer works there.

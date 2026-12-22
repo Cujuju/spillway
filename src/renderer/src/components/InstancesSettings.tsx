@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
-import { normalizeRemoteUrl, REMOTE_LABEL_MAX, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
+import { connectsAnew, normalizeRemoteUrl, REMOTE_LABEL_MAX, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
 import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
 import { settings, updateSettings } from '../store';
 import { Dialog, SettingRow, SettingsGroup, Toggle } from './ui';
@@ -64,12 +64,14 @@ function LinkedInstances() {
     else setError(result.message);
   });
   const save = (d: RemoteInstanceDraft) => action(async () => {
+    const before = instances().instances.find((i) => i.id === d.id);
     const { instances: saved } = await window.api.saveRemoteInstance(d);
     setDraft(null);
     const instance = d.id ? saved.find((i) => i.id === d.id) : saved.findLast((i) => i.url === normalizeRemoteUrl(d.url));
     if (!instance?.linked) return void setSavedId(instance?.id ?? null);
-    if (!d.id) setProblems(await window.api.introduceInstances(instance.id));
-    setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
+    if (!connectsAnew(d, before)) return void setMessage('Instance saved.');
+    setProblems(await window.api.introduceInstances(instance.id));
+    setMessage('Instance linked.');
   });
   const linkInstance = (pasted: string) => action(async () => {
     const result = await window.api.linkInstance(pasted);

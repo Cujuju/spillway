@@ -49,6 +49,11 @@ export function normalizeRemoteUrl(raw: string): string {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 
+/** Whether saving `draft` over the entry `saved` can make a new link, not just rename it. */
+export function connectsAnew(draft: RemoteInstanceDraft, saved: Pick<RemoteInstanceInfo, 'url' | 'linked'> | undefined): boolean {
+  return !saved?.linked || draft.token.trim() !== '' || normalizeRemoteUrl(draft.url) !== saved.url;
+}
+
 export function normalizeRemoteLabel(raw: string): string {
   const label = raw.trim();
   if (!label) throw new Error('Enter a name');

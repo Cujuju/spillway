@@ -277,7 +277,7 @@ export interface ClientSetupResult {
   restart: ClientProcess[] | null;
 }
 
-/** Update progress, shown under Settings → Updates. Only headless instances report `installing`; `from` is the version still running. */
+/** Update progress, shown under Settings → Updates. `installing`: it restarts into the update by itself; `from` is the version still running. */
 export type UpdateStatus = ToolkitUpdateStatus | { state: 'installing'; from: string; version: string; nightly: boolean };
 
 export * from './activityTypes';

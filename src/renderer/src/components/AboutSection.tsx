@@ -24,13 +24,6 @@ function CreditGroup(props: { title: string; credits: readonly Credit[] }) {
       <For each={props.credits}>
         {(c) => (
           <SettingRow label={c.name} help={c.role}>
-            <Show when={c.sponsorUrl}>
-              {(url) => (
-                <button type="button" class="btn" title={url()} onClick={() => void window.api.openExternal(url())}>
-                  <span aria-hidden="true">❤️</span> Sponsor
-                </button>
-              )}
-            </Show>
             <LinkButton url={c.url} />
           </SettingRow>
         )}

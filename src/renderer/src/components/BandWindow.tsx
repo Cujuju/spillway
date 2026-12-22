@@ -81,7 +81,7 @@ export function BandWindow(props: { reading: WindowReading; line: number; chartI
 /** A pool line the account lacks: its label alone, so the pool figure beside it says which window it is. */
 export function MissingWindow(props: { label: string; line: number; chartId: string; charted: boolean; onLine: (id: string) => void }) {
   return (
-    <span class="band-window missing" style={{ '--line': props.line }}>
+    <span class="band-window" style={{ '--line': props.line }}>
       <LineLabel label={props.label} chartId={props.chartId} charted={props.charted} onLine={props.onLine} />
     </span>
   );

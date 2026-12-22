@@ -276,8 +276,7 @@
 .band-limited {
   color: var(--color-red-light);
 }
-.band-window.empty .w-cell,
-.band-window.missing .w-cell {
+.band-window.empty .w-cell {
   opacity: var(--opacity-dim);
 }
 .pace-mark {

@@ -28,10 +28,11 @@ export async function linkInstance(link: string): Promise<RemoteLinkResult> {
   return { label, problems: await introduceInstances(id) };
 }
 
-/** The phone gives up on a slow reply, so linking the others carries on here past the deadline. */
+/** The phone gives up on a slow reply, so linking the others carries on here past the deadline, which the link itself counts towards. */
 export async function linkInstanceForPhone(link: string): Promise<MobileLinkResult> {
+  const deadline = delay(MOBILE_INPUT_DEADLINE_MS, null, { ref: false });
   const { id, label } = await accept(link);
   const others = introduceInstances(id);
   others.catch((error: unknown) => console.error('[remote] could not link the others:', error));
-  return { label, problems: await Promise.race([others, delay(MOBILE_INPUT_DEADLINE_MS, null, { ref: false })]) };
+  return { label, problems: await Promise.race([others, deadline]) };
 }

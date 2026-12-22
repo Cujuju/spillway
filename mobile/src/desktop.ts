@@ -19,6 +19,8 @@ type Chrome = {
   accent: string;
   background: string;
   editing: 'true' | 'false';
+  /** A link form is open: the iPhone app keeps this page until Settings closes. Older apps ignore it. */
+  form: 'true' | 'false';
   refresh: 'hidden' | 'ready' | 'busy';
 };
 

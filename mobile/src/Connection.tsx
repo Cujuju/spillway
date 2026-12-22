@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, type JSX } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import type { MobileTransport } from '@shared/mobileCompanion';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
@@ -47,8 +47,10 @@ function DesktopDetails(props: { id: string; name: string; transport: MobileDesk
 }
 
 /** Adds another computer to this desktop's group, from the sign-in link that computer shows. */
-function LinkForm(props: { id: string; busy: boolean; canScan: boolean; onEditing: (editing: boolean) => void; onLink: (link: string | null) => Promise<boolean> }) {
+function LinkForm(props: { id: string; busy: boolean; canScan: boolean; onEditing: (editing: boolean) => void; onForm: (open: boolean) => void; onLink: (link: string | null) => Promise<boolean> }) {
   const [open, setOpen] = createSignal(false);
+  createEffect(() => props.onForm(open()));
+  onCleanup(() => props.onForm(false));
   const [link, setLink] = createSignal('');
   async function submit(value: string | null): Promise<void> {
     if (!await props.onLink(value)) return;
@@ -84,6 +86,8 @@ export function Connection(props: {
   error: string;
   notice: string;
   onEditing: (editing: boolean) => void;
+  /** A link form opened or closed. */
+  onForm: (open: boolean) => void;
   /** A null code scans a QR code. Resolves true once paired. */
   onPair: (code: string | null) => Promise<boolean>;
   onConfirmLink: (id: string) => void;
@@ -235,7 +239,7 @@ export function Connection(props: {
                   </Show>
                   <Show when={expanded() === desktop.id && desktop.details}>{(details) => (
                     <DesktopDetails id={`desktop-details-${desktop.id}`} name={desktop.name} transport={desktop.transport} local={desktop.local} details={details()} now={props.now}>
-                      <LinkForm id={desktop.id} busy={props.busy} canScan={props.canScan} onEditing={props.onEditing} onLink={(link) => props.onLink(desktop, link)} />
+                      <LinkForm id={desktop.id} busy={props.busy} canScan={props.canScan} onEditing={props.onEditing} onForm={props.onForm} onLink={(link) => props.onLink(desktop, link)} />
                     </DesktopDetails>
                   )}</Show>
                 </li>

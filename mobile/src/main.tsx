@@ -41,6 +41,7 @@ function App() {
   const [connectionError, setConnectionError] = createSignal('');
   const [connectionNotice, setConnectionNotice] = createSignal('');
   const [editing, setEditing] = createSignal(false);
+  const [formOpen, setFormOpen] = createSignal(false);
   const [canScan, setCanScan] = createSignal(false);
   const [pendingLink, setPendingLink] = createSignal<MobilePendingPairing | null>(null);
   const colorScheme = matchMedia('(prefers-color-scheme: dark)');
@@ -87,6 +88,7 @@ function App() {
       // Settings renders its own large title; keep native UINavigationBar hidden on older iOS builds.
       subpage: tab() === 'connection' ? 'true' : 'false',
       editing: editing() || sheet() ? 'true' : 'false',
+      form: formOpen() ? 'true' : 'false',
       refresh: paired() && tab() !== 'connection' ? loading() ? 'busy' : 'ready' : 'hidden',
     }).catch(() => undefined);
   });
@@ -282,7 +284,7 @@ function App() {
     <div class="page settings-page">
       <header class="settings-header"><h1>Settings</h1></header>
       <div class="settings-index">
-        <Connection list={list()} now={listedAt()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} notice={connectionNotice()} onLink={link} onEditing={setEditing}
+        <Connection list={list()} now={listedAt()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} notice={connectionNotice()} onLink={link} onEditing={setEditing} onForm={setFormOpen}
           onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
           onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
         <Show when={paired() && snapshot()}>

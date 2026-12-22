@@ -21,9 +21,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var activeID: UUID?
     private enum DesktopResult { case success, rejected, unreachable }
     private var results: [UUID: DesktopResult] = [:]
-    /// Keeps the shown page until Settings closes: the bundled one while pairing, or any whose link form was opened.
-    private var holdPage = false
-    var holdsPage: Bool { holdPage }
+    /// Keeps the bundled page while pairing.
+    private var holdBundled = false
+    /// Keeps the shown page, whichever it is, from when its link form opens until Settings closes.
+    private var holdForm = false
+    var holdsPage: Bool { holdBundled || holdForm }
     private var startPairing = false
     private var visitedConnection = false
     private struct PendingLink {
@@ -84,7 +86,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         let code = url.absoluteString
         guard code != pendingLink?.code, code != inFlightPairingCode else { return }
         pendingLink = PendingLink(id: UUID(), code: code, pairing: pairing)
-        holdPage = true
+        holdBundled = true
         if bundledPage == nil || page != bundledPage { startPairing = true }
         if bundledPage != nil && page != bundledPage {
             visitedConnection = false
@@ -111,11 +113,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 self.controller?.desktopUIReady()
                 if body["tab"] == "connection" {
                     visitedConnection = true
-                    if body["form"] == "true" { holdPage = true }
-                }
-                if holdPage && visitedConnection && !startPairing && pendingLink == nil && inFlightPairingCode == nil && body["tab"] != "connection" {
-                    holdPage = false
-                    if let activeID, let active = try? PairingStore.desktop(activeID) {
+                    if body["form"] == "true" { holdForm = true }
+                } else if holdsPage {
+                    holdForm = false
+                    if visitedConnection && !startPairing && pendingLink == nil && inFlightPairingCode == nil { holdBundled = false }
+                    if !holdsPage, let activeID, let active = try? PairingStore.desktop(activeID) {
                         self.controller?.loadDesktopUI(active)
                     }
                 }
@@ -153,7 +155,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 pendingLink = nil
                 startPairing = false
                 visitedConnection = false
-                holdPage = false
+                holdBundled = false
                 if let activeID, let active = try PairingStore.desktop(activeID) {
                     self.controller?.loadDesktopUI(active)
                 }
@@ -169,7 +171,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             case "addDesktop":
                 if page != bundledPage {
                     startPairing = true
-                    holdPage = true
+                    holdBundled = true
                     visitedConnection = false
                     self.controller?.loadBundledUI()
                 }
@@ -287,7 +289,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     }
 
     private func finishPairing(_ desktop: PairedDesktop, payload: String) throws {
-        holdPage = pendingLink != nil
+        holdBundled = pendingLink != nil
         startPairing = false
         visitedConnection = false
         let desktops = try PairingStore.load()
@@ -578,7 +580,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
     func canLoadDesktopUI(_ desktop: PairedDesktop) -> Bool {
         (page == bundledPage || (page != nil && page == unverifiedPage))
-            && !holdPage && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
+            && !holdsPage && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
     }
 
     /// The snapshot's LAN route (`MobileSnapshot.lan`); nil when the desktop has none or the snapshot predates LAN routes.

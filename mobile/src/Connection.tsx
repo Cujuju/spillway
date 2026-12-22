@@ -23,7 +23,7 @@ const failureLabel = (failure: MobileDesktopFailure) =>
   failure.kind === 'status' ? `Desktop error ${failure.status ?? ''}`.trim() : FAILURE_LABEL[failure.kind] ?? 'Failed';
 
 /** Identifies the Spillway instance behind a pairing and why it last failed; shown while unreachable, from the iPhone's record. */
-function DesktopDetails(props: { id: string; name: string; transport: MobileDesktop['transport']; local?: boolean; details: MobileDesktopDetails; children: JSX.Element }) {
+function DesktopDetails(props: { id: string; name: string; transport: MobileDesktop['transport']; local?: boolean; details: MobileDesktopDetails; now: number; children: JSX.Element }) {
   const about = () => props.details.about;
   return (
     <div id={props.id} class="desktop-details-panel">
@@ -34,9 +34,9 @@ function DesktopDetails(props: { id: string; name: string; transport: MobileDesk
           <Show when={info().machine && info().machine !== props.name}><div><dt>Computer</dt><dd>{info().machine}</dd></div></Show>
         </>}</Show>
         <div><dt>Connection</dt><dd>{props.local ? `${LOCAL_LABEL}, then ` : ''}{TRANSPORT_LABEL[props.transport]}{props.details.address ? ` · ${props.details.address}` : ''}</dd></div>
-        <div><dt>Last reached</dt><dd>{props.details.reachedAt ? timeAgo(Date.now() - props.details.reachedAt) : 'Not yet'}</dd></div>
+        <div><dt>Last reached</dt><dd>{props.details.reachedAt ? timeAgo(props.now - props.details.reachedAt) : 'Not yet'}</dd></div>
         <Show when={props.details.failure}>{(failure) => (
-          <div><dt>Last error</dt><dd>{failureLabel(failure())} · {timeAgo(Date.now() - failure().at)}</dd></div>
+          <div><dt>Last error</dt><dd>{failureLabel(failure())} · {timeAgo(props.now - failure().at)}</dd></div>
         )}</Show>
         <Show when={about()?.pairedAt}>{(at) => <div><dt>Paired</dt><dd>{dateTime(at())}</dd></div>}</Show>
       </dl>
@@ -76,6 +76,8 @@ function LinkForm(props: { id: string; busy: boolean; canScan: boolean; onEditin
 
 export function Connection(props: {
   list: MobileDesktops | undefined;
+  /** When `list` was read, for its relative times. */
+  now: number;
   pendingLink: MobilePendingPairing | null;
   busy: boolean;
   canScan: boolean;
@@ -232,7 +234,7 @@ export function Connection(props: {
                     </div>
                   </Show>
                   <Show when={expanded() === desktop.id && desktop.details}>{(details) => (
-                    <DesktopDetails id={`desktop-details-${desktop.id}`} name={desktop.name} transport={desktop.transport} local={desktop.local} details={details()}>
+                    <DesktopDetails id={`desktop-details-${desktop.id}`} name={desktop.name} transport={desktop.transport} local={desktop.local} details={details()} now={props.now}>
                       <LinkForm id={desktop.id} busy={props.busy} canScan={props.canScan} onEditing={props.onEditing} onLink={(link) => props.onLink(desktop, link)} />
                     </DesktopDetails>
                   )}</Show>

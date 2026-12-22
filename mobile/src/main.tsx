@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { MOBILE_DEFAULT_RANGE, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 import { EMPTY_DISPLAY_ORDER, quotaActivityContent, type MobileDisplayOrder } from '@shared/mobileQuotaActivity';
 import { resolveTheme } from '@shared/themes';
+import { createReconciled } from '@/lib/reconciled';
 import { paintTheme } from '@/lib/theme';
 import { ActivityToolbar, filterBuckets, FilterSheet, NO_FILTER, type ActivityFilter } from './ActivityFilters';
 import { Connection } from './Connection';
@@ -26,7 +27,10 @@ function App() {
   const liveActivity = createLiveActivity();
   const [subpage, setSubpage] = createSignal<SettingsSubpage>('none');
   const [displayOrder, setDisplayOrder] = createSignal<MobileDisplayOrder>(EMPTY_DISPLAY_ORDER);
-  const [list, setList] = createSignal<MobileDesktops>();
+  // Reconciled by id, so a refresh keeps a desktop's open form, its text and the keyboard.
+  const [list, setList] = createReconciled<MobileDesktops | undefined>(undefined);
+  const [listedAt, setListedAt] = createSignal(Date.now());
+  const updateList = (next: MobileDesktops) => { setList(next); setListedAt(Date.now()); };
   const paired = () => (list()?.desktops.length ?? 0) > 0;
   const [snapshot, setSnapshot] = createSignal<MobileSnapshot>();
   const [range, setRange] = createSignal<MobileRange>(MOBILE_DEFAULT_RANGE);
@@ -90,7 +94,7 @@ function App() {
   async function loadDesktops(): Promise<MobileDesktops | undefined> {
     try {
       const value = await desktop.desktops();
-      setList(value);
+      updateList(value);
       if (value.startPairing) open('connection');
       return value;
     } catch (error) {
@@ -229,7 +233,7 @@ function App() {
     return done;
   }
 
-  const reorder = (ids: string[]) => act(async () => { setList(await desktop.reorder(ids)); });
+  const reorder = (ids: string[]) => act(async () => { updateList(await desktop.reorder(ids)); });
   const addDesktop = () => act(async () => { await desktop.addDesktop(); });
 
   /** A page swap (bundled → desktop-served) starts with the previous page's view, not a blank one. */
@@ -278,7 +282,7 @@ function App() {
     <div class="page settings-page">
       <header class="settings-header"><h1>Settings</h1></header>
       <div class="settings-index">
-        <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} notice={connectionNotice()} onLink={link} onEditing={setEditing}
+        <Connection list={list()} now={listedAt()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} notice={connectionNotice()} onLink={link} onEditing={setEditing}
           onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
           onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
         <Show when={paired() && snapshot()}>

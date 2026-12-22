@@ -19,6 +19,12 @@ export const MOBILE_INPUT_DEADLINE_MS = MOBILE_REQUEST_TIMEOUT_MS / 3;
 export const MOBILE_RESET_CREDIT_PATH = '/v1/reset-credit';
 export interface MobileResetCreditRequest { desktopId: string; accountId: string; grantId?: string }
 export type MobileResetCreditReply = { outcome: ResetCreditOutcome } | { error: string };
+export const MOBILE_LINK_PATH = '/v1/link';
+/** A sign-in link from the Spillway to add, for the desktop that receives it. */
+export interface MobileLinkRequest { link: string }
+/** `problems`: machines it couldn't be linked to; null while the desktop is still linking them. */
+export interface MobileLinkResult { label: string; problems: string[] | null }
+export type MobileLinkReply = MobileLinkResult | { error: string };
 export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];
 export const MOBILE_DEFAULT_RANGE: MobileRange = '7d';

@@ -26,6 +26,7 @@ const (
 	confirmPath      = "/v1/pairing/confirm"
 	registrationPath = "/v1/live-activity"
 	resetCreditPath  = "/v1/reset-credit"
+	linkPath         = "/v1/link"
 	tunnelPort       = 8787
 	RequestTimeout   = 15 * time.Second
 	maxSnapshotBytes = 32 << 20
@@ -95,7 +96,7 @@ func companionServer(target *url.URL) *http.Server {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read := r.Method == http.MethodGet && (r.URL.Path == overviewPath || r.URL.Path == uiPath)
 		path := r.URL.RequestURI()
-		write := r.Method == http.MethodPost && (path == confirmPath || path == registrationPath || path == resetCreditPath)
+		write := r.Method == http.MethodPost && (path == confirmPath || path == registrationPath || path == resetCreditPath || path == linkPath)
 		if !read && !write {
 			http.NotFound(w, r)
 			return
@@ -298,6 +299,8 @@ func OperationFor(kind, argument string) (Operation, error) {
 		return post(registrationPath, argument), nil
 	case "reset-credit":
 		return post(resetCreditPath, argument), nil
+	case "link":
+		return post(linkPath, argument), nil
 	}
 	return Operation{}, errors.New("unknown request")
 }
@@ -328,6 +331,10 @@ func (t *Tunnels) RegisterActivity(ctx context.Context, address, token, payload 
 
 func (t *Tunnels) UseResetCredit(ctx context.Context, address, token, payload string) (Reply, error) {
 	return t.Do(ctx, address, token, post(resetCreditPath, payload))
+}
+
+func (t *Tunnels) Link(ctx context.Context, address, token, payload string) (Reply, error) {
+	return t.Do(ctx, address, token, post(linkPath, payload))
 }
 
 // Do sends one operation over the kept tunnel to a desktop.

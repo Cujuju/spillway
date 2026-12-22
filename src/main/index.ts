@@ -82,6 +82,7 @@ function startNormalApp(): void {
       { createMainWindow, isQuitting, mainWindow, markQuitting, onRendererCrashCap, showMainWindow, showWindowAndSend, syncWindowBackground },
       { notify, noticeOverlay, startNotices },
       { webService },
+      { linkInstanceForPhone },
     ] = await Promise.all([
       import('./appMenu'),
       import('./coreServices'),
@@ -97,6 +98,7 @@ function startNormalApp(): void {
       import('./window'),
       import('./notifier'),
       import('./webService'),
+      import('./instanceLinks'),
     ]);
     if (earlyQuit) return;
     finishSplashStep('app');
@@ -110,6 +112,7 @@ function startNormalApp(): void {
 
     const core = createCoreServices({
       emitEvent: emit,
+      linkFromPhone: linkInstanceForPhone,
       isQuitting,
       onUsageNotice: notify,
       onCaptureAlert: (alert) => {

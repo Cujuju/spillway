@@ -1,16 +1,14 @@
 import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { INVOKE, PAGE_GENERATION, SEND } from '@shared/ipc';
-import { parseWebLoginUrl } from '@shared/webAccess';
 import { activityLog } from './activityService';
 import { exportLoginFile, importLoginFiles } from './credentialFiles';
 import { diagnosticExporter } from './diagnosticService';
 import { importEvalFile, prepareEvalExportSave } from './evalService';
+import { introduceInstances, linkInstance, thisDesktop } from './instanceLinks';
 import { compactActivityStorage, moveActivityStorage, requestedStorageDestination } from './ipcStorage';
-import { desktopMachineName } from './mobilePairing';
 import { previewNotice } from './notifier';
 import { PROXY_EXE_NAME } from './paths';
 import { requestQuit } from './quit';
-import type { GroupMember } from './remoteGroup';
 import { remoteSession } from './remoteService';
 import { createRpcHandlers, credentialName, OPEN_PATHS, type UiHandlers } from './rpcHandlers';
 import { setAppTrayTooltip, syncLimitTrays, taskbarDark } from './tray';
@@ -20,14 +18,6 @@ import { webService } from './webService';
 import { isQuitting, mainWindow } from './window';
 export { quotaContext } from './ipcActivity';
 export { requestedStorageDestination } from './ipcStorage';
-
-/** This app when introducing. It already holds a link to each of the others. */
-const self = (): GroupMember => ({
-  name: desktopMachineName(),
-  invite: () => webService.handlers.webInvite(),
-  accept: null,
-});
-const introduceInstances = (id: string | null) => remoteSession.introduce(id, self());
 
 const uiHandlers: UiHandlers = {
   pickProxyExecutable: async () => {
@@ -101,16 +91,11 @@ const uiHandlers: UiHandlers = {
   // Quitting stops the proxy (before-quit) before the update replaces its binary.
   installUpdate: () => updates.quitAndInstall(),
   remoteInstances: () => remoteSession.state(),
-  saveRemoteInstance: (draft) => remoteSession.save(draft, self()),
+  saveRemoteInstance: (draft) => remoteSession.save(draft, thisDesktop()),
   removeRemoteInstance: (id) => remoteSession.remove(id),
   testRemoteInstance: (draft) => remoteSession.test(draft),
   selectRemoteInstance: (id) => remoteSession.select(id),
-  linkInstance: async (link) => {
-    const invite = parseWebLoginUrl(link);
-    if (!invite) throw new Error('Paste a sign-in link from Settings → Instances on the other Spillway');
-    const { id, label } = await remoteSession.accept(invite);
-    return { label, problems: await introduceInstances(id) };
-  },
+  linkInstance,
   introduceInstances,
   acceptInvite: (invite) => remoteSession.accept(invite).then(() => undefined),
   ...webService.handlers,

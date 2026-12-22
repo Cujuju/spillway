@@ -35,6 +35,7 @@ function App() {
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal('');
   const [connectionError, setConnectionError] = createSignal('');
+  const [connectionNotice, setConnectionNotice] = createSignal('');
   const [editing, setEditing] = createSignal(false);
   const [canScan, setCanScan] = createSignal(false);
   const [pendingLink, setPendingLink] = createSignal<MobilePendingPairing | null>(null);
@@ -135,6 +136,7 @@ function App() {
   async function act(action: () => Promise<void>): Promise<void> {
     setBusy(true);
     setConnectionError('');
+    setConnectionNotice('');
     try { await action(); }
     catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
@@ -215,6 +217,18 @@ function App() {
     setLoading(false);
   });
 
+  async function link(target: MobileDesktop, url: string | null): Promise<boolean> {
+    let done = false;
+    await act(async () => {
+      const result = await desktop.linkSpillway(target.id, url);
+      if (!result) return;
+      done = true;
+      const others = result.problems === null ? ` ${target.name} is still linking it to the others.` : result.problems.map((problem) => ` ${problem}.`).join('');
+      setConnectionNotice(`${result.label} linked to ${target.name}.${others}`);
+    });
+    return done;
+  }
+
   const reorder = (ids: string[]) => act(async () => { setList(await desktop.reorder(ids)); });
   const addDesktop = () => act(async () => { await desktop.addDesktop(); });
 
@@ -264,7 +278,7 @@ function App() {
     <div class="page settings-page">
       <header class="settings-header"><h1>Settings</h1></header>
       <div class="settings-index">
-        <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} onEditing={setEditing}
+        <Connection list={list()} pendingLink={pendingLink()} busy={busy()} canScan={canScan()} error={connectionError()} notice={connectionNotice()} onLink={link} onEditing={setEditing}
           onPair={pair} onConfirmLink={(id) => void confirmPendingLink(id)} onDismissLink={(id) => void dismissPendingLink(id)}
           onForget={(removed) => void forget(removed)} onReorder={(ids) => void reorder(ids)} onAdd={() => void addDesktop()} />
         <Show when={paired() && snapshot()}>

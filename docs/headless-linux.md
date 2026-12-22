@@ -99,7 +99,8 @@ All data and configs live under `~/.config/spillway/` (or `SPILLWAY_DATA_DIR` / 
 Headless installs verify signed `update-headless-linux-<arch>.json` manifests using the built-in Ed25519 public key and check SHA-256 before extraction.
 
 1. Open **Settings → Updates** in the web UI (choose `stable` or `nightly`).
-2. Click **Check for updates**, then **Download**, then **Restart to install**.
+2. Click **Check for updates**, then **Download**, then **Restart and install**.
 3. Spillway extracts the verified tarball into `<installRoot>/releases/v<version>`, atomically swaps `<installRoot>/current`, hands off the running `cli-proxy-api` process, and exits cleanly so `systemd` (`Restart=always`) immediately launches the new version and adopts the live proxy without dropping active requests.
+4. The Updates page shows the install, the restart, and the new version once the daemon answers again. A restart ends browser sessions, so sign in again to see the result; a linked desktop app reconnects by itself.
 
 Self-update requires the packaged `<installRoot>/releases/<version>` + `<installRoot>/current` layout created by `install.sh`.

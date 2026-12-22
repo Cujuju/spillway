@@ -1,11 +1,17 @@
+import Check from 'lucide-solid/icons/check';
+import LoaderCircle from 'lucide-solid/icons/loader-circle';
 import { createResource, createSignal, Match, onCleanup, Show, Switch } from 'solid-js';
 import { IS_DEV_BUILD } from '@shared/app';
 import type { UpdateInstallMode } from '@shared/settings';
 import type { UpdateStatus } from '@shared/types';
 import type { UpdateChannel } from '@shared/updateFeed';
 import { minuteToClock } from '@shared/windowStartSettings';
+import { activeInstance } from '../lib/instances';
+import type { RestartStep } from '../lib/restartWatch';
+import { dismissRestartStep, installAndRestart, restartStep } from '../lib/updateRestart';
 import { settings, updateSettings } from '../store';
-import { Seg, SettingRow, SettingsGroup, TimeField, Toggle } from './ui';
+import { proxyStatusText } from './ProxyState';
+import { Notice, Seg, SettingRow, SettingsGroup, TimeField, Toggle } from './ui';
 import { appLocale } from '@shared/timeFormat';
 
 type Of<K extends UpdateStatus['state']> = Extract<UpdateStatus, { state: K }>;
@@ -25,6 +31,34 @@ const INSTALL_OPTIONS: readonly { value: UpdateInstallMode; label: string; help:
 /** "0.41.3 (nightly)" for a prerelease. */
 const named = (u: { version: string; nightly: boolean }) => `${u.version}${u.nightly ? ' (nightly)' : ''}`;
 
+const ICON_PX = 15;
+const ENDED: readonly RestartStep['kind'][] = ['done', 'failed'];
+const TONES = { installing: 'info', restarting: 'info', overdue: 'warn', done: 'info', failed: 'error' } as const satisfies Record<RestartStep['kind'], string>;
+
+/** An install from this page, from the click until the instance answers again. The machine may be out of sight. */
+function RestartNotice(props: { step: RestartStep }) {
+  const name = () => activeInstance()?.label ?? 'Spillway';
+  const text = () => {
+    const s = props.step;
+    switch (s.kind) {
+      case 'installing': return `Installing version ${s.to}. ${name()} restarts when it is ready.`;
+      case 'restarting': return `${name()} is restarting to finish installing version ${s.to}. Waiting for it to come back…`;
+      case 'overdue': return `${name()} has not come back since it restarted to install version ${s.to}. Still checking; look at that machine if this stays.`;
+      case 'done': return `${name()} is back online and updated to version ${s.version}. ${proxyStatusText()}.`;
+      case 'failed': return s.message;
+    }
+  };
+  const ended = () => ENDED.includes(props.step.kind);
+  return (
+    <Notice tone={TONES[props.step.kind]} role={props.step.kind === 'failed' ? 'alert' : 'status'}>
+      <Show when={!ended()}><LoaderCircle size={ICON_PX} class="spin" /></Show>
+      <Show when={props.step.kind === 'done'}><Check size={ICON_PX} class="status-icon green" /></Show>
+      <span class="spacer">{text()}</span>
+      <Show when={ended()}><button type="button" class="btn" onClick={() => void dismissRestartStep()}>Dismiss</button></Show>
+    </Notice>
+  );
+}
+
 /** Settings → Updates: channel, automatic check and install, version, check, download and install. Main verifies every file before install. */
 export function UpdateSettings() {
   const [build] = createResource(() => window.api.appBuild());
@@ -42,8 +76,15 @@ export function UpdateSettings() {
   const installsWhen = () => ({ off: '', now: '', scheduled: ` It installs at ${minuteToClock(u().installMinute)}.`, restart: ' It installs when you quit.' })[u().autoInstall];
   const checkButton = () => <button class="btn" onClick={() => void window.api.checkForUpdates()}>Check for updates</button>;
 
+  /** The notice covers an unfinished restart; the instance's own status is out of date until then. */
+  const restarting = () => {
+    const step = restartStep();
+    return step !== null && !ENDED.includes(step.kind);
+  };
+
   return (
     <>
+      <Show when={restartStep()}>{(step) => <RestartNotice step={step()} />}</Show>
       <section class="card card-wash">
         <SettingRow label={`Version ${build()?.version ?? ''}`} help="Updates are verified against this app's signing key before they install.">
           <Switch
@@ -54,6 +95,9 @@ export function UpdateSettings() {
               </>
             }
           >
+            <Match when={restarting()}>
+              <button class="btn primary" disabled>Restart and install</button>
+            </Match>
             <Match when={when('unavailable')}>{(u) => <span class="muted">{IS_DEV_BUILD ? "The dev build does not update; it runs the repo's code." : u().reason}</span>}</Match>
             <Match when={when('checking')}>
               <span class="muted">Checking…</span>
@@ -79,7 +123,7 @@ export function UpdateSettings() {
               {(r) => (
                 <>
                   <span>Version {named(r())} is downloaded and verified.{installsWhen()}</span>
-                  <button class="btn primary" title="Stops the proxy, installs the update and reopens the app" onClick={() => void window.api.installUpdate()}>
+                  <button class="btn primary" title="Stops the proxy, installs the update and reopens the app" disabled={!build()} onClick={() => void installAndRestart(build()!.version, r().version)}>
                     Restart and install
                   </button>
                 </>

@@ -52,15 +52,7 @@ export function BandWindow(props: { reading: WindowReading; line: number; chartI
   };
   return (
     <span class="band-window" classList={{ empty: used() === null, spent: spent() }} style={{ '--line': props.line }}>
-      <span class="w-cell w-label">
-        <Show when={props.chartId} fallback={<span class="truncate">{lineLabel(w().label)}</span>}>
-          {(id) => (
-            <button type="button" class="w-label-btn truncate" aria-pressed={props.charted} aria-label={`Chart the ${w().label} window`} onClick={() => props.onLine(id())}>
-              {lineLabel(w().label)}
-            </button>
-          )}
-        </Show>
-      </span>
+      <LineLabel label={w().label} chartId={props.chartId} charted={props.charted} onLine={props.onLine} />
       <HoverTip title={w().label} rows={tipRows()} layout="contents">
         <span class="w-cell w-meter">
           <span class="limit-bar" style={{ '--quota-color': quotaColor(used(), spent()) }}>
@@ -82,6 +74,30 @@ export function BandWindow(props: { reading: WindowReading; line: number; chartI
       <span class="w-cell w-end">
         <Show when={!spent() && r().forecast}>{(f) => <Forecast forecast={f()} resetsAt={w().resetsAt} />}</Show>
       </span>
+    </span>
+  );
+}
+
+/** A pool line the account lacks: its label alone, so the pool figure beside it says which window it is. */
+export function MissingWindow(props: { label: string; line: number; chartId: string; charted: boolean; onLine: (id: string) => void }) {
+  return (
+    <span class="band-window" style={{ '--line': props.line }}>
+      <LineLabel label={props.label} chartId={props.chartId} charted={props.charted} onLine={props.onLine} />
+    </span>
+  );
+}
+
+/** A window line's short label; a button that charts the line when a chart series represents it. */
+function LineLabel(props: { label: string; chartId: string | null; charted: boolean; onLine: (id: string) => void }) {
+  return (
+    <span class="w-cell w-label">
+      <Show when={props.chartId} fallback={<span class="truncate">{lineLabel(props.label)}</span>}>
+        {(id) => (
+          <button type="button" class="w-label-btn truncate" aria-pressed={props.charted} aria-label={`Chart the ${props.label} window`} onClick={() => props.onLine(id())}>
+            {lineLabel(props.label)}
+          </button>
+        )}
+      </Show>
     </span>
   );
 }

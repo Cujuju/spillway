@@ -162,6 +162,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
     webAccess: {
       enabled: bool(w.enabled, d.webAccess.enabled),
       lan: bool(w.lan, d.webAccess.lan),
+      discover: bool(w.discover, d.webAccess.discover),
     },
   };
 }

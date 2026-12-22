@@ -1,5 +1,6 @@
 import QrCode from 'lucide-solid/icons/qr-code';
 import { createResource, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
+import { remoteAddressText } from '@shared/remoteInstances';
 import { dateTimeFormat } from '@shared/timeFormat';
 import { LOGIN_CODE_TTL_MINUTES, webLoginUrl, type WebAccess, type WebAddress, type WebLinkInfo } from '@shared/webAccess';
 import { signIn } from '../lib/webApi';
@@ -13,8 +14,12 @@ const linkedDate = (at: number) => dateTimeFormat({ dateStyle: 'medium', timeSty
 const ADDRESS_LABELS: Record<WebAddress['kind'], string> = { serve: 'Tailscale address', tailnet: 'Tailscale address', network: 'Network address', local: 'Local address' };
 function addressHelp(address: WebAddress): string {
   if (address.kind === 'serve' || address.kind === 'tailnet') return 'Encrypted, for devices on your tailnet.';
-  if (address.kind === 'network') return `${address.interface ? `On ${address.interface}. ` : ''}Plain HTTP: use it only on a network you trust.`;
-  return 'Only this machine can open it. Run tailscale serve for its port, or set SPILLWAY_WEB_HOST, to reach it from others.';
+  if (address.kind === 'network') {
+    const on = address.interface ? `On ${address.interface}. ` : '';
+    return address.pin ? `${on}Encrypted. The part after #pin= proves which computer answers, so copy all of it. A browser shows a certificate warning first.`
+      : `${on}Plain HTTP: use it only on a network you trust.`;
+  }
+  return 'Only this machine can open it. To reach it from others, run tailscale serve for its port, or set SPILLWAY_DISCOVERABLE=1.';
 }
 
 /** The shown instance's web address and access token, and the Spillways linked to it. */
@@ -53,7 +58,7 @@ export function WebAccessSettings(props: { name: string }) {
   const showLink = (address: WebAddress) => action(async () => {
     const invite = await window.api.webInvite();
     if (!invite) throw new Error('Web access is off there');
-    setSignInLink(webLoginUrl(address.url, invite.code));
+    setSignInLink(webLoginUrl(address, invite.code));
   });
   const remove = (link: WebLinkInfo) => action(async () => { mutate(await window.api.removeWebLink(link.id)); });
 
@@ -62,10 +67,11 @@ export function WebAccessSettings(props: { name: string }) {
     <Show when={!access.error && access()}>{(current) => <>
       <SettingsGroup title={`Web access to ${props.name}`}>
         <Show when={current().error}>{(reason) => <Notice tone="error" role="alert">{`Not reachable from other computers: ${reason()}`}</Notice>}</Show>
+        <Show when={current().lanError}>{(reason) => <Notice tone="error" role="alert">{`Local network: ${reason()}`}</Notice>}</Show>
         <For each={current().addresses}>{(address) => (
           <SettingRow label={ADDRESS_LABELS[address.kind]} help={addressHelp(address)}>
             <code>{address.url}</code>
-            <CopyButton value={address.url} what="address" chip />
+            <CopyButton value={remoteAddressText(address)} what="address" chip />
             <button type="button" class="btn icon-btn" title="Show sign-in link" aria-label={`Show a sign-in link for ${address.url}`} disabled={busy()} onClick={() => void showLink(address)}>
               <QrCode size="1em" aria-hidden="true" />
             </button>

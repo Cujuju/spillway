@@ -2,9 +2,14 @@ import type { RemoteConnection, RemoteTestResult } from '@shared/remoteInstances
 import { WEB_LINK_PATH, type WebInstance, type WebLinkRequest } from '@shared/webAccess';
 import { SseParser } from './sse';
 
-/** Where one linked instance's web server listens, and the bearer credential it accepts. */
-export interface RemoteTarget {
+export interface RemoteAddress {
   url: string;
+  /** What its certificate must match, for a local network address. */
+  pin?: string;
+}
+
+/** Where one linked instance's web server listens, and the bearer credential it accepts. */
+export interface RemoteTarget extends RemoteAddress {
   token: string;
 }
 
@@ -13,7 +18,8 @@ export interface RemoteProbe extends RemoteTestResult {
   instance?: Partial<WebInstance>;
 }
 
-export type RemoteFetch = (url: string, init?: RequestInit) => Promise<Response>;
+/** With `pin`, it must send nothing until the certificate matches (pinnedFetch.ts). */
+export type RemoteFetch = (url: string, init?: RequestInit, pin?: string) => Promise<Response>;
 
 /** A probe answers within this, or the instance counts as offline; tailnet round trips are well under it. */
 export const REMOTE_PROBE_TIMEOUT_MS = 5_000;
@@ -34,7 +40,7 @@ export async function remoteRpc(fetch: RemoteFetch, target: RemoteTarget, method
   while (sent.length > 0 && sent.at(-1) === undefined) sent.pop();
   const res = await fetch(`${target.url}/api/rpc/${encodeURIComponent(method)}`, {
     method: 'POST', headers: headers(target, true), body: JSON.stringify({ args: sent }),
-  });
+  }, target.pin);
   const body = await res.json().catch(() => null) as { result?: unknown; error?: { message?: string } } | null;
   if (res.status === 401) throw new Error('The remote instance rejected the access token');
   if (!res.ok) throw new Error(body?.error?.message ?? `Remote ${method} failed (${res.status})`);
@@ -44,7 +50,7 @@ export async function remoteRpc(fetch: RemoteFetch, target: RemoteTarget, method
 /** Checks the address and token without changing anything on the remote. */
 export async function probeRemote(fetch: RemoteFetch, target: RemoteTarget): Promise<RemoteProbe> {
   try {
-    const res = await fetch(`${target.url}/api/auth/status`, { headers: headers(target), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) });
+    const res = await fetch(`${target.url}/api/auth/status`, { headers: headers(target), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) }, target.pin);
     const body = await res.json().catch(() => null) as { authenticated?: unknown; platform?: unknown; instance?: Partial<WebInstance> } | null;
     if (!res.ok || typeof body?.authenticated !== 'boolean') {
       return { connection: 'offline', message: `Not a Spillway web server (HTTP ${res.status})` };
@@ -61,7 +67,7 @@ export async function probeRemote(fetch: RemoteFetch, target: RemoteTarget): Pro
 export async function claimRemoteLink(fetch: RemoteFetch, target: RemoteTarget, request: WebLinkRequest): Promise<boolean> {
   const post = (bearer: RemoteTarget) => fetch(`${target.url}${WEB_LINK_PATH}`, {
     method: 'POST', headers: headers(bearer, true), body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
-  });
+  }, bearer.pin);
   let res = await post(target);
   if (res.status === 401) res = await post({ ...target, token: request.token });
   if (res.status === 404) return false;
@@ -74,10 +80,10 @@ export async function claimRemoteLink(fetch: RemoteFetch, target: RemoteTarget, 
 export type LinkOutcome = { result: 'linked' } | { result: 'refused'; reason: string } | { result: 'unknown' };
 
 /** Spends a one-time code to register this app's own credential. Unless that Spillway itself answered, it may or may not be registered. */
-export async function linkWithCode(fetch: RemoteFetch, url: string, request: WebLinkRequest): Promise<LinkOutcome> {
+export async function linkWithCode(fetch: RemoteFetch, { url, pin }: RemoteAddress, request: WebLinkRequest): Promise<LinkOutcome> {
   const res = await fetch(`${url}${WEB_LINK_PATH}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS),
-  }).catch(() => null);
+  }, pin).catch(() => null);
   if (!res) return { result: 'unknown' };
   const body = await res.json().catch(() => null) as { linked?: unknown; error?: { message?: string } } | null;
   if (res.ok && body?.linked === true) return { result: 'linked' };
@@ -103,7 +109,7 @@ export function followRemoteEvents(
     onState('connecting', null);
     try {
       const target = currentTarget();
-      const res = await fetch(`${target.url}/api/events`, { headers: headers(target), signal: abort.signal });
+      const res = await fetch(`${target.url}/api/events`, { headers: headers(target), signal: abort.signal }, target.pin);
       if (abort.signal.aborted) return;
       if (res.status === 401) return onState('unauthorized', 'The access token was rejected');
       if (!res.ok || !res.body) throw new Error(`Event stream failed (HTTP ${res.status})`);

@@ -1,23 +1,84 @@
 import { createSignal, For, Show } from 'solid-js';
-import { REMOTE_LABEL_MAX, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
+import { REMOTE_LABEL_MAX, type NearbySpillway, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
+import { parseWebLoginUrl, webLanId } from '@shared/webAccess';
 import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
 import { settings, updateSettings } from '../store';
-import { Dialog, SettingRow, SettingsGroup, Toggle } from './ui';
+import { Dialog, Notice, SettingRow, SettingsGroup, Toggle } from './ui';
 import { WebAccessSettings } from './WebAccessSettings';
 
 // Saved tokens never return to the renderer; the placeholder marks one saved.
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
 const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it. Select Link all afterwards to link it to the others.';
+const FIREWALL_HELP = window.api.platform === 'win32'
+  ? ' If others can’t find or reach it, allow Spillway (TCP 47332) and spillway-tailcat (UDP 5353) in Windows Defender Firewall.' : '';
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Settings → Instances: the instances linked to this app, and how others reach the shown one. */
 export function InstancesSettings() {
   return <>
     <Show when={instancesSupported()}><LinkedInstances /></Show>
-    <Show when={instancesSupported() && !activeInstance()}><ThisComputer /></Show>
+    <Show when={instancesSupported() && !activeInstance()}><Nearby /><ThisComputer /></Show>
     <WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} />
   </>;
+}
+
+/** Spillways discovery finds on the local network. Being found grants nothing: linking still takes a sign-in link from that computer. */
+function Nearby() {
+  const [linking, setLinking] = createSignal<NearbySpillway | null>(null);
+  const web = () => settings().webAccess;
+  return <>
+    <SettingsGroup title="On the local network">
+      <SettingRow label="Find other Spillways" help="Lists the ones that can be found. While “Also on the local network” is on below, others on this network can find this computer too, and see its name.">
+        <Toggle value={web().discover} onChange={(v) => void updateSettings((d) => void (d.webAccess.discover = v))} />
+      </SettingRow>
+      <Show when={web().discover}>
+        <Show when={instances().nearbyError}>{(reason) => <Notice tone="error" role="alert">{reason()}</Notice>}</Show>
+        <For each={instances().nearby} fallback={<p class="secondary" role="status">None found yet. The other computer needs “Find other Spillways” and “Also on the local network” on.</p>}>{(found) => (
+          <SettingRow label={found.name} help={found.linkedAs === null ? found.address : `${found.address} · Linked as “${found.linkedAs}”`}>
+            <Show when={found.linkedAs === null}><button type="button" class="btn" onClick={() => setLinking(found)}>Link</button></Show>
+          </SettingRow>
+        )}</For>
+      </Show>
+    </SettingsGroup>
+    <Show when={linking()}>{(found) => <LinkNearby found={found()} onClose={() => setLinking(null)} />}</Show>
+  </>;
+}
+
+function LinkNearby(props: { found: NearbySpillway; onClose: () => void }) {
+  const [link, setLink] = createSignal('');
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const [problems, setProblems] = createSignal<string[] | null>(null);
+  const submit = async () => {
+    const invite = parseWebLoginUrl(link());
+    if (!invite) return setError('Paste a sign-in link, not an address or access token');
+    // Names are only claims; the link says which computer it is for.
+    if (invite.pinned && webLanId(invite.pinned.pin) !== props.found.id) return setError(`That sign-in link is for a different computer than ${props.found.address}`);
+    setBusy(true); setError('');
+    try {
+      const result = await window.api.linkInstance(link());
+      if (result.problems.length === 0) props.onClose();
+      else setProblems(result.problems);
+    }
+    catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Dialog title={`Link ${props.found.name}`} onClose={props.onClose} actions={
+      <Show when={!problems()} fallback={<button type="button" class="btn" onClick={() => props.onClose()}>Done</button>}>
+        <button type="button" class="btn" onClick={() => props.onClose()}>Cancel</button>
+        <button type="button" class="btn primary" disabled={busy() || !link().trim()} onClick={() => void submit()}>Link</button>
+      </Show>
+    }>
+      <Show when={!problems()} fallback={<p>Linked, except for some of the other instances:</p>}>
+        <p>On that computer, open Settings → Instances, select the QR button beside its network address and copy the sign-in link. On a headless one, run <code>spillway-headless --login-url</code>.</p>
+        <input class="input" aria-label="Sign-in link" type="password" autocomplete="off" value={link()} onInput={(e) => setLink(e.currentTarget.value)} />
+      </Show>
+      <Show when={error()}><Notice tone="error" role="alert">{error()}</Notice></Show>
+      <For each={problems()}>{(problem) => <Notice tone="error" role="alert">{problem}</Notice>}</For>
+    </Dialog>
+  );
 }
 
 /** Whether other Spillways can control this computer. Only changed here: turning it off from afar couldn't be undone from afar. */
@@ -25,11 +86,11 @@ function ThisComputer() {
   const web = () => settings().webAccess;
   return (
     <SettingsGroup title="This computer">
-      <SettingRow label="Let other Spillways control this computer" help="Serves this Spillway to linked computers and signed-in browsers, over Tailscale only. A linked computer can change everything here, accounts included.">
+      <SettingRow label="Let other Spillways control this computer" help="Serves this Spillway to linked computers and signed-in browsers, over Tailscale. A linked computer can change everything here, accounts included.">
         <Toggle value={web().enabled} onChange={(v) => void updateSettings((d) => void (d.webAccess.enabled = v))} />
       </SettingRow>
       <Show when={web().enabled}>
-        <SettingRow label="Also on the local network" help="For computers without Tailscale. Plain HTTP: use it only on a network you trust.">
+        <SettingRow label="Also on the local network" help={`For computers without Tailscale. Encrypted; a linked Spillway checks this computer's certificate, and a browser shows a warning.${FIREWALL_HELP}`}>
           <Toggle value={web().lan} onChange={(v) => void updateSettings((d) => void (d.webAccess.lan = v))} />
         </SettingRow>
       </Show>
@@ -123,7 +184,7 @@ function LinkedInstances() {
         <SettingRow label="Name">
           <input class="input" aria-label="Instance name" maxLength={REMOTE_LABEL_MAX} value={d().label} onInput={(e) => update('label', e.currentTarget.value)} />
         </SettingRow>
-        <SettingRow label="Address" help="Its web UI address, e.g. https://server.tailnet.ts.net or http://100.64.0.2:47331.">
+        <SettingRow label="Address" help="Its web UI address, e.g. https://server.tailnet.ts.net or http://100.64.0.2:47331. For one on the local network, copy it there with its #pin= part.">
           <input class="input origin-field" aria-label="Instance address" value={d().url} onInput={(e) => update('url', e.currentTarget.value)} />
         </SettingRow>
         <SettingRow label="Access token" help={d().id ? 'Saved; type to replace.' : 'Shown in Settings → Instances on that Spillway, or printed by spillway-headless --print-token. Once linked, it can be rotated without linking again.'}>

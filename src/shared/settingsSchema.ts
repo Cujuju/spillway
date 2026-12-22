@@ -148,8 +148,10 @@ export interface AppSettings {
   /** The desktop app's web API, which linked Spillways control it through; headless always serves it. */
   webAccess: {
     enabled: boolean;
-    /** Also answers local network addresses, over plain HTTP; otherwise only this machine and Tailscale. */
+    /** Also listens on the local network, encrypted; otherwise only this machine and Tailscale can connect. */
     lan: boolean;
+    /** Looks for other Spillways on the local network, and lets them find this one while `enabled` and `lan` are on. */
+    discover: boolean;
   };
 }
 
@@ -249,5 +251,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   webAccess: {
     enabled: false,
     lan: false,
+    discover: false,
   },
 };

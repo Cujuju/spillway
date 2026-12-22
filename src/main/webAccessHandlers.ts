@@ -1,5 +1,5 @@
 import type { AppSettings } from '@shared/settings';
-import type { WebAccess, WebAddress, WebInstance } from '@shared/webAccess';
+import type { WebAccess, WebAddress, WebInstance, WebLanEndpoint } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
 import { desktopMachineName } from './mobilePairing';
 import { appPaths } from './paths';
@@ -8,7 +8,7 @@ import { clearLoginCodes, issueLoginCode } from './webLoginCodes';
 import type { WebServer } from './webServer';
 
 /** Set once ensureWebAccessToken has run, which both hosts do before serving. */
-export const webInstance = (linksOthers: boolean): WebInstance => ({ id: getSecrets().webInstanceId!, name: desktopMachineName(), linksOthers });
+export const webInstance = (linksOthers: boolean, lan?: WebLanEndpoint): WebInstance => ({ id: getSecrets().webInstanceId!, name: desktopMachineName(), linksOthers, pin: lan?.pin });
 
 /**
  * What a remote caller's settings can't change here: web access, which would need a trip to this machine to turn back on,
@@ -28,6 +28,8 @@ export interface WebAccessSource {
   addresses(): Promise<WebAddress[]>;
   /** Why the server isn't running, if it should be. */
   error?(): string | null;
+  /** Why only its local network listener isn't. */
+  lanError?(): string | null;
 }
 
 /** The Instances page's view of this Spillway's web server, and the changes it can make. */
@@ -40,6 +42,7 @@ export function webAccessHandlers(source: WebAccessSource): Pick<Handlers, 'webA
       token: webAccessToken ?? '',
       links: (webLinks ?? []).map(({ id, name, linkedAt }) => ({ id, name, linkedAt })),
       error: source.error?.() ?? null,
+      lanError: source.lanError?.() ?? null,
     };
   };
   return {
@@ -48,8 +51,11 @@ export function webAccessHandlers(source: WebAccessSource): Pick<Handlers, 'webA
       if (!source.server()) return null;
       // Issued before awaiting, so a rotation that overtakes this request also spends its code.
       const code = issueLoginCode(appPaths.webLoginCodesDir);
-      const urls = (await source.addresses()).map(({ url }) => url);
-      return { code, urls, instance: getSecrets().webInstanceId! };
+      const addresses = await source.addresses();
+      const urls = addresses.filter(({ pin }) => !pin).map(({ url }) => url);
+      const pinned = addresses.filter(({ pin }) => pin);
+      const pin = pinned[0]?.pin;
+      return { code, urls, instance: getSecrets().webInstanceId!, ...(pin ? { pinned: { urls: pinned.map(({ url }) => url), pin } } : {}) };
     },
     rotateWebToken: async () => {
       await rotateWebAccessToken();

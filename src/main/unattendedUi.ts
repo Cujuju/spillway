@@ -24,7 +24,7 @@ export function unattendedUi(where: string): Omit<UiHandlers, Provided> {
     compactActivityStorage: unavailable('Compacting activity storage'),
     importCredentials: unavailable('File picker'),
     exportCredential: unavailable('Save dialog'),
-    remoteInstances: () => ({ activeId: null, instances: [] }),
+    remoteInstances: () => ({ activeId: null, instances: [], nearby: [], nearbyError: null }),
     saveRemoteInstance: unavailable('Linking remote instances'),
     removeRemoteInstance: unavailable('Linking remote instances'),
     testRemoteInstance: unavailable('Linking remote instances'),

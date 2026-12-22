@@ -14,9 +14,13 @@ import (
 const (
 	// ServiceType is the DNS-SD service phones browse for (NSBonjourServices).
 	ServiceType = "_spillway._tcp"
-	mdnsPort    = 5353
+	// WebServiceType is what Spillways that others can link to advertise; phones never look for it.
+	WebServiceType = "_spillway-web._tcp"
+	mdnsPort       = 5353
 	// mdnsTTL is RFC 6762 §10's TTL for host-name-bound records, in seconds.
 	mdnsTTL = 120
+	// legacyTTL is RFC 6762 §6.7's cap for replies to queriers that aren't full mDNS responders.
+	legacyTTL = 10
 	// RFC 6762 §8.3: announce at least twice, one second apart.
 	announcements    = 2
 	announceInterval = time.Second
@@ -31,14 +35,16 @@ var mdnsGroup = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: mdnsPort}
 type mdnsService struct {
 	service, instance, host dnsmessage.Name
 	port                    uint16
+	txt                     []string
 }
 
-func newMDNSService(name string, port int) mdnsService {
+func newMDNSService(serviceType, name string, port int, txt ...string) mdnsService {
 	return mdnsService{
-		service:  dnsmessage.MustNewName(ServiceType + ".local."),
-		instance: dnsmessage.MustNewName(name + "." + ServiceType + ".local."),
+		service:  dnsmessage.MustNewName(serviceType + ".local."),
+		instance: dnsmessage.MustNewName(name + "." + serviceType + ".local."),
 		host:     dnsmessage.MustNewName(name + ".local."),
 		port:     uint16(port),
+		txt:      append([]string{"v=1"}, txt...),
 	}
 }
 
@@ -81,8 +87,38 @@ func (s mdnsService) match(query []byte) asked {
 
 // response answers what was asked and adds the rest of the service as additional records.
 func (s mdnsService) response(want asked, addresses []net.IP, ttl uint32) ([]byte, error) {
-	builder := dnsmessage.NewBuilder(make([]byte, 0, 512), dnsmessage.Header{Response: true, Authoritative: true})
-	unique := dnsmessage.ClassINET | cacheFlush
+	return s.build(dnsmessage.Header{Response: true, Authoritative: true}, nil, want, addresses, ttl, dnsmessage.ClassINET|cacheFlush)
+}
+
+// legacyResponse is the unicast reply to a one-shot query (RFC 6762 §6.7): same ID and questions, short TTL, no cache-flush bit.
+func (s mdnsService) legacyResponse(query []byte, want asked, addresses []net.IP) ([]byte, error) {
+	var parser dnsmessage.Parser
+	asking, err := parser.Start(query)
+	if err != nil {
+		return nil, err
+	}
+	questions, err := parser.AllQuestions()
+	if err != nil {
+		return nil, err
+	}
+	header := dnsmessage.Header{ID: asking.ID, Response: true, Authoritative: true}
+	return s.build(header, questions, want, addresses, legacyTTL, dnsmessage.ClassINET)
+}
+
+func (s mdnsService) build(
+	message dnsmessage.Header, questions []dnsmessage.Question, want asked, addresses []net.IP, ttl uint32, unique dnsmessage.Class,
+) ([]byte, error) {
+	builder := dnsmessage.NewBuilder(make([]byte, 0, 512), message)
+	if len(questions) > 0 {
+		if err := builder.StartQuestions(); err != nil {
+			return nil, err
+		}
+		for _, question := range questions {
+			if err := builder.Question(question); err != nil {
+				return nil, err
+			}
+		}
+	}
 	header := func(name dnsmessage.Name, kind dnsmessage.Type, class dnsmessage.Class) dnsmessage.ResourceHeader {
 		return dnsmessage.ResourceHeader{Name: name, Type: kind, Class: class, TTL: ttl}
 	}
@@ -94,7 +130,7 @@ func (s mdnsService) response(want asked, addresses []net.IP, ttl uint32) ([]byt
 			}
 		}
 		if txt {
-			if err := builder.TXTResource(header(s.instance, dnsmessage.TypeTXT, unique), dnsmessage.TXTResource{TXT: []string{"v=1"}}); err != nil {
+			if err := builder.TXTResource(header(s.instance, dnsmessage.TypeTXT, unique), dnsmessage.TXTResource{TXT: s.txt}); err != nil {
 				return err
 			}
 		}
@@ -139,13 +175,13 @@ type advertiser struct {
 	wait    sync.WaitGroup
 }
 
-func advertise(name string, port int) (*advertiser, error) {
+func advertise(service mdnsService) (*advertiser, error) {
 	// ListenMulticastUDP shares port 5353 with the system responder (SO_REUSEADDR/SO_REUSEPORT).
 	conn, err := net.ListenMulticastUDP("udp4", nil, mdnsGroup)
 	if err != nil {
 		return nil, err
 	}
-	a := &advertiser{service: newMDNSService(name, port), conn: conn, packets: ipv4.NewPacketConn(conn)}
+	a := &advertiser{service: service, conn: conn, packets: ipv4.NewPacketConn(conn)}
 	a.packets.SetMulticastTTL(255)
 	a.packets.SetMulticastLoopback(true)
 	a.wait.Go(a.serve)
@@ -197,16 +233,37 @@ func (a *advertiser) announce(interfaces []net.Interface, done <-chan struct{}) 
 func (a *advertiser) serve() {
 	buffer := make([]byte, mdnsMaxPacket)
 	for {
-		n, _, _, err := a.packets.ReadFrom(buffer)
+		n, _, source, err := a.packets.ReadFrom(buffer)
 		if errors.Is(err, net.ErrClosed) {
 			return
 		}
 		if err != nil {
 			continue
 		}
-		if want := a.service.match(buffer[:n]); want.any() {
+		want := a.service.match(buffer[:n])
+		if !want.any() {
+			continue
+		}
+		if asker, ok := source.(*net.UDPAddr); ok && asker.Port != mdnsPort {
+			a.reply(asker, buffer[:n], want)
+		} else {
 			a.send(lanInterfaces(), want, mdnsTTL)
 		}
+	}
+}
+
+// reply answers a one-shot query directly, and only to a device on one of this machine's own networks.
+func (a *advertiser) reply(asker *net.UDPAddr, query []byte, want asked) {
+	for _, iface := range lanInterfaces() {
+		if !onLink(iface, asker.IP) {
+			continue
+		}
+		if message, err := a.service.legacyResponse(query, want, lanAddresses(iface)); err == nil {
+			a.mu.Lock()
+			a.packets.WriteTo(message, nil, asker)
+			a.mu.Unlock()
+		}
+		return
 	}
 }
 

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { normalizeRemoteUrl, REMOTE_LABEL_MAX } from '@shared/remoteInstances';
 import type { WebInvite } from '@shared/webAccess';
-import { claimRemoteLink, linkWithCode, probeRemote, type RemoteFetch, type RemoteProbe, type RemoteTarget } from './remoteClient';
+import { claimRemoteLink, linkWithCode, probeRemote, type RemoteAddress, type RemoteFetch, type RemoteProbe, type RemoteTarget } from './remoteClient';
 import type { StoredRemoteInstance } from './settingsStore';
 
 const CREDENTIAL_BYTES = 32;
@@ -10,7 +10,10 @@ export const CHANGED_ERROR = 'it was changed or removed here meanwhile';
 export const REMOVED_ERROR = 'That instance was removed';
 const UNCONFIRMED_ERROR = "Couldn't confirm the link. It finishes by itself when that Spillway answers again";
 
-export const sameTarget = (a: RemoteTarget, b: RemoteTarget) => a.url === b.url && a.token === b.token;
+const sameAddress = (a: RemoteAddress, b: RemoteAddress) => a.url === b.url && a.pin === b.pin;
+export const sameTarget = (a: RemoteTarget, b: RemoteTarget) => sameAddress(a, b) && a.token === b.token;
+/** Where an entry's pending credential belongs. */
+const pendingAddress = (r: StoredRemoteInstance): RemoteAddress => (r.pendingUrl ? { url: r.pendingUrl, pin: r.pendingPin } : { url: r.url, pin: r.pin });
 
 export interface RemoteStore {
   list(): StoredRemoteInstance[];
@@ -80,7 +83,7 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
   /** Swaps the access token for this app's own credential, so rotating that token never unlinks it. */
   async function claimNow(target: StoredRemoteInstance): Promise<boolean> {
     const { id } = target;
-    if (target.pendingUrl) return finishMove(target, target.pendingUrl);
+    if (target.pendingUrl) return finishMove(target, pendingAddress(target));
     const { connection, instance } = await probeRemote(options.fetch, target);
     // Another Spillway may answer at this address by now; it gets no credential of the one saved here.
     if (connection === 'offline' || (connection === 'unauthorized' && target.instance !== undefined && instance?.id !== target.instance)) return false;
@@ -103,12 +106,12 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
   }
 
   /** Finds out whether the credential made for an instance's new address was registered, and moves the entry there if so. */
-  async function finishMove(target: StoredRemoteInstance, url: string): Promise<boolean> {
+  async function finishMove(target: StoredRemoteInstance, to: RemoteAddress): Promise<boolean> {
     const { id, pending: token } = target;
     if (!token) return false;
-    const isMoving = (r: StoredRemoteInstance) => r.id === id && sameTarget(r, target) && r.pending === token && r.pendingUrl === url;
-    if ((await probeRemote(options.fetch, { url, token })).connection === 'online') {
-      await update((list) => list.map((r) => (isMoving(r) ? { id, label: r.label, url, token, linked: true, instance: r.instance } : r)));
+    const isMoving = (r: StoredRemoteInstance) => r.id === id && sameTarget(r, target) && r.pending === token && sameAddress(pendingAddress(r), to);
+    if ((await probeRemote(options.fetch, { ...to, token })).connection === 'online') {
+      await update((list) => list.map((r) => (isMoving(r) ? { id, label: r.label, ...to, token, linked: true, instance: r.instance } : r)));
       const moved = find(id);
       if (moved?.token !== token) return false;
       options.onLinked(moved, false);
@@ -116,7 +119,7 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
     }
     if ((await probeRemote(options.fetch, target)).connection !== 'online') return false;
     // The saved credential still works, so the new one never replaced it.
-    await update((list) => list.map((r) => (isMoving(r) ? { ...r, pending: undefined, pendingUrl: undefined } : r)));
+    await update((list) => list.map((r) => (isMoving(r) ? { ...r, pending: undefined, pendingUrl: undefined, pendingPin: undefined } : r)));
     return target.linked === true;
   }
 
@@ -135,59 +138,60 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
   }
 
   /** Links the Spillway an invite came from. A link that still works is kept, and one that doesn't is replaced. */
-  async function acceptNow({ urls, code, instance: expected }: WebInvite, listed: StoredRemoteInstance[]): Promise<StoredRemoteInstance> {
-    const probes = await Promise.all(urls.map((url) => probeRemote(options.fetch, { url, token: '' })));
+  async function acceptNow({ urls, pinned, code, instance: expected }: WebInvite, listed: StoredRemoteInstance[]): Promise<StoredRemoteInstance> {
+    const addresses: RemoteAddress[] = [...urls.map((url) => ({ url })), ...(pinned?.urls ?? []).map((url) => ({ url, pin: pinned!.pin }))];
+    const probes = await Promise.all(addresses.map((address) => probeRemote(options.fetch, { ...address, token: '' })));
     const reached = probes.findIndex(({ connection, instance }) => connection !== 'offline' && (expected === null || instance?.id === expected));
     if (reached < 0) throw new Error(`Couldn't reach that Spillway: ${probes.find(({ connection }) => connection === 'offline')?.message ?? 'another one answered at its address'}`);
     const instance = probes[reached]!.instance?.id;
     if (!instance) throw new Error('Update that Spillway, then try again');
     if (instance === options.instanceId()) throw new Error(SELF_LINK_ERROR);
-    const url = normalizeRemoteUrl(urls[reached]!);
+    const address = { ...addresses[reached]!, url: normalizeRemoteUrl(addresses[reached]!.url) };
     // An entry known to be another Spillway stays that one's, even if its address moved here.
-    const entryIn = (list: StoredRemoteInstance[]) => list.find((r) => r.instance === instance) ?? list.find((r) => r.url === url && r.instance === undefined);
+    const entryIn = (list: StoredRemoteInstance[]) => list.find((r) => r.instance === instance) ?? list.find((r) => r.url === address.url && r.instance === undefined);
     const entry = entryIn(listed) ?? entryIn(options.store.list());
     const id = entry?.id ?? randomUUID();
     while (claims.has(id)) await claims.get(id)!.result;
     const saved = entry && find(id);
-    if (entry && saved?.url !== entry.url) throw new Error(`Not linked: ${CHANGED_ERROR}`);
+    if (entry && (!saved || !sameAddress(saved, entry))) throw new Error(`Not linked: ${CHANGED_ERROR}`);
 
-    const linking = linkEntry(id, saved, { url, code, instance });
+    const linking = linkEntry(id, saved, { address, code, instance });
     // Both register a credential under this id, so a claim waits for the link.
     const settled = linking.then(() => true, () => false).finally(() => claims.delete(id));
-    claims.set(id, { target: saved ?? { url, token: '' }, result: settled });
+    claims.set(id, { target: saved ?? { ...address, token: '' }, result: settled });
     await settled;
     return linking;
   }
 
   /** Only the new credential goes to the invite's address: a saved one stays with the address it was saved for. */
-  async function linkEntry(id: string, saved: StoredRemoteInstance | undefined, to: { url: string; code: string; instance: string }): Promise<StoredRemoteInstance> {
-    const { url, code, instance } = to;
+  async function linkEntry(id: string, saved: StoredRemoteInstance | undefined, to: { address: RemoteAddress; code: string; instance: string }): Promise<StoredRemoteInstance> {
+    const { address, code, instance } = to;
     if (saved?.linked && saved.instance === instance && (await probeRemote(options.fetch, saved)).connection === 'online') {
       // Spends the code, which would otherwise still sign anyone in. Registering the same credential again changes nothing.
-      await linkWithCode(options.fetch, saved.url, { id, name: options.machineName(), token: saved.token, code });
+      await linkWithCode(options.fetch, saved, { id, name: options.machineName(), token: saved.token, code });
       return saved;
     }
-    const token = saved?.pending && (saved.pendingUrl ?? saved.url) === url ? saved.pending : newCredential();
-    const isPending = (r: StoredRemoteInstance) => r.id === id && r.url === saved?.url && r.pending === token;
+    const token = saved?.pending && sameAddress(pendingAddress(saved), address) ? saved.pending : newCredential();
+    const isPending = (r: StoredRemoteInstance) => r.id === id && !!saved && sameAddress(r, saved) && r.pending === token;
     // Kept until confirmed: if only the reply is lost, the saved credential no longer works there.
     if (saved) {
-      const pendingUrl = url === saved.url ? undefined : url;
-      await update((list) => list.map((r) => (r.id === id && sameTarget(r, saved) ? { ...r, pending: token, pendingUrl } : r)));
+      const moving = sameAddress(address, saved) ? {} : { pendingUrl: address.url, pendingPin: address.pin };
+      await update((list) => list.map((r) => (r.id === id && sameTarget(r, saved) ? { ...r, pendingUrl: undefined, pendingPin: undefined, ...moving, pending: token } : r)));
       if (find(id)?.pending !== token) throw new Error(`Not linked: ${CHANGED_ERROR}`);
     }
-    const outcome = await linkWithCode(options.fetch, url, { id, name: options.machineName(), token, code });
-    const answer = await probeRemote(options.fetch, { url, token });
+    const outcome = await linkWithCode(options.fetch, address, { id, name: options.machineName(), token, code });
+    const answer = await probeRemote(options.fetch, { ...address, token });
     const confirmed = outcome.result === 'linked' || answer.connection === 'online';
     if (!confirmed && outcome.result === 'refused') {
-      if (saved) await update((list) => list.map((r) => (isPending(r) ? { ...r, pending: saved.pending, pendingUrl: saved.pendingUrl } : r)));
+      if (saved) await update((list) => list.map((r) => (isPending(r) ? { ...r, pending: saved.pending, pendingUrl: saved.pendingUrl, pendingPin: saved.pendingPin } : r)));
       throw new Error(outcome.reason);
     }
     await update((list) => {
       const taken = takenBy(list, instance, id);
       if (taken) throw new Error(taken);
-      if (saved) return confirmed ? list.map((r) => (isPending(r) ? { id, label: r.label, url, token, linked: true, instance } : r)) : list;
-      const label = Array.from(answer.instance?.name ?? '').slice(0, REMOTE_LABEL_MAX).join('') || new URL(url).hostname;
-      return [...list, { id, label, url, token, instance, ...(confirmed ? { linked: true } : { pending: token }) }];
+      if (saved) return confirmed ? list.map((r) => (isPending(r) ? { id, label: r.label, ...address, token, linked: true, instance } : r)) : list;
+      const label = Array.from(answer.instance?.name ?? '').slice(0, REMOTE_LABEL_MAX).join('') || new URL(address.url).hostname;
+      return [...list, { id, label, ...address, token, instance, ...(confirmed ? { linked: true } : { pending: token }) }];
     });
     if (!confirmed) throw new Error(UNCONFIRMED_ERROR);
     const linked = find(id);

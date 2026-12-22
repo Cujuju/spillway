@@ -1,9 +1,12 @@
 import type { Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import type { WebAddress } from '@shared/webAccess';
+import type { WebAddress, WebLanEndpoint } from '@shared/webAccess';
 import { servedTailscaleOrigin } from './mobileTailscale';
+import { EVERY_INTERFACE } from './webServer';
 
-const WILDCARD_HOSTS: ReadonlySet<string> = new Set(['0.0.0.0', '::']);
+const WILDCARD_HOSTS: ReadonlySet<string> = new Set([EVERY_INTERFACE, '::']);
+/** Best first. */
+const ADDRESS_ORDER: readonly WebAddress['kind'][] = ['serve', 'tailnet', 'network', 'local'];
 type Interfaces = ReturnType<typeof networkInterfaces>;
 const isLoopback = (host: string) => host === 'localhost' || host === '::1' || host.startsWith('127.');
 const httpUrl = (host: string, port: number) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`;
@@ -34,16 +37,24 @@ export function reachesPrivately(socket: Pick<Socket, 'localAddress' | 'remoteAd
   return (isLoopback(local) && isLoopback(remote)) || (TAILSCALE_IPV4.test(remote) && addressKind(local, interfaces) === 'tailnet');
 }
 
-export interface WebEndpoint { host: string; port: number }
+/** `lan`: the encrypted local network listener, on every interface, while it is open. */
+export interface WebEndpoint { host: string; port: number; lan?: WebLanEndpoint }
 
 /** Addresses the server answers on for its listening host, before any Tailscale Serve proxy. */
-export function listenAddresses({ host, port }: WebEndpoint, interfaces = networkInterfaces()): WebAddress[] {
-  if (isLoopback(host)) return [{ kind: 'local', url: httpUrl(host, port), interface: null }];
-  if (!WILDCARD_HOSTS.has(host)) return [{ kind: addressKind(host, interfaces), url: httpUrl(host, port), interface: null }];
-  return Object.entries(interfaces).flatMap(([name, entries = []]) => entries
+export function listenAddresses({ host, port, lan }: WebEndpoint, interfaces = networkInterfaces()): WebAddress[] {
+  const external = Object.entries(interfaces).flatMap(([name, entries = []]) => entries
     .filter((entry) => entry.family === 'IPv4' && !entry.internal)
-    .map((entry): WebAddress => ({ kind: addressKind(entry.address, interfaces), url: httpUrl(entry.address, port), interface: name })))
-    .sort((a, b) => Number(b.kind === 'tailnet') - Number(a.kind === 'tailnet'));
+    .map((entry) => ({ kind: addressKind(entry.address, interfaces), address: entry.address, interface: name })));
+  const plain = (): WebAddress[] => {
+    if (isLoopback(host)) return [{ kind: 'local', url: httpUrl(host, port), interface: null }];
+    if (!WILDCARD_HOSTS.has(host)) return [{ kind: addressKind(host, interfaces), url: httpUrl(host, port), interface: null }];
+    return external.map(({ kind, address, interface: name }) => ({ kind, url: httpUrl(address, port), interface: name }));
+  };
+  // Encrypted addresses replace the plain ones on the same networks.
+  const pinned = lan && external.filter(({ kind }) => kind === 'network')
+    .map(({ kind, address, interface: name }): WebAddress => ({ kind, url: `https://${address}:${lan.port}`, interface: name, pin: lan.pin }));
+  const addresses = pinned ? [...plain().filter(({ kind }) => kind !== 'network'), ...pinned] : plain();
+  return addresses.sort((a, b) => ADDRESS_ORDER.indexOf(a.kind) - ADDRESS_ORDER.indexOf(b.kind));
 }
 
 /** Every address that reaches the server, best first. The loopback one is listed only when nothing else is. */

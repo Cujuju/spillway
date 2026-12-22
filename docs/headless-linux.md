@@ -92,7 +92,7 @@ Print a sign-in link here with `spillway-headless --login-url`, then paste it in
 
 - Linked Spillways are listed under **Settings → Instances** here. Remove one there to cut it off.
 - A desktop that isn't listed is too old to have its own credential, and needs the new token after a rotation.
-- A credential is only sent to the address it was saved for. If this machine's address changes, enter the new address and the access token. A Tailscale name avoids that.
+- A credential is only sent to the address it was saved for. If this machine's address changes, enter the new address and the access token. A Tailscale name avoids that, and so does linking over the [local network](#local-network) while the desktop has **Find other Spillways** on.
 
 ## Connecting Remotely
 
@@ -107,7 +107,18 @@ By default Spillway listens on `http://127.0.0.1:47331`.
   ssh -L 47331:127.0.0.1:47331 user@your-linux-host
   ```
   Then open `http://127.0.0.1:47331` in your local browser, or a `--login-url` link.
-- **Direct LAN bind:** set `SPILLWAY_WEB_HOST=0.0.0.0` (or pass `--host 0.0.0.0 --port 47331`) only on a trusted private network or behind a TLS reverse proxy.
+- **Local network:** see [below](#local-network).
+- **Direct LAN bind, unencrypted:** set `SPILLWAY_WEB_HOST=0.0.0.0` (or pass `--host 0.0.0.0 --port 47331`) only on a trusted private network or behind a TLS reverse proxy.
+
+### Local network
+
+Set `SPILLWAY_DISCOVERABLE=1` (or pass `--discoverable`) and restart the daemon to let Spillways on the local network find this machine and link to it. It is off by default.
+
+- It opens a second, encrypted listener on every interface, on the port after the web port (47332). The plain HTTP listener stays on `SPILLWAY_WEB_HOST`.
+- It announces the machine's host name on the local network over mDNS. [Security](security.md#exposure) covers what that reveals. Being found grants nothing.
+- To link it, select **Link** beside it in the desktop's **Settings → Instances**, and paste the `https` link that `spillway-headless --login-url` prints. The link carries the certificate's fingerprint.
+- A firewall on this machine must allow TCP 47332 and UDP 5353.
+- If it fails to start, the rest keeps running. **Settings → Instances** and the log say why.
 
 ## Provider Configs & Antigravity → ClickHouse
 

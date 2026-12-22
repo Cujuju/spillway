@@ -141,7 +141,7 @@ describe('lasting links', () => {
     expect(JSON.stringify(a.access.links)).not.toContain(store.list()[0]!.token);
     await vi.waitFor(() => expect(remoteFetch).toHaveBeenCalledWith(`${a.stored.url}/api/events`, expect.objectContaining({
       headers: { authorization: `Bearer ${store.list()[0]!.token}` },
-    })));
+    }), undefined));
     await waitOnline(session, 'a');
     expect(session.generation()).toBe(page);
     expect(reload).toHaveBeenCalledOnce();
@@ -308,7 +308,7 @@ describe('linking instances', () => {
     const { session, reload } = startSession([a.stored]);
     session.select('a');
     const state = await session.remove('a');
-    expect(state).toEqual({ activeId: null, instances: [] });
+    expect(state).toEqual({ activeId: null, instances: [], nearby: [], nearbyError: null });
     expect(reload).toHaveBeenCalledTimes(2);
     expect(session.route('proxyStatus', [], session.generation())).toBeUndefined();
   });

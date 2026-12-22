@@ -13,8 +13,8 @@ export function saveWebEndpoint(endpoint: WebEndpoint): void {
 function savedWebEndpoint(): WebEndpoint | null {
   if (!existsSync(appPaths.webEndpointFile)) return null;
   try {
-    const { host, port } = JSON.parse(readFileSync(appPaths.webEndpointFile, 'utf8')) as Partial<WebEndpoint>;
-    return typeof host === 'string' && typeof port === 'number' ? { host, port } : null;
+    const { host, port, lan } = JSON.parse(readFileSync(appPaths.webEndpointFile, 'utf8')) as Partial<WebEndpoint>;
+    return typeof host === 'string' && typeof port === 'number' ? { host, port, lan } : null;
   } catch { return null; }
 }
 
@@ -25,7 +25,7 @@ export async function loginUrlText(configured: WebEndpoint): Promise<string> {
   const code = issueLoginCode(appPaths.webLoginCodesDir);
   const lines = [
     `Open one of these to sign in. It works once, within ${LOGIN_CODE_TTL_MINUTES} minutes:`,
-    ...addresses.map(({ url }) => `  ${webLoginUrl(url, code)}`),
+    ...addresses.map((address) => `  ${webLoginUrl(address, code)}`),
   ];
   if (addresses.every(({ kind }) => kind === 'local')) {
     lines.push('', 'Only this machine can open that address. To reach it from another one, run:', `  tailscale serve --bg ${endpoint.port}`,

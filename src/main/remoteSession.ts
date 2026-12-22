@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { EVENTS, INVOKE } from '@shared/ipcChannels';
 import {
-  normalizeRemoteLabel, normalizeRemoteUrl,
+  normalizeRemoteLabel, parseRemoteAddress,
   type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteSaveResult, type RemoteTestResult,
 } from '@shared/remoteInstances';
-import type { WebInvite } from '@shared/webAccess';
+import { WEB_PIN, webLanId, type WebInstance, type WebInvite } from '@shared/webAccess';
 import { introduce, type GroupMember } from './remoteGroup';
 import { followRemoteEvents, probeRemote, remoteRpc, type RemoteEvents, type RemoteTarget } from './remoteClient';
 import { CHANGED_ERROR, createRemoteLinks, REMOVED_ERROR, sameTarget, type RemoteLinksOptions } from './remoteLinks';
 import type { StoredRemoteInstance } from './settingsStore';
+import type { FoundSpillway } from './webLan';
 
 type Method = keyof typeof INVOKE;
 
@@ -50,6 +51,11 @@ export function createRemoteSession(options: RemoteSessionOptions) {
   let probeTimer: ReturnType<typeof setInterval> | undefined;
   let probing = false;
   const status = new Map<string, { connection: RemoteConnection; error: string | null }>();
+  let nearby: FoundSpillway[] = [];
+  let nearbyError: string | null = null;
+  /** Local network pins that instances linked at another address, such as Tailscale's, report for themselves. */
+  const reportedPins = new Map<string, string>();
+  const following = new Set<string>();
 
   const links = createRemoteLinks({
     ...options,
@@ -64,9 +70,12 @@ export function createRemoteSession(options: RemoteSessionOptions) {
   });
   const { find, claim } = links;
 
+  const linkedAs = (found: FoundSpillway) => options.store.list().find(({ id, pin = reportedPins.get(id) }) => pin && webLanId(pin) === found.id)?.label ?? null;
   const state = (): RemoteInstancesState => ({
     activeId,
     instances: options.store.list().map(({ id, label, url, linked }) => ({ id, label, url, linked: linked === true, ...(status.get(id) ?? { connection: 'unknown', error: null }) })),
+    nearby: nearby.map((found) => ({ id: found.id, name: found.name, address: `${found.hosts[0]}:${found.port}`, linkedAs: linkedAs(found) })),
+    nearbyError,
   });
   const publish = () => options.emit(EVENTS.onRemoteInstances, state());
   const setStatus = (id: string, connection: RemoteConnection, error: string | null) => {
@@ -83,16 +92,51 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     return remoteRpc(options.fetch, linked, method, args);
   }
 
+  function notePin(id: string, instance: Partial<WebInstance> | undefined): void {
+    const pin = instance?.pin;
+    if (typeof pin !== 'string' || !WEB_PIN.test(pin) || reportedPins.get(id) === pin) return;
+    reportedPins.set(id, pin);
+    if (nearby.length > 0) publish();
+  }
+
+  /**
+   * Moves an instance linked over the local network to where discovery finds it now. Discovery only suggests
+   * addresses: one gets the credential only if its certificate matches the saved pin.
+   */
+  async function follow(target: StoredRemoteInstance): Promise<void> {
+    const { id, pin } = target;
+    const found = pin && !target.pendingUrl ? nearby.find((n) => n.id === webLanId(pin)) : undefined;
+    if (!found || following.has(id)) return;
+    following.add(id);
+    try {
+      for (const url of found.hosts.map((host) => `https://${host}:${found.port}`)) {
+        if (url === target.url) continue;
+        const { connection, instance } = await probeRemote(options.fetch, { url, pin, token: target.token });
+        if (connection === 'offline' || (target.instance !== undefined && instance?.id !== target.instance)) continue;
+        await links.update((list) => list.map((r) => (r.id === id && sameTarget(r, target) ? { ...r, url } : r)));
+        publish();
+        const moved = find(id);
+        // The shown instance's stream reconnects there by itself.
+        if (moved?.url === url && id !== activeId) await probe(moved);
+        return;
+      }
+    } catch (err) {
+      console.error('[remote] could not follow an instance to its new address:', err);
+    } finally { following.delete(id); }
+  }
+
   async function probe(target: StoredRemoteInstance, reading = probeRemote(options.fetch, target)): Promise<void> {
     const { connection, message, instance } = await reading;
     const current = find(target.id);
     if (!current || !sameTarget(current, target)) return;
     const online = connection === 'online';
+    if (online) notePin(target.id, instance);
     const taken = online ? await links.identify(current, instance?.id) : null;
     // The shown instance's state comes from its event stream.
     if (target.id !== activeId) setStatus(target.id, connection, online ? taken : message);
     if (taken) return;
     await (canClaim(current, connection) ? claim(current) : links.claiming(target));
+    if (connection === 'offline') await follow(current);
   }
 
   async function probeAll(): Promise<void> {
@@ -113,6 +157,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
         setStatus(target.id, connection, error);
         const current = find(target.id);
         if (current && canClaim(current, connection)) void claim(current);
+        if (current && connection === 'offline') void follow(current);
       });
   }
 
@@ -128,12 +173,14 @@ export function createRemoteSession(options: RemoteSessionOptions) {
   }
 
   function targetFor(draft: RemoteInstanceDraft): RemoteTarget {
-    const url = normalizeRemoteUrl(draft.url);
+    const { url, pin: entered } = parseRemoteAddress(draft.url);
     const saved = draft.id === null ? undefined : find(draft.id);
+    // The form shows a saved address without its pin.
+    const pin = entered ?? (saved?.url === url ? saved.pin : undefined);
     // A saved token only ever goes to the address it was saved for.
-    const token = draft.token.trim() || (saved?.url === url ? saved.token : undefined);
+    const token = draft.token.trim() || (saved?.url === url && saved.pin === pin ? saved.token : undefined);
     if (!token) throw new Error(saved ? 'Enter the access token for the new address' : 'Enter the access token');
-    return { url, token };
+    return { url, pin, token };
   }
 
   /** Links the instances here, and this app when `self` is given, to each other: all, or only `id` with the rest. */
@@ -147,10 +194,11 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       if (!instance) return void problems.push(`${target.label} needs an update before it can join the others`);
       if (seen.has(instance.id)) return;
       seen.add(instance.id);
-      // The credential may be replaced meanwhile, but only at the address probed here.
+      notePin(target.id, instance);
+      // The credential may be replaced meanwhile, but only at the address probed here, or wherever the same certificate moved.
       const call = async (method: Method, args: unknown[]) => {
         const current = find(target.id);
-        if (current?.url !== target.url) throw new Error(CHANGED_ERROR);
+        if (!current || current.pin !== target.pin || (!current.pin && current.url !== target.url)) throw new Error(CHANGED_ERROR);
         return remoteRpc(options.fetch, current, method, args);
       };
       members.set(target.id, {
@@ -168,6 +216,13 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     /** The generation a page loading now is bound to. */
     generation: () => generation,
     state,
+    /** What discovery sees now, and why it doesn't fully work. */
+    setNearby(found: FoundSpillway[], error: string | null): void {
+      nearby = found;
+      nearbyError = error;
+      publish();
+      for (const target of options.store.list()) if (status.get(target.id)?.connection === 'offline') void follow(target);
+    },
     start(): void {
       if (probeTimer) return;
       void probeAll();
@@ -219,6 +274,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     async remove(id: string): Promise<RemoteInstancesState> {
       await links.update((list) => list.filter((r) => r.id !== id));
       status.delete(id);
+      reportedPins.delete(id);
       if (id === activeId) show(null);
       else publish();
       return state();

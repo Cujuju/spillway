@@ -24,6 +24,18 @@ func lanAddresses(iface net.Interface) []net.IP {
 	return result
 }
 
+// onLink reports whether ip is on one of the interface's own IPv4 networks.
+func onLink(iface net.Interface, ip net.IP) bool {
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(addrs, func(addr net.Addr) bool {
+		network, ok := addr.(*net.IPNet)
+		return ok && isLanAddress(network.IP) && network.Contains(ip)
+	})
+}
+
 func lanInterfaces() []net.Interface {
 	all, err := net.Interfaces()
 	if err != nil {

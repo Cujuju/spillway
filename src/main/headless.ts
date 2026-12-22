@@ -4,6 +4,7 @@ import { acquireHeadlessLock, HeadlessProfileInUseError } from './headlessLock';
 import { createHeadlessUpdater } from './headlessUpdater';
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
+import type { WebEndpoint } from './webAddresses';
 import { DEFAULT_WEB_HOST, createWebServer, webPort } from './webServer';
 
 async function main(): Promise<void> {
@@ -23,6 +24,8 @@ async function main(): Promise<void> {
     { remoteHandlers, webAccessHandlers, webInstance },
     { webAddresses },
     { unattendedUi },
+    { openWebLan, startWebDiscovery },
+    { desktopMachineName },
   ] = await Promise.all([
     import('@shared/timeFormat'),
     import('./hourCycle'),
@@ -35,6 +38,8 @@ async function main(): Promise<void> {
     import('./webAccessHandlers'),
     import('./webAddresses'),
     import('./unattendedUi'),
+    import('./webLan'),
+    import('./mobilePairing'),
   ]);
 
   const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
@@ -78,7 +83,9 @@ async function main(): Promise<void> {
   await loadSecrets();
   const initialToken = await ensureWebAccessToken();
 
-  let endpoint = { host, port };
+  let endpoint: WebEndpoint = { host, port };
+  let lanError: string | null = null;
+  let discovery: Awaited<ReturnType<typeof startWebDiscovery>> | null = null;
   const staticDir = path.join(appRoot, 'out', 'renderer');
 
   let quitting = false;
@@ -96,7 +103,7 @@ async function main(): Promise<void> {
         return false;
       });
       try {
-        await server.close();
+        await Promise.all([server.close(), discovery?.close()]);
       } finally {
         await core.shutdown({ allowHandoff });
       }
@@ -126,7 +133,7 @@ async function main(): Promise<void> {
     downloadUpdate: () => updater.download(),
     installUpdate: () => updater.quitAndInstall(),
     acceptInvite: () => { throw new Error('Linking remote instances is not available in headless mode'); },
-    ...webAccessHandlers({ server: () => server, addresses: () => webAddresses(endpoint) }),
+    ...webAccessHandlers({ server: () => server, addresses: () => webAddresses(endpoint), lanError: () => lanError }),
   });
 
   server = createWebServer({
@@ -137,7 +144,7 @@ async function main(): Promise<void> {
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
     redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),
-    instance: () => webInstance(false),
+    instance: () => webInstance(false, endpoint.lan),
     platform: process.platform,
     hourCycle,
     onQuit: () => { void shutdown('quit', true); },
@@ -157,6 +164,23 @@ async function main(): Promise<void> {
     }
   });
 
+  /** Lets Spillways on the local network find this one and link to it, encrypted. The rest works without it. */
+  async function openLan(): Promise<void> {
+    try {
+      const lan = await openWebLan(server, port);
+      endpoint = { ...endpoint, lan };
+      saveWebEndpoint(endpoint);
+      console.log(`[headless] listening on the local network, port ${lan.port}, certificate ${lan.pin}`);
+      const started = await startWebDiscovery({ browse: false, advertise: { ...lan, name: desktopMachineName() } }, () => undefined);
+      if (quitting) return void started.close();
+      discovery = started;
+      if (!started.discoverable) throw new Error('another program is using UDP port 5353, so other computers cannot find this one');
+    } catch (err) {
+      lanError = err instanceof Error ? err.message : String(err);
+      console.error('[headless] local network:', err);
+    }
+  }
+
   const bound = await server.start();
   endpoint = bound;
   saveWebEndpoint(bound);
@@ -165,6 +189,7 @@ async function main(): Promise<void> {
   updater.setAutoCheck(getSettings().updates.autoCheck);
   core.startProxyIfConfigured();
   console.log(`[headless] listening on http://${bound.host}:${bound.port}`);
+  if (runtime.hasCliSwitch('discoverable') || process.env.SPILLWAY_DISCOVERABLE === '1') await openLan();
 
   process.once('SIGINT', () => { void shutdown('SIGINT', true); });
   process.once('SIGTERM', () => { void shutdown('SIGTERM', true); });

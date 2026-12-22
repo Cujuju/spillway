@@ -9,7 +9,7 @@ const STOP_TIMEOUT_MS = 2_000;
 const LAN_MODE = 'lan';
 
 /** The Go host prints a ready line followed by optional JSON updates. */
-async function startHost<T extends object>(
+export async function startHost<T extends object>(
   name: string, args: string[], config: unknown, parse: (result: unknown) => T | null, update?: (result: unknown) => void,
 ) {
   const child = spawn(bundledTailcatPath(), args, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
@@ -40,6 +40,8 @@ async function startHost<T extends object>(
     });
     return {
       ...ready,
+      /** Resolves once it stopped, by itself or through `close`. */
+      closed,
       get active() { return !exited; },
       async close() {
         if (exited) return;
@@ -58,7 +60,7 @@ async function startHost<T extends object>(
 }
 
 type Identity = Record<string, unknown>;
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+export const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 export function startMobileTailcat(target: string, identity: unknown) {
   return startHost('Tailcat', [], { target, identity }, (result) => {

@@ -15,10 +15,10 @@ const isPendingRestarts = (v: unknown): v is PendingRestarts => typeof v === 'ob
 const [pendingRestarts, setPendingRestarts] = persistedSignal<PendingRestarts>('updateRestarts', {}, isPendingRestarts);
 
 const [step, setStep] = createSignal<RestartStep | null>(null);
-/** Where the shown instance's update restart stands; null when none was asked for here. */
+/** Where the shown instance's update restart stands; null when none is under way. */
 export const restartStep = step;
 
-/** Whether this browser started an update of the instance serving it, for the sign-in page a restart leads to. */
+/** Whether this browser was following an update of the instance serving it, for the sign-in page a restart leads to. */
 export const ownRestartPending = () => pendingRestarts()[OWN_INSTANCE] !== undefined;
 
 async function probe(): Promise<RestartProbe> {
@@ -53,6 +53,16 @@ let watch: Promise<ReturnType<typeof createWatch>> | undefined;
 /** One watch per page load: switching instances reloads the page. */
 const shownWatch = () => (watch ??= shownId().then(createWatch));
 
-export const resumeUpdateRestart = async (): Promise<void> => (await shownWatch()).resume();
+/** Resumes a pending restart, then follows installs the instance starts itself. Runs on every page, not only Updates. */
+export async function watchUpdateRestart(): Promise<void> {
+  const { resume, follow } = await shownWatch();
+  resume();
+  let received = false;
+  window.api.onUpdateStatus((status) => { received = true; follow(status); });
+  // An install can already be running when the page opens; an event that lands first is newer than this read.
+  const status = await window.api.updateStatus();
+  if (!received) follow(status);
+}
+
 export const installAndRestart = async (from: string, to: string): Promise<void> => (await shownWatch()).install(from, to);
 export const dismissRestartStep = async (): Promise<void> => (await shownWatch()).dismiss();

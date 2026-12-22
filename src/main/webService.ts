@@ -8,7 +8,7 @@ import { hostRuntime } from './runtime';
 import { ensureWebAccessToken, getSecrets, getSettings, onSettingsChange, saveWebLink } from './settingsStore';
 import { unattendedUi } from './unattendedUi';
 import { updates } from './updater';
-import { webAccessHandlers, webInstance } from './webAccessHandlers';
+import { keepLocalSettings, webAccessHandlers, webInstance } from './webAccessHandlers';
 import { reachesPrivately, webAddresses, type WebEndpoint } from './webAddresses';
 import { redeemLoginCode } from './webLoginCodes';
 import { createWebServer, webPort, type WebServer } from './webServer';
@@ -42,8 +42,7 @@ function createServer(): WebServer {
     host: LISTEN_HOST,
     port: webPort(process.env.SPILLWAY_WEB_PORT),
     staticDir: path.join(hostRuntime().appPath(), 'out', 'renderer'),
-    // Turning access off from afar, or resetting settings there, would need a trip to this machine to undo.
-    handlers: { ...handlers, setSettings: (next) => handlers.setSettings({ ...next, webAccess: getSettings().webAccess }) },
+    handlers: { ...handlers, setSettings: (next) => handlers.setSettings(keepLocalSettings(next, getSettings())) },
     getAccessToken: () => getSecrets().webAccessToken ?? '',
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
     redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),

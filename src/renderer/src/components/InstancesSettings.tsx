@@ -13,12 +13,10 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Settings → Instances: the instances linked to this app, and how others reach the shown one. */
 export function InstancesSettings() {
-  // Linking also adds the other Spillways to this one's list of who can control it.
-  const [linkings, setLinkings] = createSignal(0);
   return <>
-    <Show when={instancesSupported()}><LinkedInstances onLinked={() => setLinkings((n) => n + 1)} /></Show>
+    <Show when={instancesSupported()}><LinkedInstances /></Show>
     <Show when={instancesSupported() && !activeInstance()}><ThisComputer /></Show>
-    <WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} revision={linkings()} />
+    <WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} />
   </>;
 }
 
@@ -40,7 +38,7 @@ function ThisComputer() {
 }
 
 /** Links other Spillways serving their web UI, and chooses which one this window shows. */
-function LinkedInstances(props: { onLinked: () => void }) {
+function LinkedInstances() {
   const [draft, setDraft] = createSignal<RemoteInstanceDraft | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal(''), [error, setError] = createSignal('');
@@ -105,14 +103,14 @@ function LinkedInstances(props: { onLinked: () => void }) {
       )}</For>
       <SettingRow label="Link another Spillway" help="Paste a sign-in link: Settings → Instances there shows one, or run spillway-headless --login-url. It also gets linked to the other instances here.">
         <input class="input origin-field" aria-label="Sign-in link" type="password" autocomplete="off" value={link()} onInput={(e) => setLink(e.currentTarget.value)} />
-        <button class="btn primary" disabled={busy() || !link().trim()} onClick={() => void linkInstance(link()).then(() => props.onLinked())}>Link</button>
+        <button class="btn primary" disabled={busy() || !link().trim()} onClick={() => void linkInstance(link())}>Link</button>
       </SettingRow>
       <SettingRow label="Link with an access token" help="By address, when you can't get a sign-in link.">
         <button class="btn" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
       </SettingRow>
       <Show when={instances().instances.length > 0}>
         <SettingRow label="Link every instance to the others" help="So any of these computers can control all of them. Turn on “Let other Spillways control this computer” on each one first.">
-          <button class="btn" disabled={busy()} onClick={() => void linkAll().then(() => props.onLinked())}>Link all</button>
+          <button class="btn" disabled={busy()} onClick={() => void linkAll()}>Link all</button>
         </SettingRow>
       </Show>
       <Show when={message()}><p class="notice info" role="status">{message()}</p></Show>

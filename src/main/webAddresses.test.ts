@@ -26,9 +26,15 @@ it.each([
   ['192.168.1.5', '192.168.1.9', false],
   // A LAN device routing to this machine's Tailscale address.
   ['100.64.0.2', '192.168.1.9', false],
+  // Another VPN's tunnel on macOS, then Tailscale's.
+  ['100.80.0.3', '100.80.0.9', false],
+  ['100.90.0.3', '100.90.0.9', true],
   // An internet provider's shared address range on an ordinary interface.
   ['100.70.0.3', '100.70.0.9', false],
   [undefined, undefined, false],
 ])('answers a connection to %s from %s without local network access: %s', (localAddress, remoteAddress, expected) => {
-  expect(reachesPrivately({ localAddress, remoteAddress }, { ...interfaces, wan0: [entry('100.70.0.3', 'IPv4')] })).toBe(expected);
+  expect(reachesPrivately({ localAddress, remoteAddress }, {
+    ...interfaces, wan0: [entry('100.70.0.3', 'IPv4')],
+    utun4: [entry('100.80.0.3', 'IPv4'), entry('fd00::3', 'IPv6')], utun5: [entry('100.90.0.3', 'IPv4'), entry('fd7a:115c:a1e0::5a01:3', 'IPv6')],
+  })).toBe(expected);
 });

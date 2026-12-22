@@ -8,16 +8,23 @@ type Interfaces = ReturnType<typeof networkInterfaces>;
 const isLoopback = (host: string) => host === 'localhost' || host === '::1' || host.startsWith('127.');
 const httpUrl = (host: string, port: number) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`;
 
-/** Tailscale's own interface: `Tailscale` on Windows, `tailscale0` on Linux, a `utun` on macOS. */
-const TAILSCALE_INTERFACE = /^(tailscale|utun)/i;
+/** Tailscale's own interface on Windows and Linux. */
+const TAILSCALE_INTERFACE = /^tailscale/i;
+/** Any macOS VPN is a `utun`; Tailscale's also has an address in its own IPv6 range, fd7a:115c:a1e0::/48. */
+const MACOS_TUNNEL = /^utun/;
+const TAILSCALE_IPV6 = /^fd7a:115c:a1e0:/i;
 /** 100.64.0.0/10, where Tailscale assigns IPv4 addresses. Some internet providers use it too, so the interface must match as well. */
 const TAILSCALE_IPV4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
 const IPV4_MAPPED = /^::ffff:/;
 
 /** The interface holding `address`, and whether WireGuard encrypts what reaches it. */
 function addressKind(address: string, interfaces: Interfaces): 'tailnet' | 'network' {
-  const name = Object.keys(interfaces).find((key) => interfaces[key]?.some((entry) => entry.address === address));
-  return name !== undefined && TAILSCALE_INTERFACE.test(name) && TAILSCALE_IPV4.test(address) ? 'tailnet' : 'network';
+  if (!TAILSCALE_IPV4.test(address)) return 'network';
+  const holder = Object.entries(interfaces).find(([, entries]) => entries?.some((entry) => entry.address === address));
+  if (!holder) return 'network';
+  const [name, entries] = holder;
+  const tailscale = TAILSCALE_INTERFACE.test(name) || (MACOS_TUNNEL.test(name) && entries!.some((entry) => TAILSCALE_IPV6.test(entry.address)));
+  return tailscale ? 'tailnet' : 'network';
 }
 
 /** Whether a connection came from this machine or over Tailscale. Checks both ends: a LAN device can route to this machine's Tailscale address. */

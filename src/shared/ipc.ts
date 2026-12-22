@@ -280,6 +280,8 @@ export interface DesktopApi {
   onOpenSettings(cb: (section: string) => void): () => void;
   onOpenProxy(cb: () => void): () => void;
   onClientSetupChanged(cb: () => void): () => void;
+  /** The shown instance's access token, or the Spillways linked to it, changed. */
+  onWebAccessChanged(cb: () => void): () => void;
   onSettings(cb: (s: AppSettings) => void): () => void;
   onActivityImport(cb: (state: ActivityImportState) => void): () => void;
   onArchiveMigration(cb: (state: ArchiveMigrationState) => void): () => void;

@@ -1,5 +1,5 @@
 import QrCode from 'lucide-solid/icons/qr-code';
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { createResource, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { dateTimeFormat } from '@shared/timeFormat';
 import { LOGIN_CODE_TTL_MINUTES, webLoginUrl, type WebAccess, type WebAddress, type WebLinkInfo } from '@shared/webAccess';
 import { signIn } from '../lib/webApi';
@@ -17,21 +17,30 @@ function addressHelp(address: WebAddress): string {
   return 'Only this machine can open it. Run tailscale serve for its port, or set SPILLWAY_WEB_HOST, to reach it from others.';
 }
 
-/** The shown instance's web address and access token, and the Spillways linked to it. A new `revision` reads them again. */
-export function WebAccessSettings(props: { name: string; revision: number }) {
+/** The shown instance's web address and access token, and the Spillways linked to it. */
+export function WebAccessSettings(props: { name: string }) {
   // Main restarts its web server on these settings; headless ignores them.
-  const [access, { mutate }] = createResource(() => ({ ...settings().webAccess, revision: props.revision }), () => window.api.webAccess());
+  const [access, { mutate, refetch }] = createResource(() => ({ ...settings().webAccess }), () => window.api.webAccess());
   const [signInLink, setSignInLink] = createSignal<string | null>(null);
   const [revealed, setRevealed] = createSignal(false);
   const [rotating, setRotating] = createSignal(false);
   const [removing, setRemoving] = createSignal<WebLinkInfo | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
+  // Rotating signs a browser out until it signs in again, so a change during this page's own action is read after it.
+  let changedWhileBusy = false;
+  onCleanup(window.api.onWebAccessChanged(() => {
+    if (untrack(busy)) changedWhileBusy = true;
+    else void refetch();
+  }));
   const action = async (work: () => Promise<void>) => {
     setBusy(true); setError('');
     try { await work(); }
     catch (e) { setError(errorText(e)); }
-    finally { setBusy(false); setRotating(false); setRemoving(null); }
+    finally {
+      setBusy(false); setRotating(false); setRemoving(null);
+      if (changedWhileBusy) { changedWhileBusy = false; void refetch(); }
+    }
   };
   const rotate = () => action(async () => {
     const next: WebAccess = await window.api.rotateWebToken();

@@ -1,3 +1,4 @@
+import type { AppSettings } from '@shared/settings';
 import type { WebAccess, WebAddress, WebInstance } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
 import { desktopMachineName } from './mobilePairing';
@@ -8,6 +9,14 @@ import type { WebServer } from './webServer';
 
 /** Set once ensureWebAccessToken has run, which both hosts do before serving. */
 export const webInstance = (linksOthers: boolean): WebInstance => ({ id: getSecrets().webInstanceId!, name: desktopMachineName(), linksOthers });
+
+/**
+ * What a remote caller's settings can't change here: web access, which would need a trip to this machine to turn back on,
+ * and the program run as the proxy.
+ */
+export const keepLocalSettings = (next: AppSettings, current: AppSettings): AppSettings => ({
+  ...next, webAccess: current.webAccess, proxy: { ...next.proxy, executablePath: current.proxy.executablePath },
+});
 
 export interface WebAccessSource {
   server(): WebServer | null;
@@ -32,8 +41,10 @@ export function webAccessHandlers(source: WebAccessSource): Pick<Handlers, 'webA
     webAccess: read,
     webInvite: async () => {
       if (!source.server()) return null;
+      // Issued before awaiting, so a rotation that overtakes this request also spends its code.
+      const code = issueLoginCode(appPaths.webLoginCodesDir);
       const urls = (await source.addresses()).map(({ url }) => url);
-      return { code: issueLoginCode(appPaths.webLoginCodesDir), urls, instance: getSecrets().webInstanceId! };
+      return { code, urls, instance: getSecrets().webInstanceId! };
     },
     rotateWebToken: async () => {
       await rotateWebAccessToken();

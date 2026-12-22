@@ -14,7 +14,7 @@ import { restoreMobileAccess, stopMobileAccess } from './mobileService';
 import { emailAccountMap, planAccounts } from './planAccounts';
 import { syncPreferredAccounts } from './preferredAccounts';
 import { proxy } from './proxySupervisor';
-import { getSettings, onSettingsChange } from './settingsStore';
+import { getSettings, onSettingsChange, onWebAccessChange } from './settingsStore';
 import { thinkingTestRunner } from './thinkingTestService';
 import { exportUsage } from './usageExport';
 import { usage } from './usagePoller';
@@ -115,6 +115,7 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
       archiveSync.stop();
       onProxyCrashed?.(code);
     });
+    onWebAccessChange(() => emitEvent(EVENTS.onWebAccessChanged, undefined));
     onSettingsChange((next, prev) => {
       // The renderer saves whole settings objects, so it must see changes made here (tray account choice).
       emitEvent(EVENTS.onSettings, next);

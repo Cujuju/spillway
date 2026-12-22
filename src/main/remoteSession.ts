@@ -29,6 +29,8 @@ const LOCAL_EVENTS: ReadonlySet<string> = new Set<string>([
 const INSTANCE_EVENTS: ReadonlySet<string> = new Set<string>(Object.values(EVENTS).filter((channel) => !LOCAL_EVENTS.has(channel)));
 
 const CREDENTIAL_BYTES = 32;
+const SELF_LINK_ERROR = 'That is this Spillway. Use the address or link of the one you want to add';
+const CHANGED_ERROR = 'it was changed or removed here meanwhile';
 export const STALE_PAGE_ERROR = 'Spillway switched instances; this view is reloading';
 const sameTarget = (a: RemoteTarget, b: RemoteTarget) => a.url === b.url && a.token === b.token;
 const canClaim = (target: StoredRemoteInstance, connection: RemoteConnection) =>
@@ -131,8 +133,16 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     return remoteRpc(options.fetch, linked, method, args);
   }
 
-  async function probe(target: StoredRemoteInstance): Promise<void> {
-    const result = await probeRemote(options.fetch, target);
+  /** Why a Spillway can't be added again: it is this one, or another entry already holds it. Older versions send no id. */
+  function takenBy(instance: string | undefined, entryId: string | null): string | null {
+    if (instance === undefined) return null;
+    if (instance === options.instanceId()) return SELF_LINK_ERROR;
+    const other = options.store.list().find((r) => r.instance === instance && r.id !== entryId);
+    return other ? `That Spillway is already linked as “${other.label}”` : null;
+  }
+
+  async function probe(target: StoredRemoteInstance, reading = probeRemote(options.fetch, target)): Promise<void> {
+    const result = await reading;
     const current = find(target.id);
     if (!current || !sameTarget(current, target)) return;
     const instance = result.connection === 'online' ? result.instance?.id : undefined;
@@ -148,7 +158,7 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     if (probing) return;
     probing = true;
     // The shown instance's stream covers it, except for retrying a link that isn't confirmed yet.
-    try { await Promise.all(options.store.list().filter((r) => r.id !== activeId || !r.linked).map(probe)); }
+    try { await Promise.all(options.store.list().filter((r) => r.id !== activeId || !r.linked).map((r) => probe(r))); }
     finally { probing = false; }
   }
 
@@ -172,21 +182,47 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     if (reached < 0) throw new Error(`Couldn't reach that Spillway: ${probes.find(({ connection }) => connection === 'offline')?.message ?? 'another one answered at its address'}`);
     const instance = probes[reached]!.instance?.id;
     if (!instance) throw new Error('Update that Spillway, then try again');
-    if (instance === options.instanceId()) throw new Error('That link is for this Spillway. Get one from the Spillway you want to add');
+    if (instance === options.instanceId()) throw new Error(SELF_LINK_ERROR);
     const url = normalizeRemoteUrl(urls[reached]!);
-    const list = options.store.list();
-    const saved = list.find((r) => r.instance === instance) ?? list.find((r) => r.url === url);
-    if (saved?.linked && (await probeRemote(options.fetch, saved)).connection === 'online') return saved;
-
+    // An entry known to be another Spillway stays that one's, even if its address moved here.
+    const entry = () => {
+      const list = options.store.list();
+      return list.find((r) => r.instance === instance) ?? list.find((r) => r.url === url && r.instance === undefined);
+    };
+    let saved = entry();
+    while (saved && claims.has(saved.id)) {
+      await claims.get(saved.id)!.result;
+      saved = entry();
+    }
     const id = saved?.id ?? randomUUID();
+    const linking = linkEntry(id, saved, { url, code, instance });
+    // Both register a credential under this id, so a claim waits for the link.
+    const settled = linking.then(() => true, () => false).finally(() => claims.delete(id));
+    claims.set(id, { target: saved ?? { url, token: '' }, result: settled });
+    const next = await linking;
+    await settled;
+    return next;
+  }
+
+  async function linkEntry(id: string, saved: StoredRemoteInstance | undefined, to: { url: string; code: string; instance: string }): Promise<StoredRemoteInstance> {
+    if (saved?.linked && saved.instance === to.instance && (await probeRemote(options.fetch, saved)).connection === 'online') return saved;
+    const { url, code, instance } = to;
     const token = newCredential();
     await linkWithCode(options.fetch, url, { id, name: options.machineName(), token, code });
     const linked = await probeRemote(options.fetch, { url, token });
     if (linked.connection !== 'online') throw new Error(`Not linked: ${linked.message}`);
-    const label = saved?.label ?? (Array.from(linked.instance?.name ?? '').slice(0, REMOTE_LABEL_MAX).join('') || new URL(url).hostname);
-    const next: StoredRemoteInstance = { id, label, url, token, linked: true, instance };
-    await updateList((current) => (current.some((r) => r.id === id) ? current.map((r) => (r.id === id ? next : r)) : [...current, next]));
-    if (id === activeId) openEvents(next);
+    const link = { url, token, linked: true, instance } as const;
+    if (saved) {
+      await updateList((list) => list.map((r) => (r.id === id && sameTarget(r, saved) ? { id, label: r.label, ...link } : r)));
+    } else {
+      const label = Array.from(linked.instance?.name ?? '').slice(0, REMOTE_LABEL_MAX).join('') || new URL(url).hostname;
+      await updateList((list) => [...list, { id, label, ...link }]);
+    }
+    const next = find(id);
+    if (next?.token !== token) throw new Error(`Not linked: ${CHANGED_ERROR}`);
+    // Without a known id before, the open page may have been another Spillway's.
+    if (id === activeId && saved?.instance !== instance) show(id);
+    else if (id === activeId) openEvents(next);
     else status.set(id, { connection: 'online', error: null });
     publish();
     return next;
@@ -257,12 +293,15 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       const label = normalizeRemoteLabel(draft.label);
       const reconnect = url !== existing?.url || token !== existing.token;
       const next: StoredRemoteInstance = { id: existing?.id ?? randomUUID(), label, url, token };
+      const reading = reconnect ? await probeRemote(options.fetch, next) : undefined;
+      const taken = takenBy(reading?.instance?.id, existing?.id ?? null);
+      if (taken) throw new Error(taken);
       // A rename keeps whatever credential is saved by then; a claim may have just replaced it.
       await updateList((saved) => (existing ? saved.map((r) => (r.id !== next.id ? r : reconnect ? next : { ...r, label })) : [...saved, next]));
       if (reconnect) status.delete(next.id);
       if (reconnect && next.id === activeId) show(next.id);
       else publish();
-      if (reconnect) await probe(next);
+      if (reading) await probe(next, Promise.resolve(reading));
       return state();
     },
     async remove(id: string): Promise<RemoteInstancesState> {
@@ -278,11 +317,19 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     async introduce(id: string | null, self: GroupMember | null): Promise<string[]> {
       const problems: string[] = [];
       const members = new Map<string, GroupMember>();
+      const seen = new Set([options.instanceId()]);
       await Promise.all(options.store.list().map(async (target) => {
         const { connection, message, instance } = await probeRemote(options.fetch, target);
         if (connection !== 'online') return void problems.push(`${target.label}: ${message}`);
         if (!instance) return void problems.push(`${target.label} needs an update before it can join the others`);
-        const call = (method: Method, args: unknown[]) => remoteRpc(options.fetch, find(target.id) ?? target, method, args);
+        if (seen.has(instance.id)) return;
+        seen.add(instance.id);
+        // The credential may be replaced meanwhile, but only at the address probed here.
+        const call = async (method: Method, args: unknown[]) => {
+          const current = find(target.id);
+          if (current?.url !== target.url) throw new Error(CHANGED_ERROR);
+          return remoteRpc(options.fetch, current, method, args);
+        };
         members.set(target.id, {
           name: target.label,
           invite: () => call('webInvite', []) as Promise<WebInvite | null>,

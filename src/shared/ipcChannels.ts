@@ -137,6 +137,7 @@ export const EVENTS = {
   onOpenProxy: 'app:open-proxy',
   onClientSetupChanged: 'clients:changed',
   onSettings: 'settings:changed',
+  onWebAccessChanged: 'web:access-changed',
   onActivity: 'activity:event',
   onActivityBuckets: 'activity:buckets',
   onActivityImport: 'activity:import',

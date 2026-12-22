@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseWebLoginUrl, webLoginUrl, type WebInvite } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
+import type { RemoteFetch } from './remoteClient';
 import { createRemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
 import type { StoredWebLink } from './webLinks';
@@ -14,25 +15,28 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 /** One whole Spillway: a real web server and the links it holds. `desktop: false` is headless, which holds none. */
-async function startSpillway(name: string, { desktop = true } = {}) {
+async function startSpillway(name: string, options: { desktop?: boolean; port?: number; fetch?: RemoteFetch } = {}) {
+  const { desktop = true } = options;
+  let reloads = 0;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-group-'));
   const id = `id-${name}`;
   let remotes: StoredRemoteInstance[] = [];
   let links: StoredWebLink[] = [];
   let accessToken = `token-${name}`;
   let urls: string[] = [];
+  let serving = true;
   const session = createRemoteSession({
     store: { list: () => remotes, save: async (next) => { remotes = next; } },
-    fetch, machineName: () => name, instanceId: () => id, emit: () => undefined, reload: () => undefined,
+    fetch: options.fetch ?? fetch, machineName: () => name, instanceId: () => id, emit: () => undefined, reload: () => { reloads++; },
   });
-  const invite = async (): Promise<WebInvite> => ({ code: issueLoginCode(dir), urls, instance: id });
+  const invite = async (): Promise<WebInvite | null> => (serving ? { code: issueLoginCode(dir), urls, instance: id } : null);
   const handlers = {
     webInvite: invite,
     acceptInvite: async (received: WebInvite) => { await session.accept(received); },
     proxyStatus: () => name,
   } as unknown as Handlers;
   const server = createWebServer({
-    host: '127.0.0.1', port: 0, staticDir: dir, handlers, getAccessToken: () => accessToken,
+    host: '127.0.0.1', port: options.port ?? 0, staticDir: dir, handlers, getAccessToken: () => accessToken,
     links: { list: () => links, save: async (link) => { links = [...links.filter((l) => l.id !== link.id), link]; } },
     redeemLoginCode: (code) => redeemLoginCode(dir, code),
     instance: () => ({ id, name, linksOthers: desktop }),
@@ -42,7 +46,10 @@ async function startSpillway(name: string, { desktop = true } = {}) {
   urls = [url];
   cleanups.push(async () => { session.dispose(); await server.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
-    name, url, session, invite, server,
+    name, url, port, id, session, invite, server,
+    reloads: () => reloads,
+    token: () => accessToken,
+    stopServing: () => { serving = false; },
     linkedTo: () => remotes.map((r) => r.label).sort(),
     remotes: () => remotes,
     setRemotes: (next: StoredRemoteInstance[]) => { remotes = next; },
@@ -101,7 +108,7 @@ describe('linking Spillways into a group', () => {
 
   it('refuses its own link and a spent one', async () => {
     const [a, b] = [await startSpillway('a'), await startSpillway('b')];
-    await expect(a.paste(a.signInLink())).rejects.toThrow('for this Spillway');
+    await expect(a.paste(a.signInLink())).rejects.toThrow('That is this Spillway');
     const link = b.signInLink();
     await a.paste(link);
     a.setRemotes([]);
@@ -112,12 +119,12 @@ describe('linking Spillways into a group', () => {
   it('skips an address where a different Spillway answers, and never sends it the code', async () => {
     const [a, b, other] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('other')];
     b.setUrls([other.url, b.url]);
-    await a.session.accept(await b.invite());
+    await a.session.accept((await b.invite())!);
     expect(a.remotes()).toMatchObject([{ label: 'b', url: b.url }]);
     expect(other.links()).toEqual([]);
     b.setUrls([other.url]);
     a.setRemotes([]);
-    await expect(a.session.accept(await b.invite())).rejects.toThrow('another one answered');
+    await expect(a.session.accept((await b.invite())!)).rejects.toThrow('another one answered');
   });
 
   it('links the reachable machines and names the pairs that failed', async () => {
@@ -129,5 +136,106 @@ describe('linking Spillways into a group', () => {
     expect(problems).toEqual([expect.stringMatching(/^c couldn't link b: Couldn't reach that Spillway/)]);
     expect(b.linkedTo()).toEqual(['a', 'c']);
     expect(c.linkedTo()).toEqual(['a']);
+  });
+});
+
+/** A fetch whose first request matching `path` waits until released. */
+function heldFetch(path: string) {
+  let release!: () => void;
+  let reached!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const waiting = new Promise<void>((resolve) => { reached = resolve; });
+  let held = false;
+  const fetchOnceHeld: RemoteFetch = async (url, init) => {
+    if (!held && url.endsWith(path)) { held = true; reached(); await gate; }
+    return fetch(url, init);
+  };
+  return { fetch: fetchOnceHeld, release, waiting };
+}
+
+describe('changes while linking', () => {
+  it('keeps an entry for the Spillway it was made for when another takes its address', async () => {
+    const a = await startSpillway('a');
+    const first = await startSpillway('first');
+    await a.paste(first.signInLink());
+    const [saved] = a.remotes();
+    a.session.select(saved!.id);
+    await first.server.close();
+    const second = await startSpillway('second', { port: first.port });
+    await a.paste(second.signInLink());
+    expect(a.remotes()).toEqual([saved, expect.objectContaining({ label: 'second', url: first.url, instance: second.id })]);
+    expect(a.session.state().activeId).toBe(saved!.id);
+  });
+
+  it('reloads the open page when its entry turns out to be a different Spillway', async () => {
+    const [a, b] = [await startSpillway('a'), await startSpillway('b')];
+    a.setRemotes([{ id: 'old', label: 'Old', url: b.url, token: 'unknown' }]);
+    a.session.select('old');
+    const page = a.session.generation();
+    await a.paste(b.signInLink());
+    expect(a.remotes()).toMatchObject([{ id: 'old', label: 'Old', instance: b.id }]);
+    expect(a.session.generation()).toBeGreaterThan(page);
+    expect(a.reloads()).toBe(2);
+  });
+
+  it('sends nothing to a member removed while the others were being asked', async () => {
+    const hold = heldFetch('/api/rpc/webInvite');
+    const a = await startSpillway('a', { fetch: hold.fetch });
+    const [b, c] = [await startSpillway('b'), await startSpillway('c')];
+    await a.session.accept((await b.invite())!);
+    await a.session.accept((await c.invite())!);
+    const introducing = a.session.introduce(null, null);
+    await hold.waiting;
+    for (const { id } of a.remotes()) await a.session.remove(id);
+    hold.release();
+    const problems = await introducing;
+    expect(problems.join()).toContain('changed or removed');
+    expect([b.linkedTo(), c.linkedTo()].flat()).toHaveLength(problems.length === 2 ? 0 : 1);
+  });
+
+  it('never leaves a claim and a link fighting over one credential', async () => {
+    const hold = heldFetch('/api/auth/link');
+    const a = await startSpillway('a', { fetch: hold.fetch });
+    const b = await startSpillway('b');
+    a.setRemotes([{ id: 'b', label: 'b', url: b.url, token: b.token(), instance: b.id }]);
+    a.session.start();
+    await hold.waiting;
+    const linking = a.session.accept((await b.invite())!);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    hold.release();
+    await linking;
+    await vi.waitFor(() => expect(a.remotes()).toMatchObject([{ linked: true }]));
+    b.rotate();
+    expect(await a.answers()).toEqual({ b: 'b' });
+  });
+
+  it.each(['remove', 'rename'] as const)('respects a %s made while a broken link is being repaired', async (change) => {
+    const hold = heldFetch('/api/auth/link');
+    const a = await startSpillway('a', { fetch: hold.fetch });
+    const b = await startSpillway('b');
+    a.setRemotes([{ id: 'b', label: 'b', url: b.url, token: 'removed-there', linked: true, instance: b.id }]);
+    const linking = a.session.accept((await b.invite())!);
+    const outcome = linking.then(() => 'linked', (error: Error) => error.message);
+    await hold.waiting;
+    if (change === 'remove') await a.session.remove('b');
+    else await a.session.save({ id: 'b', label: 'Renamed', url: b.url, token: '' });
+    hold.release();
+    expect(await outcome).toBe(change === 'remove' ? 'Not linked: it was changed or removed here meanwhile' : 'linked');
+    expect(a.linkedTo()).toEqual(change === 'remove' ? [] : ['Renamed']);
+  });
+
+  it('refuses to add itself or an already linked Spillway by access token', async () => {
+    const [a, b] = [await startSpillway('a'), await startSpillway('b')];
+    await a.paste(b.signInLink());
+    const add = (target: typeof a) => a.session.save({ id: null, label: 'Again', url: target.url.replace('127.0.0.1', 'localhost'), token: target.token() });
+    await expect(add(b)).rejects.toThrow('already linked as “b”');
+    await expect(add(a)).rejects.toThrow('That is this Spillway');
+    expect(a.linkedTo()).toEqual(['b']);
+  });
+
+  it('says when a computer cannot be controlled by the others', async () => {
+    const [a, b] = [await startSpillway('a'), await startSpillway('b')];
+    a.stopServing();
+    expect(await a.paste(b.signInLink())).toEqual([expect.stringContaining("Other computers can't control a")]);
   });
 });

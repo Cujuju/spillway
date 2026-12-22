@@ -284,12 +284,20 @@ export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> 
   return mutateSecrets((value) => ({ ...value, mobileLan }));
 }
 
+const webAccessListeners = new Set<() => void>();
+/** Runs after the access token or the Spillways linked to this one change. */
+export function onWebAccessChange(listener: () => void): void { webAccessListeners.add(listener); }
+async function mutateWebAccess(change: Parameters<typeof mutateSecrets>[0]): Promise<void> {
+  await mutateSecrets(change);
+  for (const listener of webAccessListeners) listener();
+}
+
 export function saveWebLink(link: StoredWebLink): Promise<void> {
-  return mutateSecrets((value) => ({ ...value, webLinks: [...(value.webLinks ?? []).filter((saved) => saved.id !== link.id), link] }));
+  return mutateWebAccess((value) => ({ ...value, webLinks: [...(value.webLinks ?? []).filter((saved) => saved.id !== link.id), link] }));
 }
 
 export function removeWebLink(id: string): Promise<void> {
-  return mutateSecrets((value) => ({ ...value, webLinks: value.webLinks?.filter((link) => link.id !== id) }));
+  return mutateWebAccess((value) => ({ ...value, webLinks: value.webLinks?.filter((link) => link.id !== id) }));
 }
 
 /** The access token, and the instance id made with it. */
@@ -304,6 +312,6 @@ export async function ensureWebAccessToken(): Promise<string> {
 /** Linked Spillways keep working: they hold their own credentials. */
 export async function rotateWebAccessToken(): Promise<string> {
   const token = newSecret();
-  await mutateSecrets((value) => ({ ...value, webAccessToken: token }));
+  await mutateWebAccess((value) => ({ ...value, webAccessToken: token }));
   return token;
 }

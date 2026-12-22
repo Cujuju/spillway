@@ -24,7 +24,7 @@ import { setHourCycle } from '@shared/timeFormat';
 import { webLoginCode } from '@shared/webAccess';
 import { createWebApi, fetchAuthStatus, signIn } from './lib/webApi';
 import { watchInstances } from './lib/instances';
-import { ownRestartPending, resumeUpdateRestart } from './lib/updateRestart';
+import { ownRestartPending, watchUpdateRestart } from './lib/updateRestart';
 
 /** Constant username, so password managers save the token as this site's login. */
 const LOGIN_USERNAME = 'spillway';
@@ -96,7 +96,7 @@ async function bootApp(): Promise<void> {
   const [{ Root }, { initStore }] = await Promise.all([import('./Root'), import('./store')]);
   // Before the store: a failed startup offers switching back to this Spillway.
   watchInstances();
-  void resumeUpdateRestart().catch((err) => console.error('[updates] could not resume the restart check:', err));
+  void watchUpdateRestart().catch((err) => console.error('[updates] could not follow update restarts:', err));
   // Never rejects; Root shows its failure with a Retry.
   void initStore();
   render(() => <Root />, document.getElementById('root')!);

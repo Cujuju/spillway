@@ -35,7 +35,7 @@ const ICON_PX = 15;
 const ENDED: readonly RestartStep['kind'][] = ['done', 'failed'];
 const TONES = { installing: 'info', restarting: 'info', overdue: 'warn', done: 'info', failed: 'error' } as const satisfies Record<RestartStep['kind'], string>;
 
-/** An install from this page, from the click until the instance answers again. The machine may be out of sight. */
+/** An install of the shown instance, from its start until the instance answers again. The machine may be out of sight. */
 function RestartNotice(props: { step: RestartStep }) {
   const name = () => activeInstance()?.label ?? 'Spillway';
   const text = () => {
@@ -95,7 +95,7 @@ export function UpdateSettings() {
               </>
             }
           >
-            <Match when={restarting()}>
+            <Match when={restarting() || when('installing')}>
               <button class="btn primary" disabled>Restart and install</button>
             </Match>
             <Match when={when('unavailable')}>{(u) => <span class="muted">{IS_DEV_BUILD ? "The dev build does not update; it runs the repo's code." : u().reason}</span>}</Match>
@@ -105,7 +105,8 @@ export function UpdateSettings() {
             <Match when={when('error')}>
               {(e) => (
                 <>
-                  <span class="list-row-help error">{e().message}</span>
+                  {/* The notice above already gives a failed install's reason. */}
+                  <Show when={restartStep()?.kind !== 'failed'}><span class="list-row-help error">{e().message}</span></Show>
                   {checkButton()}
                 </>
               )}

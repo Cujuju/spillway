@@ -322,9 +322,11 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
 
   function startInstall(): Promise<void> | null {
     if (status.state !== 'ready' || !found || !stagedTarball || offChannel()) return null;
-    clearTimeout(installTimer);
+    const { version, prerelease: nightly } = found.release;
+    set({ state: 'installing', from: deps.currentVersion(), version, nightly });
     installation = activate(stagedTarball, found.manifest).catch((err) => {
       installation = null;
+      set({ state: 'error', message: describe(err) });
       throw err;
     });
     return installation;
@@ -339,7 +341,7 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
   }
 
   function autoInstall(): Promise<void> {
-    return quitAndInstall().catch((err) => set({ state: 'error', message: describe(err) }));
+    return quitAndInstall().catch((err) => console.error('[updates] automatic install failed:', err));
   }
 
   async function syncAutoInstall(): Promise<void> {

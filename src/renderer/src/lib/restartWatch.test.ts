@@ -121,3 +121,42 @@ it('fails at once when this app itself reopens on the old version', async () => 
   await vi.advanceTimersByTimeAsync(0);
   expect(last()).toMatchObject({ kind: 'failed' });
 });
+
+const INSTALLING = { state: 'installing', from: OLD, version: NEW, nightly: false } as const;
+
+it('follows an install the instance started itself, without asking for one', async () => {
+  const { host, page } = machine();
+  const install = vi.fn(async () => undefined);
+  const { watch, last, reload } = page({ install });
+  watch.follow(INSTALLING);
+  expect(last()).toEqual({ kind: 'installing', to: NEW });
+  expect(host.stored).toMatchObject({ from: OLD, to: NEW });
+  host.answer = down;
+  await vi.advanceTimersByTimeAsync(RESTART_POLL_MS);
+  expect(last()).toEqual({ kind: 'restarting', to: NEW });
+  host.answer = up(NEW);
+  await vi.advanceTimersByTimeAsync(RESTART_POLL_MS);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(install).not.toHaveBeenCalled();
+});
+
+it('reports why an install the instance started itself failed, and follows the next one', () => {
+  const { host, page } = machine();
+  const { watch, last } = page();
+  watch.follow(INSTALLING);
+  watch.follow({ state: 'error', message: 'disk full' });
+  expect(last()).toEqual({ kind: 'failed', message: 'disk full' });
+  expect(host.stored).toBeNull();
+  watch.follow(INSTALLING);
+  expect(last()).toEqual({ kind: 'installing', to: NEW });
+});
+
+it('ignores an update error that no reported install led to', async () => {
+  const { page } = machine();
+  const { watch, last } = page();
+  watch.follow({ state: 'error', message: 'offline' });
+  expect(last()).toBeUndefined();
+  await watch.install(OLD, NEW);
+  watch.follow({ state: 'error', message: 'offline' });
+  expect(last()).toEqual({ kind: 'installing', to: NEW });
+});

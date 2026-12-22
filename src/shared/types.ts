@@ -1,4 +1,5 @@
 /** IPC contract shared by main, preload and renderer. */
+import type { UpdateStatus as ToolkitUpdateStatus } from '@cujuju/electron-updates';
 import type { BuildInfo } from './buildInfo';
 
 export type ProviderId = string;
@@ -276,7 +277,7 @@ export interface ClientSetupResult {
   restart: ClientProcess[] | null;
 }
 
-/** Update check and download progress, shown under Settings → Updates. */
-export type { UpdateStatus } from '@cujuju/electron-updates';
+/** Update progress, shown under Settings → Updates. Only headless instances report `installing`; `from` is the version still running. */
+export type UpdateStatus = ToolkitUpdateStatus | { state: 'installing'; from: string; version: string; nightly: boolean };
 
 export * from './activityTypes';

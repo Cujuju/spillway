@@ -1,3 +1,5 @@
+import type { UpdateStatus } from '@shared/types';
+
 /** How often a restarting instance is asked for its version. */
 export const RESTART_POLL_MS = 2_000;
 /** An unreachable host can hold a request for minutes; past this it counts as not answering. */
@@ -5,7 +7,7 @@ export const RESTART_PROBE_TIMEOUT_MS = 5_000;
 /** systemd allows a stop 90 s by default; this doubles it to cover unpacking and startup. */
 export const RESTART_OVERDUE_MS = 3 * 60_000;
 
-/** An install this window asked for, kept until its outcome is known. */
+/** An install this window asked for or saw start, kept until its outcome is known. */
 export interface PendingRestart {
   from: string;
   to: string;
@@ -35,7 +37,7 @@ export interface RestartWatchOptions {
   onStep(step: RestartStep | null): void;
 }
 
-/** Follows one instance from "Restart and install" until it answers again, across page reloads. */
+/** Follows one instance from the start of an install until it answers again, across page reloads. */
 export function createRestartWatch(options: RestartWatchOptions) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Bumped when a watch starts or ends, so late answers from an earlier one are dropped. */
@@ -43,9 +45,13 @@ export function createRestartWatch(options: RestartWatchOptions) {
   /** This page was open before the instance came back, so what it shows is out of date. */
   let stale = false;
   let wentDown = false;
+  let watching = false;
+  /** The instance's last status was `installing`, so an error that follows is that install's. Older instances never send it. */
+  let reportedInstalling = false;
 
   const end = (step: RestartStep | null) => {
     run++;
+    watching = false;
     clearTimeout(timer);
     options.save(null);
     options.onStep(step);
@@ -78,21 +84,35 @@ export function createRestartWatch(options: RestartWatchOptions) {
     timer = setTimeout(() => void poll(pending, current), RESTART_POLL_MS);
   }
 
+  function begin(pending: PendingRestart): number {
+    const current = ++run;
+    clearTimeout(timer);
+    watching = true;
+    stale = true;
+    wentDown = false;
+    options.save(pending);
+    options.onStep({ kind: 'installing', to: pending.to });
+    timer = setTimeout(() => void poll(pending, current), RESTART_POLL_MS);
+    return current;
+  }
+
   return {
     /** Picks up an install that was still pending when the page last closed or reloaded. */
     resume(): void {
       const pending = options.load();
-      if (pending) void poll(pending, ++run);
+      if (!pending) return;
+      watching = true;
+      void poll(pending, ++run);
+    },
+    /** Takes each status the instance publishes, and starts watching an install that began elsewhere. */
+    follow(status: UpdateStatus): void {
+      const wasInstalling = reportedInstalling;
+      reportedInstalling = status.state === 'installing';
+      if (status.state === 'installing' && !watching) begin({ from: status.from, to: status.version, startedAt: Date.now() });
+      if (status.state === 'error' && wasInstalling && watching) end({ kind: 'failed', message: status.message });
     },
     async install(from: string, to: string): Promise<void> {
-      const pending: PendingRestart = { from, to, startedAt: Date.now() };
-      const current = ++run;
-      clearTimeout(timer);
-      stale = true;
-      wentDown = false;
-      options.save(pending);
-      options.onStep({ kind: 'installing', to });
-      timer = setTimeout(() => void poll(pending, current), RESTART_POLL_MS);
+      const current = begin({ from, to, startedAt: Date.now() });
       try {
         await options.install();
       } catch (err) {

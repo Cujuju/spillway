@@ -199,6 +199,7 @@ describe('createHeadlessUpdater', () => {
   it('installs immediately when the download is ready in now mode', async () => {
     const { updater, newRelease, currentLink, onInstallRestart } = managedUpdater('now');
     await updater.check();
+    expect(updater.status()).toEqual({ state: 'installing', from: '1.0.0', version: '1.2.0', nightly: false });
     expect(realpathSync(currentLink)).toBe(realpathSync(newRelease));
     expect(onInstallRestart).toHaveBeenCalledTimes(1);
   });
@@ -239,8 +240,23 @@ describe('createHeadlessUpdater', () => {
     expect(realpathSync(currentLink)).toBe(realpathSync(oldRelease));
 
     expect(await updater.prepareShutdown(true)).toBe(mode === 'restart');
+    expect(updater.status().state).toBe(mode === 'restart' ? 'installing' : 'ready');
     expect(realpathSync(currentLink)).toBe(realpathSync(mode === 'restart' ? newRelease : oldRelease));
     expect(onInstallRestart).not.toHaveBeenCalled();
+  });
+
+  it.each(['now', 'restart', 'off'] as const)('reports a failed install as installing, then error (%s)', async (mode) => {
+    const { updater } = managedUpdater(mode, { [`${BUNDLE}/${LAUNCHER}`]: 'ok' });
+    const states: string[] = [];
+    updater.on('status', (s) => states.push(s.state));
+    await updater.check();
+    if (mode === 'restart') await expect(updater.prepareShutdown(true)).rejects.toThrow('missing required file');
+    if (mode === 'off') {
+      await updater.download();
+      await expect(updater.quitAndInstall()).rejects.toThrow('missing required file');
+    }
+    expect(states.slice(-3)).toEqual(['ready', 'installing', 'error']);
+    expect(updater.status()).toMatchObject({ message: expect.stringContaining('missing required file') });
   });
 
   it.each(['symlink', 'hardlink'] as const)('rejects an archive containing a %s', async (type) => {

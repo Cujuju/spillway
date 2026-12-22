@@ -270,6 +270,62 @@ describe('losing replies while linking', () => {
     expect(b.links()).toHaveLength(1);
   });
 
+  it('finishes an unconfirmed move only at the new address', async () => {
+    const { fetch: lossy, control } = lossyFetch();
+    const sent: { url: string; bearer: string | null }[] = [];
+    const a = await startSpillway('a', { fetch: (url, init) => {
+      sent.push({ url, bearer: new Headers(init?.headers).get('authorization') });
+      return lossy(url, init);
+    } });
+    const [old, b] = [await startSpillway('old'), await startSpillway('b')];
+    await old.server.close();
+    a.setRemotes([{ id: 'b', label: 'b', url: old.url, token: 'worked-there', linked: true, instance: b.id }]);
+    const invite = (await b.invite())!;
+    let probes = 0;
+    control.lost = (path) => path !== '/api/auth/status' || ++probes > 1;
+    await expect(a.session.accept(invite)).rejects.toThrow("Couldn't confirm the link");
+    expect(a.remotes()).toMatchObject([{ url: old.url, token: 'worked-there' }]);
+    control.lost = () => false;
+    await startSpillway('other', { port: old.port });
+    a.session.start();
+    await vi.waitFor(() => expect(a.remotes()).toEqual([{ id: 'b', label: 'b', url: b.url, token: expect.any(String), linked: true, instance: b.id }]));
+    expect(new Set(sent.filter(({ url }) => url.startsWith(old.url)).map(({ bearer }) => bearer))).toEqual(new Set(['Bearer worked-there']));
+    expect(await a.answers()).toEqual({ b: 'b' });
+  });
+
+  it('gives an unconfirmed credential to no other Spillway at the same address', async () => {
+    const [a, first] = [await startSpillway('a'), await startSpillway('first')];
+    a.setRemotes([{ id: 'b', label: 'b', url: first.url, token: 'gone', linked: true, pending: 'p'.repeat(43), instance: first.id }]);
+    await first.server.close();
+    const second = await startSpillway('second', { port: first.port });
+    const before = a.remotes();
+    a.session.start();
+    await vi.waitFor(() => expect(a.session.state().instances).toMatchObject([{ connection: 'unauthorized' }]));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(a.remotes()).toEqual(before);
+    expect(second.links()).toEqual([]);
+  });
+
+  it('recovers when a gateway error hides that the link was registered', async () => {
+    let failing = false;
+    let probes = 0;
+    const a = await startSpillway('a', { fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      if (!failing || (url.endsWith('/api/auth/status') && ++probes === 1)) return response;
+      await response.text();
+      return new Response('Bad gateway', { status: 502 });
+    } });
+    const b = await startSpillway('b');
+    await a.paste(b.signInLink());
+    const invite = (await b.invite())!;
+    failing = true;
+    await expect(a.session.accept(invite)).rejects.toThrow("Couldn't confirm the link");
+    failing = false;
+    a.session.start();
+    await vi.waitFor(() => expect(a.remotes()[0]!.pending).toBeUndefined());
+    expect(await a.answers()).toEqual({ b: 'b' });
+  });
+
   it('keeps a first link whose reply was lost, and finishes it later', async () => {
     const { fetch: lossy, control } = lossyFetch();
     const [a, b] = [await startSpillway('a', { fetch: lossy }), await startSpillway('b')];
@@ -306,6 +362,29 @@ describe('one entry per Spillway', () => {
     hold.release();
     expect(await outcome).toContain('changed or removed');
     expect(a.remotes()).toEqual([]);
+  });
+
+  it('stays removed when removed while an invite looks for its address', async () => {
+    const hold = heldFetch('/api/auth/status');
+    const a = await startSpillway('a', { fetch: hold.fetch });
+    const b = await startSpillway('b');
+    a.setRemotes([{ id: 'b', label: 'b', url: b.url, token: 'removed-there', linked: true, instance: b.id }]);
+    const outcome = a.session.accept((await b.invite())!).then(() => 'linked', (error: Error) => error.message);
+    await hold.waiting;
+    await a.session.remove('b');
+    hold.release();
+    expect(await outcome).toContain('changed or removed');
+    expect(a.remotes()).toEqual([]);
+    expect(b.links()).toEqual([]);
+  });
+
+  it('gives no credential before it knows which Spillway answers', async () => {
+    const a = await startSpillway('a', { fetch: (url, init) => (url.endsWith('/api/auth/status') ? Promise.reject(new Error('Timed out')) : fetch(url, init)) });
+    a.setRemotes([{ id: 'self', label: 'Self', url: a.url, token: a.token() }]);
+    a.session.select('self');
+    await vi.waitFor(() => expect(a.session.state().instances).toMatchObject([{ connection: 'online' }]));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(a.links()).toEqual([]);
   });
 
   it.each(['a', 'b'] as const)('gives no credential to an entry saved offline that turns out to be %s', async (name) => {

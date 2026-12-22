@@ -31,7 +31,7 @@ const INSTANCE_EVENTS: ReadonlySet<string> = new Set<string>(Object.values(EVENT
 
 export const STALE_PAGE_ERROR = 'Spillway switched instances; this view is reloading';
 const canClaim = (target: StoredRemoteInstance, connection: RemoteConnection) =>
-  connection === 'online' || (connection === 'unauthorized' && !!target.pending);
+  connection === 'online' || (connection === 'unauthorized' && !!target.pending) || (connection === 'offline' && !!target.pendingUrl);
 
 export interface RemoteSessionOptions extends Pick<RemoteLinksOptions, 'store' | 'fetch' | 'machineName' | 'instanceId'> {
   /** Sends one event to the window this session drives. */

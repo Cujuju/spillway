@@ -51,7 +51,20 @@ interface Secrets {
  * A linked instance as saved. `linked`: the token is this app's own credential there, not the access token.
  * `instance`: that Spillway's webInstanceId.
  */
-export interface StoredRemoteInstance { id: string; label: string; url: string; token: string; linked?: true; pending?: string; instance?: string }
+export interface StoredRemoteInstance {
+  id: string;
+  label: string;
+  url: string;
+  token: string;
+  /** `token` is this app's own credential there, not the access token. */
+  linked?: true;
+  /** A credential that may be registered there, until a reply confirms it. */
+  pending?: string;
+  /** Where `pending` belongs, when the instance is moving there from `url`. */
+  pendingUrl?: string;
+  /** Which Spillway it is (webInstanceId), once known. */
+  instance?: string;
+}
 const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
   !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
 

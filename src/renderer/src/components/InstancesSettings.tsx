@@ -1,21 +1,40 @@
 import { createSignal, For, Show } from 'solid-js';
 import { REMOTE_LABEL_MAX, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
 import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
-import { Dialog, SettingRow, SettingsGroup } from './ui';
+import { settings, updateSettings } from '../store';
+import { Dialog, SettingRow, SettingsGroup, Toggle } from './ui';
 import { WebAccessSettings } from './WebAccessSettings';
 
 // Saved tokens never return to the renderer; the placeholder marks one saved.
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
-const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it.';
+const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it. Select Link all afterwards to link it to the others.';
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Settings → Instances: how to reach the shown instance and, in the desktop app, the instances linked to it. */
+/** Settings → Instances: the instances linked to this app, and how others reach the shown one. */
 export function InstancesSettings() {
   return <>
     <Show when={instancesSupported()}><LinkedInstances /></Show>
-    <Show when={window.api.isWeb || activeInstance()}><WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} /></Show>
+    <Show when={instancesSupported() && !activeInstance()}><ThisComputer /></Show>
+    <WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} />
   </>;
+}
+
+/** Whether other Spillways can control this computer. Only changed here: turning it off from afar couldn't be undone from afar. */
+function ThisComputer() {
+  const web = () => settings().webAccess;
+  return (
+    <SettingsGroup title="This computer">
+      <SettingRow label="Let other Spillways control this computer" help="Serves this Spillway to linked computers and signed-in browsers, over Tailscale only. A linked computer can change everything here, accounts included.">
+        <Toggle value={web().enabled} onChange={(v) => void updateSettings((d) => void (d.webAccess.enabled = v))} />
+      </SettingRow>
+      <Show when={web().enabled}>
+        <SettingRow label="Also on the local network" help="For computers without Tailscale. Plain HTTP: use it only on a network you trust.">
+          <Toggle value={web().lan} onChange={(v) => void updateSettings((d) => void (d.webAccess.lan = v))} />
+        </SettingRow>
+      </Show>
+    </SettingsGroup>
+  );
 }
 
 /** Links other Spillways serving their web UI, and chooses which one this window shows. */
@@ -25,9 +44,11 @@ function LinkedInstances() {
   const [message, setMessage] = createSignal(''), [error, setError] = createSignal('');
   const [removing, setRemoving] = createSignal<RemoteInstanceInfo | null>(null);
   const [savedId, setSavedId] = createSignal<string | null>(null);
+  const [link, setLink] = createSignal('');
+  const [problems, setProblems] = createSignal<string[]>([]);
   const awaitingLink = () => instances().instances.some((i) => i.id === savedId() && !i.linked);
   const action = async (work: () => Promise<void>) => {
-    setBusy(true); setError(''); setMessage(''); setSavedId(null);
+    setBusy(true); setError(''); setMessage(''); setSavedId(null); setProblems([]);
     try { await work(); }
     catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
@@ -43,11 +64,22 @@ function LinkedInstances() {
     else setError(result.message);
   });
   const save = (d: RemoteInstanceDraft) => action(async () => {
-    const { instances: saved } = await window.api.saveRemoteInstance(d);
+    const { id, outcome, problems: failed } = await window.api.saveRemoteInstance(d);
     setDraft(null);
-    const instance = d.id ? saved.find((i) => i.id === d.id) : saved.at(-1);
-    if (instance?.linked) setMessage(d.id ? 'Instance saved.' : 'Instance linked.');
-    else setSavedId(instance?.id ?? null);
+    setProblems(failed);
+    if (outcome === 'unlinked') setSavedId(id);
+    else setMessage(outcome === 'linked' ? 'Instance linked.' : 'Instance saved.');
+  });
+  const linkInstance = (pasted: string) => action(async () => {
+    const result = await window.api.linkInstance(pasted);
+    setLink('');
+    setProblems(result.problems);
+    setMessage(`${result.label} linked.`);
+  });
+  const linkAll = () => action(async () => {
+    const failed = await window.api.introduceInstances(null);
+    setProblems(failed);
+    if (failed.length === 0) setMessage('Every instance is linked to the others.');
   });
   const remove = (i: RemoteInstanceInfo) => action(async () => {
     await window.api.removeRemoteInstance(i.id);
@@ -69,10 +101,20 @@ function LinkedInstances() {
           <button class="btn danger" disabled={busy()} onClick={() => setRemoving(i)}>Remove</button>
         </SettingRow>
       )}</For>
-      <SettingRow label="Link an instance" help="Another Spillway serving its web UI, such as spillway-headless on a server. Its access token stays in this computer's secrets file, never in settings.">
-        <button class="btn primary" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
+      <SettingRow label="Link another Spillway" help="Paste a sign-in link: Settings → Instances there shows one, or run spillway-headless --login-url. It also gets linked to the other instances here.">
+        <input class="input origin-field" aria-label="Sign-in link" type="password" autocomplete="off" value={link()} onInput={(e) => setLink(e.currentTarget.value)} />
+        <button class="btn primary" disabled={busy() || !link().trim()} onClick={() => void linkInstance(link())}>Link</button>
       </SettingRow>
+      <SettingRow label="Link with an access token" help="By address, when you can't get a sign-in link.">
+        <button class="btn" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
+      </SettingRow>
+      <Show when={instances().instances.length > 0}>
+        <SettingRow label="Link every instance to the others" help="So any of these computers can control all of them. Turn on “Let other Spillways control this computer” on each one first.">
+          <button class="btn" disabled={busy()} onClick={() => void linkAll()}>Link all</button>
+        </SettingRow>
+      </Show>
       <Show when={message()}><p class="notice info" role="status">{message()}</p></Show>
+      <For each={problems()}>{(problem) => <p class="notice error" role="alert">{problem}</p>}</For>
       <Show when={awaitingLink()}><p class="notice info" role="status">{NOT_LINKED_MESSAGE}</p></Show>
       <Show when={!draft() && error()}><p class="notice error" role="alert">{error()}</p></Show>
     </SettingsGroup>

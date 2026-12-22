@@ -35,6 +35,7 @@ async function startTestServer(options: {
   handlers?: Partial<Record<keyof Handlers, (...args: unknown[]) => unknown>>;
   onQuit?: () => void;
   redeemLoginCode?: (code: string) => boolean;
+  acceptsConnection?: () => boolean;
 } = {}) {
   const links: StoredWebLink[] = [];
   const staticDir = makeStaticDir();
@@ -50,6 +51,8 @@ async function startTestServer(options: {
     onQuit: options.onQuit,
     links: { list: () => links, save: async (link) => { links.splice(0, links.length, ...links.filter((l) => l.id !== link.id), link); } },
     redeemLoginCode: options.redeemLoginCode,
+    acceptsConnection: options.acceptsConnection,
+    instance: () => ({ id: 'instance-id', name: 'Private name', linksOthers: true }),
   });
   servers.push(server);
   const { port } = await server.start();
@@ -116,7 +119,40 @@ describe('webServer', () => {
 
     const statusRes = await fetch(`${baseUrl}/api/auth/status`);
     expect(statusRes.status).toBe(200);
-    expect(await statusRes.json()).toEqual({ authenticated: false });
+    expect(await statusRes.json()).toEqual({ authenticated: false, instance: { id: 'instance-id' } });
+  });
+
+  it('links a Spillway for a one-time code, once, and never without one', async () => {
+    const codes = new Set(['good']);
+    const { baseUrl, links } = await startTestServer({ redeemLoginCode: (code) => codes.delete(code) });
+    const credential = 'a'.repeat(43);
+    const link = (extra: object) => fetch(`${baseUrl}/api/auth/link`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'desk', name: 'Desk', token: credential, ...extra }),
+    }).then((res) => res.status);
+    expect(await link({})).toBe(401);
+    expect(await link({ code: 'wrong' })).toBe(401);
+    expect(await link({ code: '' })).toBe(401);
+    expect(links).toEqual([]);
+    expect(await link({ code: 'good' })).toBe(200);
+    expect(await link({ code: 'good' })).toBe(401);
+    const status = await fetch(`${baseUrl}/api/auth/status`, { headers: { authorization: `Bearer ${credential}` } });
+    expect(await status.json()).toMatchObject({ authenticated: true, instance: { name: 'Private name', linksOthers: true } });
+  });
+
+  it('drops a connection it does not accept without answering', async () => {
+    const { baseUrl } = await startTestServer({ acceptsConnection: () => false });
+    await expect(fetch(`${baseUrl}/api/auth/status`)).rejects.toThrow('fetch failed');
+  });
+
+  it('cuts a request still being answered when told to close at once', async () => {
+    const { baseUrl, server, token } = await startTestServer({ handlers: { proxyStatus: () => new Promise(() => undefined) } });
+    const pending = fetch(`${baseUrl}/api/rpc/proxyStatus`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{"args":[]}',
+    });
+    const cut = expect(pending).rejects.toThrow('fetch failed');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await server.close(true);
+    await cut;
   });
 
   it('authenticates with Bearer token and invokes RPC handlers with error propagation', async () => {
@@ -172,7 +208,7 @@ describe('webServer', () => {
     const httpsOrigin = baseUrl.replace('http:', 'https:');
 
     const status = await fetch(`${baseUrl}/api/auth/status`, { headers: { cookie } });
-    expect(await status.json()).toEqual({ authenticated: true, platform: 'linux', hourCycle: 'h23', isWeb: true });
+    expect(await status.json()).toEqual({ authenticated: true, platform: 'linux', hourCycle: 'h23', isWeb: true, instance: { id: 'instance-id', name: 'Private name', linksOthers: true } });
 
     const rpc = await fetch(`${baseUrl}/api/rpc/proxyStatus`, {
       method: 'POST',

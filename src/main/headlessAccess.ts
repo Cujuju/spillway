@@ -1,11 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { webLoginUrl, type WebAccess } from '@shared/webAccess';
-import type { Handlers } from './ipcHandlers';
+import { LOGIN_CODE_TTL_MINUTES, webLoginUrl } from '@shared/webAccess';
 import { appPaths } from './paths';
-import { getSecrets, removeWebLink, rotateWebAccessToken, writeFileAtomic } from './settingsStore';
+import { writeFileAtomic } from './settingsStore';
 import { webAddresses, type WebEndpoint } from './webAddresses';
-import { clearLoginCodes, issueLoginCode, LOGIN_CODE_TTL_MINUTES } from './webLoginCodes';
-import type { WebServer } from './webServer';
+import { issueLoginCode } from './webLoginCodes';
 
 /** Records where the daemon listens, since its flags and port aren't visible to the CLI. */
 export function saveWebEndpoint(endpoint: WebEndpoint): void {
@@ -34,30 +32,4 @@ export async function loginUrlText(configured: WebEndpoint): Promise<string> {
       'then print a new link.');
   }
   return lines.join('\n');
-}
-
-/** The Instances page's view of this daemon's web server, and the changes it can make. */
-export function webAccessHandlers(server: () => WebServer, endpoint: () => WebEndpoint): Pick<Handlers, 'webAccess' | 'rotateWebToken' | 'removeWebLink'> {
-  const read = async (): Promise<WebAccess> => {
-    const { webAccessToken, webLinks } = getSecrets();
-    return {
-      addresses: await webAddresses(endpoint()),
-      token: webAccessToken ?? '',
-      links: (webLinks ?? []).map(({ id, name, linkedAt }) => ({ id, name, linkedAt })),
-    };
-  };
-  return {
-    webAccess: read,
-    rotateWebToken: async () => {
-      await rotateWebAccessToken();
-      clearLoginCodes(appPaths.webLoginCodesDir);
-      server().revokeTokenAccess();
-      return read();
-    },
-    removeWebLink: async (id) => {
-      await removeWebLink(id);
-      server().disconnectLink(id);
-      return read();
-    },
-  };
 }

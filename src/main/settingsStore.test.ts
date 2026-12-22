@@ -6,10 +6,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-secrets-'));
 const secretsFile = path.join(dir, 'secrets.bin');
 const settingsFile = path.join(dir, 'settings.json');
+const webLoginCodesDir = path.join(dir, 'login-codes');
 
+import { DEFAULT_SETTINGS } from '@shared/settings';
+import type { Handlers } from './ipcHandlers';
 import { createNodeRuntime } from './nodeRuntime';
 import { setHostRuntime } from './runtime';
 import { webAddresses } from './webAddresses';
+import type { WebServer } from './webServer';
 
 // Without OS encryption the file is plain JSON, which lets the test read it. `encrypting` stands in for Keychain, DPAPI or a keyring.
 const storage = { encrypting: false, failedDecrypts: 0 };
@@ -25,12 +29,12 @@ setHostRuntime({
     },
   },
 });
-vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
+vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile, webLoginCodesDir } }));
 vi.mock('./webAddresses', () => ({ webAddresses: vi.fn() }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, saveWebLink, removeWebLink, setRemoteInstances } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, saveWebLink, removeWebLink, onWebAccessChange, setRemoteInstances } = await import('./settingsStore');
 
-const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
+const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true }); };
 beforeEach(clearDir);
 afterEach(() => { clearDir(); storage.encrypting = false; storage.failedDecrypts = 0; });
 afterAll(() => { setHostRuntime(null); rmSync(dir, { recursive: true, force: true }); });
@@ -90,10 +94,10 @@ describe('secrets', () => {
     expect(await ensureWebAccessToken()).toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(first);
 
-    const { webAccessHandlers } = await import('./headlessAccess');
+    const { webAccessHandlers } = await import('./webAccessHandlers');
     let discovered!: () => void;
     vi.mocked(webAddresses).mockReturnValue(new Promise((resolve) => { discovered = () => resolve([]); }));
-    const { webAccess } = webAccessHandlers(() => { throw new Error('Unexpected server access'); }, () => ({ host: 'localhost', port: 0 }));
+    const { webAccess } = webAccessHandlers({ server: () => ({}) as WebServer, addresses: () => webAddresses({ host: 'localhost', port: 0 }) });
     const reading = webAccess();
     const rotated = await rotateWebAccessToken();
     discovered();
@@ -101,6 +105,41 @@ describe('secrets', () => {
     await expect(webAccess()).resolves.toMatchObject({ token: rotated });
     expect(rotated).not.toBe(first);
     expect((await loadSecrets()).webAccessToken).toBe(rotated);
+  });
+
+  it('spends an invite that a rotation overtakes', async () => {
+    await loadSecrets();
+    await ensureWebAccessToken();
+    const { webAccessHandlers } = await import('./webAccessHandlers');
+    const { redeemLoginCode } = await import('./webLoginCodes');
+    let discovered!: () => void;
+    const addresses = vi.fn(async () => []).mockReturnValueOnce(new Promise<never[]>((resolve) => { discovered = () => resolve([]); }));
+    const { webInvite, rotateWebToken } = webAccessHandlers({ server: () => ({ revokeTokenAccess: () => undefined }) as unknown as WebServer, addresses });
+    const inviting = webInvite();
+    await rotateWebToken();
+    discovered();
+    expect(redeemLoginCode(webLoginCodesDir, (await inviting)!.code)).toBe(false);
+    expect(redeemLoginCode(webLoginCodesDir, (await webInvite())!.code)).toBe(true);
+  });
+
+  it('keeps web access and the proxy program from remote settings changes', async () => {
+    const { remoteHandlers } = await import('./webAccessHandlers');
+    const saved = { ...DEFAULT_SETTINGS, webAccess: { enabled: true, lan: true }, proxy: { ...DEFAULT_SETTINGS.proxy, executablePath: 'C:/local.exe' } };
+    const next = { ...DEFAULT_SETTINGS, proxy: { ...DEFAULT_SETTINGS.proxy, port: 9000, executablePath: '//elsewhere/other.exe' } };
+    const current = setSettings(saved);
+    const received = vi.fn();
+    void remoteHandlers({ setSettings: received } as unknown as Handlers).setSettings(next);
+    expect(received).toHaveBeenCalledExactlyOnceWith({ ...next, webAccess: current.webAccess, proxy: { ...next.proxy, executablePath: 'C:/local.exe' } });
+  });
+
+  it('reports token and link changes once they are saved', async () => {
+    await loadSecrets();
+    const seen: unknown[] = [];
+    onWebAccessChange(() => seen.push([getSecrets().webAccessToken, getSecrets().webLinks?.length ?? 0]));
+    await saveWebLink({ id: 'desk', name: 'Desk', linkedAt: 1, tokenHash: 'a'.repeat(64) });
+    const token = await rotateWebAccessToken();
+    await removeWebLink('desk');
+    expect(seen).toEqual([[undefined, 1], [token, 1], [token, 0]]);
   });
 
   it('keeps linked Spillways through a token rotation and reload', async () => {

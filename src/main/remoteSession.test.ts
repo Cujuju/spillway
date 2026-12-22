@@ -35,7 +35,7 @@ function startSession(list: StoredRemoteInstance[], remoteFetch: RemoteFetch = f
   const reload = vi.fn();
   const store = { list: () => list, save: vi.fn(async (next: StoredRemoteInstance[]) => { list = next; }) };
   const open = () => {
-    const session = createRemoteSession({ store, machineName: () => 'desk', fetch: remoteFetch, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
+    const session = createRemoteSession({ store, machineName: () => 'desk', instanceId: () => 'id-desk', fetch: remoteFetch, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
     cleanups.push(() => session.dispose());
     return session;
   };
@@ -250,16 +250,16 @@ describe('linking instances', () => {
   it('validates drafts, keeps a saved token on edit, and never exposes tokens', async () => {
     const a = await startInstance('a', 'token-a');
     const { session, store } = startSession([]);
-    await expect(session.save({ id: null, label: 'a', url: 'ftp://host', token: 't' })).rejects.toThrow('http');
-    await expect(session.save({ id: null, label: 'a', url: a.stored.url, token: ' ' })).rejects.toThrow('access token');
-    const added = await session.save({ id: null, label: ' Debian ', url: `${a.stored.url}/`, token: 'token-a' });
+    await expect(session.save({ id: null, label: 'a', url: 'ftp://host', token: 't' }, null)).rejects.toThrow('http');
+    await expect(session.save({ id: null, label: 'a', url: a.stored.url, token: ' ' }, null)).rejects.toThrow('access token');
+    const { id, outcome } = await session.save({ id: null, label: ' Debian ', url: `${a.stored.url}/`, token: 'token-a' }, null);
+    expect(outcome).toBe('linked');
     expect(store.list()[0]!.linked).toBe(true);
-    expect(added.instances[0]).toMatchObject({ linked: true });
-    const id = added.instances[0]!.id;
+    expect(session.state().instances[0]).toMatchObject({ id, linked: true });
     expect(store.save.mock.calls[0]![0]).toEqual([{ id, label: 'Debian', url: a.stored.url, token: 'token-a' }]);
     await waitLinked(store, id);
     const credential = store.list()[0]!.token;
-    await session.save({ id, label: 'Renamed', url: a.stored.url, token: '' });
+    await session.save({ id, label: 'Renamed', url: a.stored.url, token: '' }, null);
     expect(store.list()[0]).toEqual({ id, label: 'Renamed', url: a.stored.url, token: credential, linked: true });
     expect(JSON.stringify(session.state())).not.toContain(credential);
     await vi.waitFor(() => expect(connection(session, id)).toBe('online'));
@@ -271,7 +271,7 @@ describe('linking instances', () => {
     const { session, store } = startSession([a.stored]);
     const moved = { id: 'a', label: 'a', url: other.stored.url, token: '' };
     await expect(session.test(moved)).rejects.toThrow('new address');
-    await expect(session.save(moved)).rejects.toThrow('new address');
+    await expect(session.save(moved, null)).rejects.toThrow('new address');
     expect(other.calls).toEqual([]);
     expect(store.list()).toEqual([a.stored]);
   });
@@ -281,9 +281,26 @@ describe('linking instances', () => {
     const { session, reload } = startSession([a.stored]);
     session.select('a');
     await waitOnline(session, 'a');
-    await session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' });
+    await session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' }, null);
     expect(session.state().instances[0]).toMatchObject({ label: 'Renamed', connection: 'online' });
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('reports a rename as saved when the link finishes meanwhile', async () => {
+    const a = await startInstance('a', 'token-a');
+    const { session, store } = startSession([a.stored]);
+    const save = store.save.getMockImplementation()!;
+    let finishClaim: (() => void) | undefined;
+    store.save.mockImplementation(async (next) => {
+      if (next[0]?.linked && !finishClaim) await new Promise<void>((resolve) => { finishClaim = resolve; });
+      await save(next);
+    });
+    session.start();
+    await vi.waitFor(() => expect(finishClaim).toBeDefined());
+    const renamed = session.save({ id: 'a', label: 'Renamed', url: a.stored.url, token: '' }, null);
+    finishClaim!();
+    await expect(renamed).resolves.toMatchObject({ outcome: 'saved' });
+    expect(store.list()[0]).toMatchObject({ label: 'Renamed', linked: true });
   });
 
   it('removing the shown instance switches back to this Spillway', async () => {

@@ -1,10 +1,13 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { EVENTS, INVOKE } from '@shared/ipcChannels';
 import {
   normalizeRemoteLabel, normalizeRemoteUrl,
-  type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteTestResult,
+  type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteSaveResult, type RemoteTestResult,
 } from '@shared/remoteInstances';
-import { claimRemoteLink, followRemoteEvents, probeRemote, remoteRpc, type RemoteEvents, type RemoteFetch, type RemoteTarget } from './remoteClient';
+import type { WebInvite } from '@shared/webAccess';
+import { introduce, type GroupMember } from './remoteGroup';
+import { followRemoteEvents, probeRemote, remoteRpc, type RemoteEvents, type RemoteTarget } from './remoteClient';
+import { CHANGED_ERROR, createRemoteLinks, REMOVED_ERROR, sameTarget, type RemoteLinksOptions } from './remoteLinks';
 import type { StoredRemoteInstance } from './settingsStore';
 
 type Method = keyof typeof INVOKE;
@@ -15,6 +18,7 @@ export const REMOTE_PROBE_INTERVAL_MS = 30_000;
 /** Methods this app answers itself while a remote instance is shown: the instance list, clipboard, browser and tray. */
 const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
   'remoteInstances', 'saveRemoteInstance', 'removeRemoteInstance', 'testRemoteInstance', 'selectRemoteInstance',
+  'linkInstance', 'introduceInstances', 'acceptInvite',
   'openExternal', 'copyText', 'taskbarDark', 'setLimitTrays', 'setAppTooltip',
 ]);
 /** The tray shows this app's own limits; while a remote is shown they keep their last local values. */
@@ -25,22 +29,11 @@ const LOCAL_EVENTS: ReadonlySet<string> = new Set<string>([
 ]);
 const INSTANCE_EVENTS: ReadonlySet<string> = new Set<string>(Object.values(EVENTS).filter((channel) => !LOCAL_EVENTS.has(channel)));
 
-const CREDENTIAL_BYTES = 32;
 export const STALE_PAGE_ERROR = 'Spillway switched instances; this view is reloading';
-const sameTarget = (a: RemoteTarget, b: RemoteTarget) => a.url === b.url && a.token === b.token;
 const canClaim = (target: StoredRemoteInstance, connection: RemoteConnection) =>
-  connection === 'online' || (connection === 'unauthorized' && !!target.pending);
+  connection === 'online' || (connection === 'unauthorized' && !!target.pending) || (connection === 'offline' && !!target.pendingUrl);
 
-export interface RemoteStore {
-  list(): StoredRemoteInstance[];
-  save(list: StoredRemoteInstance[]): Promise<void>;
-}
-
-export interface RemoteSessionOptions {
-  store: RemoteStore;
-  fetch: RemoteFetch;
-  /** Names this app in the linked instance's list. */
-  machineName(): string;
+export interface RemoteSessionOptions extends Pick<RemoteLinksOptions, 'store' | 'fetch' | 'machineName' | 'instanceId'> {
   /** Sends one event to the window this session drives. */
   emit(channel: string, payload: unknown): void;
   /** Reloads that window, so its state and subscriptions start over against the shown instance. */
@@ -58,17 +51,19 @@ export function createRemoteSession(options: RemoteSessionOptions) {
   let probing = false;
   const status = new Map<string, { connection: RemoteConnection; error: string | null }>();
 
-  const claims = new Map<string, { target: RemoteTarget; result: Promise<boolean> }>();
-  let writes: Promise<void> = Promise.resolve();
+  const links = createRemoteLinks({
+    ...options,
+    onLinked(entry, identified) {
+      // The open page may have been another Spillway's.
+      if (entry.id === activeId && identified) return show(entry.id);
+      if (entry.id === activeId && events) openEvents(entry);
+      else status.set(entry.id, { connection: 'online', error: null });
+      publish();
+    },
+    onTaken: (id, reason) => setStatus(id, status.get(id)?.connection ?? 'unknown', reason),
+  });
+  const { find, claim } = links;
 
-  /** Applies one change at a time, so a finished claim and an edit never overwrite each other. */
-  function updateList(change: (list: StoredRemoteInstance[]) => StoredRemoteInstance[]): Promise<void> {
-    const write = writes.then(() => options.store.save(change(options.store.list())));
-    writes = write.catch(() => undefined);
-    return write;
-  }
-
-  const find = (id: string) => options.store.list().find((r) => r.id === id);
   const state = (): RemoteInstancesState => ({
     activeId,
     instances: options.store.list().map(({ id, label, url, linked }) => ({ id, label, url, linked: linked === true, ...(status.get(id) ?? { connection: 'unknown', error: null }) })),
@@ -81,41 +76,6 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     publish();
   };
 
-  /** Swaps the access token for this app's own credential, so rotating that token never unlinks it. */
-  async function claimNow(target: StoredRemoteInstance): Promise<boolean> {
-    const { id, pending } = target;
-    const token = pending ?? randomBytes(CREDENTIAL_BYTES).toString('base64url');
-    if (!pending) await updateList((list) => list.map((r) => r.id === id && sameTarget(r, target) ? { ...r, pending: token } : r));
-    if (find(id)?.pending !== token) return false;
-    if (!await claimRemoteLink(options.fetch, target, { id, name: options.machineName(), token })) return false;
-    await updateList((list) => list.map((r) => {
-      if (r.id !== id || r.pending !== token) return r;
-      const linked: StoredRemoteInstance = { ...r, token, linked: true };
-      delete linked.pending;
-      return linked;
-    }));
-    const linked = find(id);
-    if (linked?.token !== token) return false;
-    if (id === activeId && events) openEvents(linked);
-    else status.set(id, { connection: 'online', error: null });
-    publish();
-    return true;
-  }
-
-  function claim(target: StoredRemoteInstance): Promise<boolean> {
-    const { id } = target;
-    const current = find(id);
-    if (!current || !sameTarget(current, target)) return Promise.resolve(false);
-    if (current.linked) return Promise.resolve(true);
-    const pending = claims.get(id);
-    if (pending) return sameTarget(pending.target, target) ? pending.result : pending.result.then(() => claim(target));
-    const result = claimNow(current)
-      .catch((err: unknown) => { console.error('[remote] could not get a lasting credential:', err); return false; })
-      .finally(() => claims.delete(id));
-    claims.set(id, { target, result });
-    return result;
-  }
-
   /** Rotating with the access token itself would cut this app off, so its own credential comes first. */
   async function rotateToken(target: StoredRemoteInstance, method: Method, args: unknown[]): Promise<unknown> {
     const linked = await claim(target) && find(target.id);
@@ -123,22 +83,23 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     return remoteRpc(options.fetch, linked, method, args);
   }
 
-  async function probe(target: StoredRemoteInstance): Promise<void> {
-    const result = await probeRemote(options.fetch, target);
+  async function probe(target: StoredRemoteInstance, reading = probeRemote(options.fetch, target)): Promise<void> {
+    const { connection, message, instance } = await reading;
     const current = find(target.id);
     if (!current || !sameTarget(current, target)) return;
+    const online = connection === 'online';
+    const taken = online ? await links.identify(current, instance?.id) : null;
     // The shown instance's state comes from its event stream.
-    if (target.id !== activeId) setStatus(target.id, result.connection, result.connection === 'online' ? null : result.message);
-    const pending = claims.get(target.id);
-    if (canClaim(current, result.connection)) await claim(current);
-    else if (pending && sameTarget(pending.target, target)) await pending.result;
+    if (target.id !== activeId) setStatus(target.id, connection, online ? taken : message);
+    if (taken) return;
+    await (canClaim(current, connection) ? claim(current) : links.claiming(target));
   }
 
   async function probeAll(): Promise<void> {
     if (probing) return;
     probing = true;
     // The shown instance's stream covers it, except for retrying a link that isn't confirmed yet.
-    try { await Promise.all(options.store.list().filter((r) => r.id !== activeId || !r.linked).map(probe)); }
+    try { await Promise.all(options.store.list().filter((r) => r.id !== activeId || !r.linked || r.pending).map((r) => probe(r))); }
     finally { probing = false; }
   }
 
@@ -175,6 +136,34 @@ export function createRemoteSession(options: RemoteSessionOptions) {
     return { url, token };
   }
 
+  /** Links the instances here, and this app when `self` is given, to each other: all, or only `id` with the rest. */
+  async function introduceEntries(id: string | null, self: GroupMember | null): Promise<string[]> {
+    const problems: string[] = [];
+    const members = new Map<string, GroupMember>();
+    const seen = new Set([options.instanceId()]);
+    await Promise.all(options.store.list().map(async (target) => {
+      const { connection, message, instance } = await probeRemote(options.fetch, target);
+      if (connection !== 'online') return void problems.push(`${target.label}: ${message}`);
+      if (!instance) return void problems.push(`${target.label} needs an update before it can join the others`);
+      if (seen.has(instance.id)) return;
+      seen.add(instance.id);
+      // The credential may be replaced meanwhile, but only at the address probed here.
+      const call = async (method: Method, args: unknown[]) => {
+        const current = find(target.id);
+        if (current?.url !== target.url) throw new Error(CHANGED_ERROR);
+        return remoteRpc(options.fetch, current, method, args);
+      };
+      members.set(target.id, {
+        name: target.label,
+        invite: () => call('webInvite', []) as Promise<WebInvite | null>,
+        accept: instance.linksOthers ? (invite) => call('acceptInvite', [invite]) : null,
+      });
+    }));
+    const joining = id === null ? undefined : members.get(id);
+    if (id !== null && !joining) return problems;
+    return [...problems, ...await introduce([...(self ? [self] : []), ...members.values()], joining)];
+  }
+
   return {
     /** The generation a page loading now is bound to. */
     generation: () => generation,
@@ -205,32 +194,44 @@ export function createRemoteSession(options: RemoteSessionOptions) {
       if (target && method === 'rotateWebToken') return rotateToken(target, method, args);
       return target ? remoteRpc(options.fetch, target, method, args) : Promise.reject(new Error('The shown instance was removed'));
     },
-    async save(draft: RemoteInstanceDraft): Promise<RemoteInstancesState> {
-      const list = options.store.list();
-      const existing = draft.id === null ? undefined : list.find((r) => r.id === draft.id);
-      if (draft.id !== null && !existing) throw new Error('That instance was removed');
-      const { url, token } = targetFor(draft);
+    /** A new link is introduced to the others from here: saving the shown instance reloads the page that asked. */
+    async save(draft: RemoteInstanceDraft, self: GroupMember | null): Promise<RemoteSaveResult> {
+      const existing = draft.id === null ? undefined : find(draft.id);
+      if (draft.id !== null && !existing) throw new Error(REMOVED_ERROR);
+      const target = targetFor(draft);
       const label = normalizeRemoteLabel(draft.label);
-      const reconnect = url !== existing?.url || token !== existing.token;
-      const next: StoredRemoteInstance = { id: existing?.id ?? randomUUID(), label, url, token };
-      // A rename keeps whatever credential is saved by then; a claim may have just replaced it.
-      await updateList((saved) => (existing ? saved.map((r) => (r.id !== next.id ? r : reconnect ? next : { ...r, label })) : [...saved, next]));
-      if (reconnect) status.delete(next.id);
-      if (reconnect && next.id === activeId) show(next.id);
+      if (existing && sameTarget(existing, target)) {
+        // A rename keeps whatever credential is saved by then; a claim may have just replaced it.
+        await links.update((list) => list.map((r) => (r.id === existing.id ? { ...r, label } : r)));
+        publish();
+        return { id: existing.id, outcome: find(existing.id)?.linked ? 'saved' : 'unlinked', problems: [] };
+      }
+      const next: StoredRemoteInstance = { id: existing?.id ?? randomUUID(), label, ...target };
+      const answer = await links.connect(next, !existing);
+      status.delete(next.id);
+      if (next.id === activeId) show(next.id);
       else publish();
-      if (reconnect) await probe(next);
-      return state();
+      await probe(next, Promise.resolve(answer));
+      const { id } = next;
+      if (!find(id)?.linked) return { id, outcome: 'unlinked', problems: [] };
+      return { id, outcome: 'linked', problems: await introduceEntries(id, self) };
     },
     async remove(id: string): Promise<RemoteInstancesState> {
-      await updateList((list) => list.filter((r) => r.id !== id));
+      await links.update((list) => list.filter((r) => r.id !== id));
       status.delete(id);
       if (id === activeId) show(null);
       else publish();
       return state();
     },
     test: async (draft: RemoteInstanceDraft): Promise<RemoteTestResult> => probeRemote(options.fetch, targetFor(draft)),
+    async accept(invite: WebInvite): Promise<StoredRemoteInstance> {
+      // A link that couldn't be confirmed yet is still listed.
+      try { return await links.accept(invite); }
+      finally { publish(); }
+    },
+    introduce: introduceEntries,
     select(id: string | null): void {
-      if (id !== null && !find(id)) throw new Error('That instance was removed');
+      if (id !== null && !find(id)) throw new Error(REMOVED_ERROR);
       show(id);
     },
   };

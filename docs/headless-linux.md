@@ -88,7 +88,7 @@ SPILLWAY_DATA_DIR=/var/lib/spillway spillway-headless --rotate-token
 
 ## Linking from Another Spillway
 
-In the desktop app, open **Settings → Instances → Add** and enter this machine's address and access token. The desktop then swaps the token for a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too.
+Print a sign-in link here with `spillway-headless --login-url`, then paste it into **Settings → Instances → Link another Spillway** in the desktop app. This machine is also linked to the desktop's other instances. To link by address and access token instead, use **Add**. Either way the desktop gets a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too.
 
 - Linked Spillways are listed under **Settings → Instances** here. Remove one there to cut it off.
 - A desktop that isn't listed is too old to have its own credential, and needs the new token after a rotation.

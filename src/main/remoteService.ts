@@ -9,6 +9,7 @@ export const remoteSession = createRemoteSession({
   store: { list: () => getSecrets().remoteInstances ?? [], save: setRemoteInstances },
   fetch: (url, init) => hostRuntime().fetch(url, init),
   machineName: desktopMachineName,
+  instanceId: () => getSecrets().webInstanceId,
   emit: (channel, payload) => mainWindow()?.webContents.send(channel, payload),
   reload: reloadMainWindow,
 });

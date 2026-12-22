@@ -1,4 +1,4 @@
-/** Linked Spillway instances this app can control through their web server (headless `--host`/`--port`). */
+/** Linked Spillway instances this app can control through their web server. */
 
 /** `unknown`: not checked yet. `connecting`: the active instance's event stream is (re)opening. */
 export type RemoteConnection = 'unknown' | 'connecting' | 'online' | 'offline' | 'unauthorized';
@@ -25,6 +25,19 @@ export interface RemoteInstanceDraft {
   label: string;
   url: string;
   token: string;
+}
+
+/** `problems`: machines that couldn't be linked to each other, one line each. */
+export interface RemoteLinkResult {
+  label: string;
+  problems: string[];
+}
+
+/** `saved`: only its name changed. `unlinked`: it links when it next answers. `problems`: as in RemoteLinkResult, after a new link. */
+export interface RemoteSaveResult {
+  id: string;
+  outcome: 'linked' | 'saved' | 'unlinked';
+  problems: string[];
 }
 
 export interface RemoteTestResult {

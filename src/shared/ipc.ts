@@ -1,7 +1,7 @@
 import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
-import type { WebAccess } from './webAccess';
-import type { RemoteInstanceDraft, RemoteInstancesState, RemoteTestResult } from './remoteInstances';
+import type { WebAccess, WebInvite } from './webAccess';
+import type { RemoteInstanceDraft, RemoteInstancesState, RemoteLinkResult, RemoteSaveResult, RemoteTestResult } from './remoteInstances';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
 export interface ActivityCompactionState {
   state: 'idle' | 'compacting' | 'done' | 'skipped' | 'failed';
@@ -99,7 +99,7 @@ export interface DesktopApi {
   traceAttempts(query: TraceAttemptQuery): Promise<TraceAttemptPage>;
   platform: string;
   noticeOverlaySupported: boolean;
-  /** True when running in a browser against the headless web server instead of Electron. */
+  /** True when running in a browser against a Spillway's web server instead of Electron. */
   isWeb?: boolean;
   /** OS clock setting (src/shared/timeFormat.ts). */
   hourCycle: HourCycle;
@@ -143,14 +143,24 @@ export interface DesktopApi {
 
   /** Linked Spillway instances and which one this window shows; always answered by this app. */
   remoteInstances(): Promise<RemoteInstancesState>;
-  saveRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteInstancesState>;
+  /** A new link is then linked with the others here, as linkInstance does. */
+  saveRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteSaveResult>;
   removeRemoteInstance(id: string): Promise<RemoteInstancesState>;
   testRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteTestResult>;
   /** Shows another instance (null: this app's own) and reloads the window against it. */
   selectRemoteInstance(id: string | null): Promise<void>;
 
+  /** Links the Spillway a sign-in link came from, then links it and the others here to each other. */
+  linkInstance(link: string): Promise<RemoteLinkResult>;
+  /** Links the linked Spillways to each other: all of them, or only `id` with the rest. Returns what failed. */
+  introduceInstances(id: string | null): Promise<string[]>;
+  /** What an introducing Spillway calls on this one. Introduces nobody further. */
+  acceptInvite(invite: WebInvite): Promise<void>;
+
   /** How to reach the shown instance's web server; null when it doesn't run one. */
   webAccess(): Promise<WebAccess | null>;
+  /** A one-time invite to link or sign in to the shown instance; null when it doesn't serve its web API. */
+  webInvite(): Promise<WebInvite | null>;
   /** Replaces the access token and signs browsers out. Linked Spillways stay linked. */
   rotateWebToken(): Promise<WebAccess>;
   removeWebLink(id: string): Promise<WebAccess>;
@@ -271,6 +281,8 @@ export interface DesktopApi {
   onOpenSettings(cb: (section: string) => void): () => void;
   onOpenProxy(cb: () => void): () => void;
   onClientSetupChanged(cb: () => void): () => void;
+  /** The shown instance's access token, or the Spillways linked to it, changed. */
+  onWebAccessChanged(cb: () => void): () => void;
   onSettings(cb: (s: AppSettings) => void): () => void;
   onActivityImport(cb: (state: ActivityImportState) => void): () => void;
   onArchiveMigration(cb: (state: ArchiveMigrationState) => void): () => void;

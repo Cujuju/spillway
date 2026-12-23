@@ -8,26 +8,59 @@
 
 /* Begin PBXBuildFile section */
 		13C854AA6CDB0A9FE88F7E7A /* QuotaActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B53382AC59D19AE873F9AEFD /* QuotaActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1ABC1EFF39513D95E95A10ED /* WatchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E38E66BBDAA2662AA475FA39 /* WatchModel.swift */; };
+		218273811046B478EA019801 /* WatchQuota.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2D27C7DB822AABCE9891DC /* WatchQuota.swift */; };
+		21AA7B258F3F9B2EFE466BA8 /* QuotaGauge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A881A85597C6E4B324A41BDE /* QuotaGauge.swift */; };
 		21FD8F98745B22ED04E2B4C6 /* QuotaAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D0543F743A76D4420F76AC /* QuotaAttributes.swift */; };
+		2E0C45E93EF31192175CB9D5 /* ProviderMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6146CBB9509ADAE76FFB703A /* ProviderMark.swift */; };
+		3190F33C4B9D7F6F2F66E297 /* QuotaStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A756EEC690FE6428A85A77 /* QuotaStorage.swift */; };
+		32A89EC353A104967ABFB0AD /* WatchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15BD5742E4D417724B3C318 /* WatchLink.swift */; };
 		45B61CFD1D7B51C3288FDF8F /* CompanionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */; };
 		4896B21172364CA48391A5DA /* DesktopUICache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534B581F8C2049B9A6B446E5 /* DesktopUICache.swift */; };
-		A1D5C0DE5A7E4B1C9E2F6161 /* DesktopStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D5C0DE5A7E4B1C9E2F6162 /* DesktopStatus.swift */; };
+		503E5580EEBB49CF86946D6A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7FC8BB62052440338F6EA24E /* Assets.xcassets */; };
+		56B9D5400DC37CAD51A77693 /* QuotaGauge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A881A85597C6E4B324A41BDE /* QuotaGauge.swift */; };
+		59C24919044319DE6B8591DC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */; };
 		5AB6A41B4756EBA5370E831A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */; };
 		5BD2A16CB9E9209A578A39DE /* QuotaWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4EF4D926910678E23DBF2A8 /* QuotaWidget.swift */; };
+		64DD658592694B839E52A87D /* QuotaVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E512273A064D119E9697AF /* QuotaVisuals.swift */; };
 		6790925BD54E5BB1E13B85B8 /* PairingScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AAFD49D768626BFCFBA2AA0 /* PairingScanner.swift */; };
 		799DB04FEAC62C306D4CD0FE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */; };
+		886577C4A4ABD951BB8C5AEB /* QuotaStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A756EEC690FE6428A85A77 /* QuotaStorage.swift */; };
 		8B4C87AA13F8A364D8BE99A8 /* Tailcat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6732A1E602B9742B7AC541BF /* Tailcat.swift */; };
-		E841FAC2FDD794C2AEFD8812 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41123A63ABBC89949E40C033 /* LocalNetwork.swift */; };
 		965DAF87BBBFFA251CB089D4 /* SpillwayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F956C649D5613A07D14C2F85 /* SpillwayApp.swift */; };
+		96B8F90C7A054EA8C83A1B80 /* PoolPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13E8F39C394EC3E750BE84D4 /* PoolPage.swift */; };
+		97B304C393C1B4970508C270 /* QuotaComplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8683F181A3A753F55480D68F /* QuotaComplication.swift */; };
+		A1D5C0DE5A7E4B1C9E2F6161 /* DesktopStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D5C0DE5A7E4B1C9E2F6162 /* DesktopStatus.swift */; };
 		A2819F88131D003C7110BF1C /* QuotaActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4C5C3C69DFEF6B6E0759DEE /* QuotaActivityController.swift */; };
 		A620E95DC5D2D7EA7467158D /* QuotaAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D0543F743A76D4420F76AC /* QuotaAttributes.swift */; };
+		A7A156B97B499403956C2F76 /* WatchQuota.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2D27C7DB822AABCE9891DC /* WatchQuota.swift */; };
+		B39BD5E52412521A0519D1AD /* ProviderMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6146CBB9509ADAE76FFB703A /* ProviderMark.swift */; };
+		B4F504C45C0AC0E63C768EBC /* ProviderMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6146CBB9509ADAE76FFB703A /* ProviderMark.swift */; };
 		BC1DB8ABF2FEC30D250DBE71 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */; };
+		CA40D45E51A6A52A37DDAD51 /* SpillwayWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 411011DC4B68811CBAD47D3A /* SpillwayWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D68A3F20873E56BA6E7546E2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E435783205D0C80DE7957121 /* Pairing.swift */; };
-		64DD658592694B839E52A87D /* QuotaVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E512273A064D119E9697AF /* QuotaVisuals.swift */; };
-		503E5580EEBB49CF86946D6A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7FC8BB62052440338F6EA24E /* Assets.xcassets */; };
+		E06C336319BD59D7025BE4F2 /* SpillwayWatchWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 94463DF9142D8495275935FB /* SpillwayWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E13B21B47D78D4B2D27F1E94 /* PoolChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EFCA498C468FE65C8A868ED /* PoolChoice.swift */; };
+		E4DB889BBBBE0ECDCA8BA5FD /* WatchQuota.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2D27C7DB822AABCE9891DC /* WatchQuota.swift */; };
+		E841FAC2FDD794C2AEFD8812 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41123A63ABBC89949E40C033 /* LocalNetwork.swift */; };
+		E8B6C597B26885F3A0FAA43D /* SpillwayWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD0C44FC94A80F65FA2357B /* SpillwayWatchApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		590E034034C21562DB251C8C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EF25FC28BD7D71ECE0AD4E34 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4831D8362ADB7AECE9B60FA1;
+			remoteInfo = SpillwayWatch;
+		};
+		67DCA04C560322BF82F8AD08 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EF25FC28BD7D71ECE0AD4E34 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B58710B7D54E61EC6722591E;
+			remoteInfo = SpillwayWatchWidgets;
+		};
 		BF70D8EA0CF16CB46239F6A2 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = EF25FC28BD7D71ECE0AD4E34 /* Project object */;
@@ -38,6 +71,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		07DE92EF997F4B5AFC8CBF81 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E06C336319BD59D7025BE4F2 /* SpillwayWatchWidgets.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		73D3EDFFF5C65FB6A5D02C2C /* Embed App Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -49,34 +93,73 @@
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		8B3CD61564E56A3F55FB16EE /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				CA40D45E51A6A52A37DDAD51 /* SpillwayWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		05D0543F743A76D4420F76AC /* QuotaAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaAttributes.swift; sourceTree = "<group>"; };
+		07A756EEC690FE6428A85A77 /* QuotaStorage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaStorage.swift; sourceTree = "<group>"; };
+		07FA6F687B11A1BABC96A43D /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		0BD0C44FC94A80F65FA2357B /* SpillwayWatchApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpillwayWatchApp.swift; sourceTree = "<group>"; };
+		13E8F39C394EC3E750BE84D4 /* PoolPage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PoolPage.swift; sourceTree = "<group>"; };
 		24330A9B6ACE053A10718E82 /* Spillway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spillway.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		33ABEE2768F9563EA7D5B98D /* SpillwayWatch.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = SpillwayWatch.entitlements; sourceTree = "<group>"; };
+		3EFCA498C468FE65C8A868ED /* PoolChoice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PoolChoice.swift; sourceTree = "<group>"; };
+		411011DC4B68811CBAD47D3A /* SpillwayWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpillwayWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		41123A63ABBC89949E40C033 /* LocalNetwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
+		43E512273A064D119E9697AF /* QuotaVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaVisuals.swift; sourceTree = "<group>"; };
 		4AAFD49D768626BFCFBA2AA0 /* PairingScanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PairingScanner.swift; sourceTree = "<group>"; };
 		4AF167FF655FFEB1275D1993 /* CompanionBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanionBridge.swift; sourceTree = "<group>"; };
 		534B581F8C2049B9A6B446E5 /* DesktopUICache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DesktopUICache.swift; sourceTree = "<group>"; };
-		A1D5C0DE5A7E4B1C9E2F6162 /* DesktopStatus.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DesktopStatus.swift; sourceTree = "<group>"; };
 		579967C049EBE0909B1938DA /* Tailcat.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = Tailcat.h; sourceTree = "<group>"; };
+		6146CBB9509ADAE76FFB703A /* ProviderMark.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProviderMark.swift; sourceTree = "<group>"; };
 		66CCB4D294BD906CA9AA7E5E /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6732A1E602B9742B7AC541BF /* Tailcat.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Tailcat.swift; sourceTree = "<group>"; };
-		41123A63ABBC89949E40C033 /* LocalNetwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
 		6BF6BE9225E33A502CCF41D7 /* build-web.sh */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.script.sh; path = "build-web.sh"; sourceTree = "<group>"; };
 		6EFA0685F39A5E7BF45BA2D0 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		7FC8BB62052440338F6EA24E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		8683F181A3A753F55480D68F /* QuotaComplication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaComplication.swift; sourceTree = "<group>"; };
+		94463DF9142D8495275935FB /* SpillwayWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SpillwayWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1D5C0DE5A7E4B1C9E2F6162 /* DesktopStatus.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DesktopStatus.swift; sourceTree = "<group>"; };
+		A881A85597C6E4B324A41BDE /* QuotaGauge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaGauge.swift; sourceTree = "<group>"; };
 		AF86A8568FA85E6BEDB70E5F /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B53382AC59D19AE873F9AEFD /* QuotaActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuotaActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BBECEA8A3F060D15B68C42E4 /* Spillway.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Spillway.entitlements; sourceTree = "<group>"; };
+		D15BD5742E4D417724B3C318 /* WatchLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchLink.swift; sourceTree = "<group>"; };
+		E38E66BBDAA2662AA475FA39 /* WatchModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchModel.swift; sourceTree = "<group>"; };
 		E435783205D0C80DE7957121 /* Pairing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		E4EF4D926910678E23DBF2A8 /* QuotaWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaWidget.swift; sourceTree = "<group>"; };
 		F4C5C3C69DFEF6B6E0759DEE /* QuotaActivityController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaActivityController.swift; sourceTree = "<group>"; };
 		F830390EEDF84EF6AA52AB7E /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F956C649D5613A07D14C2F85 /* SpillwayApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpillwayApp.swift; sourceTree = "<group>"; };
-		43E512273A064D119E9697AF /* QuotaVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaVisuals.swift; sourceTree = "<group>"; };
-		7FC8BB62052440338F6EA24E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		FA2D27C7DB822AABCE9891DC /* WatchQuota.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchQuota.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		260454F3B8ABE42A1A9739C7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5DD2E1569524C19DDB7E3E41 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5E96C44AC93697F596BDC29C /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -112,6 +195,7 @@
 				4AAFD49D768626BFCFBA2AA0 /* PairingScanner.swift */,
 				F4C5C3C69DFEF6B6E0759DEE /* QuotaActivityController.swift */,
 				BBECEA8A3F060D15B68C42E4 /* Spillway.entitlements */,
+				D15BD5742E4D417724B3C318 /* WatchLink.swift */,
 			);
 			name = Spillway;
 			path = Spillway;
@@ -125,11 +209,27 @@
 			name = iOS;
 			sourceTree = "<group>";
 		};
+		558382EBB3EA0FAC1639A49B /* SpillwayWatch */ = {
+			isa = PBXGroup;
+			children = (
+				07A756EEC690FE6428A85A77 /* QuotaStorage.swift */,
+				A881A85597C6E4B324A41BDE /* QuotaGauge.swift */,
+				0BD0C44FC94A80F65FA2357B /* SpillwayWatchApp.swift */,
+				13E8F39C394EC3E750BE84D4 /* PoolPage.swift */,
+				E38E66BBDAA2662AA475FA39 /* WatchModel.swift */,
+				33ABEE2768F9563EA7D5B98D /* SpillwayWatch.entitlements */,
+			);
+			name = SpillwayWatch;
+			path = SpillwayWatch;
+			sourceTree = "<group>";
+		};
 		9865AE42985B85F193350AB5 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				24330A9B6ACE053A10718E82 /* Spillway.app */,
 				B53382AC59D19AE873F9AEFD /* QuotaActivity.appex */,
+				411011DC4B68811CBAD47D3A /* SpillwayWatch.app */,
+				94463DF9142D8495275935FB /* SpillwayWatchWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -142,6 +242,7 @@
 				7FC8BB62052440338F6EA24E /* Assets.xcassets */,
 				43E512273A064D119E9697AF /* QuotaVisuals.swift */,
 				AF86A8568FA85E6BEDB70E5F /* Info.plist */,
+				6146CBB9509ADAE76FFB703A /* ProviderMark.swift */,
 			);
 			name = QuotaActivity;
 			path = QuotaActivity;
@@ -155,7 +256,19 @@
 				02F8B026D622D14093694FB2 /* Spillway */,
 				6BF6BE9225E33A502CCF41D7 /* build-web.sh */,
 				A7CB77F71462CE25F670B305 /* QuotaActivity */,
+				C1319E836D162266FC449A66 /* Shared */,
+				558382EBB3EA0FAC1639A49B /* SpillwayWatch */,
+				E7A082BA425EBD3FCA6248B9 /* SpillwayWatchWidgets */,
 			);
+			sourceTree = "<group>";
+		};
+		C1319E836D162266FC449A66 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				FA2D27C7DB822AABCE9891DC /* WatchQuota.swift */,
+			);
+			name = Shared;
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		CFED6EF3ED66E63C807B672C /* Frameworks */ = {
@@ -166,9 +279,39 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		E7A082BA425EBD3FCA6248B9 /* SpillwayWatchWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				8683F181A3A753F55480D68F /* QuotaComplication.swift */,
+				3EFCA498C468FE65C8A868ED /* PoolChoice.swift */,
+				07FA6F687B11A1BABC96A43D /* Info.plist */,
+			);
+			name = SpillwayWatchWidgets;
+			path = SpillwayWatchWidgets;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		4831D8362ADB7AECE9B60FA1 /* SpillwayWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 22D2E3D19B12799EEF36C6AF /* Build configuration list for PBXNativeTarget "SpillwayWatch" */;
+			buildPhases = (
+				58ABB27B0794D40FCDE786FC /* Sources */,
+				260454F3B8ABE42A1A9739C7 /* Frameworks */,
+				3079C569F7B4B44AC1C8381E /* Resources */,
+				07DE92EF997F4B5AFC8CBF81 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F923E4AEDD61BA2B0CA60772 /* PBXTargetDependency */,
+			);
+			name = SpillwayWatch;
+			productName = SpillwayWatch;
+			productReference = 411011DC4B68811CBAD47D3A /* SpillwayWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 		4F7AC7DEC6ECC42829146AAB /* Spillway */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2DC3E31D56F255867F38420B /* Build configuration list for PBXNativeTarget "Spillway" */;
@@ -179,11 +322,13 @@
 				DBCADFC12BA0A117B1447E4B /* Resources */,
 				DF4713D7E62439F9A534DD43 /* Bundle Spillway web UI */,
 				73D3EDFFF5C65FB6A5D02C2C /* Embed App Extensions */,
+				8B3CD61564E56A3F55FB16EE /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				7AEDCE25E4B41F1681697A01 /* PBXTargetDependency */,
+				CD52FA1CEADA474524F2760D /* PBXTargetDependency */,
 			);
 			name = Spillway;
 			productName = Spillway;
@@ -205,6 +350,23 @@
 			name = QuotaActivity;
 			productName = QuotaActivity;
 			productReference = B53382AC59D19AE873F9AEFD /* QuotaActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B58710B7D54E61EC6722591E /* SpillwayWatchWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 44788201208E0D62F46794CE /* Build configuration list for PBXNativeTarget "SpillwayWatchWidgets" */;
+			buildPhases = (
+				2B7B882C89100F8429A5558B /* Sources */,
+				5DD2E1569524C19DDB7E3E41 /* Frameworks */,
+				DAFEA6D2117EEE44EB82A6FE /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SpillwayWatchWidgets;
+			productName = SpillwayWatchWidgets;
+			productReference = 94463DF9142D8495275935FB /* SpillwayWatchWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -233,16 +395,33 @@
 			targets = (
 				4F7AC7DEC6ECC42829146AAB /* Spillway */,
 				93024AFD97C24268A6468D8A /* QuotaActivity */,
+				4831D8362ADB7AECE9B60FA1 /* SpillwayWatch */,
+				B58710B7D54E61EC6722591E /* SpillwayWatchWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		3079C569F7B4B44AC1C8381E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				59C24919044319DE6B8591DC /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5783EDF1BAC0FFC7270ECC2A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				503E5580EEBB49CF86946D6A /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DAFEA6D2117EEE44EB82A6FE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -312,6 +491,35 @@
 				6790925BD54E5BB1E13B85B8 /* PairingScanner.swift in Sources */,
 				A620E95DC5D2D7EA7467158D /* QuotaAttributes.swift in Sources */,
 				A2819F88131D003C7110BF1C /* QuotaActivityController.swift in Sources */,
+				E4DB889BBBBE0ECDCA8BA5FD /* WatchQuota.swift in Sources */,
+				32A89EC353A104967ABFB0AD /* WatchLink.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2B7B882C89100F8429A5558B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				97B304C393C1B4970508C270 /* QuotaComplication.swift in Sources */,
+				E13B21B47D78D4B2D27F1E94 /* PoolChoice.swift in Sources */,
+				A7A156B97B499403956C2F76 /* WatchQuota.swift in Sources */,
+				B39BD5E52412521A0519D1AD /* ProviderMark.swift in Sources */,
+				3190F33C4B9D7F6F2F66E297 /* QuotaStorage.swift in Sources */,
+				56B9D5400DC37CAD51A77693 /* QuotaGauge.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		58ABB27B0794D40FCDE786FC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E8B6C597B26885F3A0FAA43D /* SpillwayWatchApp.swift in Sources */,
+				96B8F90C7A054EA8C83A1B80 /* PoolPage.swift in Sources */,
+				1ABC1EFF39513D95E95A10ED /* WatchModel.swift in Sources */,
+				218273811046B478EA019801 /* WatchQuota.swift in Sources */,
+				B4F504C45C0AC0E63C768EBC /* ProviderMark.swift in Sources */,
+				886577C4A4ABD951BB8C5AEB /* QuotaStorage.swift in Sources */,
+				21AA7B258F3F9B2EFE466BA8 /* QuotaGauge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -322,6 +530,7 @@
 				64DD658592694B839E52A87D /* QuotaVisuals.swift in Sources */,
 				21FD8F98745B22ED04E2B4C6 /* QuotaAttributes.swift in Sources */,
 				5BD2A16CB9E9209A578A39DE /* QuotaWidget.swift in Sources */,
+				2E0C45E93EF31192175CB9D5 /* ProviderMark.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -334,9 +543,42 @@
 			target = 93024AFD97C24268A6468D8A /* QuotaActivity */;
 			targetProxy = BF70D8EA0CF16CB46239F6A2 /* PBXContainerItemProxy */;
 		};
+		CD52FA1CEADA474524F2760D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = SpillwayWatch;
+			target = 4831D8362ADB7AECE9B60FA1 /* SpillwayWatch */;
+			targetProxy = 590E034034C21562DB251C8C /* PBXContainerItemProxy */;
+		};
+		F923E4AEDD61BA2B0CA60772 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = SpillwayWatchWidgets;
+			target = B58710B7D54E61EC6722591E /* SpillwayWatchWidgets */;
+			targetProxy = 67DCA04C560322BF82F8AD08 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		0CBEE24A9A4A65BAA9C2056E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SpillwayWatch/SpillwayWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SpillwayWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Spillway;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
 		2267C8D0850A37F3354CBBC2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -491,6 +733,27 @@
 			};
 			name = Debug;
 		};
+		50CA7B0A5364D016A3798D47 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SpillwayWatch/SpillwayWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Spillway;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.cujuju.spillway;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
 		66FEF542375FF15F43DD238B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -548,6 +811,50 @@
 			};
 			name = Release;
 		};
+		D5BABC4DE2CE74CE2FDE7E3F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SpillwayWatch/SpillwayWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Spillway;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.cujuju.spillway;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
+		DB6F5385B48581748FD0BE8C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SpillwayWatch/SpillwayWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SpillwayWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Spillway;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cujuju.spillway.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -560,11 +867,29 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		22D2E3D19B12799EEF36C6AF /* Build configuration list for PBXNativeTarget "SpillwayWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D5BABC4DE2CE74CE2FDE7E3F /* Release */,
+				50CA7B0A5364D016A3798D47 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		2DC3E31D56F255867F38420B /* Build configuration list for PBXNativeTarget "Spillway" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				9182A4BD891B59F91C971877 /* Release */,
 				66FEF542375FF15F43DD238B /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		44788201208E0D62F46794CE /* Build configuration list for PBXNativeTarget "SpillwayWatchWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DB6F5385B48581748FD0BE8C /* Release */,
+				0CBEE24A9A4A65BAA9C2056E /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

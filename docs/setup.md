@@ -87,6 +87,16 @@ The [iPhone app](../mobile/ios/Spillway.xcodeproj) requires iOS 26 or later and 
 
 The paired desktop serves the iPhone UI on launch. Desktop releases can update the UI without reinstalling the iPhone app. The iPhone bundles a copy for pairing and for when the desktop is unreachable. Changes to the native iOS shell or Tailcat still require a new signed iPhone build.
 
+### Apple Watch
+
+The Watch app requires watchOS 26 or later and installs with the iPhone app. Swipe sideways between providers. Each page shows a gauge of the quota left, with the longest window outside and shorter ones inside; turn the Digital Crown to see each account. Names, order and colors match the desktop app and the iPhone's saved order.
+
+- To add quota to a watch face, touch and hold the face, tap **Edit**, choose a slot, then **Spillway** and a provider. Tapping it opens that provider's page. A reading older than two hours is dimmed.
+- The Watch gets its data from the iPhone, which must be able to reach a paired desktop. Opening the app refreshes a reading older than a minute; tap **Updated** at the bottom of a page to refresh at any time.
+- With a complication on the active face, the iPhone also refreshes in the background, at most every 30 minutes and when iOS allows it.
+- If the Watch asks you to update Spillway on your desktop, that desktop predates the Watch app.
+- For a build from Xcode, also select your signing team in the SpillwayWatch and SpillwayWatchWidgets targets.
+
 ### Several desktops
 
 The iPhone can pair with more than one desktop. **Settings** lists them in priority order: the iPhone tries each desktop in that order and uses the first that responds. It keeps using that desktop while it answers, and switches back when a desktop higher in the list responds again. Use the arrows to reorder desktops, **Add desktop** to pair another, and the remove button to forget one. Pairing a desktop that is already listed replaces its credential and keeps its place. Desktops show their computer name, and a **Dev** badge for the dev build. Tap a desktop to see its app and version, connection and address, when the iPhone last reached it, its last error (timed out, couldn’t connect, access revoked and so on), and when it was paired. The iPhone keeps these details, so they stay visible while the desktop is unreachable; app, version and pairing date appear once the iPhone reaches the desktop after updating. Tailcat addresses are not shown because they contain the tunnel key. A desktop paired from an older release shows its Tailscale host name, or "Spillway desktop" over Tailcat, until you pair it again. Managing the list needs a desktop release that includes it; an older desktop serves a UI that shows only one pairing.

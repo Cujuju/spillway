@@ -1,3 +1,5 @@
+import { providerColors } from './providerColors';
+
 /** Built-in colour themes (StockApp model): each theme is a full set of base colours. Tints derive in tokens.css. */
 
 export type ThemeScheme = 'dark' | 'light';
@@ -182,9 +184,10 @@ const DARK_COUNTERPART: Record<string, string> = { light: 'dark', latte: 'mocha'
 export const darkTheme = (theme: Theme): Theme =>
   theme.scheme === 'dark' ? theme : byId(DARK_COUNTERPART[theme.id] ?? SYSTEM_DARK_ID) ?? byId(SYSTEM_DARK_ID)!;
 
-/** Palette as CSS custom properties, for document or preview-scope inline styles. */
+/** Palette and provider colours as CSS custom properties, for document or preview-scope inline styles. */
 export function themeTokens(theme: Theme): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of Object.keys(TOKEN) as (keyof Palette)[]) out[TOKEN[key]] = theme.palette[key];
+  for (const [key, value] of Object.entries(providerColors(theme.palette.text))) out[`--provider-${key}`] = value;
   return out;
 }

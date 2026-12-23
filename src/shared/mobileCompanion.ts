@@ -192,6 +192,35 @@ export interface MobileDesktopInfo extends Pick<BuildInfo, 'version' | 'build' |
 /** A snapshot part the desktop could not read within MOBILE_INPUT_DEADLINE_MS: `stale` carries its last reading, started at `at`; `unavailable` had none. */
 export type MobilePartDelay = { state: 'stale'; at: number } | { state: 'unavailable' };
 
+/** One gauge ring on Apple Watch. `left` is percent left; null when the provider hasn't reported it. */
+export interface WatchReading {
+  label: string;
+  left: number | null;
+  exhausted: boolean;
+  /** Hex fill, blended as desktop limit bars are. */
+  color: string;
+  /** Unix seconds. */
+  resetsAt: number | null;
+}
+
+export interface WatchPool {
+  id: string;
+  provider: string;
+  name: string;
+  color: string;
+  /** The provider's accounts pooled, shortest window first. */
+  readings: WatchReading[];
+  accounts: { id: string; label: string; readings: WatchReading[] }[];
+}
+
+/** What the iPhone forwards to its Apple Watch app. Mirrored by `WatchQuota` in mobile/ios/Shared/WatchQuota.swift. */
+export interface WatchQuota {
+  /** Unix seconds. */
+  quotaAt: number | null;
+  colors: Record<'background' | 'card' | 'track' | 'text' | 'secondary' | 'critical', string>;
+  pools: WatchPool[];
+}
+
 export interface MobileSnapshot {
   /** Per-launch ID of the desktop that served this snapshot. */
   desktopId?: string;
@@ -201,6 +230,7 @@ export interface MobileSnapshot {
   proxyState: ProxyState;
   accounts: MobileAccount[];
   providerQuotaPools?: MobileProviderQuota[];
+  watch?: WatchQuota;
   quotaGraphs?: MobileQuotaGraphs;
   theme: string;
   zipCode: string;

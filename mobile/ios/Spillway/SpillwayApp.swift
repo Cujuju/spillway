@@ -5,6 +5,7 @@ import WebKit
 @main
 struct SpillwayApp: App {
     private let bridge = CompanionBridge()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -18,6 +19,10 @@ struct SpillwayApp: App {
                     bridge.handleUniversalLink(url)
                 }
         }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { bridge.scheduleWatchRefresh() }
+        }
+        .backgroundTask(.appRefresh(WatchLink.refreshTask)) { await bridge.backgroundWatchRefresh() }
     }
 }
 
@@ -126,6 +131,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
         } else {
             loadBundledUI()
         }
+        if let active = bridge.activeDesktop { loadDesktopUI(active) }
     }
 
     func loadBundledUI() {

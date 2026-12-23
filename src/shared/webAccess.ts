@@ -18,6 +18,15 @@ export interface WebLanEndpoint {
   pin: string;
 }
 
+/** 100.64.0.0/10, where Tailscale assigns IPv4 addresses. Some internet providers use it too. */
+export const TAILSCALE_IPV4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+/** Tailscale's own IPv6 range, fd7a:115c:a1e0::/48. */
+export const TAILSCALE_IPV6 = /^fd7a:115c:a1e0:/i;
+const TAILSCALE_NAME = /\.ts\.net\.?$/i;
+/** Whether a URL's host is a Tailscale address or full name. */
+export const isTailscaleHost = (host: string): boolean =>
+  /^[\d.]+$/.test(host) ? TAILSCALE_IPV4.test(host) : TAILSCALE_IPV6.test(host.replace(/^\[/, '')) || TAILSCALE_NAME.test(host);
+
 /** SHA-256 of a certificate (DER). A linking Spillway checks it before it sends anything, as no authority vouches for a local address. */
 export const WEB_PIN = /^[0-9a-f]{64}$/;
 const WEB_LAN_ID_DIGITS = 16;

@@ -67,6 +67,7 @@ export type UiHandlers = Pick<
   | 'selectRemoteInstance'
   | 'linkInstance'
   | 'introduceInstances'
+  | 'searchNearby'
   | 'acceptInvite'
   | 'webAccess'
   | 'webInvite'

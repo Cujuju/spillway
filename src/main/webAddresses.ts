@@ -1,6 +1,6 @@
 import type { Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import type { WebAddress, WebLanEndpoint } from '@shared/webAccess';
+import { TAILSCALE_IPV4, TAILSCALE_IPV6, type WebAddress, type WebLanEndpoint } from '@shared/webAccess';
 import { servedTailscaleOrigin } from './mobileTailscale';
 import { EVERY_INTERFACE } from './webServer';
 
@@ -13,14 +13,11 @@ const httpUrl = (host: string, port: number) => `http://${host.includes(':') ? `
 
 /** Tailscale's own interface on Windows and Linux. */
 const TAILSCALE_INTERFACE = /^tailscale/i;
-/** Any macOS VPN is a `utun`; Tailscale's also has an address in its own IPv6 range, fd7a:115c:a1e0::/48. */
+/** Any macOS VPN is a `utun`; Tailscale's also has an address in its own IPv6 range. */
 const MACOS_TUNNEL = /^utun/;
-const TAILSCALE_IPV6 = /^fd7a:115c:a1e0:/i;
-/** 100.64.0.0/10, where Tailscale assigns IPv4 addresses. Some internet providers use it too, so the interface must match as well. */
-const TAILSCALE_IPV4 = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
 const IPV4_MAPPED = /^::ffff:/;
 
-/** The interface holding `address`, and whether WireGuard encrypts what reaches it. */
+/** Whether WireGuard encrypts what reaches `address`: internet providers use Tailscale's range too, so the interface must match as well. */
 function addressKind(address: string, interfaces: Interfaces): 'tailnet' | 'network' {
   if (!TAILSCALE_IPV4.test(address)) return 'network';
   const holder = Object.entries(interfaces).find(([, entries]) => entries?.some((entry) => entry.address === address));

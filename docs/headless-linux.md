@@ -108,7 +108,7 @@ By default Spillway listens on `http://127.0.0.1:47331`.
   ```
   Then open `http://127.0.0.1:47331` in your local browser, or a `--login-url` link.
 - **Local network:** see [below](#local-network).
-- **Direct LAN bind, unencrypted:** set `SPILLWAY_WEB_HOST=0.0.0.0` (or pass `--host 0.0.0.0 --port 47331`) only on a trusted private network or behind a TLS reverse proxy.
+- **Direct LAN bind, unencrypted, for browsers only:** another Spillway won't link to it; use [Local network](#local-network) for that. Set `SPILLWAY_WEB_HOST=0.0.0.0` (or pass `--host 0.0.0.0 --port 47331`) only on a trusted private network or behind a TLS reverse proxy. A Spillway can link to the proxy's `https` address.
 
 ### Local network
 
@@ -118,7 +118,7 @@ Set `SPILLWAY_DISCOVERABLE=1` (or pass `--discoverable`) and restart the daemon 
 - It announces the machine's host name on the local network over mDNS. [Security](security.md#exposure) covers what that reveals. Being found grants nothing.
 - To link it, select **Link** beside it in the desktop's **Settings → Instances**, and paste the `https` link that `spillway-headless --login-url` prints. The link carries the certificate's fingerprint.
 - A firewall on this machine must allow TCP 47332 and UDP 5353.
-- If it fails to start, the rest keeps running. **Settings → Instances** and the log say why.
+- If it fails to start, the rest keeps running. If only being found stops, Spillway starts it again within a minute. **Settings → Instances** and the log say why.
 
 ## Provider Configs & Antigravity → ClickHouse
 

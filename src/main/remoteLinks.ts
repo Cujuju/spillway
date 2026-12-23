@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { normalizeRemoteUrl, REMOTE_LABEL_MAX } from '@shared/remoteInstances';
+import { isEncryptedUrl, normalizeRemoteUrl, REMOTE_LABEL_MAX, UNENCRYPTED_ERROR } from '@shared/remoteInstances';
 import type { WebInvite } from '@shared/webAccess';
 import { claimRemoteLink, linkWithCode, probeRemote, type RemoteAddress, type RemoteFetch, type RemoteProbe, type RemoteTarget } from './remoteClient';
 import type { StoredRemoteInstance } from './settingsStore';
@@ -139,7 +139,8 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
 
   /** Links the Spillway an invite came from. A link that still works is kept, and one that doesn't is replaced. */
   async function acceptNow({ urls, pinned, code, instance: expected }: WebInvite, listed: StoredRemoteInstance[]): Promise<StoredRemoteInstance> {
-    const addresses: RemoteAddress[] = [...urls.map((url) => ({ url })), ...(pinned?.urls ?? []).map((url) => ({ url, pin: pinned!.pin }))];
+    const addresses: RemoteAddress[] = [...urls.filter(isEncryptedUrl).map((url) => ({ url })), ...(pinned?.urls ?? []).map((url) => ({ url, pin: pinned!.pin }))];
+    if (addresses.length === 0 && urls.length > 0) throw new Error(UNENCRYPTED_ERROR);
     const probes = await Promise.all(addresses.map((address) => probeRemote(options.fetch, { ...address, token: '' })));
     const reached = probes.findIndex(({ connection, instance }) => connection !== 'offline' && (expected === null || instance?.id === expected));
     if (reached < 0) throw new Error(`Couldn't reach that Spillway: ${probes.find(({ connection }) => connection === 'offline')?.message ?? 'another one answered at its address'}`);

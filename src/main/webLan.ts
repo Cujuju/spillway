@@ -66,11 +66,66 @@ export function parseFound(value: unknown): FoundSpillway[] {
   });
 }
 
-/** Looks for other Spillways, and lets them find this one when `advertise` is given. */
-export function startWebDiscovery(
-  { advertise, browse }: { advertise?: WebLanEndpoint & { name: string }; browse: boolean }, onFound: (found: FoundSpillway[]) => void,
-) {
+interface DiscoveryOptions { advertise?: WebLanEndpoint & { name: string }; browse: boolean }
+
+function startWebDiscovery({ advertise, browse }: DiscoveryOptions, onFound: (found: FoundSpillway[]) => void) {
   return startHost('discovery', [DISCOVER_MODE], { ...advertise, advertise: !!advertise, browse },
     (result) => (isRecord(result) && typeof result.discoverable === 'boolean' ? { discoverable: result.discoverable } : null),
     (result) => { if (isRecord(result)) onFound(parseFound(result.found).filter(({ id }) => !advertise || id !== webLanId(advertise.pin))); });
+}
+
+/** Long enough that a host which can't run isn't started over and over. */
+export const DISCOVERY_RETRY_MS = 30_000;
+
+export interface WebDiscovery {
+  searchAgain(): void;
+  close(): Promise<void>;
+}
+
+/**
+ * Looks for other Spillways, and lets them find this one when `advertise` is given, starting again whenever that stops.
+ * `report` gets what is found and why it doesn't fully work.
+ */
+export function runWebDiscovery(options: DiscoveryOptions, report: (found: FoundSpillway[], problem: string | null) => void, start = startWebDiscovery): WebDiscovery {
+  let closing = false;
+  let host: Awaited<ReturnType<typeof startWebDiscovery>> | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let found: FoundSpillway[] = [];
+  let problem: string | null = null;
+  const publish = () => { if (!closing) report(found, problem); };
+
+  const failed = (reason: string, cause?: unknown) => {
+    if (closing) return;
+    // Repeated every retry, so logged only when it is news.
+    if (problem !== reason) console.error('[discovery]', reason, cause ?? '');
+    host = null;
+    found = [];
+    problem = reason;
+    publish();
+    retry = setTimeout(() => { attempt = run(); }, DISCOVERY_RETRY_MS);
+    retry.unref();
+  };
+  async function run(): Promise<void> {
+    try {
+      const started = await start(options, (next) => { found = next; publish(); });
+      host = started;
+      problem = options.advertise && !started.discoverable ? "Other computers can't find this one: another program is using UDP port 5353" : null;
+      if (problem) console.error('[discovery]', problem);
+      void started.closed.then(() => failed('Finding computers on the network stopped. It starts again within a minute'));
+      publish();
+    } catch (error) {
+      failed(`Finding computers on the network couldn't start: ${error instanceof Error ? error.message : String(error)}`, error);
+    }
+  }
+  let attempt = run();
+
+  return {
+    searchAgain: () => host?.searchAgain(),
+    async close() {
+      closing = true;
+      clearTimeout(retry);
+      await attempt;
+      await host?.close();
+    },
+  };
 }

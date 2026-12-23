@@ -11,16 +11,14 @@ import { unattendedUi } from './unattendedUi';
 import { updates } from './updater';
 import { remoteHandlers, webAccessHandlers, webInstance } from './webAccessHandlers';
 import { reachesPrivately, webAddresses, type WebEndpoint } from './webAddresses';
-import { openWebLan, startWebDiscovery, type FoundSpillway } from './webLan';
+import { openWebLan, runWebDiscovery, type WebDiscovery } from './webLan';
 import { redeemLoginCode } from './webLoginCodes';
 import { createWebServer, EVERY_INTERFACE, webPort, type WebServer } from './webServer';
 
 let running: { server: WebServer; endpoint: WebEndpoint } | null = null;
 let failure: string | null = null;
 let lanFailure: string | null = null;
-let discovery: Awaited<ReturnType<typeof startWebDiscovery>> | null = null;
-/** Tells a stopped discovery's late reports from the current one's. */
-let discoveryRun = 0;
+let discovery: WebDiscovery | null = null;
 let transition = Promise.resolve();
 
 const configuredPort = () => webPort(process.env.SPILLWAY_WEB_PORT);
@@ -95,35 +93,20 @@ async function apply({ enabled, lan }: AppSettings['webAccess']): Promise<void> 
 }
 
 async function stopDiscovery(): Promise<void> {
-  discoveryRun++;
   const previous = discovery;
   discovery = null;
+  // It reports nothing once closing.
+  const closed = previous?.close();
   remoteSession.setNearby([], null);
-  await previous?.close();
+  await closed;
 }
 
 /** Follows the server: this computer is only advertised while others can reach it. */
 async function applyDiscovery(): Promise<void> {
   await stopDiscovery();
   if (!getSettings().webAccess.discover) return;
-  const run = discoveryRun;
   const lan = running?.endpoint.lan;
-  let found: FoundSpillway[] = [];
-  let problem: string | null = null;
-  const report = () => { if (run === discoveryRun) remoteSession.setNearby(found, problem); };
-  try {
-    discovery = await startWebDiscovery({ browse: true, advertise: lan && { ...lan, name: desktopMachineName() } }, (next) => { found = next; report(); });
-    if (lan && !discovery.discoverable) problem = "Other computers can't find this one: another program is using UDP port 5353";
-    void discovery.closed.then(() => {
-      found = [];
-      problem = 'Discovery stopped. Turn it off and on again';
-      report();
-    });
-  } catch (error) {
-    console.error('[web] could not start discovery:', error);
-    problem = error instanceof Error ? error.message : String(error);
-  }
-  report();
+  discovery = runWebDiscovery({ browse: true, advertise: lan && { ...lan, name: desktopMachineName() } }, (found, problem) => remoteSession.setNearby(found, problem));
 }
 
 const change = (next: () => Promise<void>) => { transition = transition.then(next, next); return transition; };
@@ -140,6 +123,7 @@ export const webService = {
     });
   },
   stop: () => change(async () => { await stopDiscovery(); await close(); }),
+  searchNearby: () => discovery?.searchAgain(),
   broadcast: (channel: string, payload: unknown) => running?.server.broadcast(channel, payload),
   /** For this app's own window; null while turned off. */
   handlers: {

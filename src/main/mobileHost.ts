@@ -43,6 +43,8 @@ export async function startHost<T extends object>(
       /** Resolves once it stopped, by itself or through `close`. */
       closed,
       get active() { return !exited; },
+      /** Makes discovery ask right away. */
+      searchAgain() { if (!exited) child.stdin.write('\n'); },
       async close() {
         if (exited) return;
         child.stdin.end();

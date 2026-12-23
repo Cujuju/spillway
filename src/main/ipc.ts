@@ -97,6 +97,7 @@ const uiHandlers: UiHandlers = {
   selectRemoteInstance: (id) => remoteSession.select(id),
   linkInstance,
   introduceInstances,
+  searchNearby: () => webService.searchNearby(),
   acceptInvite: (invite) => remoteSession.accept(invite).then(() => undefined),
   ...webService.handlers,
 };

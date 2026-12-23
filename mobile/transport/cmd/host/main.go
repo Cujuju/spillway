@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 
 	"spillway/mobile/transport"
@@ -38,6 +37,8 @@ func main() {
 type started struct {
 	ready any
 	close func()
+	// again repeats a search on request; nil when there is none.
+	again func()
 }
 
 func serve(mode string) error {
@@ -58,11 +59,15 @@ func serve(mode string) error {
 	if err := encoder.Encode(host.ready); err != nil || host.close == nil {
 		return err
 	}
-	// Closing the parent process's pipe stops the host even when Electron crashes.
+	// Closing the parent process's pipe stops the host even when Electron crashes. Any line before that asks to search again.
 	closed := make(chan error, 1)
 	go func() {
-		_, err := io.Copy(io.Discard, os.Stdin)
-		closed <- err
+		for scanner.Scan() {
+			if host.again != nil {
+				host.again()
+			}
+		}
+		closed <- scanner.Err()
 	}()
 	for {
 		select {
@@ -115,7 +120,7 @@ func startLan(input []byte, updates chan<- any) (started, error) {
 		return started{}, err
 	}
 	go forward(host.Updates, "hosts", updates)
-	return started{host, host.Close}, nil
+	return started{ready: host, close: host.Close}, nil
 }
 
 func startDiscovery(input []byte, updates chan<- any) (started, error) {
@@ -128,7 +133,7 @@ func startDiscovery(input []byte, updates chan<- any) (started, error) {
 		return started{}, err
 	}
 	go forward(discovery.Updates, "found", updates)
-	return started{discovery, discovery.Close}, nil
+	return started{ready: discovery, close: discovery.Close, again: discovery.SearchAgain}, nil
 }
 
 func startTailcat(input []byte) (started, error) {
@@ -142,5 +147,5 @@ func startTailcat(input []byte) (started, error) {
 	if err != nil {
 		return started{}, err
 	}
-	return started{host, host.Close}, nil
+	return started{ready: host, close: host.Close}, nil
 }

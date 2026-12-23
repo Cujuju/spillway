@@ -54,6 +54,7 @@ type WebDiscovery struct {
 	Discoverable bool              `json:"discoverable"`
 	Updates      <-chan []FoundWeb `json:"-"`
 	advertiser   *advertiser
+	again        chan struct{}
 	cancel       context.CancelFunc
 	wait         sync.WaitGroup
 }
@@ -70,7 +71,7 @@ func webService(config WebDiscoveryConfig) mdnsService {
 func StartWebDiscovery(config WebDiscoveryConfig) (*WebDiscovery, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	updates := make(chan []FoundWeb)
-	d := &WebDiscovery{Updates: updates, cancel: cancel}
+	d := &WebDiscovery{Updates: updates, again: make(chan struct{}, 1), cancel: cancel}
 	own := ""
 	if config.Advertise {
 		if !pinPattern.MatchString(config.Pin) || config.Port <= 0 || config.Port > 65535 {
@@ -86,7 +87,7 @@ func StartWebDiscovery(config WebDiscoveryConfig) (*WebDiscovery, error) {
 		d.wait.Go(func() { d.keepAnnounced(ctx) })
 	}
 	if config.Browse {
-		d.wait.Go(func() { browse(ctx, own, updates) })
+		d.wait.Go(func() { browse(ctx, own, d.again, updates) })
 	}
 	return d, nil
 }
@@ -106,6 +107,14 @@ func (d *WebDiscovery) keepAnnounced(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// SearchAgain asks right away instead of at the next interval. It does nothing without Browse.
+func (d *WebDiscovery) SearchAgain() {
+	select {
+	case d.again <- struct{}{}:
+	default:
 	}
 }
 
@@ -252,7 +261,8 @@ func ask(ctx context.Context, iface net.Interface, query []byte, wait time.Durat
 }
 
 // browse reports the machines that answer, whenever that list changes. own is this machine's ID, which it skips.
-func browse(ctx context.Context, own string, updates chan<- []FoundWeb) {
+// again starts the first questions over.
+func browse(ctx context.Context, own string, again <-chan struct{}, updates chan<- []FoundWeb) {
 	query, err := browseQuery()
 	if err != nil {
 		return
@@ -289,6 +299,8 @@ func browse(ctx context.Context, own string, updates chan<- []FoundWeb) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-again:
+			round = -1
 		case <-time.After(pause):
 		}
 	}

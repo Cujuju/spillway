@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVENTS } from '@shared/ipcChannels';
+import { UNENCRYPTED_ERROR } from '@shared/remoteInstances';
 import type { Handlers } from './ipcHandlers';
 import type { RemoteFetch } from './remoteClient';
 import { createRemoteSession, STALE_PAGE_ERROR, type RemoteSession } from './remoteSession';
@@ -47,6 +48,19 @@ const connection = (session: RemoteSession, id: string) => session.state().insta
 const waitLinked = (store: { list(): StoredRemoteInstance[] }, id: string) =>
   vi.waitFor(() => expect(store.list().find((r) => r.id === id)?.linked).toBe(true));
 const waitOnline = (session: RemoteSession, id: string) => vi.waitFor(() => expect(connection(session, id)).toBe('online'));
+
+it('asks to link an unencrypted instance again, and sends it nothing', async () => {
+  const send = vi.fn<RemoteFetch>();
+  const { session, store } = startSession([{ id: 'old', label: 'Old', url: 'http://192.168.1.5:47331', token: 'secret', linked: true, instance: 'id-old' }], send);
+  session.start();
+  await vi.waitFor(() => expect(session.state().instances[0]).toMatchObject({ connection: 'offline', error: UNENCRYPTED_ERROR }));
+  session.select('old');
+  await expect(session.route('proxyStatus', [], session.generation())).rejects.toThrow(UNENCRYPTED_ERROR);
+  await expect(session.accept({ code: 'code', instance: null, urls: ['http://192.168.1.5:47331'] })).rejects.toThrow(UNENCRYPTED_ERROR);
+  await expect(session.save({ id: null, label: 'New', url: 'http://192.168.1.5:47331', token: 't' }, null)).rejects.toThrow(UNENCRYPTED_ERROR);
+  expect(send).not.toHaveBeenCalled();
+  expect(store.save).not.toHaveBeenCalled();
+});
 
 describe('remote session against real web servers', () => {
   it('round-trips RPCs and live events to the shown instance', async () => {

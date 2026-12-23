@@ -6,7 +6,7 @@ import {
 } from '@shared/remoteInstances';
 import { WEB_PIN, webLanId, type WebInstance, type WebInvite } from '@shared/webAccess';
 import { introduce, type GroupMember } from './remoteGroup';
-import { followRemoteEvents, probeRemote, remoteRpc, type RemoteEvents, type RemoteTarget } from './remoteClient';
+import { encryptedOnly, followRemoteEvents, probeRemote, remoteRpc, type RemoteEvents, type RemoteTarget } from './remoteClient';
 import { CHANGED_ERROR, createRemoteLinks, REMOVED_ERROR, sameTarget, type RemoteLinksOptions } from './remoteLinks';
 import type { StoredRemoteInstance } from './settingsStore';
 import type { FoundSpillway } from './webLan';
@@ -19,7 +19,7 @@ export const REMOTE_PROBE_INTERVAL_MS = 30_000;
 /** Methods this app answers itself while a remote instance is shown: the instance list, clipboard, browser and tray. */
 const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
   'remoteInstances', 'saveRemoteInstance', 'removeRemoteInstance', 'testRemoteInstance', 'selectRemoteInstance',
-  'linkInstance', 'introduceInstances', 'acceptInvite',
+  'linkInstance', 'introduceInstances', 'acceptInvite', 'searchNearby',
   'openExternal', 'copyText', 'taskbarDark', 'setLimitTrays', 'setAppTooltip',
 ]);
 /** The tray shows this app's own limits; while a remote is shown they keep their last local values. */
@@ -44,7 +44,8 @@ export interface RemoteSessionOptions extends Pick<RemoteLinksOptions, 'store' |
 export type RemoteSession = ReturnType<typeof createRemoteSession>;
 
 /** Which instance the main window shows. Pages are bound to their load's generation, so a pre-switch page never reaches the new instance. */
-export function createRemoteSession(options: RemoteSessionOptions) {
+export function createRemoteSession(given: RemoteSessionOptions) {
+  const options = { ...given, fetch: encryptedOnly(given.fetch) };
   let activeId: string | null = null;
   let generation = 0;
   let events: RemoteEvents | null = null;

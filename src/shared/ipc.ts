@@ -154,6 +154,8 @@ export interface DesktopApi {
   linkInstance(link: string): Promise<RemoteLinkResult>;
   /** Links the linked Spillways to each other: all of them, or only `id` with the rest. Returns what failed. */
   introduceInstances(id: string | null): Promise<string[]>;
+  /** Asks the local network for other Spillways right away. */
+  searchNearby(): Promise<void>;
   /** What an introducing Spillway calls on this one. Introduces nobody further. */
   acceptInvite(invite: WebInvite): Promise<void>;
 

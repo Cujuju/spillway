@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { isEncryptedUrl } from '@shared/remoteInstances';
 import { LOGIN_CODE_TTL_MINUTES, webLoginUrl } from '@shared/webAccess';
 import { appPaths } from './paths';
 import { writeFileAtomic } from './settingsStore';
@@ -30,6 +31,10 @@ export async function loginUrlText(configured: WebEndpoint): Promise<string> {
   if (addresses.every(({ kind }) => kind === 'local')) {
     lines.push('', 'Only this machine can open that address. To reach it from another one, run:', `  tailscale serve --bg ${endpoint.port}`,
       'then print a new link.');
+  }
+  if (addresses.some(({ url }) => !isEncryptedUrl(url))) {
+    lines.push('', "Addresses starting with http:// on the local network aren't encrypted. They open in a browser, but another Spillway",
+      'won\'t link to them. To link over the local network, set SPILLWAY_DISCOVERABLE=1, restart, then print a new link.');
   }
   return lines.join('\n');
 }

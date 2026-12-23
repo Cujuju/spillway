@@ -1,6 +1,7 @@
-import type { RemoteConnection, RemoteTestResult } from '@shared/remoteInstances';
+import { isEncryptedUrl, UNENCRYPTED_ERROR, type RemoteConnection, type RemoteTestResult } from '@shared/remoteInstances';
 import { WEB_LINK_PATH, type WebInstance, type WebLinkRequest } from '@shared/webAccess';
 import { SseParser } from './sse';
+import { SSE_HEARTBEAT_MS } from './webServer';
 
 export interface RemoteAddress {
   url: string;
@@ -21,10 +22,16 @@ export interface RemoteProbe extends RemoteTestResult {
 /** With `pin`, it must send nothing until the certificate matches (pinnedFetch.ts). */
 export type RemoteFetch = (url: string, init?: RequestInit, pin?: string) => Promise<Response>;
 
+/** Refuses to send anything unencrypted, whatever address was saved or received. */
+export const encryptedOnly = (fetch: RemoteFetch): RemoteFetch => (url, init, pin) =>
+  (isEncryptedUrl(url) ? fetch(url, init, pin) : Promise.reject(new Error(UNENCRYPTED_ERROR)));
+
 /** A probe answers within this, or the instance counts as offline; tailnet round trips are well under it. */
 export const REMOTE_PROBE_TIMEOUT_MS = 5_000;
 /** EventSource's default reconnection time (HTML spec), so remote events recover like the web UI's. */
 export const REMOTE_EVENTS_RETRY_MS = 3_000;
+/** A computer that sleeps or leaves the network closes nothing, so missing heartbeats are the only sign. */
+const REMOTE_EVENTS_SILENCE_MS = 2 * SSE_HEARTBEAT_MS + REMOTE_PROBE_TIMEOUT_MS;
 
 const headers = (target: RemoteTarget, json = false): Record<string, string> => ({
   authorization: `Bearer ${target.token}`,
@@ -101,15 +108,18 @@ export function followRemoteEvents(
   currentTarget: () => RemoteTarget,
   onEvent: (channel: string, payload: unknown) => void,
   onState: (connection: RemoteConnection, error: string | null) => void,
+  silenceMs = REMOTE_EVENTS_SILENCE_MS,
 ): RemoteEvents {
   const abort = new AbortController();
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   const connect = async () => {
     onState('connecting', null);
+    const silent = new AbortController();
+    const silence = setTimeout(() => silent.abort(new Error('The remote instance stopped answering')), silenceMs);
     try {
       const target = currentTarget();
-      const res = await fetch(`${target.url}/api/events`, { headers: headers(target), signal: abort.signal }, target.pin);
+      const res = await fetch(`${target.url}/api/events`, { headers: headers(target), signal: AbortSignal.any([abort.signal, silent.signal]) }, target.pin);
       if (abort.signal.aborted) return;
       if (res.status === 401) return onState('unauthorized', 'The access token was rejected');
       if (!res.ok || !res.body) throw new Error(`Event stream failed (HTTP ${res.status})`);
@@ -118,6 +128,7 @@ export function followRemoteEvents(
       const decoder = new TextDecoder();
       for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
         if (abort.signal.aborted) return;
+        silence.refresh();
         for (const message of parser.push(decoder.decode(chunk, { stream: true }))) {
           let frame: { channel?: unknown; payload?: unknown };
           try { frame = JSON.parse(message.data) as typeof frame; } catch { continue; }
@@ -127,8 +138,8 @@ export function followRemoteEvents(
       throw new Error('The remote instance closed its event stream');
     } catch (err) {
       if (abort.signal.aborted) return;
-      onState('offline', errorText(err));
-    }
+      onState('offline', errorText(silent.signal.aborted ? silent.signal.reason : err));
+    } finally { clearTimeout(silence); }
     if (!abort.signal.aborted) retry = setTimeout(() => void connect(), REMOTE_EVENTS_RETRY_MS);
   };
   void connect();

@@ -17,7 +17,7 @@ function addressHelp(address: WebAddress): string {
   if (address.kind === 'network') {
     const on = address.interface ? `On ${address.interface}. ` : '';
     return address.pin ? `${on}Encrypted. The part after #pin= proves which computer answers, so copy all of it. A browser shows a certificate warning first.`
-      : `${on}Plain HTTP: use it only on a network you trust.`;
+      : `${on}Not encrypted, so only a browser can use it: other Spillways won’t link to it. Set SPILLWAY_DISCOVERABLE=1 to link over the local network.`;
   }
   return 'Only this machine can open it. To reach it from others, run tailscale serve for its port, or set SPILLWAY_DISCOVERABLE=1.';
 }

@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { REMOTE_LABEL_MAX, type NearbySpillway, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
 import { parseWebLoginUrl, webLanId } from '@shared/webAccess';
 import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
@@ -12,6 +12,8 @@ const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: 
 const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it. Select Link all afterwards to link it to the others.';
 const FIREWALL_HELP = window.api.platform === 'win32'
   ? ' If others can’t find or reach it, allow Spillway (TCP 47332) and spillway-tailcat (UDP 5353) in Windows Defender Firewall.' : '';
+/** How long the first replies to a new search take (browseBurst in mobile/transport/web_discovery.go). */
+const SEARCH_MS = 4_000;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Settings → Instances: the instances linked to this app, and how others reach the shown one. */
@@ -26,13 +28,26 @@ export function InstancesSettings() {
 /** Spillways discovery finds on the local network. Being found grants nothing: linking still takes a sign-in link from that computer. */
 function Nearby() {
   const [linking, setLinking] = createSignal<NearbySpillway | null>(null);
+  const [searching, setSearching] = createSignal(false);
+  const [error, setError] = createSignal('');
   const web = () => settings().webAccess;
+  let searched: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(searched));
+  const search = async () => {
+    setSearching(true); setError('');
+    try {
+      await window.api.searchNearby();
+      searched = setTimeout(() => setSearching(false), SEARCH_MS);
+    } catch (e) { setError(errorText(e)); setSearching(false); }
+  };
   return <>
     <SettingsGroup title="On the local network">
       <SettingRow label="Find other Spillways" help="Lists the ones that can be found. While “Also on the local network” is on below, others on this network can find this computer too, and see its name.">
+        <Show when={web().discover}><button type="button" class="btn" disabled={searching()} onClick={() => void search()}>{searching() ? 'Searching…' : 'Search again'}</button></Show>
         <Toggle value={web().discover} onChange={(v) => void updateSettings((d) => void (d.webAccess.discover = v))} />
       </SettingRow>
       <Show when={web().discover}>
+        <Show when={error()}><Notice tone="error" role="alert">{error()}</Notice></Show>
         <Show when={instances().nearbyError}>{(reason) => <Notice tone="error" role="alert">{reason()}</Notice>}</Show>
         <For each={instances().nearby} fallback={<p class="secondary" role="status">None found yet. The other computer needs “Find other Spillways” and “Also on the local network” on.</p>}>{(found) => (
           <SettingRow label={found.name} help={found.linkedAs === null ? found.address : `${found.address} · Linked as “${found.linkedAs}”`}>
@@ -184,7 +199,7 @@ function LinkedInstances() {
         <SettingRow label="Name">
           <input class="input" aria-label="Instance name" maxLength={REMOTE_LABEL_MAX} value={d().label} onInput={(e) => update('label', e.currentTarget.value)} />
         </SettingRow>
-        <SettingRow label="Address" help="Its web UI address, e.g. https://server.tailnet.ts.net or http://100.64.0.2:47331. For one on the local network, copy it there with its #pin= part.">
+        <SettingRow label="Address" help="Its web UI address, e.g. https://server.tailnet.ts.net or http://100.64.0.2:47331. For one on the local network, copy it there with its #pin= part; http:// works only over Tailscale.">
           <input class="input origin-field" aria-label="Instance address" value={d().url} onInput={(e) => update('url', e.currentTarget.value)} />
         </SettingRow>
         <SettingRow label="Access token" help={d().id ? 'Saved; type to replace.' : 'Shown in Settings → Instances on that Spillway, or printed by spillway-headless --print-token. Once linked, it can be rotated without linking again.'}>

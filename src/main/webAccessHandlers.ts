@@ -1,3 +1,4 @@
+import { isEncryptedUrl } from '@shared/remoteInstances';
 import type { AppSettings } from '@shared/settings';
 import type { WebAccess, WebAddress, WebInstance, WebLanEndpoint } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
@@ -52,7 +53,8 @@ export function webAccessHandlers(source: WebAccessSource): Pick<Handlers, 'webA
       // Issued before awaiting, so a rotation that overtakes this request also spends its code.
       const code = issueLoginCode(appPaths.webLoginCodesDir);
       const addresses = await source.addresses();
-      const urls = addresses.filter(({ pin }) => !pin).map(({ url }) => url);
+      // Headless can also listen unencrypted on the local network, for browsers only.
+      const urls = addresses.filter(({ pin, url }) => !pin && isEncryptedUrl(url)).map(({ url }) => url);
       const pinned = addresses.filter(({ pin }) => pin);
       const pin = pinned[0]?.pin;
       return { code, urls, instance: getSecrets().webInstanceId!, ...(pin ? { pinned: { urls: pinned.map(({ url }) => url), pin } } : {}) };

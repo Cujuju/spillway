@@ -24,7 +24,7 @@ async function main(): Promise<void> {
     { remoteHandlers, webAccessHandlers, webInstance },
     { webAddresses },
     { unattendedUi },
-    { openWebLan, startWebDiscovery },
+    { openWebLan, runWebDiscovery },
     { desktopMachineName },
   ] = await Promise.all([
     import('@shared/timeFormat'),
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
 
   let endpoint: WebEndpoint = { host, port };
   let lanError: string | null = null;
-  let discovery: Awaited<ReturnType<typeof startWebDiscovery>> | null = null;
+  let discovery: ReturnType<typeof runWebDiscovery> | null = null;
   const staticDir = path.join(appRoot, 'out', 'renderer');
 
   let quitting = false;
@@ -171,10 +171,8 @@ async function main(): Promise<void> {
       endpoint = { ...endpoint, lan };
       saveWebEndpoint(endpoint);
       console.log(`[headless] listening on the local network, port ${lan.port}, certificate ${lan.pin}`);
-      const started = await startWebDiscovery({ browse: false, advertise: { ...lan, name: desktopMachineName() } }, () => undefined);
-      if (quitting) return void started.close();
-      discovery = started;
-      if (!started.discoverable) throw new Error('another program is using UDP port 5353, so other computers cannot find this one');
+      if (quitting) return;
+      discovery = runWebDiscovery({ browse: false, advertise: { ...lan, name: desktopMachineName() } }, (_found, problem) => { lanError = problem; });
     } catch (err) {
       lanError = err instanceof Error ? err.message : String(err);
       console.error('[headless] local network:', err);

@@ -31,5 +31,6 @@ export function unattendedUi(where: string): Omit<UiHandlers, Provided> {
     selectRemoteInstance: unavailable('Linking remote instances'),
     linkInstance: unavailable('Linking remote instances'),
     introduceInstances: unavailable('Linking remote instances'),
+    searchNearby: unavailable('Finding other Spillways'),
   };
 }

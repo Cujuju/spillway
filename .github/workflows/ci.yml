@@ -95,6 +95,7 @@ jobs:
       - name: Allow Chromium's namespace sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: xvfb-run --auto-servernum pnpm smoke
+      - run: node --conditions=cujuju-source scripts/demo/smokeHeadless.mts
 
   # macOS: tests, the smoke boot check, and a launch of both packaged architectures (x64 under Rosetta on the arm64 runner).
   macos:

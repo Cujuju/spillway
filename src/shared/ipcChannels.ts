@@ -111,6 +111,7 @@ export const INVOKE = {
   selectRemoteInstance: 'remote:select',
   linkInstance: 'remote:link',
   introduceInstances: 'remote:introduce',
+  searchNearby: 'remote:search-nearby',
   acceptInvite: 'remote:accept-invite',
   webAccess: 'web:access',
   webInvite: 'web:invite',

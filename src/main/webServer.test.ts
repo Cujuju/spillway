@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Handlers } from './ipcHandlers';
+import { pinnedFetch } from './pinnedFetch';
+import { testCertificate } from './testCertificate';
 import type { StoredWebLink } from './webLinks';
 import { createWebServer, SESSION_COOKIE_NAME, type WebServer } from './webServer';
 
@@ -58,6 +60,17 @@ async function startTestServer(options: {
   const { port } = await server.start();
   return { server, links, baseUrl: `http://127.0.0.1:${port}`, port, token };
 }
+
+it('answers the local network only through its encrypted listener', async () => {
+  const { server, port, token } = await startTestServer({ acceptsConnection: () => false });
+  const { pin, ...identity } = testCertificate();
+  const url = `https://127.0.0.1:${await server.listenSecurely({ ...identity, port: 0 })}/api/auth/status`;
+  const status = await (await pinnedFetch(url, { headers: { authorization: `Bearer ${token}` } }, pin)).json();
+  expect(status).toMatchObject({ authenticated: true });
+  await expect(fetch(`http://127.0.0.1:${port}/api/auth/status`)).rejects.toThrow();
+  await server.close();
+  await expect(pinnedFetch(url, undefined, pin)).rejects.toThrow();
+});
 
 async function login(baseUrl: string, token: string, headers?: Record<string, string>): Promise<Response> {
   return fetch(`${baseUrl}/api/auth/login`, {

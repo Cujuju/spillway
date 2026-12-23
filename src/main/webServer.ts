@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import type { Socket } from 'node:net';
 import path from 'node:path';
 import { INVOKE, SEND } from '@shared/ipcChannels';
@@ -10,6 +11,7 @@ import type { Handlers } from './ipcHandlers';
 import { linkForToken, parseLinkRequest, storedLink, type WebLinkStore } from './webLinks';
 
 export const DEFAULT_WEB_HOST = '127.0.0.1';
+export const EVERY_INTERFACE = '0.0.0.0';
 /** Adjacent to the mobile server's 47330 so both Spillway listeners stay grouped. */
 export const DEFAULT_WEB_PORT = 47331;
 const MAX_PORT = 65_535;
@@ -65,6 +67,8 @@ export interface WebServerOptions {
 
 export interface WebServer {
   start(): Promise<{ host: string; port: number }>;
+  /** Also serves over TLS on every interface; returns the port. `acceptsConnection` applies only to the plain listener. */
+  listenSecurely(options: { cert: string; key: string; port: number }): Promise<number>;
   /** Stops listening. Requests being answered finish first, unless `cut` drops them. */
   close(cut?: boolean): Promise<void>;
   broadcast(channel: string, payload: unknown): void;
@@ -180,7 +184,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
   const hourCycle = options.hourCycle ?? null;
   const sessions = new Set<string>();
   const sseClients = new Map<ServerResponse, Caller>();
-  let server: Server | null = null;
+  let servers: Server[] = [];
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string): void {
@@ -354,43 +358,52 @@ export function createWebServer(options: WebServerOptions): WebServer {
     serveStatic(req, res, rawPath);
   }
 
-  return {
-    start() {
-      return new Promise((resolve, reject) => {
-        server = createServer((req, res) => {
-          void onRequest(req, res).catch((err) => {
-            if (!res.headersSent) sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } });
-            else res.end();
-          });
-        });
-        const { acceptsConnection } = options;
-        if (acceptsConnection) server.on('connection', (socket) => { if (!acceptsConnection(socket)) socket.destroy(); });
-        server.once('error', reject);
-        server.listen(port, host, () => {
-          server!.off('error', reject);
-          const addr = server!.address();
-          const boundPort = typeof addr === 'object' && addr ? addr.port : port;
-          heartbeat = setInterval(() => {
-            for (const client of sseClients.keys()) {
-              if (!client.destroyed && !client.writableEnded) client.write(': heartbeat\n\n');
-            }
-          }, SSE_HEARTBEAT_MS);
-          heartbeat.unref();
-          resolve({ host, port: boundPort });
-        });
+  function answer(req: IncomingMessage, res: ServerResponse): void {
+    void onRequest(req, res).catch((err) => {
+      if (!res.headersSent) sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } });
+      else res.end();
+    });
+  }
+
+  /** Returns the port, which the system picks when `on` is 0. */
+  function listen(server: Server, on: number, address: string): Promise<number> {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(on, address, () => {
+        server.off('error', reject);
+        servers.push(server);
+        const bound = server.address();
+        resolve(typeof bound === 'object' && bound ? bound.port : on);
       });
+    });
+  }
+
+  return {
+    async start() {
+      const server = createServer(answer);
+      const { acceptsConnection } = options;
+      if (acceptsConnection) server.on('connection', (socket) => { if (!acceptsConnection(socket)) socket.destroy(); });
+      const boundPort = await listen(server, port, host);
+      heartbeat = setInterval(() => {
+        for (const client of sseClients.keys()) {
+          if (!client.destroyed && !client.writableEnded) client.write(': heartbeat\n\n');
+        }
+      }, SSE_HEARTBEAT_MS);
+      heartbeat.unref();
+      return { host, port: boundPort };
     },
-    close(cut = false) {
+    listenSecurely: ({ cert, key, port: securePort }) =>
+      listen(createSecureServer({ cert, key, minVersion: 'TLSv1.3' }, answer), securePort, EVERY_INTERFACE),
+    async close(cut = false) {
       clearInterval(heartbeat);
       heartbeat = undefined;
       for (const client of sseClients.keys()) disconnectClient(client);
-      return new Promise((resolve) => {
-        if (!server) return resolve();
-        const s = server;
-        server = null;
-        s.close(() => resolve());
-        if (cut) s.closeAllConnections();
-      });
+      const closing = servers;
+      servers = [];
+      await Promise.all(closing.map((server) => new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        if (cut) server.closeAllConnections();
+      })));
     },
     broadcast(channel, payload) {
       if (sseClients.size === 0) return;

@@ -42,7 +42,7 @@ it('clears every code, and works before any was issued', () => {
 });
 
 it('carries the code in the fragment', () => {
-  const url = webLoginUrl('https://host.ts.net', 'abc');
+  const url = webLoginUrl({ url: 'https://host.ts.net' }, 'abc');
   expect(url).toBe('https://host.ts.net/#login=abc');
   expect(webLoginCode(new URL(url).hash)).toBe('abc');
   expect(webLoginCode('#login=')).toBeNull();

@@ -237,7 +237,7 @@ function copyLicense(source, destination, fix) {
   copyFileSync(source, destination);
 }
 
-function stageLicenses(stageDir, proxyDir, hasProxy) {
+function stageLicenses(stageDir, proxyDir, hasProxy, hasTransport) {
   const dest = path.join(stageDir, 'licenses');
   mkdirSync(dest, { recursive: true });
   copyLicense(path.join(ROOT, 'LICENSE'), path.join(dest, 'Spillway.txt'), 'git restore LICENSE');
@@ -247,6 +247,7 @@ function stageLicenses(stageDir, proxyDir, hasProxy) {
     const name = `npm-${bundle}.txt`;
     copyLicense(path.join(ROOT, 'out', 'licenses', name), path.join(dest, name), 'pnpm build');
   }
+  if (hasTransport) copyLicense(path.join(proxyDir, 'Tailcat.LICENSE.txt'), path.join(dest, 'Tailcat.LICENSE.txt'), 'pnpm mobile:transport for this target');
   if (!hasProxy) return;
   const fix = 'pnpm proxy:build for this target';
   copyLicense(path.join(proxyDir, 'LICENSE'), path.join(dest, 'CLIProxyAPI.txt'), fix);
@@ -279,18 +280,24 @@ cpSync(headlessOut, path.join(stageDir, 'out', 'headless'), { recursive: true })
 cpSync(rendererOut, path.join(stageDir, 'out', 'renderer'), { recursive: true });
 
 const proxyDir = path.join(ROOT, 'resources', 'bin', `linux-${arch}`);
-const proxySrc = path.join(proxyDir, 'cli-proxy-api');
-const hasProxy = existsSync(proxySrc);
-if (hasProxy) {
-  const proxyDst = path.join(stageDir, 'bin', 'cli-proxy-api');
-  mkdirSync(path.dirname(proxyDst), { recursive: true });
-  copyFileSync(proxySrc, proxyDst);
-  chmodSync(proxyDst, EXECUTABLE_MODE);
-} else if (requireProxy) {
-  throw new Error(`Missing Linux proxy binary: ${proxySrc}`);
+/** Copies a target binary when it was built; `--require-proxy` makes a missing one an error. */
+function stageBinary(name) {
+  const source = path.join(proxyDir, name);
+  if (!existsSync(source)) {
+    if (requireProxy) throw new Error(`Missing Linux binary: ${source}`);
+    return false;
+  }
+  const destination = path.join(stageDir, 'bin', name);
+  mkdirSync(path.dirname(destination), { recursive: true });
+  copyFileSync(source, destination);
+  chmodSync(destination, EXECUTABLE_MODE);
+  return true;
 }
+const hasProxy = stageBinary('cli-proxy-api');
+// Local network discovery (src/main/webLan.ts).
+const hasTransport = stageBinary('spillway-tailcat');
 
-stageLicenses(stageDir, proxyDir, hasProxy);
+stageLicenses(stageDir, proxyDir, hasProxy, hasTransport);
 writeLfFile(path.join(stageDir, 'bin', 'spillway-headless'), launcherScript(), true);
 writeLfFile(path.join(stageDir, 'systemd', 'spillway-headless.service'), systemdUnit(), false);
 writeLfFile(path.join(stageDir, 'install.sh'), installScript(version), true);

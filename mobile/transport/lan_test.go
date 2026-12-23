@@ -126,7 +126,7 @@ func query(t *testing.T, name string, kind dnsmessage.Type) []byte {
 func TestMDNSAnswersBrowseWithServiceHostAndAddress(t *testing.T) {
 	const port = 47330
 	pin := LanPin([]byte("certificate"))
-	service := newMDNSService(LanName(pin), port)
+	service := newMDNSService(ServiceType, LanName(pin), port)
 	want := service.match(query(t, "_SPILLWAY._tcp.local.", dnsmessage.TypePTR))
 	if !want.ptr || want.srv || want.a {
 		t.Fatalf("browse query matched %+v", want)

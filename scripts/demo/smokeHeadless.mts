@@ -1,9 +1,11 @@
 /** `pnpm smoke:headless`: boots out/headless/index.js under pure Node on the fake proxy and verifies HTTP/auth/RPC. */
 
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { connect } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { generate, userConfigYaml } from './fixtures.mts';
 import { startDemoProxy } from './server.mts';
@@ -13,6 +15,29 @@ const HEADLESS_ENTRY = path.join(ROOT, 'out', 'headless', 'index.js');
 const STARTUP_TIMEOUT_MS = 20_000;
 const SCRATCH_RM_RETRIES = 10;
 const SCRATCH_RM_RETRY_DELAY_MS = 100;
+/** Linux is what headless ships for; elsewhere listening on every interface can raise a firewall prompt, so it takes the flag. */
+const LAN_FLAG = '--discoverable';
+const CHECK_LAN = process.platform === 'linux' || process.argv.includes(LAN_FLAG);
+
+/** The local network listener speaks TLS 1.3 with the certificate the daemon announced, and asks for credentials. */
+function checkLan(port: number, pin: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: '127.0.0.1', port, rejectUnauthorized: false, minVersion: 'TLSv1.3', timeout: STARTUP_TIMEOUT_MS });
+    let reply = '';
+    socket.on('error', reject);
+    socket.once('timeout', () => socket.destroy(new Error('The local network listener did not answer')));
+    socket.once('secureConnect', () => {
+      const found = createHash('sha256').update(socket.getPeerCertificate().raw).digest('hex');
+      if (found !== pin) return socket.destroy(new Error(`The local network certificate is ${found}, expected ${pin}`));
+      socket.end(`POST /api/rpc/proxyStatus HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    });
+    socket.on('data', (chunk: Buffer) => { reply += chunk.toString('utf8'); });
+    socket.once('end', () => {
+      if (/^HTTP\/1\.1 401 /.test(reply)) resolve();
+      else reject(new Error(`Unauthenticated RPC over the local network returned ${reply.split('\r\n')[0]}, expected 401`));
+    });
+  });
+}
 
 async function run(): Promise<void> {
   const scratch = mkdtempSync(path.join(tmpdir(), 'spillway-headless-smoke-'));
@@ -36,6 +61,7 @@ async function run(): Promise<void> {
       `--user-data-dir=${profile}`,
       `--proxy-endpoint=${proxy.endpoint}`,
       '--port=0',
+      ...(CHECK_LAN ? [LAN_FLAG] : []),
     ], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
 
     const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
@@ -43,7 +69,7 @@ async function run(): Promise<void> {
     child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
 
     try {
-      const origin = await new Promise<string>((resolve, reject) => {
+      const { origin, lan } = await new Promise<{ origin: string; lan: { port: number; pin: string } | null }>((resolve, reject) => {
         let stdout = '';
         const timer = setTimeout(() => reject(new Error(`Timed out waiting for headless server. stderr: ${stderr}`)), STARTUP_TIMEOUT_MS);
         child.once('exit', (code) => {
@@ -53,12 +79,15 @@ async function run(): Promise<void> {
         child.stdout.on('data', (chunk: Buffer) => {
           stdout += chunk.toString('utf8');
           const match = /listening on (http:\/\/[^\s]+)/.exec(stdout);
-          if (match?.[1]) {
+          const lanMatch = /listening on the local network, port (\d+), certificate ([0-9a-f]{64})\s/.exec(stdout);
+          if (match?.[1] && (lanMatch || !CHECK_LAN)) {
             clearTimeout(timer);
-            resolve(match[1]);
+            resolve({ origin: match[1], lan: lanMatch && { port: Number(lanMatch[1]), pin: lanMatch[2]! } });
           }
         });
       });
+
+      if (lan) await checkLan(lan.port, lan.pin);
 
       const htmlRes = await fetch(`${origin}/`);
       if (htmlRes.status !== 200) throw new Error(`GET / returned ${htmlRes.status}`);
@@ -97,7 +126,7 @@ async function run(): Promise<void> {
       const signInStatuses = [(await signIn()).status, (await signIn()).status];
       if (signInStatuses.join() !== '200,401') throw new Error(`Sign-in code returned ${signInStatuses.join()}, expected 200 then 401`);
 
-      console.log(`smoke:headless: ok, ${origin}, proxyStatus=${payload.result.state}`);
+      console.log(`smoke:headless: ok, ${origin}, proxyStatus=${payload.result.state}${lan ? ', local network checked' : ''}`);
     } finally {
       if (child.exitCode === null) {
         child.kill('SIGTERM');

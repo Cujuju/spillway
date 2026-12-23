@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MobileLanFirewall } from '@shared/mobileCompanion';
-import { lanFirewallSummary } from './lanFirewall';
+import { COMPUTERS, lanFirewallSummary } from './lanFirewall';
 
 const ALL = ['domain', 'private', 'public'] as const;
 const firewall = (over: Partial<MobileLanFirewall>): MobileLanFirewall => ({
@@ -18,7 +18,7 @@ describe('lanFirewallSummary', () => {
     const summary = lanFirewallSummary(firewall({ connected: ['private', 'public'], listenerBlocked: ['domain', 'public'], discoveryBlocked: ['domain', 'public'] }), null, true);
     expect(summary).toEqual({
       state: 'on', canAllow: false,
-      help: 'iPhones on private networks connect directly. Windows Firewall blocks them on public networks.',
+      help: 'On private networks, iPhones connect directly. Windows Firewall blocks them on public networks.',
     });
   });
 
@@ -43,6 +43,14 @@ describe('lanFirewallSummary', () => {
   it('shows Checking on Windows until the first result and stays silent elsewhere', () => {
     expect(lanFirewallSummary(null, null, true).state).toBe('checking');
     expect(lanFirewallSummary(null, null, false)).toEqual({ state: 'on', help: null, canAllow: false });
+  });
+
+  it('speaks of other computers for linked Spillways', () => {
+    const summary = (over: Partial<MobileLanFirewall>) => lanFirewallSummary(firewall(over), null, true, COMPUTERS).help;
+    expect(summary({})).toBe('Windows Firewall blocks other computers on this network. Allow Spillway on private networks.');
+    expect(summary({ connected: ['private', 'public'], listenerBlocked: ['public'], discoveryBlocked: [] }))
+      .toBe('On private networks, other computers connect directly. Windows Firewall blocks them on public networks.');
+    expect(summary({ listenerBlocked: [] })).toContain('A sign-in link still works');
   });
 
   it('warns when the check failed', () => {

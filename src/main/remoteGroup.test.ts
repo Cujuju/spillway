@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseWebLoginUrl, webLoginUrl, type WebInvite } from '@shared/webAccess';
+import { parseWebLoginUrl, webLanId, webLoginUrl, type WebInvite } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
+import { PIN_ERROR, pinnedFetch } from './pinnedFetch';
 import type { RemoteFetch } from './remoteClient';
 import { createRemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
+import { testCertificate } from './testCertificate';
 import type { StoredWebLink } from './webLinks';
 import { issueLoginCode, redeemLoginCode } from './webLoginCodes';
 import { createWebServer } from './webServer';
@@ -14,8 +16,10 @@ import { createWebServer } from './webServer';
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
+const eitherFetch: RemoteFetch = (url, init, pin) => (pin === undefined ? fetch(url, init) : pinnedFetch(url, init, pin));
+
 /** One whole Spillway: a real web server and the links it holds. `desktop: false` is headless, which holds none. */
-async function startSpillway(name: string, options: { desktop?: boolean; port?: number; fetch?: RemoteFetch } = {}) {
+async function startSpillway(name: string, options: { desktop?: boolean; port?: number; fetch?: RemoteFetch; pin?: string } = {}) {
   const { desktop = true } = options;
   let reloads = 0;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-group-'));
@@ -24,12 +28,13 @@ async function startSpillway(name: string, options: { desktop?: boolean; port?: 
   let links: StoredWebLink[] = [];
   let accessToken = `token-${name}`;
   let urls: string[] = [];
+  let pinned: WebInvite['pinned'];
   let serving = true;
   const session = createRemoteSession({
     store: { list: () => remotes, save: async (next) => { remotes = next; } },
-    fetch: options.fetch ?? fetch, machineName: () => name, instanceId: () => id, emit: () => undefined, reload: () => { reloads++; },
+    fetch: options.fetch ?? eitherFetch, machineName: () => name, instanceId: () => id, emit: () => undefined, reload: () => { reloads++; },
   });
-  const invite = async (): Promise<WebInvite | null> => (serving ? { code: issueLoginCode(dir), urls, instance: id } : null);
+  const invite = async (): Promise<WebInvite | null> => (serving ? { code: issueLoginCode(dir), urls, pinned, instance: id } : null);
   const handlers = {
     webInvite: invite,
     acceptInvite: async (received: WebInvite) => { await session.accept(received); },
@@ -39,7 +44,7 @@ async function startSpillway(name: string, options: { desktop?: boolean; port?: 
     host: '127.0.0.1', port: options.port ?? 0, staticDir: dir, handlers, getAccessToken: () => accessToken,
     links: { list: () => links, save: async (link) => { links = [...links.filter((l) => l.id !== link.id), link]; } },
     redeemLoginCode: (code) => redeemLoginCode(dir, code),
-    instance: () => ({ id, name, linksOthers: desktop }),
+    instance: () => ({ id, name, linksOthers: desktop, pin: options.pin }),
   });
   const { port } = await server.start();
   const url = `http://127.0.0.1:${port}`;
@@ -61,7 +66,15 @@ async function startSpillway(name: string, options: { desktop?: boolean; port?: 
       const added = await session.accept(parseWebLoginUrl(link)!);
       return session.introduce(added.id, { name, invite, accept: null });
     },
-    signInLink: () => webLoginUrl(url, issueLoginCode(dir)),
+    /** Serves only the local network from now on; returns its address, to be called again for another one. */
+    async useLan(identity = testCertificate()) {
+      const { pin, ...certificate } = identity;
+      const lan = { url: `https://127.0.0.1:${await server.listenSecurely({ ...certificate, port: 0 })}`, pin };
+      urls = [];
+      pinned = { urls: [lan.url], pin };
+      return { ...lan, link: webLoginUrl(lan, issueLoginCode(dir)) };
+    },
+    signInLink: () => webLoginUrl({ url }, issueLoginCode(dir)),
     /** Which Spillway answers through each link, by label. */
     answers: async () => Object.fromEntries(await Promise.all(remotes.map(async (r) => {
       session.select(r.id);
@@ -148,6 +161,60 @@ describe('linking Spillways into a group', () => {
     expect(problems).toEqual([expect.stringMatching(/^c couldn't link b: Couldn't reach that Spillway/)]);
     expect(b.linkedTo()).toEqual(['a', 'c']);
     expect(c.linkedTo()).toEqual(['a']);
+  });
+});
+
+describe('linking over the local network', () => {
+  const found = (pin: string, url: string) => ({ id: webLanId(pin), name: 'found', port: Number(new URL(url).port), hosts: ['127.0.0.1'] });
+
+  it('links and introduces by certificate', async () => {
+    const [a, b, c] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('c')];
+    const lans = [await a.useLan(), await b.useLan(), await c.useLan()] as const;
+    expect(await a.paste(lans[1].link)).toEqual([]);
+    expect(await a.paste(lans[2].link)).toEqual([]);
+    expect(b.remotes()).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'c', url: lans[2].url, pin: lans[2].pin })]));
+    expect(await c.answers()).toEqual({ a: 'a', b: 'b' });
+  });
+
+  it('gives nothing to a computer with another certificate', async () => {
+    const [a, b, fake] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('fake')];
+    const { pin } = await b.useLan();
+    const { url } = await fake.useLan();
+    await expect(a.session.accept({ code: 'code', instance: null, urls: [], pinned: { urls: [url], pin } })).rejects.toThrow(PIN_ERROR);
+    expect(a.remotes()).toEqual([]);
+  });
+
+  it('follows a linked computer to its new address, but no impostor', async () => {
+    const gone = new Set<string>();
+    const a = await startSpillway('a', { fetch: (url, init, pin) => (gone.has(new URL(url).origin) ? Promise.reject(new Error('gone')) : eitherFetch(url, init, pin)) });
+    const [b, fake] = [await startSpillway('b'), await startSpillway('fake')];
+    const identity = testCertificate();
+    const old = await b.useLan(identity);
+    await a.paste(old.link);
+    const [saved] = a.remotes();
+    a.session.setNearby([found(old.pin, old.url)], null);
+    expect(a.session.state().nearby).toMatchObject([{ id: webLanId(old.pin), linkedAs: 'b' }]);
+
+    gone.add(old.url);
+    a.session.start();
+    await vi.waitFor(() => expect(a.session.state().instances[0]!.connection).toBe('offline'));
+    const impostor = await fake.useLan();
+    a.session.setNearby([found(old.pin, impostor.url)], null);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(a.remotes()).toEqual([saved]);
+
+    const moved = await b.useLan(identity);
+    a.session.setNearby([found(old.pin, moved.url)], null);
+    await vi.waitFor(() => expect(a.session.state().instances[0]).toMatchObject({ url: moved.url, connection: 'online' }));
+    expect(a.remotes()).toEqual([{ ...saved, url: moved.url }]);
+  });
+
+  it('recognises a computer linked over Tailscale among those found', async () => {
+    const pin = 'ab'.repeat(32);
+    const [a, b] = [await startSpillway('a'), await startSpillway('b', { pin })];
+    await a.paste(b.signInLink());
+    a.session.setNearby([found(pin, 'https://127.0.0.1:1')], null);
+    await vi.waitFor(() => expect(a.session.state().nearby).toMatchObject([{ linkedAs: 'b' }]));
   });
 });
 

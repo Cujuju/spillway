@@ -10,6 +10,26 @@ export interface LanFirewallSummary {
   canAllow: boolean;
 }
 
+/** Whom the listener serves, and what a block means for them. */
+export interface FirewallAudience {
+  who: string;
+  blocked: string;
+  undiscoverable: string;
+  unknown: string;
+}
+export const IPHONES: FirewallAudience = {
+  who: 'iPhones',
+  blocked: 'Windows Firewall blocks iPhones on this network, so they connect through Tailcat or Tailscale.',
+  undiscoverable: 'Windows Firewall blocks network discovery, so iPhones use the addresses they saved.',
+  unknown: 'iPhones on this network may not reach Spillway directly.',
+};
+export const COMPUTERS: FirewallAudience = {
+  who: 'other computers',
+  blocked: 'Windows Firewall blocks other computers on this network.',
+  undiscoverable: 'Windows Firewall hides this computer from “Find other Spillways” on other computers. A sign-in link still works.',
+  unknown: 'Other computers on this network may not reach this one.',
+};
+
 /** The Allow action's rules cover the Private profile only. */
 export const privateBlocked = ({ listenerBlocked, discoveryBlocked }: MobileLanFirewall) =>
   listenerBlocked.includes('private') || discoveryBlocked.includes('private');
@@ -17,9 +37,9 @@ const list = (profiles: FirewallProfile[]) => profiles.join(' and ');
 const without = (profiles: FirewallProfile[], removed: FirewallProfile[]) => profiles.filter((profile) => !removed.includes(profile));
 
 /** `firewall` is null off Windows, before the first check, and when the check failed (`error` says why). */
-export function lanFirewallSummary(firewall: MobileLanFirewall | null, error: string | null, windows: boolean): LanFirewallSummary {
+export function lanFirewallSummary(firewall: MobileLanFirewall | null, error: string | null, windows: boolean, audience = IPHONES): LanFirewallSummary {
   if (!firewall) {
-    if (error) return { state: 'on', help: `${error} iPhones on this network may not reach Spillway directly.`, canAllow: false };
+    if (error) return { state: 'on', help: `${error} ${audience.unknown}`, canAllow: false };
     return windows ? { state: 'checking', help: 'Checking Windows Firewall…', canAllow: false } : { state: 'on', help: null, canAllow: false };
   }
   const { connected, listenerBlocked, discoveryBlocked } = firewall;
@@ -29,14 +49,14 @@ export function lanFirewallSummary(firewall: MobileLanFirewall | null, error: st
   if (!connected.length) return { state: 'on', help: null, canAllow };
   if (!allowed.length) {
     const help = !listenerBlocked.includes('private')
-      ? `Windows Firewall lets iPhones in only on private networks, and this PC is on a ${list(blocked)} network. Set the network to Private in Windows Settings.`
-      : 'Windows Firewall blocks iPhones on this network, so they connect through Tailcat or Tailscale. Allow Spillway on private networks.';
+      ? `Windows Firewall lets ${audience.who} in only on private networks, and this PC is on a ${list(blocked)} network. Set the network to Private in Windows Settings.`
+      : `${audience.blocked} Allow Spillway on private networks.`;
     return { state: 'blocked', help, canAllow };
   }
   const parts: string[] = [];
-  if (blocked.length) parts.push(`iPhones on ${list(allowed)} networks connect directly. Windows Firewall blocks them on ${list(blocked)} networks.`);
+  if (blocked.length) parts.push(`On ${list(allowed)} networks, ${audience.who} connect directly. Windows Firewall blocks them on ${list(blocked)} networks.`);
   if (allowed.some((profile) => discoveryBlocked.includes(profile))) {
-    parts.push('Windows Firewall blocks network discovery, so iPhones use the addresses they saved.');
+    parts.push(audience.undiscoverable);
   }
   return { state: 'on', help: parts.length ? parts.join(' ') : null, canAllow };
 }

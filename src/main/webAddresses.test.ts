@@ -19,6 +19,13 @@ it('lists the machine addresses only when it listens on all of them', () => {
   expect(listenAddresses({ host: 'fd00::1', port: 1 }, interfaces)[0]!.url).toBe('http://[fd00::1]:1');
 });
 
+it('lists encrypted local network addresses in place of plain ones, best first', () => {
+  const lan = { port: 2, pin: 'ab' };
+  const pinned = { kind: 'network', url: 'https://192.168.1.5:2', interface: 'eth0', pin: 'ab' };
+  expect(listenAddresses({ host: '0.0.0.0', port: 1, lan }, interfaces)).toEqual([{ kind: 'tailnet', url: 'http://100.64.0.2:1', interface: 'tailscale0' }, pinned]);
+  expect(listenAddresses({ host: '127.0.0.1', port: 1, lan }, interfaces)).toEqual([pinned, { kind: 'local', url: 'http://127.0.0.1:1', interface: null }]);
+});
+
 it.each([
   ['127.0.0.1', '127.0.0.1', true],
   ['::ffff:127.0.0.1', '::ffff:127.0.0.1', true],

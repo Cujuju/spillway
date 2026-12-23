@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { isEncryptedUrl } from '@shared/remoteInstances';
 import { LOGIN_CODE_TTL_MINUTES, webLoginUrl } from '@shared/webAccess';
 import { appPaths } from './paths';
 import { writeFileAtomic } from './settingsStore';
@@ -13,8 +14,8 @@ export function saveWebEndpoint(endpoint: WebEndpoint): void {
 function savedWebEndpoint(): WebEndpoint | null {
   if (!existsSync(appPaths.webEndpointFile)) return null;
   try {
-    const { host, port } = JSON.parse(readFileSync(appPaths.webEndpointFile, 'utf8')) as Partial<WebEndpoint>;
-    return typeof host === 'string' && typeof port === 'number' ? { host, port } : null;
+    const { host, port, lan } = JSON.parse(readFileSync(appPaths.webEndpointFile, 'utf8')) as Partial<WebEndpoint>;
+    return typeof host === 'string' && typeof port === 'number' ? { host, port, lan } : null;
   } catch { return null; }
 }
 
@@ -25,11 +26,15 @@ export async function loginUrlText(configured: WebEndpoint): Promise<string> {
   const code = issueLoginCode(appPaths.webLoginCodesDir);
   const lines = [
     `Open one of these to sign in. It works once, within ${LOGIN_CODE_TTL_MINUTES} minutes:`,
-    ...addresses.map(({ url }) => `  ${webLoginUrl(url, code)}`),
+    ...addresses.map((address) => `  ${webLoginUrl(address, code)}`),
   ];
   if (addresses.every(({ kind }) => kind === 'local')) {
     lines.push('', 'Only this machine can open that address. To reach it from another one, run:', `  tailscale serve --bg ${endpoint.port}`,
       'then print a new link.');
+  }
+  if (addresses.some(({ url }) => !isEncryptedUrl(url))) {
+    lines.push('', "Addresses starting with http:// on the local network aren't encrypted. They open in a browser, but another Spillway",
+      'won\'t link to them. To link over the local network, set SPILLWAY_DISCOVERABLE=1, restart, then print a new link.');
   }
   return lines.join('\n');
 }

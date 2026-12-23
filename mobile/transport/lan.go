@@ -75,7 +75,8 @@ func LanPin(certificate []byte) string {
 // LanName is the mDNS instance and host label for a pin.
 func LanName(pin string) string { return "spillway-" + pin[:LanIDLength] }
 
-func newLanIdentity() (*LanIdentity, error) {
+// NewLanIdentity makes a certificate for a listener here or in the parent process (the web server's).
+func NewLanIdentity() (*LanIdentity, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -134,7 +135,7 @@ func startLanHost(config LanConfig, discover bool) (*LanHost, error) {
 	identity := config.Identity
 	certificate, err := identity.tlsCertificate()
 	if err != nil {
-		if identity, err = newLanIdentity(); err != nil {
+		if identity, err = NewLanIdentity(); err != nil {
 			return nil, err
 		}
 		if certificate, err = identity.tlsCertificate(); err != nil {
@@ -158,7 +159,7 @@ func startLanHost(config LanConfig, discover bool) (*LanHost, error) {
 	}
 	// Discovery is optional: phones still reach the stored addresses when mDNS can't bind.
 	if discover {
-		host.advertiser, _ = advertise(LanName(pin), port)
+		host.advertiser, _ = advertise(newMDNSService(ServiceType, LanName(pin), port))
 		host.Discoverable = host.advertiser != nil
 	}
 	host.wait.Go(func() { host.maintain(ctx, interfaces, updates) })

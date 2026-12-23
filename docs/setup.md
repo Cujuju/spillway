@@ -58,13 +58,27 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 
 Any Spillway can show and control any other: accounts, proxy, settings and activity.
 
-1. On each computer with the desktop app, open **Settings → Instances** and turn on **Let other Spillways control this computer**. It is reachable over Tailscale only, unless you also allow the local network. A firewall may ask to allow Spillway incoming connections. Headless installs need no setting; see [Linking from Another Spillway](headless-linux.md#linking-from-another-spillway).
+1. On each computer with the desktop app, open **Settings → Instances** and turn on **Let other Spillways control this computer**. It is reachable over Tailscale only, unless you also turn on **Also on the local network** (see [below](#on-the-local-network)). A firewall may ask to allow Spillway incoming connections. Headless installs need no setting; see [Linking from Another Spillway](headless-linux.md#linking-from-another-spillway).
 2. On the computer to add, select the QR button beside its address and copy the sign-in link. It works once, within 10 minutes.
 3. On any computer already in the group, paste the link into **Link another Spillway**. The new computer and the others there are then linked to each other.
 
 With the iPhone app you can do step 3 by scanning: in **Settings**, tap a paired desktop that is already in the group, then **Link another Spillway**, and scan the QR code from step 2. The iPhone asks for Face ID or your passcode first.
 
 Pick the Spillway to show at the top of the sidebar. If a computer was off or unreachable, select **Link all** once it is back. Headless installs can be controlled, but can't show other computers. [Security](security.md) covers what a linked computer can do.
+
+### On the local network
+
+Computers without Tailscale can link over the local network. **Also on the local network** serves this computer there on port 47332, encrypted. The sign-in link carries the fingerprint of the computer's certificate, so a linked Spillway connects to that computer and no other. A browser can't check the fingerprint and shows a certificate warning.
+
+To pick computers from a list instead of typing addresses, turn on **Find other Spillways** on each one (off by default):
+
+- It lists the Spillways it finds on the same network under their computer names. Being listed grants nothing: **Link** still asks for a sign-in link from that computer.
+- A computer is listed on others only while **Also on the local network** is on there too. A headless install is listed once started with `SPILLWAY_DISCOVERABLE=1`; see [Local network](headless-linux.md#local-network).
+- While it is on, a linked computer is found again when its local address changes.
+- Networks that block Bonjour (mDNS), such as many guest networks, list nothing. Linking with a sign-in link still works there.
+- On Windows, Settings says when Windows Firewall keeps other computers out. **Allow in Windows Firewall** asks for administrator approval, then lets the local subnet reach Spillway on TCP port 47332 and `spillway-tailcat` on UDP port 5353, on Private networks only. A network Windows treats as Public stays blocked; set it to Private in Windows Settings. The rules are in the `Spillway` group. macOS asks to let Spillway find devices on the local network.
+
+Spillway links only to encrypted addresses: `https://`, or `http://` over Tailscale or on this computer (such as an SSH tunnel). A Spillway linked over the local network by a version that used plain HTTP there shows as offline and asks to be linked again with a new sign-in link. If you linked one by a short Tailscale name, such as `http://server:47331`, use its full `.ts.net` name or `100.x` address.
 
 ## iPhone companion
 

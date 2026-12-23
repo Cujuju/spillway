@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import type { RemoteConnection, RemoteInstanceInfo, RemoteInstancesState } from '@shared/remoteInstances';
 
-const [state, setState] = createSignal<RemoteInstancesState>({ activeId: null, instances: [] });
+const [state, setState] = createSignal<RemoteInstancesState>({ activeId: null, instances: [], nearby: [], nearbyError: null });
 /** Linked instances and which one this window shows. Main answers these itself, even while a remote is shown. */
 export const instances = state;
 

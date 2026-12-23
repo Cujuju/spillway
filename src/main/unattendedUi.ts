@@ -25,12 +25,15 @@ export function unattendedUi(where: string): Omit<UiHandlers, Provided> {
     compactActivityStorage: unavailable('Compacting activity storage'),
     importCredentials: unavailable('File picker'),
     exportCredential: unavailable('Save dialog'),
-    remoteInstances: () => ({ activeId: null, instances: [] }),
+    remoteInstances: () => ({ activeId: null, instances: [], nearby: [], nearbyError: null }),
     saveRemoteInstance: unavailable('Linking remote instances'),
     removeRemoteInstance: unavailable('Linking remote instances'),
     testRemoteInstance: unavailable('Linking remote instances'),
     selectRemoteInstance: unavailable('Linking remote instances'),
     linkInstance: unavailable('Linking remote instances'),
     introduceInstances: unavailable('Linking remote instances'),
+    searchNearby: unavailable('Finding other Spillways'),
+    webFirewall: unavailable('Checking Windows Firewall'),
+    allowWebFirewall: unavailable('Allowing Spillway in Windows Firewall'),
   };
 }

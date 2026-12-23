@@ -82,6 +82,11 @@ const config: Configuration = {
     // Universal Dock Quit addon (scripts/build-native.mjs, src/main/quitReason.ts).
     extraResources: [{ from: 'resources/native/darwin', to: 'native', filter: ['quit-reason.node'] }],
     category: 'public.app-category.developer-tools',
+    // macOS asks with this text when Spillway first uses the local network; NSBonjourServices matches mobile/transport/mdns.go.
+    extendInfo: {
+      NSLocalNetworkUsageDescription: 'Spillway connects to your iPhone and to other Spillways on your network.',
+      NSBonjourServices: ['_spillway._tcp', '_spillway-web._tcp'],
+    },
     darkModeSupport: true,
     // Sign nested code ad hoc first. Only the main process reads the login Keychain.
     identity: '-',

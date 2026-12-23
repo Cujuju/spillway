@@ -3,9 +3,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import path from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
 import type { MobilePhone } from '@shared/mobileCompanion';
+import { WEB_PIN } from '@shared/webAccess';
 import { appPaths } from './paths';
 import { hostRuntime } from './runtime';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
+import type { WebLanIdentity } from './webLan';
 import type { StoredWebLink } from './webLinks';
 import { ACTIVITY_ORIGIN, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 
@@ -42,6 +44,8 @@ interface Secrets {
   webInstanceId?: string;
   /** Spillways linked to this one, each with its own credential (webLinks.ts). */
   webLinks?: StoredWebLink[];
+  /** The web server's local network certificate and key; its pin is saved on every Spillway linked over that network. */
+  webLan?: WebLanIdentity;
   clickhouse?: ClickHouseCredentials & { endpoint: string };
   /** Linked Spillway instances with their credentials (remoteSession.ts). */
   remoteInstances?: StoredRemoteInstance[];
@@ -55,6 +59,8 @@ export interface StoredRemoteInstance {
   id: string;
   label: string;
   url: string;
+  /** What the certificate at `url` must match, for a local network address (pinnedFetch.ts). */
+  pin?: string;
   token: string;
   /** `token` is this app's own credential there, not the access token. */
   linked?: true;
@@ -62,11 +68,14 @@ export interface StoredRemoteInstance {
   pending?: string;
   /** Where `pending` belongs, when the instance is moving there from `url`. */
   pendingUrl?: string;
+  /** `pin` for `pendingUrl`. */
+  pendingPin?: string;
   /** Which Spillway it is (webInstanceId), once known. */
   instance?: string;
 }
 const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
-  !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
+  !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token)
+  && [r.pin, r.pendingPin].every((pin) => pin === undefined || WEB_PIN.test(pin));
 
 const SECRET_BYTES = 32;
 const PRIVATE_FILE_MODE = 0o600;
@@ -174,6 +183,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
       ...(present(parsed.webInstanceId) ? { webInstanceId: parsed.webInstanceId } : {}),
       ...(Array.isArray(parsed.webLinks) ? { webLinks: parsed.webLinks.filter(validWebLink) } : {}),
+      ...(parsed.webLan && typeof parsed.webLan === 'object' ? { webLan: parsed.webLan } : {}),
       ...(clickhouse ? { clickhouse } : {}),
       ...(Array.isArray(parsed.remoteInstances) ? { remoteInstances: parsed.remoteInstances.filter(validRemoteInstance) } : {}),
     },
@@ -295,6 +305,10 @@ export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promis
 
 export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> {
   return mutateSecrets((value) => ({ ...value, mobileLan }));
+}
+
+export function setWebLan(webLan: WebLanIdentity): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, webLan }));
 }
 
 const webAccessListeners = new Set<() => void>();

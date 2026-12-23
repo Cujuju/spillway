@@ -33,5 +33,7 @@ export function unattendedUi(where: string): Omit<UiHandlers, Provided> {
     linkInstance: unavailable('Linking remote instances'),
     introduceInstances: unavailable('Linking remote instances'),
     searchNearby: unavailable('Finding other Spillways'),
+    webFirewall: unavailable('Checking Windows Firewall'),
+    allowWebFirewall: unavailable('Allowing Spillway in Windows Firewall'),
   };
 }

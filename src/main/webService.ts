@@ -1,8 +1,9 @@
 import path from 'node:path';
+import type { MobileLanFirewall } from '@shared/mobileCompanion';
 import type { AppSettings } from '@shared/settings';
 import { systemHourCycle } from './hourCycle';
 import { desktopMachineName } from './mobilePairing';
-import { appPaths } from './paths';
+import { appPaths, bundledTailcatPath } from './paths';
 import { remoteSession } from './remoteService';
 import { createRpcHandlers } from './rpcHandlers';
 import { hostRuntime } from './runtime';
@@ -14,6 +15,7 @@ import { reachesPrivately, webAddresses, type WebEndpoint } from './webAddresses
 import { openWebLan, runWebDiscovery, type WebDiscovery } from './webLan';
 import { redeemLoginCode } from './webLoginCodes';
 import { createWebServer, EVERY_INTERFACE, webPort, type WebServer } from './webServer';
+import { allowLanFirewall, readLanFirewall, type LanFirewallTarget } from './windowsFirewall';
 
 let running: { server: WebServer; endpoint: WebEndpoint } | null = null;
 let failure: string | null = null;
@@ -109,6 +111,12 @@ async function applyDiscovery(): Promise<void> {
   discovery = runWebDiscovery({ browse: true, advertise: lan && { ...lan, name: desktopMachineName() } }, (found, problem) => remoteSession.setNearby(found, problem));
 }
 
+/** null while nothing listens on the local network. This process holds the listener; the bundled host answers discovery. */
+function firewallTarget(): LanFirewallTarget | null {
+  const lan = running?.endpoint.lan;
+  return lan ? { program: process.execPath, port: lan.port, discoveryProgram: bundledTailcatPath() } : null;
+}
+
 const change = (next: () => Promise<void>) => { transition = transition.then(next, next); return transition; };
 
 /** The desktop app's web API, which linked Spillways control it through. Off unless Settings → Instances turns it on. */
@@ -124,6 +132,18 @@ export const webService = {
   },
   stop: () => change(async () => { await stopDiscovery(); await close(); }),
   searchNearby: () => discovery?.searchAgain(),
+  /** null outside Windows, and while the local network isn't served. */
+  async firewall(): Promise<MobileLanFirewall | null> {
+    await transition;
+    const target = firewallTarget();
+    return target && readLanFirewall(target);
+  },
+  async allowFirewall(): Promise<MobileLanFirewall | null> {
+    const target = firewallTarget();
+    if (!target) throw new Error('Turn on “Also on the local network” first.');
+    await allowLanFirewall(target);
+    return readLanFirewall(target);
+  },
   broadcast: (channel: string, payload: unknown) => running?.server.broadcast(channel, payload),
   /** For this app's own window; null while turned off. */
   handlers: {

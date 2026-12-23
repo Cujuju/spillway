@@ -100,6 +100,8 @@ const uiHandlers: UiHandlers = {
   linkInstance,
   introduceInstances,
   searchNearby: () => webService.searchNearby(),
+  webFirewall: () => webService.firewall(),
+  allowWebFirewall: () => webService.allowFirewall(),
   acceptInvite: (invite) => remoteSession.accept(invite).then(() => undefined),
   ...webService.handlers,
 };

@@ -41,6 +41,8 @@ let firewallWatch: ReturnType<typeof lanFirewallWatch> | null = null;
 let lanError: string | null = null;
 let transition = Promise.resolve();
 
+const firewallTarget = (port: number) => ({ program: bundledTailcatPath(), port, discoveryProgram: bundledTailcatPath() });
+
 export function mobileStatus(): MobileServerStatus {
   const url = running?.url ?? null;
   const check = lan?.active ? firewallWatch?.current() : null;
@@ -136,8 +138,8 @@ async function openLan(): Promise<void> {
   try {
     const saved = getSecrets().mobileLan;
     lan = await keepIdentity(await startMobileLan(running.url, demo() ? 0 : MOBILE_LAN_PORT, saved), saved, setMobileLan);
-    const { port } = lan;
-    firewallWatch = lanFirewallWatch(() => readLanFirewall(bundledTailcatPath(), port), FIREWALL_RECHECK_MS);
+    const target = firewallTarget(lan.port);
+    firewallWatch = lanFirewallWatch(() => readLanFirewall(target), FIREWALL_RECHECK_MS);
     void firewallWatch.refresh();
     lanError = null;
   } catch (error) {
@@ -168,7 +170,7 @@ export async function retryMobileTailcat(): Promise<MobileServerStatus> {
 export async function allowMobileLanFirewall(): Promise<MobileServerStatus> {
   const watch = firewallWatch;
   if (!lan?.active || !watch) throw new Error('Enable mobile access first.');
-  await allowLanFirewall(bundledTailcatPath(), lan.port);
+  await allowLanFirewall(firewallTarget(lan.port));
   await watch.refresh();
   return mobileStatus();
 }

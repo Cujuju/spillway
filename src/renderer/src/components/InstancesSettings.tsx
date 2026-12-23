@@ -1,7 +1,8 @@
-import { createSignal, For, onCleanup, Show } from 'solid-js';
+import { createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { REMOTE_LABEL_MAX, type NearbySpillway, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
 import { parseWebLoginUrl, webLanId } from '@shared/webAccess';
 import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
+import { COMPUTERS, lanFirewallSummary, privateBlocked } from '../lib/lanFirewall';
 import { settings, updateSettings } from '../store';
 import { Dialog, Notice, SettingRow, SettingsGroup, Toggle } from './ui';
 import { WebAccessSettings } from './WebAccessSettings';
@@ -10,8 +11,6 @@ import { WebAccessSettings } from './WebAccessSettings';
 const SAVED_TOKEN_PLACEHOLDER = '••••••••';
 const EMPTY_DRAFT: RemoteInstanceDraft = { id: null, label: '', url: '', token: '' };
 const NOT_LINKED_MESSAGE = 'Instance saved, but not linked yet. It links when it next connects; until then, rotating its access token disconnects it. Select Link all afterwards to link it to the others.';
-const FIREWALL_HELP = window.api.platform === 'win32'
-  ? ' If others can’t find or reach it, allow Spillway (TCP 47332) and spillway-tailcat (UDP 5353) in Windows Defender Firewall.' : '';
 /** How long the first replies to a new search take (browseBurst in mobile/transport/web_discovery.go). */
 const SEARCH_MS = 4_000;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -105,12 +104,43 @@ function ThisComputer() {
         <Toggle value={web().enabled} onChange={(v) => void updateSettings((d) => void (d.webAccess.enabled = v))} />
       </SettingRow>
       <Show when={web().enabled}>
-        <SettingRow label="Also on the local network" help={`For computers without Tailscale. Encrypted; a linked Spillway checks this computer's certificate, and a browser shows a warning.${FIREWALL_HELP}`}>
+        <SettingRow label="Also on the local network" help="For computers without Tailscale. Encrypted; a linked Spillway checks this computer's certificate, and a browser shows a warning.">
           <Toggle value={web().lan} onChange={(v) => void updateSettings((d) => void (d.webAccess.lan = v))} />
         </SettingRow>
+        <Show when={web().lan && window.api.platform === 'win32'}><FirewallRow /></Show>
       </Show>
     </SettingsGroup>
   );
+}
+
+/** Says when Windows Firewall keeps other computers out, and can let them in on private networks. */
+function FirewallRow() {
+  const [firewall, { mutate }] = createResource(() => window.api.webFirewall());
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const summary = () => {
+    const failed = firewall.error ? errorText(firewall.error) : null;
+    return lanFirewallSummary(failed === null ? firewall() ?? null : null, failed, firewall.loading, COMPUTERS);
+  };
+  const allow = async () => {
+    setBusy(true); setError('');
+    try {
+      const after = await window.api.allowWebFirewall();
+      mutate(after);
+      // A block rule, such as a declined Windows prompt's, outranks the new ones.
+      if (after && privateBlocked(after)) setError('Windows Firewall still blocks Spillway on private networks. Check its rules for Spillway and spillway-tailcat.');
+    }
+    catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); }
+  };
+  return <>
+    <Show when={summary().help}>{(help) => (
+      <SettingRow label="Windows Firewall" help={help()}>
+        <Show when={summary().canAllow}><button type="button" class="btn" disabled={busy()} onClick={() => void allow()}>Allow in Windows Firewall</button></Show>
+      </SettingRow>
+    )}</Show>
+    <Show when={error()}><Notice tone="error" role="alert">{error()}</Notice></Show>
+  </>;
 }
 
 /** Links other Spillways serving their web UI, and chooses which one this window shows. */

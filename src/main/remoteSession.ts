@@ -19,7 +19,7 @@ export const REMOTE_PROBE_INTERVAL_MS = 30_000;
 /** Methods this app answers itself while a remote instance is shown: the instance list, clipboard, browser and tray. */
 const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
   'remoteInstances', 'saveRemoteInstance', 'removeRemoteInstance', 'testRemoteInstance', 'selectRemoteInstance',
-  'linkInstance', 'introduceInstances', 'acceptInvite', 'searchNearby',
+  'linkInstance', 'introduceInstances', 'acceptInvite', 'searchNearby', 'webFirewall', 'allowWebFirewall',
   'openExternal', 'copyText', 'taskbarDark', 'setLimitTrays', 'setAppTooltip',
 ]);
 /** The tray shows this app's own limits; while a remote is shown they keep their last local values. */

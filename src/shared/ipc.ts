@@ -1,4 +1,4 @@
-import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
+import type { MobileLanFirewall, MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 import type { WebAccess, WebInvite } from './webAccess';
 import type { RemoteInstanceDraft, RemoteInstancesState, RemoteLinkResult, RemoteSaveResult, RemoteTestResult } from './remoteInstances';
@@ -157,6 +157,10 @@ export interface DesktopApi {
   introduceInstances(id: string | null): Promise<string[]>;
   /** Asks the local network for other Spillways right away. */
   searchNearby(): Promise<void>;
+  /** Whether Windows Firewall lets other computers reach this one; null when there is nothing to check. */
+  webFirewall(): Promise<MobileLanFirewall | null>;
+  /** Adds the rules, after Windows asks for administrator approval, and returns the new verdict. */
+  allowWebFirewall(): Promise<MobileLanFirewall | null>;
   /** What an introducing Spillway calls on this one. Introduces nobody further. */
   acceptInvite(invite: WebInvite): Promise<void>;
 

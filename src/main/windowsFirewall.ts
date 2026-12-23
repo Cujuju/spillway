@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { FirewallProfile, MobileLanFirewall } from '@shared/mobileCompanion';
 import { ELEVATION_DECLINED, psQuote, runWindowsElevated } from './windowsElevation';
@@ -17,6 +18,13 @@ const PROTOCOL_TCP = 6;
 const PROTOCOL_UDP = 17;
 const PROTOCOL_ANY = 256;
 const MODIFY_STATE_GP_OVERRIDE = 1;
+
+/** What a local network listener needs let in: TCP to its own program, and mDNS to the one that answers discovery. */
+export interface LanFirewallTarget {
+  program: string;
+  port: number;
+  discoveryProgram: string;
+}
 
 export interface FirewallRule {
   action: number;
@@ -104,16 +112,15 @@ function appliesToLan(rule: FirewallRule, program: string): boolean {
   return !rule.interfaceTypes || rule.interfaceTypes.split(',').some((item) => /^(all|lan|wireless)$/i.test(item.trim()));
 }
 
-export function lanFirewallVerdict(snapshot: FirewallSnapshot, program: string, port: number): MobileLanFirewall {
-  const rules = snapshot.rules.filter((rule) => appliesToLan(rule, program));
-  const blocked = (protocol: number, localPort: number) => PROFILES.filter((name) => {
+export function lanFirewallVerdict(snapshot: FirewallSnapshot, { program, port, discoveryProgram }: LanFirewallTarget): MobileLanFirewall {
+  const blocked = (application: string, protocol: number, localPort: number) => PROFILES.filter((name) => {
     const bit = PROFILE_BITS[name];
     const profile = snapshot.profiles.find((p) => p.bit === bit)!;
     if (!profile.enabled) return false;
     if (profile.blockAll) return true;
     let allowed = profile.defaultInboundAllow;
-    for (const rule of rules) {
-      if (!(rule.profiles & bit) || (rule.protocol !== protocol && rule.protocol !== PROTOCOL_ANY)) continue;
+    for (const rule of snapshot.rules) {
+      if (!appliesToLan(rule, application) || !(rule.profiles & bit) || (rule.protocol !== protocol && rule.protocol !== PROTOCOL_ANY)) continue;
       if (!includesPort(rule.localPorts, localPort)) continue;
       if (rule.action === ACTION_BLOCK) return true;
       if (rule.action === ACTION_ALLOW) allowed = true;
@@ -122,12 +129,12 @@ export function lanFirewallVerdict(snapshot: FirewallSnapshot, program: string, 
   });
   return {
     connected: PROFILES.filter((name) => snapshot.currentProfiles & PROFILE_BITS[name]),
-    listenerBlocked: blocked(PROTOCOL_TCP, port),
-    discoveryBlocked: blocked(PROTOCOL_UDP, MDNS_PORT),
+    listenerBlocked: blocked(program, PROTOCOL_TCP, port),
+    discoveryBlocked: blocked(discoveryProgram, PROTOCOL_UDP, MDNS_PORT),
   };
 }
 
-export async function readLanFirewall(program: string, port: number, platform: NodeJS.Platform = process.platform): Promise<MobileLanFirewall | null> {
+export async function readLanFirewall(target: LanFirewallTarget, platform: NodeJS.Platform = process.platform): Promise<MobileLanFirewall | null> {
   if (platform !== 'win32') return null;
   let snapshot: FirewallSnapshot;
   try {
@@ -139,27 +146,31 @@ export async function readLanFirewall(program: string, port: number, platform: N
   if (snapshot.localPolicyModifyState === MODIFY_STATE_GP_OVERRIDE) {
     throw new Error("Group Policy manages Windows Firewall on this PC, so Spillway can't check it.");
   }
-  return lanFirewallVerdict(snapshot, program, port);
+  return lanFirewallVerdict(snapshot, target);
 }
 
-export function allowLanFirewallScript(program: string, port: number): string {
+/** One rule per program and protocol. Finding rules by program instead takes Windows minutes. */
+const ruleName = (application: string, protocol: string) =>
+  `Spillway-${protocol}-${createHash('sha256').update(application.toLowerCase()).digest('hex').slice(0, 16)}`;
+
+export function allowLanFirewallScript({ program, port, discoveryProgram }: LanFirewallTarget): string {
   const group = psQuote(RULE_GROUP);
-  const application = psQuote(program);
-  const allow = (name: string, protocol: string, localPort: number) =>
-    `New-NetFirewallRule -Group ${group} -DisplayName ${psQuote(name)} -Direction Inbound -Action Allow -Program ${application}`
-    + ` -Protocol ${protocol} -LocalPort ${psQuote(String(localPort))} -Profile Private -RemoteAddress LocalSubnet`;
+  const allow = (name: string, application: string, protocol: string, localPort: number) => [
+    `Remove-NetFirewallRule -Name ${psQuote(ruleName(application, protocol))} -ErrorAction SilentlyContinue`,
+    `New-NetFirewallRule -Name ${psQuote(ruleName(application, protocol))} -Group ${group} -DisplayName ${psQuote(name)} -Direction Inbound -Action Allow -Program ${psQuote(application)}`
+    + ` -Protocol ${protocol} -LocalPort ${psQuote(String(localPort))} -Profile Private -RemoteAddress LocalSubnet`,
+  ];
   return [
     "$ErrorActionPreference = 'Stop'",
-    `Get-NetFirewallApplicationFilter -Program ${application} -ErrorAction SilentlyContinue | Get-NetFirewallRule | Where-Object Group -eq ${group} | Remove-NetFirewallRule`,
-    allow(`Spillway local network (TCP ${port})`, 'TCP', port),
-    allow(`Spillway discovery (UDP ${MDNS_PORT})`, 'UDP', MDNS_PORT),
+    ...allow(`Spillway local network (TCP ${port})`, program, 'TCP', port),
+    ...allow(`Spillway discovery (UDP ${MDNS_PORT})`, discoveryProgram, 'UDP', MDNS_PORT),
   ].join('\n');
 }
 
-export async function allowLanFirewall(program: string, port: number, platform: NodeJS.Platform = process.platform): Promise<void> {
+export async function allowLanFirewall(target: LanFirewallTarget, platform: NodeJS.Platform = process.platform): Promise<void> {
   if (platform !== 'win32') throw new Error('Only Windows needs a firewall rule.');
   try {
-    await runWindowsElevated(allowLanFirewallScript(program, port));
+    await runWindowsElevated(allowLanFirewallScript(target));
   } catch (cause) {
     if (cause instanceof Error && cause.message === ELEVATION_DECLINED) throw cause;
     const stderr = (cause as { stderr?: string }).stderr?.trim();

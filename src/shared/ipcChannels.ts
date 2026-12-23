@@ -113,6 +113,8 @@ export const INVOKE = {
   linkInstance: 'remote:link',
   introduceInstances: 'remote:introduce',
   searchNearby: 'remote:search-nearby',
+  webFirewall: 'web:firewall',
+  allowWebFirewall: 'web:allow-firewall',
   acceptInvite: 'remote:accept-invite',
   webAccess: 'web:access',
   webInvite: 'web:invite',

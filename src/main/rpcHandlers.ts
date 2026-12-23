@@ -69,6 +69,8 @@ export type UiHandlers = Pick<
   | 'linkInstance'
   | 'introduceInstances'
   | 'searchNearby'
+  | 'webFirewall'
+  | 'allowWebFirewall'
   | 'acceptInvite'
   | 'webAccess'
   | 'webInvite'

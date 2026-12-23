@@ -9,6 +9,7 @@ vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
 
 const PROGRAM = 'C:\\Spillway\\spillway-tailcat.exe';
 const PORT = 47330;
+const TARGET = { program: PROGRAM, port: PORT, discoveryProgram: PROGRAM };
 const DOMAIN = 1;
 const PRIVATE = 2;
 const PUBLIC = 4;
@@ -34,7 +35,7 @@ function snapshot(...rules: FirewallRule[]): FirewallSnapshot {
   };
 }
 
-const verdict = (policy: FirewallSnapshot) => lanFirewallVerdict(policy, PROGRAM, PORT);
+const verdict = (policy: FirewallSnapshot) => lanFirewallVerdict(policy, TARGET);
 
 describe('LAN firewall verdict', () => {
   it('lists connected profiles and evaluates all profiles even without rules', () => {
@@ -86,9 +87,9 @@ describe('LAN firewall verdict', () => {
 });
 
 it('skips checks outside Windows and refuses to change the firewall there', async () => {
-  await expect(readLanFirewall('x', 1, 'darwin')).resolves.toBeNull();
-  await expect(readLanFirewall('x', 1, 'linux')).resolves.toBeNull();
-  await expect(allowLanFirewall('x', 1, 'linux')).rejects.toThrow('Only Windows needs a firewall rule.');
+  await expect(readLanFirewall(TARGET, 'darwin')).resolves.toBeNull();
+  await expect(readLanFirewall(TARGET, 'linux')).resolves.toBeNull();
+  await expect(allowLanFirewall(TARGET, 'linux')).rejects.toThrow('Only Windows needs a firewall rule.');
 });
 
 it('reports the private listener as blocked when Windows blocks all inbound traffic', async () => {
@@ -98,7 +99,7 @@ it('reports the private listener as blocked when Windows blocks all inbound traf
   policy.profiles.find((p) => p.bit === PRIVATE)!.blockAll = true;
   vi.mocked(execFile).mockImplementationOnce(vi.fn((_file, _args, _options, callback) =>
     callback(null, { stdout: JSON.stringify(policy) })));
-  await expect(readLanFirewall(PROGRAM, PORT, 'win32')).resolves.toMatchObject({
+  await expect(readLanFirewall(TARGET, 'win32')).resolves.toMatchObject({
     listenerBlocked: expect.arrayContaining(['private']),
   });
 });
@@ -106,7 +107,7 @@ it('reports the private listener as blocked when Windows blocks all inbound traf
 it('keeps the snapshot command out of check errors', async () => {
   const cause = new Error('Command failed: powershell.exe -Command ...');
   vi.mocked(execFile).mockImplementationOnce(() => { throw cause; });
-  await expect(readLanFirewall(PROGRAM, PORT, 'win32')).rejects.toMatchObject({
+  await expect(readLanFirewall(TARGET, 'win32')).rejects.toMatchObject({
     message: "Spillway couldn't check Windows Firewall.", cause,
   });
 });
@@ -114,16 +115,38 @@ it('keeps the snapshot command out of check errors', async () => {
 it('reports trimmed stderr without the elevation launcher', async () => {
   const cause = Object.assign(new Error('Command failed: powershell.exe ...'), { stderr: ' Access denied\r\n' });
   vi.mocked(execFile).mockImplementationOnce(() => { throw cause; });
-  await expect(allowLanFirewall(PROGRAM, PORT, 'win32')).rejects.toMatchObject({
+  await expect(allowLanFirewall(TARGET, 'win32')).rejects.toMatchObject({
     message: "Couldn't add the Windows Firewall rules: Access denied.", cause,
   });
 });
 
 it('quotes the program and scopes both allow rules to the private local subnet', () => {
-  const script = allowLanFirewallScript("C:\\Sam's PC\\spillway-tailcat.exe", PORT);
-  expect(script.match(/-Program 'C:\\Sam''s PC\\spillway-tailcat\.exe'/g)).toHaveLength(3);
+  const program = "C:\\Sam's PC\\spillway-tailcat.exe";
+  const script = allowLanFirewallScript({ program, port: PORT, discoveryProgram: program });
+  expect(script.match(/-Program 'C:\\Sam''s PC\\spillway-tailcat\.exe'/g)).toHaveLength(2);
   expect(script).toContain(`-Protocol TCP -LocalPort '${PORT}' -Profile Private -RemoteAddress LocalSubnet`);
   expect(script).toContain(`-Protocol UDP -LocalPort '${MDNS_PORT}' -Profile Private -RemoteAddress LocalSubnet`);
+});
+
+describe('a listener outside the discovery program', () => {
+  const APP = 'C:\\Spillway\\Spillway.exe';
+  const target = { program: APP, port: 47332, discoveryProgram: PROGRAM };
+
+  it('judges each program by its own rules', () => {
+    const discovery = { ...privateAllow, protocol: UDP, localPorts: String(MDNS_PORT) };
+    const listener = { ...privateAllow, localPorts: '47332', application: APP };
+    expect(lanFirewallVerdict(snapshot(discovery), target)).toMatchObject({ listenerBlocked: ALL_PROFILES, discoveryBlocked: OTHERS });
+    expect(lanFirewallVerdict(snapshot(listener), target)).toMatchObject({ listenerBlocked: OTHERS, discoveryBlocked: ALL_PROFILES });
+  });
+
+  it('leaves the iPhone listener rule of the discovery program in place', () => {
+    const names = (verb: string, script: string) => [...script.matchAll(new RegExp(`${verb}-NetFirewallRule -Name '([^']+)'`, 'g'))].map((match) => match[1]);
+    const phone = names('New', allowLanFirewallScript(TARGET));
+    const web = allowLanFirewallScript(target);
+    expect(names('Remove', web)).toEqual(names('New', web));
+    expect(names('Remove', web)).not.toContain(phone[0]);
+    expect(names('Remove', web)).toContain(phone[1]);
+  });
 });
 
 describe('LAN firewall watch', () => {

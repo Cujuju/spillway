@@ -11,6 +11,7 @@
 - The plain web listener (47331) never answers the local network on desktop (`reachesPrivately`). `openWebLan` (`src/main/webLan.ts`) adds a TLS 1.3 one on the next port, with the self-signed certificate in `secrets.bin` (`webLan`). Never replace that certificate: links are pinned to it.
 - Links to it carry `pin` (the certificate's SHA-256), and every request goes through `pinnedFetch`. Never fall back from a pinned address to an unpinned one. `encryptedOnly` (`remoteClient.ts`) refuses `http://` outside loopback and Tailscale for every request to a linked instance; keep all of them behind it.
 - Discovery (`webAccess.discover`, headless `SPILLWAY_DISCOVERABLE=1`) runs the Go host's `discover` mode: `_spillway-web._tcp`, `spillway-<pin[:16]>`, TXT `name`. `runWebDiscovery` starts the host again when it stops. Announcements are unauthenticated claims. They may move a linked instance only after its full pin matches, and never link or send credentials.
+- Windows Firewall: `webService.firewall` checks Spillway's own exe for TCP and `spillway-tailcat.exe` for mDNS (`windowsFirewall.ts`, shared with [Mobile](mobile.md)). **Allow** replaces rules per program and protocol, so allowing one listener never removes the other's.
 
 ## Configuration and plugins
 

@@ -76,7 +76,7 @@ To pick computers from a list instead of typing addresses, turn on **Find other 
 - A computer is listed on others only while **Also on the local network** is on there too. A headless install is listed once started with `SPILLWAY_DISCOVERABLE=1`; see [Local network](headless-linux.md#local-network).
 - While it is on, a linked computer is found again when its local address changes.
 - Networks that block Bonjour (mDNS), such as many guest networks, list nothing. Linking with a sign-in link still works there.
-- On Windows, if others can't find or reach the computer, allow Spillway on TCP port 47332 and `spillway-tailcat` on UDP port 5353 in Windows Defender Firewall. macOS asks to let Spillway find devices on the local network.
+- On Windows, Settings says when Windows Firewall keeps other computers out. **Allow in Windows Firewall** asks for administrator approval, then lets the local subnet reach Spillway on TCP port 47332 and `spillway-tailcat` on UDP port 5353, on Private networks only. A network Windows treats as Public stays blocked; set it to Private in Windows Settings. The rules are in the `Spillway` group. macOS asks to let Spillway find devices on the local network.
 
 Spillway links only to encrypted addresses: `https://`, or `http://` over Tailscale or on this computer (such as an SSH tunnel). A Spillway linked over the local network by a version that used plain HTTP there shows as offline and asks to be linked again with a new sign-in link. If you linked one by a short Tailscale name, such as `http://server:47331`, use its full `.ts.net` name or `100.x` address.
 

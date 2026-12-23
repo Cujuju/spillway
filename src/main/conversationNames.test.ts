@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
@@ -48,6 +48,26 @@ describe('Antigravity title resolution', () => {
         'agy:conv-t3': 'Antigravity support',
         'agy:conv-cli': 'CLI conversation title',
       });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('names', () => {
+  it('stops looking up Claude Code transcripts once its signal aborts', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'spillway-claude-titles-'));
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    vi.stubEnv('T3_USERDATA_DIR', path.join(dir, 't3'));
+    vi.stubEnv('GEMINI_HOME', path.join(dir, 'gemini'));
+    vi.stubEnv('CODEX_HOME', path.join(dir, 'codex'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(dir, 'claude'));
+    try {
+      await mkdir(path.join(dir, 'claude', 'projects', 'p'), { recursive: true });
+      await writeFile(path.join(dir, 'claude', 'projects', 'p', `${uuid}.jsonl`), '{"type":"custom-title","customTitle":"Mine"}\n');
+      expect(await conversationNames.names([`claude:${uuid}`], AbortSignal.abort())).toEqual({});
+      expect(await conversationNames.names([`claude:${uuid}`])).toEqual({ [`claude:${uuid}`]: 'Mine' });
     } finally {
       vi.unstubAllEnvs();
       await rm(dir, { recursive: true, force: true });

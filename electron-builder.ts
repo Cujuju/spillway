@@ -83,11 +83,19 @@ const config: Configuration = {
     extraResources: [{ from: 'resources/native/darwin', to: 'native', filter: ['quit-reason.node'] }],
     category: 'public.app-category.developer-tools',
     darkModeSupport: true,
-    // Ad-hoc signature: Apple Silicon refuses unsigned apps; no Developer ID set. Works on the building
-    // Mac; downloaded copies hit Gatekeeper. Hardened runtime rejects Electron's frameworks under ad-hoc signing.
+    // Sign nested code ad hoc first. Only the main process reads the login Keychain.
     identity: '-',
-    // Developer ID build: pnpm package -c.mac.identity="Developer ID Application: …" -c.mac.hardenedRuntime=true
     hardenedRuntime: false,
+  },
+  afterSign: ({ electronPlatformName, appOutDir }) => {
+    const keychain = process.env.SPILLWAY_MAC_KEYCHAIN;
+    if (electronPlatformName !== 'darwin' || !keychain) return;
+    const bundle = path.join(appOutDir, identity.name + '.app');
+    // The release workflow verifies the pinned certificate after removing the signing key.
+    execFileSync('/usr/bin/codesign', [
+      '--force', '--sign', 'Cujuju Spillway', '--keychain', keychain,
+      '--timestamp=none', '--preserve-metadata=entitlements', bundle,
+    ], { stdio: 'inherit' });
   },
   dmg: { artifactName: '${productName}-${version}-${arch}.${ext}' },
   linux: {

@@ -46,7 +46,7 @@ function CaptureBadge(props: { a: TraceAttempt }) {
 /** Requests picked for a diagnostic bundle, by trace ID. */
 export interface BundlePicks { picked: readonly string[]; onPick: (traceId: string, on: boolean) => void }
 
-function AttemptRow(props: { a: TraceAttempt; account: (id: string | null) => string; onInspect: (traceId: string) => void; inspected: boolean; picks: BundlePicks; capture: boolean }) {
+function AttemptRow(props: { peakMs: number; a: TraceAttempt; account: (id: string | null) => string; onInspect: (traceId: string) => void; inspected: boolean; picks: BundlePicks; capture: boolean }) {
   const a = () => props.a;
   const account = () => (a().authIndex ? shownText(props.account(a().authIndex)) : '—');
   const status = () => attemptStatus(a());
@@ -94,7 +94,14 @@ function AttemptRow(props: { a: TraceAttempt; account: (id: string | null) => st
       </td>
       <td class="num tabular">{costText(a().costUsd)}</td>
       <td class="num tabular">{msDuration(a().ttftMs)}</td>
-      <td class="num tabular">{msDuration(a().latencyMs)}</td>
+      <td class="num tabular">
+        {msDuration(a().latencyMs)}
+        <Show when={props.peakMs > 0 && a().latencyMs != null}>
+          <span class="period-scale" aria-hidden="true">
+            <span style={{ width: `${100 * a().latencyMs! / props.peakMs}%` }} />
+          </span>
+        </Show>
+      </td>
       <td class="num tabular"><SpeedValue speed={requestSpeed({ source: a().source, stream: a().stream, failed: a().failed, outputTokens: tokens()?.outputTokens ?? null, latencyMs: a().latencyMs, ttftMs: a().ttftMs, outputTiming: a().outputTiming })} /></td>
     </tr>
   );
@@ -114,6 +121,7 @@ export function TraceAttempts(props: {
     for (const a of props.attempts) if (a.traceId && !first.has(a.traceId)) first.set(a.traceId, a);
     return first;
   });
+  const peakMs = createMemo(() => props.attempts.reduce((max, a) => Math.max(max, a.latencyMs ?? 0), 0));
   const capture = createMemo(() => props.attempts.some((a) => CAPTURE_TONE[a.captureState]));
   const columns = () => BASE_COLUMNS + (capture() ? 1 : 0);
   return (
@@ -122,7 +130,7 @@ export function TraceAttempts(props: {
         <thead>
           <tr>
             <th class="col-check" /><th>Time</th><th>Model</th><th>Effort</th><th>Account</th><th>Status</th><Show when={capture()}><th>Capture</th></Show>
-            <th class="num" title="Prompt / output tokens">Tokens</th><th class="num">Cost</th><th class="num">TTFT</th><th class="num">Total</th><th class="num" title={STREAM_SPEED_HELP}>Speed</th>
+            <th class="num" title="Prompt / output tokens">Tokens</th><th class="num">Cost</th><th class="num">TTFT</th><th class="num" title="Duration relative to the longest attempt">Total</th><th class="num" title={STREAM_SPEED_HELP}>Speed</th>
           </tr>
         </thead>
         <tbody aria-busy={props.busy}>
@@ -130,7 +138,7 @@ export function TraceAttempts(props: {
             {(a) => {
               const open = () => !!a.traceId && a.traceId === props.inspected && firstAttempt().get(a.traceId) === a;
               return <>
-                <AttemptRow a={a} account={props.account} onInspect={props.onInspect} inspected={open()} picks={props.picks} capture={capture()} />
+                <AttemptRow a={a} peakMs={peakMs()} account={props.account} onInspect={props.onInspect} inspected={open()} picks={props.picks} capture={capture()} />
                 <Show when={open() && props.exchange}>{(render) => <tr class="row-exchange"><td colSpan={columns()}>{render()(a.traceId!)}</td></tr>}</Show>
               </>;
             }}

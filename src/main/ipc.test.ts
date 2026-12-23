@@ -9,7 +9,13 @@ const applyConfig = vi.fn<() => Promise<void>>();
 let overlay = '';
 const startUsage = vi.fn();
 const archiveMocks = vi.hoisted(() => ({ call: vi.fn(), refresh: vi.fn(), clear: vi.fn() }));
-vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler), on: vi.fn() } }));
+/** The generation the preload puts before every invoke's arguments. */
+const PAGE_GENERATION = 0;
+vi.mock('electron', () => ({ ipcMain: {
+  handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, (event, ...args) => handler(event, PAGE_GENERATION, ...args)),
+  on: vi.fn(),
+} }));
+vi.mock('./remoteService', () => ({ remoteSession: { start: vi.fn(), generation: () => PAGE_GENERATION, route: () => undefined } }));
 vi.mock('./settingsStore', () => ({ getSettings: () => settings, setSettings: (next: AppSettings) => (settings = normalizeSettings(next)) }));
 vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true, restart, applyConfig } }));
 const thinkingMocks = vi.hoisted(() => ({ latest: vi.fn(), credentialModels: vi.fn(), useResetCredit: vi.fn() }));
@@ -17,7 +23,7 @@ vi.mock('./usagePoller', () => ({ usage: { start: startUsage, latest: thinkingMo
 vi.mock('./activityService', () => ({ activityLog: { call: archiveMocks.call, on: vi.fn() } }));
 vi.mock('./archiveSync', () => ({ archiveSync: { refresh: archiveMocks.refresh, clear: archiveMocks.clear } }));
 vi.mock('./diagnosticService', () => ({ diagnosticExporter: {} }));
-vi.mock('./evalService', () => ({ evalReplay: {}, forgetEvalExport: vi.fn(), invalidateEval: vi.fn(), importEvalFile: vi.fn(), prepareEvalExport: vi.fn(), prepareEvalReplay: vi.fn(), saveEvalExport: vi.fn(), withEvalDeletion: (fn: () => Promise<unknown>) => fn() }));
+vi.mock('./evalService', () => ({ evalReplay: {}, forgetEvalExport: vi.fn(), invalidateEval: vi.fn(), importEvalFile: vi.fn(), prepareEvalExport: vi.fn(), prepareEvalReplay: vi.fn(), prepareEvalExportSave: vi.fn(), withEvalDeletion: (fn: () => Promise<unknown>) => fn() }));
 vi.mock('./upstreamModels', () => ({}));
 vi.mock('./clientSetup', () => ({}));
 vi.mock('./codexProcesses', () => ({}));
@@ -35,7 +41,7 @@ vi.mock('./quit', () => ({}));
 vi.mock('./tray', () => ({}));
 vi.mock('./updater', () => ({}));
 vi.mock('./windowStarter', () => ({}));
-vi.mock('./window', () => ({ noticeOverlayEnvironment: { platform: 'linux' }, noticeOverlaySupported: false }));
+vi.mock('./window', () => ({ noticeOverlayEnvironment: { platform: 'linux' }, noticeOverlaySupported: false, mainWindow: () => null }));
 const { registerIpc } = await import('./ipc');
 
 beforeEach(() => {

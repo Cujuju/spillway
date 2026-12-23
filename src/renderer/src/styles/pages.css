@@ -47,6 +47,22 @@
   padding: var(--spacing-3_5) 0;
   font-size: var(--text-md);
 }
+/* Device-code sign-in: the code the user types on the provider's page. */
+.device-code {
+  margin: var(--spacing-2) 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  letter-spacing: var(--tracking-section);
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+/* Pasted redirect address or code, for sign-ins finished on another computer. */
+.oauth-callback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-2);
+}
 
 /* ── AI Providers sections ──────────────────────────────────────── */
 /* A section's head mirrors .dash-header's gap. */
@@ -106,9 +122,9 @@
   padding-bottom: var(--table-edge);
 }
 /* Both tables end in fixed-width Enabled and actions columns, so their switches line up.
-   Logins rows have the most actions: four icon buttons. */
+   Logins rows have the most actions, including optional account actions. */
 .table:not(.dense) {
-  --row-actions-slots: 4;
+  --row-actions-slots: 5;
 }
 .table:not(.dense) .col-enabled {
   width: calc(var(--toggle-width) + 2 * var(--spacing-3_5));
@@ -164,9 +180,81 @@
   content-visibility: auto;
   contain-intrinsic-size: auto calc(var(--leading-log) * 1em);
 }
-.log-err {
-  color: var(--color-red-light);
+.recording-controls {
+  display: flex;
+  gap: var(--spacing-3);
+  align-items: center;
+  margin-bottom: var(--card-gap);
+  padding: var(--spacing-2_5) var(--spacing-4);
 }
-.log-app {
-  color: var(--color-accent-light);
+.log-entry {
+  display: grid;
+  grid-template-columns: 13ch 7ch minmax(0, 1fr);
+  gap: var(--spacing-3);
+  padding: var(--spacing-1) var(--spacing-2);
+  font: var(--text-body) / var(--leading-log) ui-monospace, Consolas, monospace;
+  border-radius: var(--radius-sm);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.log-source { color: var(--color-text-secondary); }
+.log-err { background: var(--color-red-subtle); }
+.log-err .log-source { color: var(--color-red-light); }
+.log-app .log-source { color: var(--color-accent-light); }
+
+.connection-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--card-gap);
+  margin: var(--spacing-4) 0 var(--spacing-1);
+}
+.connection-fields .chip {
+  display: flex;
+  flex-wrap: wrap;
+  height: auto;
+  min-width: 0;
+  padding: var(--spacing-2);
+  border-radius: var(--radius-card);
+}
+.connection-fields .chip.card-wash:last-child { --card-wash-hue: var(--color-series-2); }
+.connection-fields .chip-label {
+  flex: 1;
+  border: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  color: var(--color-text-soft);
+}
+.connection-fields .chip-value {
+  flex-basis: 100%;
+  min-width: 0;
+  order: 1;
+  font-size: var(--text-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: block;
+  padding-block: var(--spacing-1);
+}
+.connection-fields .chip-btn {
+  height: var(--control-height);
+}
+.login-plan { row-gap: var(--spacing-1); }
+.login-plan > * { white-space: nowrap; }
+.page-section .card.flush { overflow-x: auto; }
+.page-section .table:not(.dense) .badge { border-radius: var(--radius-pill); }
+.page-section .table:not(.dense) tr:is(:hover, :focus-within) td { background: var(--color-row-hover); }
+.page-section .table td.fill { min-width: 10rem; }
+@media (max-width: 960px) {
+  .page-section .table:not(.dense) {
+    --row-actions-slots: 2;
+    --table-edge: var(--spacing-2);
+  }
+  .page-section .table:not(.dense) :is(th, td) { padding-inline: var(--spacing-1_5); }
+  .page-section .table td.fill { min-width: 8rem; }
+  .page-section .row-actions-bar {
+    flex-wrap: wrap;
+    width: calc(var(--row-actions-slots) * var(--icon-btn-size));
+    margin-left: auto;
+  }
 }

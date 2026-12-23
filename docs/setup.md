@@ -48,11 +48,23 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 - `pnpm build` also compiles a small universal Node-API addon (`native/darwin/quitReason.m`, Xcode's command-line tools) that lets "Confirm before quitting" catch the Dock's Quit. Logout, restart and shutdown still quit without asking. Without the tools, the build warns and the Dock's Quit doesn't ask.
 - `node scripts/packagedCheck.mts dist/mac-arm64/Spillway.app` (or `dist/mac/Spillway.app --rosetta` on Apple silicon) launches a packaged app on a throwaway profile and checks its window, encrypted SQLite and bundled proxy. CI runs it for both architectures.
 
-- The app is ad-hoc signed, which Apple Silicon needs to launch it. A build made on your Mac runs as is; a copy downloaded from elsewhere is blocked by Gatekeeper. Distributing it needs a Developer ID and notarization (see `electron-builder.ts`).
+- Local builds use ad hoc signing. Releases use the same self-signed Cujuju identity across updates. The first switch may prompt for “Spillway Safe Storage”. Choose **Always Allow** to authorize future builds with that identity. Gatekeeper can still block downloaded copies because releases lack Apple notarization.
 - The window uses the native traffic lights. While the window is hidden in the menu bar, the app leaves the Dock.
 - "Start minimized" applies to login launches via `wasOpenedAtLogin`. macOS may ask you to approve the login item in System Settings → General → Login Items.
 - Keys are encrypted with the macOS Keychain; the first launch may ask for access.
 - Data lives in `~/Library/Application Support/Spillway`.
+
+## Control several computers
+
+Any Spillway can show and control any other: accounts, proxy, settings and activity.
+
+1. On each computer with the desktop app, open **Settings → Instances** and turn on **Let other Spillways control this computer**. It is reachable over Tailscale only, unless you also allow the local network. A firewall may ask to allow Spillway incoming connections. Headless installs need no setting; see [Linking from Another Spillway](headless-linux.md#linking-from-another-spillway).
+2. On the computer to add, select the QR button beside its address and copy the sign-in link. It works once, within 10 minutes.
+3. On any computer already in the group, paste the link into **Link another Spillway**. The new computer and the others there are then linked to each other.
+
+With the iPhone app you can do step 3 by scanning: in **Settings**, tap a paired desktop that is already in the group, then **Link another Spillway**, and scan the QR code from step 2. The iPhone asks for Face ID or your passcode first.
+
+Pick the Spillway to show at the top of the sidebar. If a computer was off or unreachable, select **Link all** once it is back. Headless installs can be controlled, but can't show other computers. [Security](security.md) covers what a linked computer can do.
 
 ## iPhone companion
 

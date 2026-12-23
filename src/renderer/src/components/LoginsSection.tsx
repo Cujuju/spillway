@@ -165,13 +165,13 @@ export function LoginsSection() {
                       </div>
                     </div>
                   </td>
-                  <td class="nowrap">
-                    <div class="row tight">
+                  <td>
+                    <div class="row tight wrap login-plan">
                       <HoverTip title="Subscription" rows={[
-                        { label: 'Provider', value: providerLabel(c.provider) },
+                        { label: 'Provider', value: c.authMode === 'cli' ? providerLabel('antigravity-cli') : providerLabel(c.provider) },
                         ...(c.plan?.label ? [{ label: 'Plan', value: c.plan.label }] : []),
                         ...(c.plan?.tier ? [{ label: 'Tier', value: c.plan.tier }] : []),
-                      ]}><span>{providerLabel(c.provider)}{c.plan ? ` · ${c.plan.label}` : ''}</span></HoverTip>
+                      ]}><span>{c.authMode === 'cli' ? providerLabel('antigravity-cli') : providerLabel(c.provider)}{c.plan ? ` · ${c.plan.label}` : ''}</span></HoverTip>
                       <Show when={hasResetCredits(c)}>
                         <ResetCreditButton
                           credential={c}
@@ -184,7 +184,9 @@ export function LoginsSection() {
                   </td>
                   <td>{statusBadge(c, now())}</td>
                   <td>
-                    <NumberField value={c.priority} narrow onCommit={(v) => void act(() => window.api.setCredentialPriority(c.id, v))} />
+                    <Show when={c.authMode !== 'cli'} fallback={<span class="muted" title="CLI quota entry does not route traffic">—</span>}>
+                      <NumberField value={c.priority} narrow onCommit={(v) => void act(() => window.api.setCredentialPriority(c.id, v))} />
+                    </Show>
                   </td>
                   <td class="col-enabled">
                     <Toggle value={!c.disabled} label="Enabled" onChange={(on) => void act(() => window.api.setCredentialDisabled(c.id, !on))} />

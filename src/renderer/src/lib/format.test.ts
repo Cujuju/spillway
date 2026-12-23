@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appLocale, setHourCycle } from '@shared/timeFormat';
-import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, quotaPercent, timeAgo, tokPerSec, usd } from './format';
+import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, exactCount, quotaPercent, timeAgo, tokPerSec, usd } from './format';
 
 const H = 3_600_000;
 afterEach(() => setHourCycle(null));
@@ -24,6 +24,13 @@ describe('date labels', () => {
     expect(dayTime(NaN)).toBe('Invalid Date');
     expect(dayLabel('invalid')).toBe('Invalid Date');
   });
+});
+
+it.each(['h23', 'h12', null] as const)('preserves full localized counts with hour cycle %s', (cycle) => {
+  setHourCycle(cycle);
+  for (const value of [0, 1, 1234, 1234567890]) {
+    expect(exactCount(value)).toBe(value.toLocaleString(appLocale()));
+  }
 });
 
 describe('usd', () => {
@@ -86,10 +93,12 @@ describe('quotaPercent', () => {
 });
 
 describe('byteSize', () => {
-  it('reads small stores in KiB and larger ones in MiB and matches native formatting', () => {
+  it('reads stores in KiB, MiB or GiB and matches native formatting', () => {
     expect(byteSize(0)).toBe('0 KiB');
     expect(byteSize(1536)).toBe('1.5 KiB');
     expect(byteSize(100 * 1024 * 1024)).toBe('100 MiB');
+    const gib = 1024 ** 3;
+    expect(byteSize(2.5 * gib)).toBe('2.5 GiB');
     const bytes = 1_572_864;
     expect(byteSize(bytes)).toBe(`${(bytes / (1024 * 1024)).toLocaleString(appLocale(), { maximumFractionDigits: 1 })} MiB`);
   });

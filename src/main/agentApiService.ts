@@ -4,7 +4,7 @@ import type { AgentApiDiscovery } from '@shared/sessionUsage';
 import { activityLog } from './activityService';
 import { startAgentApi } from './agentApi';
 import { t3ThreadSessions } from './conversationNames';
-import { quotaContext } from './ipc';
+import { quotaContext } from './ipcActivity';
 import { appPaths } from './paths';
 import { writeFileAtomic } from './settingsStore';
 

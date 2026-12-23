@@ -1,0 +1,156 @@
+/*
+ * Companion layout rules for Dashboard provider bands: messages, status cells, hover actions,
+ * API-key strips, control bar, and container-query breakpoints.
+ */
+
+/* Spans the window columns: API keys and accounts without readings. */
+.band-msg {
+  grid-column: label / status;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+/* ── Status: badges and reset credits stack, one per line ── */
+.band-status {
+  grid-column: status;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+.band-limited {
+  white-space: nowrap;
+}
+/* ── Row controls: revealed on hover or focus. Single-line rows reserve room at the end; multi-line rows tuck them under the account. ── */
+.band-actions {
+  position: absolute;
+  top: 50%;
+  right: var(--spacing-1_5);
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-0_5);
+  padding: var(--spacing-0_5);
+  border-radius: var(--radius-btn);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.band-row:hover .band-actions,
+.band-row:focus-within .band-actions,
+.band-actions.busy {
+  opacity: 1;
+  pointer-events: auto;
+}
+.band-actions .icon-btn {
+  width: var(--band-btn-size);
+  height: var(--band-btn-size);
+}
+.band-actions .icon-btn[aria-pressed='true'] {
+  color: var(--color-accent-light);
+}
+.band-row.multi-line .band-acct {
+  grid-row: 1;
+}
+/* Zero height, so the buttons centre on the window line without making it taller. */
+.band-row.multi-line .band-actions {
+  position: static;
+  grid-column: acct;
+  grid-row: 2;
+  justify-self: start;
+  height: 0;
+  transform: none;
+  padding: 0;
+  background: none;
+}
+
+/* ── API-key strips ── */
+.band-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-1) var(--band-pad-x);
+  border: var(--border-width) solid var(--band-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-sheen), var(--band-wash), var(--glass-panel);
+  box-shadow: var(--glass-shadow);
+  color: var(--color-text-secondary);
+}
+.band-strip-prov {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1_5);
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.band-strip.active .band-strip-prov {
+  color: var(--color-accent-light);
+}
+.band-strip-label {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.band-strip-counts {
+  white-space: nowrap;
+}
+.band-strip .band-actions {
+  position: static;
+  transform: none;
+  padding: 0;
+  background: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ── Controls above the bands ── */
+.band-controls {
+  margin-bottom: var(--spacing-2_5);
+}
+.band-all.active {
+  background: var(--glass-sheen), var(--glass-active);
+  border-color: var(--color-nav-active-ring);
+}
+
+/* ── Wide: roomier columns, plans, emails and longer labels. Container queries take no variables. ── */
+@container bands (min-width: 1150px) {
+  .provider-bands {
+    --band-prov-max: 196px;
+    --band-acct-max: 170px;
+    --band-label-max: 140px;
+    --band-meter-min: 64px;
+    --band-pad-x: var(--spacing-3_5);
+    --band-row-pad-y: var(--spacing-2);
+    column-gap: var(--spacing-4_5);
+    font-size: var(--text-body);
+  }
+  .wide-only {
+    display: inline;
+  }
+  .band-plans {
+    display: inline;
+  }
+  .band-email {
+    display: block;
+  }
+}
+
+/* Wider desktop windows (≥1560px viewport): a roomier account column. */
+@container bands (min-width: 1320px) {
+  .provider-bands {
+    --band-acct-max: 184px;
+  }
+}

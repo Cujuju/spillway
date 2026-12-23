@@ -1,9 +1,5 @@
-import { spillwayNotice } from '@shared/notice';
-import { app } from 'electron';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import { EVENTS } from '@shared/ipc';
-import { notify } from './notifier';
 import { ClientDrift } from './clientDrift';
 import { applyClient, BACKUP_SUFFIX, CLIENT_IDS, clientConfigFiles, clientStatus } from './clientSetup';
 import { managedPolicyFile, managedPolicyStatus } from './managedPolicy';
@@ -11,19 +7,32 @@ import { appPaths } from './paths';
 import { proxy } from './proxySupervisor';
 import { proxyIdentity } from './proxyIdentity';
 import { getSettings, onSettingsChange } from './settingsStore';
-import { mainWindow } from './window';
 
 export const clientTarget = () => ({
   endpoint: proxy.getStatus().endpoint || `http://127.0.0.1:${getSettings().proxy.port}`,
   key: proxyIdentity().clientApiKeys[0]!,
 });
 
+export interface ClientDriftHooks {
+  onChanged?: () => void;
+  onWarn?: (id: string) => void;
+}
+
 let monitor: ClientDrift | undefined;
+let stopListeners: (() => void) | undefined;
 export const clientIntent = (id: string, applied: boolean): void => monitor?.setIntent(id, applied);
 export const clientMonitored = (id: string): boolean => monitor?.monitored(id) ?? false;
 export const checkClientDrift = (): void => monitor?.schedule();
 
-export function startClientDrift(): void {
+export function stopClientDrift(): void {
+  monitor?.stop();
+  monitor = undefined;
+  stopListeners?.();
+  stopListeners = undefined;
+}
+
+export function startClientDrift(hooks: ClientDriftHooks = {}): () => void {
+  stopClientDrift();
   const files = clientConfigFiles();
   const policy = managedPolicyFile();
   monitor = new ClientDrift({
@@ -42,19 +51,15 @@ export function startClientDrift(): void {
     ],
     mode: () => getSettings().proxy.clientDrift,
     targetKey: () => JSON.stringify(clientTarget()),
-    changed: () => mainWindow()?.webContents.send(EVENTS.onClientSetupChanged),
-    warn: (id) => {
-      const name = id === 'managed-policy' ? 'Claude Code managed policy' : id === 'claude' ? 'Claude Code' : 'Codex';
-      notify(spillwayNotice('clientDrift', { target: 'proxy', title: 'Client proxy settings changed',
-        body: `${name} is no longer configured for the current Spillway proxy. Open Proxy to review.`, short: `${name} changed` }));
-    },
+    changed: () => hooks.onChanged?.(),
+    warn: (id) => hooks.onWarn?.(id),
   });
   monitor.start();
   const unsubscribe = onSettingsChange(checkClientDrift);
   proxy.on('status', checkClientDrift);
-  app.once('will-quit', () => {
-    monitor?.stop();
+  stopListeners = () => {
     unsubscribe();
     proxy.off('status', checkClientDrift);
-  });
+  };
+  return stopClientDrift;
 }

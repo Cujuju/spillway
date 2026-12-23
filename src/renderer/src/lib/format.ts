@@ -86,6 +86,11 @@ export function tokPerSec(tps: number | null): string {
   return `${tps >= WHOLE_TOKENS_PER_SECOND_FROM ? Math.round(tps) : tps.toFixed(1)} tok/s`;
 }
 
+/** Full counts for table cells and tooltip descriptions, sharing the app locale formatter. */
+export function exactCount(value: number): string {
+  return numberFormat().format(value);
+}
+
 /** "1.2M", "34K", "980" for token counts. */
 export function compactNumber(v: number): string {
   return numberFormat({ notation: 'compact', maximumFractionDigits: 1 }).format(v);
@@ -93,8 +98,9 @@ export function compactNumber(v: number): string {
 
 const KIB = 1024;
 const MIB = KIB * KIB;
+const GIB = MIB * KIB;
 /** Stored sizes: KiB below a mebibyte, so small stores never read as 0 MiB. */
 export function byteSize(bytes: number): string {
-  const [value, unit] = bytes < MIB ? [bytes / KIB, 'KiB'] : [bytes / MIB, 'MiB'];
+  const [value, unit] = bytes < MIB ? [bytes / KIB, 'KiB'] : bytes < GIB ? [bytes / MIB, 'MiB'] : [bytes / GIB, 'GiB'];
   return `${numberFormat({ maximumFractionDigits: 1 }).format(value)} ${unit}`;
 }

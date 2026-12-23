@@ -56,20 +56,31 @@ export function CredentialActions(props: {
     });
   };
 
+  const isCLI = () => props.credential.authMode === 'cli';
+
   return (
     <>
-      <button class="btn ghost icon-btn" disabled={props.disabled} title="Models this account serves" onClick={() => setShowModels(true)}>
-        <ListTree size={ICON_PX} />
-      </button>
-      <button class="btn ghost icon-btn" disabled={props.disabled || busy()} title="Renew login token now" onClick={() => void renew()}>
-        <KeyRound size={ICON_PX} class={busy() ? 'spin' : undefined} />
-      </button>
-      <button class="btn ghost icon-btn" disabled={props.disabled} title="Sign in again (replaces this login's tokens)" onClick={() => props.onSignIn()}>
+      <Show when={!isCLI()}>
+        <button class="btn ghost icon-btn" disabled={props.disabled} title="Models this account serves" onClick={() => setShowModels(true)}>
+          <ListTree size={ICON_PX} />
+        </button>
+        <button class="btn ghost icon-btn" disabled={props.disabled || busy()} title="Renew login token now" onClick={() => void renew()}>
+          <KeyRound size={ICON_PX} class={busy() ? 'spin' : undefined} />
+        </button>
+      </Show>
+      <button
+        class="btn ghost icon-btn"
+        disabled={props.disabled}
+        title={isCLI() ? 'Sign in to Antigravity CLI again' : "Sign in again (replaces this login's tokens)"}
+        onClick={() => props.onSignIn()}
+      >
         <LogIn size={ICON_PX} />
       </button>
-      <button class="btn ghost icon-btn" disabled={props.disabled || busy()} title="Export login file" onClick={() => void exportFile()}>
-        <Download size={ICON_PX} />
-      </button>
+      <Show when={!isCLI()}>
+        <button class="btn ghost icon-btn" disabled={props.disabled || busy()} title="Export login file" onClick={() => void exportFile()}>
+          <Download size={ICON_PX} />
+        </button>
+      </Show>
       <Show when={showModels()}>
         <ModelsDialog credential={props.credential} onClose={() => setShowModels(false)} />
       </Show>

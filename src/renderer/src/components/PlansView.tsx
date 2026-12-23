@@ -1,3 +1,4 @@
+import { ActivityStat } from './ActivityStat';
 import '../styles/plans.css';
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import Gauge from 'lucide-solid/icons/gauge';
@@ -141,16 +142,6 @@ function AccountCells(props: { v: PlanValueRow; scale: number }) {
 
 const planName = (g: PlanValueGroup) => `${providerLabel(g.provider)} ${g.planLabel ?? '(plan not reported)'}`;
 
-function Stat(props: { label: string; value: string; sub: string; title?: string }) {
-  return (
-    <div class="stat-cell" title={props.title}>
-      <div class="stat-label">{props.label}</div>
-      <div class="stat-value">{props.value}</div>
-      <div class="stat-sub truncate">{props.sub}</div>
-    </div>
-  );
-}
-
 /** Activity → Plans compares each subscription account's measured API value with its price. */
 export function PlansView(props: { report: PlanValueReport | null | undefined; remotePending?: boolean; onRetry?: () => void }) {
   const monthName = (r: PlanValueReport) => new Date(r.month.from).toLocaleDateString(appLocale(), { month: 'long' });
@@ -213,13 +204,13 @@ export function PlansView(props: { report: PlanValueReport | null | undefined; r
             <Show when={showLinks() && (r().unmatched.length > 0 || savedAliasCount() > 0)}>
               <PlanAccountLinks unmatched={r().unmatched} sourceLabels={r().sourceLabels} accounts={subscriptionAccounts()} />
             </Show>
-            <div class="card stat-strip">
-              <Stat label="Usage source"
+            <div class="activity-stats">
+              <ActivityStat label="Usage source"
                 value={props.remotePending ? 'Syncing ClickHouse…' : sourceName[r().source]}
                 sub={`Matched spend · last ${QUOTA_HISTORY_DAYS} days`} />
-              <Stat label="Plans cost" value={r().total.priceUsd === null ? DASH : `${usd(r().total.priceUsd!, DOLLAR_DIGITS)}/mo`}
+              <ActivityStat label="Plans cost" value={r().total.priceUsd === null ? DASH : `${usd(r().total.priceUsd!, DOLLAR_DIGITS)}/mo`}
                 sub={r().total.unpriced ? `${plural(r().total.unpriced, 'account', 'accounts')} unpriced` : `Prices checked ${dayLabel(PLAN_PRICES_CHECKED)}`} />
-              <Stat label={`${monthName(r())} projected`} value={dollars(r().total.projectedMonthUsd)}
+              <ActivityStat label={`${monthName(r())} projected`} value={dollars(r().total.projectedMonthUsd)}
                 sub={`${usd(r().total.monthToDateUsd, DOLLAR_DIGITS)} so far · includes resets`} />
             </div>
 

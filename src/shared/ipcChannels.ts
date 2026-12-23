@@ -1,6 +1,9 @@
 import type { DesktopApi } from './ipc';
 
-/** invoke channels: name → method on DesktopApi. */
+/** Sync query each page's preload makes once: the instance generation its invokes are bound to (remoteSession.ts). */
+export const PAGE_GENERATION = 'remote:page-generation';
+
+/** invoke channels: name → method on DesktopApi. Every invoke carries the page generation before its arguments. */
 export const INVOKE = {
   mobileRetryTailcat: 'mobile:retry-tailcat',
   mobileAllowLanFirewall: 'mobile:allow-lan-firewall',
@@ -49,6 +52,9 @@ export const INVOKE = {
   clearHistory: 'usage:clear-history',
   activityStorageStatus: 'activity:storage-status',
   moveActivityStorage: 'activity:storage-move',
+  activityCompactionState: 'activity:compaction-state',
+  activityCompactionStatus: 'activity:compaction-status',
+  compactActivityStorage: 'activity:storage-compact',
   activityPage: 'activity:page',
   activityHistory: 'activity:history',
   activityDay: 'activity:day',
@@ -70,6 +76,7 @@ export const INVOKE = {
   oauthStart: 'oauth:start',
   oauthStatus: 'oauth:status',
   oauthCancel: 'oauth:cancel',
+  oauthSubmitCallback: 'oauth:submit-callback',
   setCredentialDisabled: 'cred:disabled',
   setCredentialNote: 'cred:note',
   setCredentialPriority: 'cred:priority',
@@ -98,6 +105,18 @@ export const INVOKE = {
   noticePreview: 'notice:preview',
   managementLockouts: 'mgmt:lockouts',
   resetManagementLockouts: 'mgmt:lockouts-reset',
+  remoteInstances: 'remote:list',
+  saveRemoteInstance: 'remote:save',
+  removeRemoteInstance: 'remote:remove',
+  testRemoteInstance: 'remote:test',
+  selectRemoteInstance: 'remote:select',
+  linkInstance: 'remote:link',
+  introduceInstances: 'remote:introduce',
+  acceptInvite: 'remote:accept-invite',
+  webAccess: 'web:access',
+  webInvite: 'web:invite',
+  rotateWebToken: 'web:rotate-token',
+  removeWebLink: 'web:remove-link',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;
 
 export const SEND = {
@@ -119,13 +138,16 @@ export const EVENTS = {
   onOpenProxy: 'app:open-proxy',
   onClientSetupChanged: 'clients:changed',
   onSettings: 'settings:changed',
+  onWebAccessChanged: 'web:access-changed',
   onActivity: 'activity:event',
   onActivityBuckets: 'activity:buckets',
   onActivityImport: 'activity:import',
   onArchiveMigration: 'archive:migration',
+  onActivityCompaction: 'activity:compaction',
   onCanaryChange: 'canary:change',
   onActivityReset: 'activity:reset',
   onPriceCatalog: 'prices:catalog-changed',
   onUpdateStatus: 'update:status-changed',
   onTaskbarDark: 'tray:taskbar-dark-changed',
+  onRemoteInstances: 'remote:changed',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;

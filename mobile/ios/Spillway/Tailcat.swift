@@ -56,6 +56,8 @@ enum Tailcat {
                         return payload.withCString { body in SpillwayTailcatActivity(handle, address, token, body) }
                     case .useResetCredit(let payload):
                         return payload.withCString { body in SpillwayTailcatResetCredit(handle, address, token, body) }
+                    case .linkSpillway(let payload):
+                        return payload.withCString { body in SpillwayTailcatLink(handle, address, token, body) }
                     }
                 }
             }

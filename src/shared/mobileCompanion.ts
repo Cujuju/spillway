@@ -19,6 +19,12 @@ export const MOBILE_INPUT_DEADLINE_MS = MOBILE_REQUEST_TIMEOUT_MS / 3;
 export const MOBILE_RESET_CREDIT_PATH = '/v1/reset-credit';
 export interface MobileResetCreditRequest { desktopId: string; accountId: string; grantId?: string }
 export type MobileResetCreditReply = { outcome: ResetCreditOutcome } | { error: string };
+export const MOBILE_LINK_PATH = '/v1/link';
+/** A sign-in link from the Spillway to add, for the desktop that receives it. */
+export interface MobileLinkRequest { link: string }
+/** `problems`: machines it couldn't be linked to; null while the desktop is still linking them. */
+export interface MobileLinkResult { label: string; problems: string[] | null }
+export type MobileLinkReply = MobileLinkResult | { error: string };
 export const MOBILE_RANGES = ['24h', '7d', '30d', '90d'] as const;
 export type MobileRange = (typeof MOBILE_RANGES)[number];
 export const MOBILE_DEFAULT_RANGE: MobileRange = '7d';
@@ -46,18 +52,15 @@ export interface MobileLan {
   hosts: string[];
 }
 
-type InterfaceAddress = { address: string; family: string | number; internal: boolean };
-// Link-local (RFC 3927) and shared CGNAT space (RFC 6598, Tailscale's range) aren't a phone's LAN route.
-const LINK_LOCAL = /^169\.254\./;
-const SHARED_ADDRESS_SPACE = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
-
-/** IPv4 addresses a phone on the same network may reach, from `os.networkInterfaces()`. */
-export function mobileLanHosts(interfaces: Record<string, readonly InterfaceAddress[] | undefined>): string[] {
-  const hosts = Object.values(interfaces).flatMap((entries) => entries ?? [])
-    .filter(({ address, family, internal }) => (family === 'IPv4' || family === 4) && !internal
-      && !LINK_LOCAL.test(address) && !SHARED_ADDRESS_SPACE.test(address))
-    .map(({ address }) => address);
-  return [...new Set(hosts)].slice(0, MOBILE_LAN_HOSTS_MAX);
+/** Validate the LAN host's IPv4 list before including it in a pairing code or snapshot. */
+export function mobileLanHosts(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  for (const host of value) {
+    if (typeof host !== 'string') return null;
+    const octets = host.split('.');
+    if (octets.length !== 4 || !octets.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)) return null;
+  }
+  return [...new Set(value)].slice(0, MOBILE_LAN_HOSTS_MAX);
 }
 
 export interface MobilePairingCode {

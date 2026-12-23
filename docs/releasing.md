@@ -36,6 +36,12 @@ A manual nightly builds main even when it has not changed; completed platform up
 
 An incomplete prerelease remains published with its existing assets when main advances; it is not retagged, deleted or filled from a different commit. A broken tagged commit therefore cannot block fixes on main. Nightly updaters skip releases missing their platform manifest or architecture and select the highest newer compatible signed version among the latest 30 releases. During publication, platforms can temporarily see different versions; once every platform uploads the replacement release, they converge on that version. Stable continues to use GitHub's latest stable release, and promotion still requires all platform manifests.
 
+## Weekly release candidate
+
+[Weekly release candidate](https://github.com/Cujuju/spillway/actions/workflows/release-candidate.yml) runs Mondays at 16:17 UTC or on manual dispatch. Open the run summary for the exact candidate, CI result, platform manifest status, open issues labeled `release-blocker`, and draft changelog since stable. Run `node scripts/releaseCandidate.mts` locally with current tags and an authenticated GitHub CLI for the same report.
+
+The report selects the highest complete nightly newer than stable among the last 30 releases. Use that exact version for two days, then enter its tag in **Run workflow** to recheck CI and blockers before promoting. The 48-hour timer starts at the last platform manifest upload. Elapsed time alone cannot verify real use or an upgrade from stable. The workflow has read-only permissions and never promotes a release.
+
 ## Stable releases
 
 Once a nightly has all three platform manifests, run `pnpm release promote <version>` from main at origin/main. It builds the fake-data demo screenshots, commits changed images on `release/screenshots-v<version>`, pushes that branch, opens a PR with auto-merge enabled, and only then promotes the existing nightly. A failed commit, push or PR creation stops promotion. Promotion doesn't wait for the PR to merge: the release tag stays on the nightly's commit. `--dry-run` skips the screenshot writes and publication.
@@ -46,4 +52,4 @@ macOS keeps both DMG and ZIP downloads for manual installation. ZIP archives pro
 
 For installer retries, choose **Run workflow → installers**, optionally naming a stable tag (otherwise the latest stable). This builds additional installers and uploads only missing assets; existing installers, update manifests and packs are preserved.
 
-For a local nightly, install and build the toolkit, build this platform's proxy, run `pnpm package`, then `pnpm release nightly` from a clean pushed commit with clean current siblings. Set `SPILLWAY_UPDATE_KEY` to the private key's path. Needs `gh` with write access; `--dry-run` previews publication commands.
+For a local nightly, install and build the toolkit, build this platform's proxy, and run `pnpm package` from a clean pushed commit with clean current siblings. Set `SPILLWAY_UPDATE_KEY` to the private key's path. On Linux, run `pnpm package:headless -- --require-proxy` to create the tarball and signed manifest. Then run `pnpm release nightly` with `gh` write access. Use `--dry-run` to preview publication commands.

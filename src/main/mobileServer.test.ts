@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileDesktopInfo, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
+import { MOBILE_LINK_PATH, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileDesktopInfo, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
 import { startMobileServer } from './mobileServer';
 
 const versionPattern = /^[0-9a-f]{64}$/;
@@ -158,6 +158,47 @@ describe('startMobileServer reset credits', () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'Pair with Spillway again.' });
     expect(spendReset).not.toHaveBeenCalled();
+  });
+});
+
+describe('startMobileServer linking', () => {
+  const link = vi.fn(async (url: string) => ({ label: url, problems: [] }));
+  let paired: string | null | false;
+  let server: Awaited<ReturnType<typeof startMobileServer>>;
+  const start = async (linker?: typeof link) => {
+    link.mockClear();
+    paired = 'phone';
+    server = await startMobileServer(0, { authorize: () => paired, confirm: async () => true }, overview, undefined, undefined, undefined, undefined, linker);
+  };
+  afterEach(() => server.close());
+  const post = async (body: string) => {
+    const response = await fetch(`${server.url}${MOBILE_LINK_PATH}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body });
+    return { status: response.status, reply: await response.json() as unknown };
+  };
+
+  it('links the Spillway whose sign-in link the phone sent, and reports a failure', async () => {
+    await start(link);
+    expect(await post('{"link":"http://box/#login=code"}')).toEqual({ status: 200, reply: { label: 'http://box/#login=code', problems: [] } });
+    link.mockRejectedValueOnce(new Error('This sign-in link expired or was already used'));
+    expect(await post('{"link":"x"}')).toEqual({ status: 200, reply: { error: 'This sign-in link expired or was already used' } });
+  });
+
+  it.each(['{', 'null', '{}', '{"link":1}'])('rejects invalid link body %s', async (body) => {
+    await start(link);
+    expect((await post(body)).status).toBe(400);
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('refuses unpaired phones, the shared key of older pairings, and headless', async () => {
+    await start(link);
+    paired = false;
+    expect((await post('{"link":"x"}')).status).toBe(401);
+    paired = null;
+    expect((await post('{"link":"x"}')).reply).toEqual({ error: 'Pair this iPhone again to link Spillways.' });
+    expect(link).not.toHaveBeenCalled();
+    await server.close();
+    await start();
+    expect((await post('{"link":"x"}')).reply).toEqual({ error: expect.stringContaining('headless') });
   });
 });
 

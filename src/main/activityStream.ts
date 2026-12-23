@@ -82,7 +82,12 @@ class ActivityStream extends EventEmitter {
       // A dropped stream may have missed events; the next poll catches usage up.
       if (signal.aborted || this.draining) return;
       this.scheduleUsageRefresh();
-      await new Promise((r) => setTimeout(r, RECONNECT_MS));
+      // Abortable: stop() awaits this loop, and a quit ends the stream before it sets draining.
+      await new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+        const timer = setTimeout(done, RECONNECT_MS);
+        signal.addEventListener('abort', done, { once: true });
+      });
     }
   }
 

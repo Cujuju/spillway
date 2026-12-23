@@ -3,13 +3,14 @@
  * `settingSources: []`. The folder needs administrator rights, so writes use an elevation prompt.
  */
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { CLAUDE_BASE_URL_VAR, CLAUDE_HEADERS_VAR, claudeKeyHeader } from '@shared/claudeEnv';
 import type { ClientSetupState, ManagedPolicyStatus } from '@shared/types';
 import type { ClientTarget } from './clientConfigText';
+import { hostRuntime } from './runtime';
 import { ELEVATION_DECLINED, psQuote, runWindowsElevated } from './windowsElevation';
 
 const run = promisify(execFile);
@@ -29,6 +30,7 @@ const JSON_INDENT = 2;
 const MAC_CANCELLED = '(-128)';
 /** Readable by every local user, as Claude Code requires; only the elevation can write it. */
 const UNIX_FILE_MODE = '644';
+const UNIX_FILE_MODE_OCTAL = 0o644;
 /** pkexec exits 126 when the authentication dialog is dismissed. */
 const PKEXEC_CANCELLED = 126;
 
@@ -81,7 +83,54 @@ export function unixElevatedScript(file: string, source: string | null): string 
     : `/bin/mkdir -p ${shQuote(path.posix.dirname(file))} && /bin/cp ${shQuote(source)} ${shQuote(file)} && /bin/chmod ${UNIX_FILE_MODE} ${shQuote(file)}`;
 }
 
+function canWriteDirectly(file: string): boolean {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return true;
+  let dir = path.posix.dirname(file);
+  while (dir !== path.posix.dirname(dir)) {
+    try {
+      accessSync(dir, constants.W_OK);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        dir = path.posix.dirname(dir);
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+function writePolicyDirectly(file: string, source: string | null): void {
+  if (source === null) {
+    rmSync(file, { force: true });
+    return;
+  }
+  mkdirSync(path.posix.dirname(file), { recursive: true });
+  copyFileSync(source, file);
+  chmodSync(file, UNIX_FILE_MODE_OCTAL);
+}
+
+async function elevatedHeadlessLinux(file: string, source: string | null): Promise<void> {
+  if (canWriteDirectly(file)) {
+    writePolicyDirectly(file, source);
+    return;
+  }
+  try {
+    await run('sudo', ['-n', '/bin/sh', '-c', unixElevatedScript(file, source)]);
+  } catch (err) {
+    const e = err as { stderr?: string };
+    const detail = e.stderr?.trim();
+    throw new Error(
+      `Headless Linux needs root permissions or passwordless sudo to update ${file}${detail ? `: ${detail}` : ''}`,
+    );
+  }
+}
+
 async function elevated(file: string, source: string | null): Promise<void> {
+  if (process.platform === 'linux' && !hostRuntime().capabilities.dialogs) {
+    return elevatedHeadlessLinux(file, source);
+  }
   try {
     if (process.platform === 'win32') {
       await runWindowsElevated(windowsElevatedScript(file, source));
@@ -108,8 +157,7 @@ const requireFile = () => {
 };
 
 /** Writes the policy for the current endpoint and key. The staged copy lives in a private temp folder. */
-export async function applyManagedPolicy(target: ClientTarget): Promise<void> {
-  const file = requireFile();
+export async function applyManagedPolicy(target: ClientTarget, file = requireFile()): Promise<void> {
   const staging = mkdtempSync(path.join(os.tmpdir(), 'spillway-policy-'));
   try {
     const source = path.join(staging, POLICY_FILE_NAME);

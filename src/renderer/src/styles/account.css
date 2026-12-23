@@ -1,17 +1,4 @@
-/* ── One account's quota panel (AccountPanel, PastWindows) and pickable account rows ── */
-.account-row.pickable {
-  cursor: pointer;
-}
-.account-row.pickable:hover {
-  background: var(--color-row-hover);
-}
-.account-row.selected,
-.account-row.selected:hover {
-  background: var(--color-accent-subtle);
-}
-.account-name > .icon-btn[aria-pressed='true'] {
-  color: var(--color-accent-light);
-}
+/* ── One account's quota panel (AccountPanel, PastWindows) ── */
 
 /* The picked account, beside the legend; the close button returns to the pool chart. */
 .account-focus {

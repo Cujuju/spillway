@@ -1,16 +1,19 @@
+import MessagesSquare from 'lucide-solid/icons/messages-square';
+import ArrowRightLeft from 'lucide-solid/icons/arrow-right-left';
+import GitBranch from 'lucide-solid/icons/git-branch';
+import Pause from 'lucide-solid/icons/pause';
+import Wrench from 'lucide-solid/icons/wrench';
 import '../styles/help.css';
 import { For, Show } from 'solid-js';
-import { SectionedPage, type NavGroup } from '../components/SectionedPage';
+import { SectionedPage, type NavGroup, type NavItem } from '../components/SectionedPage';
 import { persistedSignal } from '../lib/persisted';
 import { TRAY_NAME } from '../lib/platform';
 
-interface Topic {
-  id: string;
-  /** Short name in the section list. */
-  label: string;
+interface Topic extends NavItem<string> {
   title: string;
   /** The situation the topic answers. */
   when: string;
+  example: readonly [string, string, string];
   steps: string[];
   /** What happens to running conversations, limits and prompt caches. */
   notes: string[];
@@ -20,6 +23,8 @@ interface Topic {
 const ROUTING: [Topic, ...Topic[]] = [
   {
     id: 'new-conversations',
+    example: ['New conversation', 'Higher priority', 'Account B'],
+    icon: MessagesSquare,
     label: 'New conversations',
     title: 'Send new conversations to another account',
     when: 'Spend an account, for example before its 5-hour window resets, without moving conversations already running.',
@@ -36,6 +41,8 @@ const ROUTING: [Topic, ...Topic[]] = [
   },
   {
     id: 'all-traffic',
+    example: ['Use account', 'Account B', 'Automatic'],
+    icon: ArrowRightLeft,
     label: 'All traffic',
     title: 'Send everything to one account',
     when: 'Route all of a provider’s traffic to one account, including conversations already running.',
@@ -52,6 +59,8 @@ const ROUTING: [Topic, ...Topic[]] = [
   },
   {
     id: 'one-conversation',
+    example: ['Codex request', 'Move…', 'Other Codex account'],
+    icon: GitBranch,
     label: 'One conversation',
     title: 'Move one conversation',
     when: 'Move a single conversation to another account of the same provider.',
@@ -63,6 +72,8 @@ const ROUTING: [Topic, ...Topic[]] = [
   },
   {
     id: 'stop-account',
+    example: ['Account A', 'Enabled off', 'Next request moves'],
+    icon: Pause,
     label: 'Stop an account',
     title: 'Stop using an account',
     when: 'Take an account out of rotation without removing its login.',
@@ -74,6 +85,8 @@ const ROUTING: [Topic, ...Topic[]] = [
 const PROXY: Topic[] = [
   {
     id: 'unlock-tool',
+    example: ['Management lockouts', 'Reset', 'Tool can retry'],
+    icon: Wrench,
     label: 'Unlock a tool',
     title: 'Unlock an outside tool',
     when: 'A tool such as T3 Code’s usage hub can no longer reach the proxy’s management API.',
@@ -99,17 +112,35 @@ export function Help() {
   const topic = () => TOPICS.find((t) => t.id === topicId()) ?? FIRST_TOPIC;
   return (
     <SectionedPage nav={NAV} section={topic().id} onSelect={setTopicId}>
+      <p class="card card-wash help-when">{topic().when}</p>
       <section class="card help-topic">
-        <p class="help-when">{topic().when}</p>
+        <h2 class="card-title">Steps</h2>
         <ol class="help-steps">
           <For each={topic().steps}>{(s) => <li>{s}</li>}</For>
         </ol>
+        <div class="help-example">
+          <span class="section-label">Example</span>
+          <For each={topic().example}>{(term, i) => <>
+            <Show when={i() > 0}><span aria-hidden="true">→</span></Show>
+            <span classList={{ 'example-choice': i() === 1 }}>{term}</span>
+          </>}</For>
+        </div>
         <Show when={topic().notes.length}>
-          <ul class="help-notes">
-            <For each={topic().notes}>{(n) => <li>{n}</li>}</For>
-          </ul>
+          <aside class="help-impact">
+            <h2 class="section-label">What changes</h2>
+            <ul class="help-notes">
+              <For each={topic().notes}>{(n) => <li>{n}</li>}</For>
+            </ul>
+          </aside>
         </Show>
       </section>
+      <div class="help-related">
+        <For each={TOPICS.filter((_, i) => Math.abs(i - TOPICS.indexOf(topic())) === 1)}>
+          {(other) => <button class="btn ghost" type="button" onClick={() => setTopicId(other.id)}>
+            {TOPICS.indexOf(other) < TOPICS.indexOf(topic()) ? `← ${other.label}` : `${other.label} →`}
+          </button>}
+        </For>
+      </div>
     </SectionedPage>
   );
 }

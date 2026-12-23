@@ -1,24 +1,19 @@
 import CheckCircle2 from 'lucide-solid/icons/circle-check';
 import ExternalLink from 'lucide-solid/icons/external-link';
 import LoaderCircle from 'lucide-solid/icons/loader-circle';
-import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
-import type { Credential, OAuthStart } from '@shared/types';
+import { createMemo, createResource, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { remoteOAuthFlow, type Credential, type OAuthStart } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
+import { activeInstance } from '../lib/instances';
+import { createOAuthSession, type OAuthSessionStep } from '../lib/oauthSession';
 import { OAUTH_PROVIDERS } from '../lib/providers';
 import { CopyButton, Dialog, Notice, ProviderGlyph } from './ui';
 
-/** Matches the dashboard's own "is it done yet" cadence without hammering the proxy. */
-const POLL_MS = 1_500;
-/** The proxy expires OAuth sessions after 5 minutes; stop polling just after it would. */
-const SESSION_TIMEOUT_MS = 5 * 60_000 + 10_000;
 const ICON_PX = 16;
 
-type Step =
-  | { kind: 'pick' }
-  | { kind: 'starting'; provider: string }
-  | { kind: 'waiting'; provider: string; session: OAuthStart }
-  | { kind: 'done'; provider: string }
-  | { kind: 'error'; provider: string | null; message: string };
+type Step = { kind: 'pick' } | OAuthSessionStep;
+/** `accepted`: the proxy holds a pasted callback; another would overwrite it before the token exchange finishes. */
+type CallbackPhase = 'idle' | 'sending' | 'accepted';
 
 /** Provider picker → sign-in link → poll until saved. `target` skips the picker and signs that login in again. */
 export function AddAccountDialog(props: { target?: Credential; onClose: () => void }) {
@@ -33,70 +28,114 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
   });
   const providers = createMemo(() => [...OAUTH_PROVIDERS, ...(pluginProviders() ?? [])]);
   const labelOf = (id: string | null) => providers().find((p) => p.id === id)?.label ?? providerLabel(id ?? '');
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let deadline = 0;
+  const [callbackInput, setCallbackInput] = createSignal('');
+  const [callbackError, setCallbackError] = createSignal<string | null>(null);
+  const [callbackPhase, setCallbackPhase] = createSignal<CallbackPhase>('idle');
+  const callbackErrorId = createUniqueId();
+  /** The browser can't reach this proxy's localhost callback, so pasting is the usual way to finish. */
+  const signingInRemotely = () => !!window.api.isWeb || activeInstance() !== undefined;
+  /** A local user who picked "sign in with a code" for a browser on another computer. */
+  const [remoteChosen, setRemoteChosen] = createSignal(false);
+  const remote = () => signingInRemotely() || remoteChosen();
+  const signIn = createOAuthSession(
+    {
+      start: (target) => window.api.oauthStart(target),
+      status: (state) => window.api.oauthStatus(state),
+      cancel: (state) => window.api.oauthCancel(state),
+      submit: (state, input) => window.api.oauthSubmitCallback(state, input),
+    },
+    setStep,
+  );
+  onCleanup(signIn.dispose);
 
-  const stopPolling = () => {
-    if (timer) clearInterval(timer);
-    timer = undefined;
-  };
-  const cancelSession = () => {
-    const s = step();
-    stopPolling();
-    if (s.kind === 'waiting') void window.api.oauthCancel(s.session.state).catch(() => undefined);
-  };
-  onCleanup(cancelSession);
-
-  const poll = async (provider: string, session: OAuthStart) => {
-    if (Date.now() > deadline) {
-      cancelSession();
-      setStep({ kind: 'error', provider, message: 'Sign-in timed out. Start again when ready.' });
-      return;
-    }
+  /** Bumped per sign-in, so a paste from a replaced one leaves the new form alone. */
+  let formRun = 0;
+  /** A failed paste keeps the session polling so a typo can be fixed and retried. */
+  const submitCallback = async () => {
+    if (callbackPhase() !== 'idle') return;
+    const run = formRun;
+    setCallbackPhase('sending');
+    setCallbackError(null);
     try {
-      const r = await window.api.oauthStatus(session.state);
-      if (step().kind !== 'waiting') return;
-      if (r.status === 'ok') {
-        stopPolling();
-        setStep({ kind: 'done', provider });
-      } else if (r.status === 'error') {
-        stopPolling();
-        setStep({ kind: 'error', provider, message: r.error });
-      }
+      const applied = await signIn.submit(callbackInput());
+      if (run !== formRun) return;
+      setCallbackPhase(applied ? 'accepted' : 'idle');
+      if (applied) setCallbackInput('');
     } catch (e) {
-      stopPolling();
-      setStep({ kind: 'error', provider, message: (e as Error).message });
+      if (run !== formRun) return;
+      setCallbackPhase('idle');
+      setCallbackError((e as Error).message);
     }
   };
 
-  const start = async (provider: string) => {
-    setStep({ kind: 'starting', provider });
-    try {
-      const target = props.target;
-      const session = await window.api.oauthStart(target ? { credentialId: target.id } : { provider });
-      setStep({ kind: 'waiting', provider, session });
-      deadline = Date.now() + SESSION_TIMEOUT_MS;
-      timer = setInterval(() => void poll(provider, session), POLL_MS);
-    } catch (e) {
-      setStep({ kind: 'error', provider, message: (e as Error).message });
-    }
+  const start = (provider: string) => {
+    formRun++;
+    setCallbackPhase('idle');
+    setCallbackInput('');
+    setCallbackError(null);
+    void signIn.start({ provider, credentialId: props.target?.id, remote: remote() });
+  };
+
+  /** Restarts the sign-in in the provider's mode that needs no localhost redirect. */
+  const switchToRemote = (provider: string) => {
+    setRemoteChosen(true);
+    start(provider);
   };
 
   const restart = () => {
     const target = props.target;
-    if (target) void start(target.provider);
+    if (target) start(target.authMode === 'cli' ? 'antigravity-cli' : target.provider);
     else setStep({ kind: 'pick' });
   };
   onMount(() => { if (props.target) restart(); });
 
   const close = () => {
-    cancelSession();
+    signIn.abandon();
     props.onClose();
   };
+  /** A redirect or pasted-code sign-in; the device flow has its own view. */
   const waiting = () => {
     const s = step();
-    return s.kind === 'waiting' ? s : null;
+    return s.kind === 'waiting' && s.session.flow !== 'device' ? s : null;
   };
+  const deviceWaiting = () => {
+    const s = step();
+    return s.kind === 'waiting' && s.session.flow === 'device' ? { provider: s.provider, session: s.session } : null;
+  };
+
+  const manualCallback = (w: { provider: string; session: OAuthStart }) => (
+    <form class="oauth-callback" onSubmit={(e) => { e.preventDefault(); void submitCallback(); }}>
+      <Show
+        when={w.session.flow === 'code'}
+        fallback={
+          <p class="secondary">
+            Signing in from another computer? When the browser finishes, it lands on a page that may not load, or shows a code. Copy that page's
+            address, or the code, and paste it here.
+          </p>
+        }
+      >
+        <p class="secondary">After you sign in, {labelOf(w.provider)} shows an authorization code or callback URL. Copy it and paste it here.</p>
+      </Show>
+      <div class="row">
+        <input
+          class="input wide"
+          aria-label={w.session.flow === 'code' ? 'Sign-in code or callback URL' : 'Redirected address or code'}
+          placeholder={w.session.flow === 'code' ? 'Paste the code or callback URL' : 'http://localhost:…/callback?code=… or code'}
+          autocomplete="off"
+          spellcheck={false}
+          aria-invalid={callbackError() !== null}
+          aria-describedby={callbackError() === null ? undefined : callbackErrorId}
+          readOnly={callbackPhase() !== 'idle'}
+          value={callbackInput()}
+          onInput={(e) => setCallbackInput(e.currentTarget.value)}
+        />
+        <button type="submit" class="btn primary" disabled={callbackPhase() !== 'idle' || !callbackInput().trim()}>
+          {callbackPhase() === 'accepted' ? 'Sent' : 'Complete sign-in'}
+        </button>
+      </div>
+      <Show when={callbackError()}>{(message) => <Notice tone="error" id={callbackErrorId} role="alert">{message()}</Notice>}</Show>
+    </form>
+  );
 
   return (
     <Dialog
@@ -123,7 +162,7 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
           <div class="provider-grid">
             <For each={providers()}>
               {(p) => (
-                <button class="provider-card" onClick={() => void start(p.id)}>
+                <button class="provider-card" onClick={() => start(p.id)}>
                   <ProviderGlyph provider={p.id} size="lg" />
                   <span>
                     <strong>{p.label}</strong>
@@ -139,6 +178,31 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
             <LoaderCircle size={ICON_PX} class="spin" /> Starting {labelOf((step() as { provider: string }).provider)} sign-in…
           </div>
         </Match>
+        <Match when={deviceWaiting()}>
+          {(w) => (
+            <>
+              <p>
+                Open the {labelOf(w().provider)} verification page on any device
+                <Show when={w().session.userCode}> and enter this code</Show>
+                <Show when={props.target}>{(t) => <>, then sign in as <strong>{t().email ?? t().label}</strong></>}</Show>. Nothing to paste back:
+                this window finishes on its own.
+              </p>
+              <Show when={w().session.userCode}>
+                {(code) => <div class="device-code" aria-label="Device code">{code()}</div>}
+              </Show>
+              <div class="row">
+                <Show when={w().session.userCode}>{(code) => <CopyButton value={code()} what="code" label="Copy code" />}</Show>
+                <CopyButton value={w().session.url} what="link" label="Copy link" />
+                <button class="btn primary" onClick={() => void window.api.openExternal(w().session.url)}>
+                  <ExternalLink size={14} /> Open verification page
+                </button>
+              </div>
+              <div class="oauth-wait">
+                <LoaderCircle size={ICON_PX} class="spin" /> Waiting for you to approve the sign-in at {labelOf(w().provider)}…
+              </div>
+            </>
+          )}
+        </Match>
         <Match when={waiting()}>
           {(w) => (
             <>
@@ -153,8 +217,18 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
               >
                 {(t) => (
                   <p>
-                    Open the {labelOf(w().provider)} sign-in link and sign in as <strong>{t().email ?? t().label}</strong>. The proxy replaces this login's
-                    tokens and keeps its settings; another account is refused. If your browser is signed in to a different account, use a private window.
+                    <Show
+                      when={t().authMode === 'cli'}
+                      fallback={
+                        <>
+                          Open the {labelOf(w().provider)} sign-in link and sign in as <strong>{t().email ?? t().label}</strong>. The proxy replaces this login's
+                          tokens and keeps its settings; another account is refused. If your browser is signed in to a different account, use a private window.
+                        </>
+                      }
+                    >
+                      Open the {labelOf(w().provider)} sign-in link and sign in as <strong>{t().email ?? t().label}</strong>. This refreshes the official{' '}
+                      <code>agy</code> CLI login used for Antigravity quota lookups.
+                    </Show>
                   </p>
                 )}
               </Show>
@@ -167,6 +241,22 @@ export function AddAccountDialog(props: { target?: Credential; onClose: () => vo
               <div class="oauth-wait">
                 <LoaderCircle size={ICON_PX} class="spin" /> Waiting for you to finish signing in to {labelOf(w().provider)}…
               </div>
+              <Show
+                when={remote() || w().session.flow === 'code'}
+                fallback={
+                  <details class="inspect-details">
+                    <summary>Signing in on another computer?</summary>
+                    <Show when={remoteOAuthFlow(w().provider)}>
+                      <button class="btn" onClick={() => switchToRemote(w().provider)}>
+                        Sign in with a code instead
+                      </button>
+                    </Show>
+                    {manualCallback(w())}
+                  </details>
+                }
+              >
+                {manualCallback(w())}
+              </Show>
             </>
           )}
         </Match>

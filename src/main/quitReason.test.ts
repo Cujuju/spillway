@@ -5,6 +5,7 @@ import type { QuitReasonAddon } from './quitReason';
 const settings = vi.hoisted(() => ({ confirmQuit: true }));
 vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/repo', focus: vi.fn(), quit: vi.fn() }, dialog: {} }));
 vi.mock('./settingsStore', () => ({ getSettings: () => ({ general: settings }) }));
+vi.mock('./window', () => ({ isQuitting: () => false }));
 
 const realPlatform = process.platform;
 const setPlatform = (value: string) => Object.defineProperty(process, 'platform', { value });

@@ -18,6 +18,10 @@
 .card-wash {
   background-image: var(--wash-gradient);
 }
+.card.card-wash, .connection-fields .chip.card-wash {
+  --card-wash-hue: var(--color-series-1);
+  background: var(--glass-sheen), var(--wash-gradient), var(--glass-panel);
+}
 .card-title {
   font-size: var(--text-header);
   font-weight: 600;
@@ -131,7 +135,8 @@
   --dialog-gap: var(--card-gap);
   align-self: start;
   /* Widest a dialog grows, and the window margin it keeps across and down. */
-  --dialog-max-width: 560px;
+  --dialog-standard-width: 560px;
+  --dialog-max-width: var(--dialog-standard-width);
   --dialog-clearance-x: var(--spacing-6);
   --dialog-clearance-y: 48px;
   width: min(var(--dialog-max-width), calc(100vw - 2 * var(--dialog-clearance-x)));
@@ -206,13 +211,13 @@
 }
 
 
-.dialog.mobile-pairing-dialog {
-  --pairing-qr-width: 320px;
-  --dialog-max-width: calc(var(--pairing-qr-width) + 2 * (var(--page-pad) + var(--border-width)));
+.dialog.qr-dialog {
+  --qr-width: 320px;
+  --dialog-max-width: calc(var(--qr-width) + 2 * (var(--page-pad) + var(--border-width)));
 }
 
-.mobile-pairing-qr {
+.qr-image {
   display: block;
-  width: min(var(--pairing-qr-width), 100%);
+  width: min(var(--qr-width), 100%);
   margin: var(--spacing-3) auto 0;
 }

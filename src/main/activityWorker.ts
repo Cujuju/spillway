@@ -1,14 +1,50 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
+import { compactIfRequested } from './activityCompaction';
+import { bucketKey } from '@shared/activityCounts';
+import type { ActivityBucket } from '@shared/types';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
 import { startTitleExport } from './titleExport';
 import type { ActivityMethods, AppendBatchResult, EvalMethods, Request, WorkerConfig } from './activityProtocol';
 const port = parentPort!;
-installCatalogPrices((workerData as WorkerConfig).catalogPrices);
-const log = new ActivityLog(workerData as WorkerConfig, (value) => port.postMessage({ event: 'migration', value }));
-const reset = () => port.postMessage({ event: 'reset' });
+const config = workerData as WorkerConfig;
+installCatalogPrices(config.catalogPrices);
+const outcome = compactIfRequested(config.activityDb, config.databaseKey, {
+  started: (total) => port.postMessage({ event: 'compaction', value: { state: 'compacting', done: 0, total } }),
+});
+if (outcome) {
+  port.postMessage({ event: 'compaction', value: outcome });
+  if (outcome.state === 'failed') console.error('[activity] compaction failed:', outcome.error);
+}
+const log = new ActivityLog(config, (value) => port.postMessage({ event: 'migration', value }));
+// Cap live chart renders at four per second while acknowledging each write immediately.
+const BUCKET_PUBLISH_MS = 250;
+const pendingBuckets = new Map<string, ActivityBucket>();
+let bucketTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingWatermark = 0;
+
+function discardBuckets(): void {
+  clearTimeout(bucketTimer);
+  bucketTimer = undefined;
+  pendingBuckets.clear();
+}
+
+function queueBuckets(): void {
+  // Each row replaces the full bucket. A snapshot can skip the batch only if it covers the last write.
+  for (const bucket of log.lastAppendBuckets) pendingBuckets.set(bucketKey(bucket), bucket);
+  pendingWatermark = log.lastAppendWatermark;
+  bucketTimer ??= setTimeout(() => {
+    port.postMessage({ event: 'buckets', value: { watermark: pendingWatermark, buckets: [...pendingBuckets.values()] } });
+    discardBuckets();
+  }, BUCKET_PUBLISH_MS);
+}
+
+const reset = () => {
+  discardBuckets();
+  port.postMessage({ event: 'reset' });
+};
 void log.prune();
 try { log.archiveExportReset(); }
 catch (error) { log.archiveExportStartupError(`Portable export startup cleanup failed: ${String(error)}`); }
@@ -75,7 +111,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
     try { log.archiveObserve(e); }
     finally {
       if (revision !== log.revision) reset();
-      else if (stored && log.lastAppendBuckets.length) port.postMessage({ event: 'buckets', value: { watermark: log.lastAppendWatermark, buckets: log.lastAppendBuckets } });
+      else if (stored && log.lastAppendBuckets.length) queueBuckets();
     }
     return stored;
   },
@@ -93,6 +129,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   planWindows: (quota) => log.planWindows(quota), sessionUsage: (q, quota) => log.sessionUsage(q, quota), waste: (q) => log.waste(q),
   buckets: (days) => log.buckets(days), bucketSnapshot: (...args) => log.bucketSnapshot(...args), coverage: () => log.coverage(),
   activityOlderBoundaries: () => log.activityOlderBoundaries(),
+  databaseSpace: () => log.databaseSpace(),
   clear: async () => { await stop(); log.clear(); reset(); stop = startSync(); },
   // Never awaited: the queue would hold every queued call until the bounded prune steps finish (#552).
   prune: () => { const revision = log.revision; void log.prune(); if (revision !== log.revision) reset(); },
@@ -114,6 +151,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   traceQuery: (q) => log.traceQuery(q), traceAttempts: (q) => log.traceAttempts(q),
   close: async () => {
     closing = true;
+    discardBuckets();
     clearImmediate(startupMaintenance);
     clearInterval(archiveMaintenance);
     await titles.stop();

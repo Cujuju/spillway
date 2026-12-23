@@ -43,6 +43,7 @@ import { emptyDecodeCounts, localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST, type ActivityScope } from '@shared/activityScope';
 import type { ActivityBucket, ActivityBucketSnapshot, ActivityDaySummary, ActivityDayTotal, ActivityEvent, ActivityPage, ActivityPageQuery, ProxyCoverage, StoredActivityEvent } from '@shared/types';
 import { durableTransaction, importLegacyFiles, openActivityDb, openKeyed, type Db } from './activityDb';
+import { databaseSpace, type DatabaseSpace } from './activityCompaction';
 import { rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { toStored, type RequestRow } from './activityRequestRow';
 import { proxyCoverage, requestDay, requestDays, requestDaySummaries, requestPage } from './activityRequestReads';
@@ -123,6 +124,7 @@ export class ActivityLog {
   archivePruneBackground(force = false): Promise<void> { return this.archive.requestPrune(undefined, force); }
   /** Reclaims existing freelist pages in bounded yielding steps. */
   vacuumFreelist(): Promise<void> { return requestVacuum(this.db); }
+  databaseSpace(): DatabaseSpace { return databaseSpace(this.db); }
   archiveStatus() { this.archive.pruneBounded(); return { ...this.archive.status(), exportWarning: this.archiveExportWarning() }; }
   /** Capture polling's read; pruning is throttled to once per interval. */
   archiveSyncState() { this.archive.pruneBounded(); return this.archive.syncState(); }

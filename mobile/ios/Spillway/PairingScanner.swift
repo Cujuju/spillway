@@ -5,8 +5,10 @@ import VisionKit
 final class PairingScanner: NSObject, DataScannerViewControllerDelegate {
     private var result: CheckedContinuation<String?, Error>?
     private weak var scanner: DataScannerViewController?
+    private var accepts: (String) -> Bool = { _ in false }
 
-    func scan(from controller: UIViewController) async throws -> String? {
+    /// The first QR code `accepts` allows; nil when cancelled.
+    func scan(from controller: UIViewController, title: String, accepts: @escaping (String) -> Bool) async throws -> String? {
         guard DataScannerViewController.isSupported else { throw CompanionError.cameraUnavailable }
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
         guard allowed else { throw CompanionError.cameraDenied }
@@ -15,7 +17,8 @@ final class PairingScanner: NSObject, DataScannerViewControllerDelegate {
         }
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
         scanner.delegate = self
-        scanner.title = "Scan pairing QR code"
+        scanner.title = title
+        self.accepts = accepts
         scanner.navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .cancel, target: self, action: #selector(cancel)
         )
@@ -34,7 +37,7 @@ final class PairingScanner: NSObject, DataScannerViewControllerDelegate {
     func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
         for item in addedItems {
             if case let .barcode(barcode) = item, let code = barcode.payloadStringValue,
-               (try? Pairing.parse(code)) != nil {
+               accepts(code) {
                 finish(.success(code))
                 return
             }

@@ -3,6 +3,7 @@ import Security
 
 enum CompanionError: LocalizedError {
     case invalidCode, expiredCode, notPaired, rejected, unavailable, keychain, cameraUnavailable, cameraDenied, listChanged
+    case invalidLink, linkTimedOut, desktopOutdated, ownerUnconfirmed
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +16,10 @@ enum CompanionError: LocalizedError {
         case .cameraDenied: "Allow camera access in iPhone Settings, or paste a pairing code."
         case .keychain: "The iPhone couldn’t access the stored pairing."
         case .listChanged: "The desktop list changed. Try again."
+        case .invalidLink: "This isn’t a sign-in link. Get one from Settings → Instances on the other Spillway."
+        case .linkTimedOut: "That desktop took too long to answer. Check its Settings → Instances before trying again."
+        case .desktopOutdated: "Update Spillway on that desktop to link others from iPhone."
+        case .ownerUnconfirmed: "Linking needs Face ID, Touch ID or your iPhone passcode."
         }
     }
 }
@@ -25,6 +30,7 @@ enum CompanionRequest: Sendable {
     case confirm
     case registerActivity(String)
     case useResetCredit(String)
+    case linkSpillway(String)
 
     var path: String {
         switch self {
@@ -33,12 +39,13 @@ enum CompanionRequest: Sendable {
         case .confirm: "/v1/pairing/confirm"
         case .registerActivity: "/v1/live-activity"
         case .useResetCredit: "/v1/reset-credit"
+        case .linkSpillway: "/v1/link"
         }
     }
 
     var method: String {
         switch self {
-        case .confirm, .registerActivity, .useResetCredit: "POST"
+        case .confirm, .registerActivity, .useResetCredit, .linkSpillway: "POST"
         case .overview, .ui: "GET"
         }
     }
@@ -51,7 +58,21 @@ enum CompanionRequest: Sendable {
         case .confirm: ("confirm", invitation ?? "")
         case .registerActivity(let payload): ("activity", payload)
         case .useResetCredit(let payload): ("reset-credit", payload)
+        case .linkSpillway(let payload): ("link", payload)
         }
+    }
+}
+
+/// A one-time sign-in link another Spillway showed (`webLoginUrl` in src/shared/webAccess.ts). The desktop validates the code.
+struct SignInLink: Encodable {
+    private static let fragmentPrefix = "login="
+    let link: String
+
+    init?(_ input: String) {
+        let link = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: link), url.scheme == "http" || url.scheme == "https", url.host?.isEmpty == false,
+              let fragment = url.fragment, fragment.hasPrefix(Self.fragmentPrefix), fragment != Self.fragmentPrefix else { return nil }
+        self.link = link
     }
 }
 

@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { app } from 'electron';
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, renameSync, type FSWatcher, type WriteStream } from 'node:fs';
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, renameSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
 import type { LogLine, ProxyStatus } from '@shared/types';
 import { activityStorage, appPaths, resolveProxyExecutable } from './paths';
+import { hostRuntime } from './runtime';
 import { captureJournalKey, newSupervisorPassword, portInUse, SUPERVISOR_PASSWORD_ENV, watchUserConfig } from './proxyLaunch';
 import { ProxyConfigApplication } from './proxyConfigApplication';
 import { computeStartupEnvHash, consumeProxyHandoff, DEV_HANDOFF_GRACE_MS, HANDOFF_GRACE_MS, writeProxyHandoff, type ConsumedProxyHandoff } from './proxyHandoff';
@@ -35,7 +35,7 @@ const exitsWithin = (exited: Promise<void>, ms: number) => Promise.race([exited.
 
 /** Launch switch: use the proxy already at this endpoint (e.g. `scripts/demo`). The app never starts or stops it; it authenticates with the stable management key. */
 const ATTACH_SWITCH = 'proxy-endpoint';
-const attachEndpoint = app.commandLine.getSwitchValue(ATTACH_SWITCH) || null;
+const attachEndpoint = () => hostRuntime().cliSwitch(ATTACH_SWITCH);
 
 type StartOptions = { throwOnConfigError?: boolean };
 export type HandoffDrainCallback = () => Promise<{ drained: boolean; lastEventId: string | null }>;
@@ -59,7 +59,7 @@ class ProxySupervisor extends EventEmitter {
   private readonly stdoutTailer = new ProxyLogTailer();
   private readonly stderrTailer = new ProxyLogTailer();
   private appLogFile: WriteStream | null = null;
-  private userConfigWatcher: FSWatcher | null = null;
+  private userConfigWatcher: (() => void) | null = null;
   private readonly configApplication = new ProxyConfigApplication({
     isLive: () => this.attached || ((this.live !== null || this.spawning !== null) && !this.stopping && !this.handingOff),
     getInstance: () => this.live ?? this.spawning,
@@ -91,7 +91,7 @@ class ProxySupervisor extends EventEmitter {
 
   /** True when the proxy was started elsewhere (`--proxy-endpoint`): the app never stops it, so its event stream doesn't end on quit. */
   get attached(): boolean {
-    return attachEndpoint !== null;
+    return attachEndpoint() !== null;
   }
 
   getStatus(): ProxyStatus {
@@ -152,7 +152,8 @@ class ProxySupervisor extends EventEmitter {
 
   async start({ throwOnConfigError }: StartOptions = {}): Promise<void> {
     this.cancelRestart();
-    if (attachEndpoint) return this.attach(attachEndpoint);
+    const externalEndpoint = attachEndpoint();
+    if (externalEndpoint) return this.attach(externalEndpoint);
     if (this.live || this.spawning) return;
     const settings = getSettings();
     const exe = resolveProxyExecutable(settings.proxy.executablePath);
@@ -470,7 +471,7 @@ class ProxySupervisor extends EventEmitter {
     const live = this.live;
     if (!live || this.status.state !== 'running') return { handedOff: false, drained: false };
 
-    const graceMs = app.isPackaged ? HANDOFF_GRACE_MS : DEV_HANDOFF_GRACE_MS;
+    const graceMs = hostRuntime().isPackaged() ? HANDOFF_GRACE_MS : DEV_HANDOFF_GRACE_MS;
     let lease: { handoffToken: string; graceMs: number; expiresAt: string };
     try {
       lease = await management.handoff(graceMs);

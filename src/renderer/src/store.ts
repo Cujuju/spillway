@@ -1,4 +1,4 @@
-import type { ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
+import type { ActivityCompactionState, ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import { createComputed, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
@@ -24,7 +24,7 @@ export { storeStartup };
 
 export const [page, setPage] = persistedSignal<Page>('page', 'dashboard', PAGES);
 
-const SETTINGS_SECTIONS = ['general', 'appearance', 'notifications', 'startup', 'mobile', 'proxy', 'windowStart', 'dashboard', 'updates', 'capture', 'storage', 'clickhouse', 'planPrices', 'about'] as const;
+const SETTINGS_SECTIONS = ['general', 'appearance', 'notifications', 'startup', 'mobile', 'proxy', 'windowStart', 'dashboard', 'updates', 'capture', 'storage', 'clickhouse', 'planPrices', 'instances', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 /** Retired section ids still in saved state, mapped to the section that now holds their settings. */
 const RETIRED_SECTIONS = { advanced: 'storage', window: 'general', trayIcons: 'general' } as const satisfies Record<string, SettingsSection>;
@@ -71,6 +71,9 @@ export { logs };
 export const [activityImport, setActivityImport] = createSignal<ActivityImportState>({ state: 'idle', filesDone: 0, filesTotal: 0, recordsImported: 0, error: null });
 /** One-time re-encoding of recorded bodies; the Activity worker answers nothing else meanwhile. */
 export const [archiveMigration, setArchiveMigration] = createSignal<ArchiveMigrationState>({ state: 'idle', done: 0, total: 0 });
+export const [activityCompaction, setActivityCompaction] = createSignal<ActivityCompactionState>({
+  state: 'idle', done: 0, total: 0, beforeBytes: 0, afterBytes: 0, message: null,
+});
 export const [maximized, setMaximized] = createSignal(false);
 export const [taskbarDark, setTaskbarDark] = createSignal(true);
 export const [priceCatalogInfo, setPriceCatalogInfo] = createSignal<PriceCatalogInfo>({ fetchedAt: null, models: 0 });
@@ -193,6 +196,7 @@ function onVisibilityChange(): void {
 let receivedCatalogEvent = false;
 let receivedImportEvent = false;
 let receivedMigrationEvent = false;
+let receivedCompactionEvent = false;
 let reloadActivity: (() => void) | undefined;
 
 function reportStartupError(err: unknown): void {
@@ -202,7 +206,7 @@ function reportStartupError(err: unknown): void {
 
 export async function initStore(): Promise<void> {
   setStoreStartup({ status: 'loading' });
-  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = false;
+  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
   reloadActivity = undefined;
   try {
     // Main can send navigation events before the startup reads finish.
@@ -214,6 +218,7 @@ export async function initStore(): Promise<void> {
     api.onPriceCatalog((state) => { receivedCatalogEvent = true; applyPriceCatalog(state); reloadActivity?.(); });
     api.onActivityImport((state) => { receivedImportEvent = true; setActivityImport(state); });
     api.onArchiveMigration((state) => { receivedMigrationEvent = true; setArchiveMigration(state); });
+    api.onActivityCompaction((state) => { receivedCompactionEvent = true; setActivityCompaction(state); });
     await runStartup();
   } catch (err) {
     reportStartupError(err);
@@ -227,13 +232,16 @@ export async function retryStartup(): Promise<void> {
 }
 
 async function runStartup(): Promise<void> {
-  const [initialImport, initialMigration, initialCatalog] = await Promise.all([api.activityImportState(), api.archiveMigrationState(), api.priceCatalog()]);
+  const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
+    api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
+  ]);
   const [s, latest, status, hist, summaries, spans, logLines, dark] = await Promise.all([
     api.getSettings(), api.usageLatest(), api.proxyStatus(), api.usageHistory(), api.usageWindowSummaries(), api.usageObservedSpans(), api.proxyLogs(), api.taskbarDark(),
   ]);
   if (!receivedCatalogEvent) applyPriceCatalog(initialCatalog);
   if (!receivedImportEvent) setActivityImport(initialImport);
   if (!receivedMigrationEvent) setArchiveMigration(initialMigration);
+  if (!receivedCompactionEvent) setActivityCompaction(initialCompaction);
   setTaskbarDark(dark);
   setSettingsSignal(s);
   setSnapshot(latest.snapshot);

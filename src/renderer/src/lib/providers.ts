@@ -2,7 +2,8 @@
 export const OAUTH_PROVIDERS = [
   { id: 'claude', label: 'Claude', hint: 'Claude Pro / Max subscription' },
   { id: 'codex', label: 'Codex', hint: 'ChatGPT Plus / Pro subscription' },
-  { id: 'antigravity', label: 'Antigravity', hint: 'Google account' },
+  { id: 'antigravity-cli', label: 'Antigravity (CLI)', hint: 'Quota via official agy CLI' },
+  { id: 'antigravity', label: 'Antigravity (OAuth)', hint: 'Direct API (requires antigravity.direct-api)' },
   { id: 'xai', label: 'xAI', hint: 'Grok subscription' },
   { id: 'kimi', label: 'Kimi', hint: 'kimi.com account' },
   { id: 'kimi-ai', label: 'Kimi.ai', hint: 'kimi.ai account' },
@@ -29,7 +30,7 @@ const LOGO_URLS: Record<string, string> = { antigravity: antigravityUrl };
 /** lobe-icons suffix every gradient/mask id with this (a React useId artifact). */
 const LOGO_ID_SUFFIX = '_R_0_';
 
-const brandOf = (provider: string) => provider === 'gemini-cli' ? 'gemini' : provider;
+const brandOf = (provider: string) => provider === 'gemini-cli' ? 'gemini' : provider === 'antigravity-cli' ? 'antigravity' : provider;
 
 /** The provider's logo with ids made unique per instance, or undefined when there is none. */
 export function providerLogo(provider: string, instanceId: string): string | undefined {

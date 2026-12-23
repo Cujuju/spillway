@@ -21,11 +21,11 @@ export interface AccountSpec {
   /** A config-file API key: written to config.user.yaml; the proxy lists it masked. */
   apiKey?: { family: string; key: string; masked: string };
 }
-/** Costs put a busy work day at roughly half a 5-hour window and a week near three quarters; `scale` sizes the plan. */
-const claudeWindows = (scale: number): WindowSpec[] => [
+/** Busy day ≈ half a 5-hour window, week ≈ three quarters; `scale` sizes the plan. `fable`: has the Fable weekly. */
+const claudeWindows = (scale: number, fable: boolean): WindowSpec[] => [
   { key: 'five_hour', label: '5-hour', seconds: FIVE_HOURS_S, cadence: 'on_use', scoped: false, cost: 1.2 / scale },
   { key: 'seven_day', label: 'Weekly', seconds: WEEK_S, cadence: 'fixed', scoped: false, cost: 0.1 / scale },
-  { key: 'seven_day_fable', label: 'Weekly · Fable', seconds: WEEK_S, cadence: 'fixed', scoped: true, cost: 0.13 / scale },
+  ...(fable ? [{ key: 'seven_day_fable', label: 'Weekly · Fable', seconds: WEEK_S, cadence: 'fixed', scoped: true, cost: 0.13 / scale } as const] : []),
 ];
 const codexWindows = (scale: number): WindowSpec[] => [
   { key: 'primary', label: '5-hour', seconds: FIVE_HOURS_S, cadence: 'on_use', scoped: false, cost: 1.5 / scale },
@@ -36,9 +36,9 @@ const CODEX_UA = 'codex_cli_rs/0.62.0 (Windows 10.0.19045; x86_64)';
 const GEMINI_UA = 'GeminiCLI/0.9.0 (win32; x64)';
 export const ACCOUNTS: AccountSpec[] = [
   { id: 'claude-alex@example.com.json', authIndex: 'a1c3e5', provider: 'claude', email: 'alex@example.com', note: 'Work', share: 0.4, canRefresh: true,
-    plan: { tier: 'default_claude_max_20x', type: 'claude_max', label: 'Max 20x', multiplier: 20 }, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], userAgent: CLAUDE_UA, windows: claudeWindows(1) },
+    plan: { tier: 'default_claude_max_20x', type: 'claude_max', label: 'Max 20x', multiplier: 20 }, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], userAgent: CLAUDE_UA, windows: claudeWindows(1, true) },
   { id: 'claude-alex@example.org.json', authIndex: 'b2d4f6', provider: 'claude', email: 'alex@example.org', note: 'Personal', share: 0.2, canRefresh: true,
-    plan: { tier: 'default_claude_max_5x', type: 'claude_max', label: 'Max 5x', multiplier: 5 }, models: ['claude-opus-5-5', 'claude-sonnet-5-5'], userAgent: CLAUDE_UA, windows: claudeWindows(0.5) },
+    plan: { tier: 'default_claude_max_5x', type: 'claude_max', label: 'Max 5x', multiplier: 5 }, models: ['claude-opus-5-5', 'claude-sonnet-5-5'], userAgent: CLAUDE_UA, windows: claudeWindows(0.5, false) },
   { id: 'codex-alex@example.com.json', authIndex: 'c3e5a7', provider: 'codex', email: 'alex@example.com', note: 'Work', share: 0.25, canRefresh: true,
     plan: { tier: 'pro', type: 'pro', label: 'Pro', multiplier: null }, models: ['gpt-6.1-sol', 'gpt-6-luna'], userAgent: CODEX_UA, windows: codexWindows(1) },
   { id: 'codex-sam@example.net.json', authIndex: 'd4f6b8', provider: 'codex', email: 'sam@example.net', note: 'Side project', share: 0.1, canRefresh: true,

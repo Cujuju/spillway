@@ -34,10 +34,18 @@ function Saving(props: { label: string; alt: Alternative | undefined; empty: str
 }
 
 /** One setting: its thinking share, per-turn step counts, and estimated savings. */
-export function Verdict(props: { s: SettingReport; status: JSX.Element }) {
+export function Verdict(props: { s: SettingReport; peakMedian: number; status: JSX.Element }) {
   const lower = () => lowerEffort(props.s);
   return (
     <div class="think-verdict">
+      <Show when={props.peakMedian > 0}>
+        <div class="think-cost">
+          <b>{usd(props.s.medianTurnCostUsd)}</b> median per turn
+          <span class="period-scale" aria-hidden="true">
+            <span style={{ width: `${100 * props.s.medianTurnCostUsd / props.peakMedian}%` }} />
+          </span>
+        </div>
+      </Show>
       <p class="think-say">
         <Show when={props.s.measuredTurns > 0} fallback={<>Thinking token counts aren't reported for <b>{settingName(props.s.setting)}</b>.</>}>
           <span class="num">{share(props.s.thinkingShare)}</span> of what you spend on <b>{settingName(props.s.setting)}</b> is thinking. {whereLine(props.s)}

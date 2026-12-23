@@ -1,6 +1,7 @@
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
-import { RESET_CREDIT_OUTCOMES, type CredentialModel, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
-import { optStr, parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
+import { RESET_CREDIT_OUTCOMES, type CredentialModel, type OAuthFlow, type CredentialRenewResult, type ManagementLockout, type OAuthStart, type OAuthStatus, type ResetCreditOutcome, type UsageSnapshot } from '@shared/types';
+import { optStr, parseCredentialModels, parseLockouts, parseOAuthStart, parseRenewAll } from './managementResponses';
+import { oauthCallbackBody, type OAuthCallbackInput } from './oauthCallbackInput';
 import { parseUsageSnapshot } from './usageParse';
 
 export { parseCredentialModels, parseLockouts, parseRenewAll } from './managementResponses';
@@ -9,6 +10,8 @@ export { parseCredentialModels, parseLockouts, parseRenewAll } from './managemen
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Usage refresh calls Anthropic once per account, so it gets more room. */
 const REFRESH_TIMEOUT_MS = 60_000;
+/** OAuth start can run `agy login --status` (10s) and `agy login --no-browser` (15s). */
+const OAUTH_START_TIMEOUT_MS = 30_000;
 const PING_TIMEOUT_MS = 1_500;
 /** The proxy bounds a window start at one minute (docs/desktop-api.md); this leaves room for its reply. */
 const WINDOW_START_TIMEOUT_MS = 70_000;
@@ -209,10 +212,10 @@ class ManagementClient {
     return { build, parentPid: params.parentPid };
   }
 
-  async startOAuth(target: OAuthAuthTarget): Promise<OAuthStart> {
-    const data = (await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target)}`)) as { url?: unknown; state?: unknown };
-    if (typeof data?.url !== 'string' || typeof data.state !== 'string') throw new ManagementError('Proxy returned no sign-in URL', 0);
-    return { url: data.url, state: data.state };
+  async startOAuth(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect' | 'complete'>): Promise<OAuthStart> {
+    const start = parseOAuthStart(await this.request('GET', `/oauth/auth-url?${oauthStartQuery(target, mode)}`, undefined, OAUTH_START_TIMEOUT_MS));
+    if (!start) throw new ManagementError('Proxy returned no sign-in URL', 0);
+    return start;
   }
 
   async oauthStatus(state: string): Promise<OAuthStatus> {
@@ -224,6 +227,11 @@ class ManagementClient {
 
   async cancelOAuth(state: string): Promise<void> {
     await this.request('DELETE', `/oauth/session?${new URLSearchParams({ state })}`);
+  }
+
+  /** Completes a pending sign-in with a callback the browser could not deliver to the proxy, e.g. from another machine. */
+  async submitOAuthCallback(input: OAuthCallbackInput): Promise<void> {
+    await this.request('POST', '/oauth/callback', oauthCallbackBody(input));
   }
 
   async setDisabled(name: string, disabled: boolean): Promise<void> {
@@ -336,7 +344,7 @@ export const management = new ManagementClient();
 /** A new account for a provider, or a re-sign-in bound to one auth file. */
 export type OAuthAuthTarget = { provider: string } | { name: string };
 
-/** `GET /oauth/auth-url` query. A `name` binds the session to that auth file: the proxy refuses another account and overwrites the file. */
-export function oauthStartQuery(target: OAuthAuthTarget): URLSearchParams {
-  return new URLSearchParams({ ...('name' in target ? { name: target.name } : { provider: target.provider }), is_webui: 'true' });
+/** `GET /oauth/auth-url` query. `name` binds the session to that auth file, refusing other accounts. `mode` asks for a flow without a localhost redirect. */
+export function oauthStartQuery(target: OAuthAuthTarget, mode?: Exclude<OAuthFlow, 'redirect'>): URLSearchParams {
+  return new URLSearchParams({ ...('name' in target ? { name: target.name } : { provider: target.provider }), is_webui: 'true', ...(mode ? { mode } : {}) });
 }

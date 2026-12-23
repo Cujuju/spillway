@@ -18,6 +18,8 @@ const KEEPALIVE_MS = 15_000;
 const THINKING_DEMO_TURNS = 40;
 // Archive ingestion accepts four captures per page.
 const DEMO_CAPTURE_PAGE_SIZE = 4;
+/** OpenAI's device-code page, as the fork's Codex device sign-in returns it. */
+const DEMO_DEVICE_VERIFICATION_URL = 'https://auth.openai.com/codex/device';
 // Every fifth synthetic turn differs, deterministically.
 const THINKING_DEMO_DIFFER_EVERY = 5;
 const LOOPBACK = '127.0.0.1';
@@ -31,10 +33,25 @@ const DEMO_PLUGINS_DIR = '/demo/plugins';
 const INITIAL_CONFIG_GENERATION = 0;
 const AUDIT_MAX_ENTRIES_FIELD = 'max-entries';
 const AUDIT_MIN_ENTRIES = 1;
+/** Store entries. Tags repeat so the store sidebar groups them. */
 const DEMO_PLUGINS = [
-  { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli' },
-  { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit' },
+  { id: 'gemini-cli', name: 'Gemini CLI', description: 'Sign in with a Gemini CLI account.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/gemini-cli', tags: ['Provider', 'Sign-in'] },
+  { id: 'request-audit', name: 'Request Audit', description: 'Record a summary of each request.', author: 'Demo', version: '1.0.0', repository: 'https://example.com/request-audit', tags: ['Observability', 'Logging'] },
+  {
+    id: 'usage-export', name: 'Usage Export', description: 'Write hourly token totals to CSV.', author: 'Demo', version: '1.2.0',
+    repository: 'https://example.com/usage-export', tags: ['observability', 'Export'],
+  },
+  {
+    id: 'header-rewrite', name: 'Header Rewrite', description: 'Add, replace or drop request headers per client.', author: 'Demo', version: '1.1.0',
+    repository: 'https://example.com/header-rewrite', tags: ['Routing', 'Interceptor'],
+  },
+  {
+    id: 'model-alias-router', name: 'Model Alias Router with Per-Client Fallback Chains and Weighted Balancing Across Providers',
+    description: 'Map model aliases to ordered fallbacks.', author: 'Demo', version: '2.0.0', repository: 'https://example.com/model-alias-router', tags: ['Routing', 'Provider'],
+  },
 ];
+/** Plugins installed at startup, by ID; a version older than the store's offers an update. */
+const DEMO_INSTALLED_VERSIONS: Record<string, string> = { 'usage-export': '1.2.0', 'header-rewrite': '0.9.0' };
 const AUDIT_CONFIG_FIELDS = [
   { name: 'include-bodies', type: 'boolean', default: false, description: 'Include request bodies in audit records.' },
   { name: 'log-level', type: 'enum', default: 'info', enum_values: ['info', 'debug'], description: 'Audit log level.' },
@@ -87,7 +104,8 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
     }
   };
   const usage = () => usageWindows(data, preferred, spent, new Set([...disabled, ...offKeys()]));
-  const installedPlugins = new Set<string>();
+  /** Installed version by plugin ID. */
+  const installedPlugins = new Map(Object.entries(DEMO_INSTALLED_VERSIONS));
   const pluginConfig = () => {
     try {
       if (!userConfigPath) return undefined;
@@ -101,7 +119,8 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
   const installedPluginList = () => {
     const { doc, configGeneration = INITIAL_CONFIG_GENERATION } = pluginConfig() ?? {};
     const plugins_enabled = doc?.getIn(['plugins', 'enabled']) === true;
-    const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, version, author, repository }) => {
+    const plugins = DEMO_PLUGINS.filter(({ id }) => installedPlugins.has(id)).map(({ id, name, author, repository }) => {
+      const version = installedPlugins.get(id);
       const enabled = doc?.getIn(['plugins', 'configs', id, 'enabled']) !== false;
       const effectiveEnabled = plugins_enabled && enabled;
       const provider = id === 'gemini-cli' ? id : '';
@@ -218,13 +237,34 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         return json(res, { preferred: Object.fromEntries(preferred) });
       }
       case 'POST /routing/move-session': return json(res, { bound: 1 });
+      case 'GET /oauth/auth-url': {
+        const state = `demo-${Date.now()}`, mode = url.searchParams.get('mode');
+        // A re-sign-in names its auth file instead of a provider.
+        const provider = url.searchParams.get('provider') ?? ACCOUNTS.find((a) => a.id === url.searchParams.get('name'))?.provider;
+        if (mode === 'device' && provider === 'codex') {
+          return json(res, { status: 'ok', state, url: DEMO_DEVICE_VERIFICATION_URL, verification_uri: DEMO_DEVICE_VERIFICATION_URL, flow: 'device', user_code: 'DEMO-CODE', interval: 5, expires_in: 900 });
+        }
+        if (provider === 'antigravity-cli') {
+          return json(res, { status: 'ok', state, flow: 'complete', completed: true, auth_id: 'antigravity-cli.json' });
+        }
+        return json(res, { status: 'ok', state, url: 'https://example.invalid/oauth/authorize', ...(mode === 'code' && provider === 'claude' ? { flow: 'code' } : {}) });
+      }
+      case 'GET /oauth/status': return json(res, { status: 'wait' });
+      case 'DELETE /oauth/session': return json(res, { status: 'ok' });
+      case 'POST /oauth/callback': {
+        const body = await readBody(req);
+        if (typeof body.state !== 'string' || !body.state) return json(res, { status: 'error', error: 'state is required' }, 400);
+        if (!body.code && !body.redirect_url) return json(res, { status: 'error', error: 'code or error is required' }, 400);
+        return json(res, { status: 'ok' });
+      }
       case 'GET /server/lockouts': return json(res, { lockouts: [] });
       case 'GET /plugins':
         res.setHeader('X-CPA-SUPPORT-PLUGIN', '1');
         return json(res, installedPluginList());
-      case 'GET /plugins/store': return json(res, { plugins: DEMO_PLUGINS.map((plugin) => ({
-        ...plugin, installed: installedPlugins.has(plugin.id), installed_version: installedPlugins.has(plugin.id) ? plugin.version : '', update_available: false,
-      })) });
+      case 'GET /plugins/store': return json(res, { plugins: DEMO_PLUGINS.map((plugin) => {
+        const installed = installedPlugins.get(plugin.id);
+        return { ...plugin, installed: installed !== undefined, installed_version: installed ?? '', update_available: installed !== undefined && installed !== plugin.version };
+      }) });
       case 'PUT /observability/captures/lease': {
         captureEnabled = (await readBody(req)).enabled === true;
         return json(res, { leaseSeconds: 0, version: 2, bodyLimit: CAPTURE_BODY_LIMIT });
@@ -263,7 +303,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         const storePlugin = DEMO_PLUGINS.find(({ id }) => id === installId);
         if (storePlugin) {
           const { id, version } = storePlugin;
-          installedPlugins.add(id);
+          installedPlugins.set(id, version);
           return json(res, { status: 'installed', id, version, path: pluginPath(id), restart_required: false });
         }
         const configId = /^GET \/config\/plugins\/configs\/([^/]+)$/.exec(route)?.[1];

@@ -71,10 +71,10 @@
   box-shadow: inset 0 0 0 var(--border-width) var(--color-accent-border);
 }
 .plans-track-projected {
-  background: var(--color-accent-border);
+  background: var(--forecast-stripes), var(--color-series-2);
 }
 .plans-track-used {
-  background: var(--glass-meter), var(--color-accent);
+  background: var(--glass-meter), var(--color-series-2);
 }
 .plans-track-price {
   background: var(--color-text);

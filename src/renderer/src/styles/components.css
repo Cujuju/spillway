@@ -142,11 +142,6 @@
 .tabs-end:empty {
   display: none;
 }
-/* A page's view tabs beside its title: the header draws the underline. */
-.tabs.header-tabs {
-  border-bottom: 0;
-}
-
 /* Segoe UI sets capitals about 1px below the middle of the line box at control sizes (measured on screen); the lift recentres them. */
 :root[data-platform='win32'] {
   --control-text-lift: 1px;

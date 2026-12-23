@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { ActivityRpc, type RpcPort } from './activityRpc';
+import { ACTIVITY_RESTART_BACKOFF_MS, ActivityRpc, type RpcPort } from './activityRpc';
 import type { Request } from './activityProtocol';
 import { ActivityRouter } from './activityRouter';
 
@@ -25,6 +25,44 @@ function createHarness() {
   }, names);
   return { router, writerPort, namesPort, readerPorts };
 }
+
+vi.mock('./activityWorker?modulePath', () => ({ default: 'writer' }));
+vi.mock('./activityReadWorker?modulePath', () => ({ default: 'reader' }));
+vi.mock('./activityRepriceWorker?modulePath', () => ({ default: 'reprice' }));
+vi.mock('./conversationNamesWorker?modulePath', () => ({ default: 'names' }));
+vi.mock('./paths', () => ({ appPaths: { activityDb: 'activity.db' }, activityStorage: () => ({ verifyActive() {} }) }));
+vi.mock('./settingsStore', () => ({ getSecrets: () => ({}), getSettings: () => ({ activity: {} }), writeFileAtomic: vi.fn() }));
+vi.mock('electron', () => ({ net: {} }));
+
+it('fails compaction and stops polling when the writer exits during the copy', async () => {
+  const ports: MockPort[] = [];
+  vi.doMock('node:worker_threads', () => ({ Worker: class extends MockPort {
+    constructor() { super(); ports.push(this); }
+  } }));
+  const { activityLog, activityCompactionState } = await import('./activityService');
+  const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.useFakeTimers();
+  try {
+    activityLog.start();
+    const writer = ports[0]!;
+    const total = 1024;
+    const exitCode = 1;
+    writer.emit('message', { event: 'compaction', value: { state: 'compacting', done: 0, total } });
+    expect(activityCompactionState().state).toBe('compacting');
+    const publish = vi.fn();
+    activityLog.once('compaction-state', publish);
+    writer.emit('exit', exitCode);
+    vi.advanceTimersByTime(ACTIVITY_RESTART_BACKOFF_MS);
+    expect(activityCompactionState()).toMatchObject({ state: 'failed', message: expect.stringContaining(`exit ${exitCode}`) });
+    expect(publish).toHaveBeenCalledExactlyOnceWith(activityCompactionState());
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    activityLog.cancel();
+    vi.useRealTimers();
+    logError.mockRestore();
+    vi.doUnmock('node:worker_threads');
+  }
+});
 
 describe('ActivityRouter', () => {
   it('routes names to the names worker, reads to the reader after reset, and writes to the writer', async () => {

@@ -1,5 +1,5 @@
 import { HoverTip } from './ChartTip';
-import { importLabel, migrating, migrationLabel, MIGRATION_NOTE } from './ActivityImport';
+import { compacting, compactionLabel, COMPACTION_NOTE, importLabel, migrating, migrationLabel, MIGRATION_NOTE } from './ActivityImport';
 import ActivityIcon from 'lucide-solid/icons/activity';
 import ChevronLeft from 'lucide-solid/icons/chevron-left';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
@@ -9,11 +9,13 @@ import Network from 'lucide-solid/icons/network';
 import ScrollText from 'lucide-solid/icons/scroll-text';
 import SettingsIcon from 'lucide-solid/icons/settings';
 import { For, onCleanup, onMount, Show, type JSX } from 'solid-js';
-import { activityImport, archiveMigration, page, setPage, settings, snapshot, updateSettings, type Page } from '../store';
+import { activityCompaction, activityImport, archiveMigration, page, setPage, settings, snapshot, updateSettings, type Page } from '../store';
 import { isMac } from '../lib/platform';
 import { BuildCard } from './BuildCard';
+import { InstanceSwitcher } from './InstanceSwitcher';
 import { ProxyStateIcon, proxyStatusText } from './ProxyState';
 import { appLocale } from '@shared/timeFormat';
+import { byteSize } from '../lib/format';
 
 const ICON_PX = 15;
 const TOGGLE_ICON_PX = 12;
@@ -65,6 +67,11 @@ export function Sidebar() {
   const toggleLabel = () => `${collapsed() ? 'Expand' : 'Collapse'} sidebar (${TOGGLE_SHORTCUT})`;
   const rows = (item: NavItem) => item.id === 'proxy'
     ? [{ label: 'Status', value: proxyStatusText() }]
+    : item.id === 'activity' && compacting()
+      ? [
+        { label: 'Copied', value: byteSize(activityCompaction().done) },
+        { label: 'Live data', value: byteSize(activityCompaction().total) },
+      ]
     : item.id === 'activity' && migrating()
       ? [
         { label: 'Upgraded requests', value: archiveMigration().done.toLocaleString(appLocale()) },
@@ -77,6 +84,7 @@ export function Sidebar() {
       ] : [];
   return (
     <nav class="sidebar" classList={{ collapsed: collapsed() }}>
+      <InstanceSwitcher collapsed={collapsed()} />
       <For each={NAV}>
         {(group, i) => (
           <>
@@ -99,7 +107,7 @@ export function Sidebar() {
                   onDblClick={toggle}
                 >
                   {item.icon()}
-                  <Show when={item.id === 'activity' && (migrating() || activityImport().state === 'importing')}><span class="badge" aria-label={migrating() ? migrationLabel() : importLabel()}>•</span></Show>
+                  <Show when={item.id === 'activity' && (compacting() || migrating() || activityImport().state === 'importing')}><span class="badge" aria-label={compacting() ? compactionLabel() : migrating() ? migrationLabel() : importLabel()}>•</span></Show>
                   <Show when={!collapsed()}>
                     <span class="spacer">{item.label}</span>
                   </Show>
@@ -115,7 +123,7 @@ export function Sidebar() {
                   <div class="sidebar-divider" role="separator" />
                 </Show>
                 <Show when={rows(item).length} fallback={button()}>
-                  <HoverTip title={item.id === 'activity' && migrating() ? 'Upgrading recorded bodies' : item.label} rows={rows(item)} note={item.id === 'activity' && migrating() ? MIGRATION_NOTE : undefined} layout="contents">{button()}</HoverTip>
+                  <HoverTip title={item.id === 'activity' && compacting() ? 'Compacting activity data' : item.id === 'activity' && migrating() ? 'Upgrading recorded bodies' : item.label} rows={rows(item)} note={item.id === 'activity' && compacting() ? COMPACTION_NOTE : item.id === 'activity' && migrating() ? MIGRATION_NOTE : undefined} layout="contents">{button()}</HoverTip>
                 </Show>
                 </>;
               }}

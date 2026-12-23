@@ -1,21 +1,20 @@
-import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { APP_NAME, IS_DEV_BUILD } from '@shared/app';
 import { parseBuildInfo } from '@shared/buildInfo';
 import {
-  mobileLanHosts, tailscaleOrigin, type MobileDesktopInfo, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus,
+  tailscaleOrigin, type MobileDesktopInfo, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus,
   type MobileTransport,
 } from '@shared/mobileCompanion';
 import { mobileActivityPush } from './mobileActivityPush';
 import { createMobilePairing, desktopMachineName } from './mobilePairing';
 import { mobileOverview } from './mobileData';
-import { startMobileServer } from './mobileServer';
+import { startMobileServer, type LinkFromPhone } from './mobileServer';
 import { detectTailscaleAddress } from './mobileTailscale';
 import { startMobileLan, startMobileTailcat } from './mobileHost';
 import { bundledTailcatPath } from './paths';
+import { hostRuntime } from './runtime';
 import { getSecrets, revokeMobilePhone, setMobileAccess, setMobileLan, setMobileTailcat } from './settingsStore';
 import { usage } from './usagePoller';
 import { allowLanFirewall, lanFirewallWatch, readLanFirewall } from './windowsFirewall';
@@ -26,8 +25,11 @@ const MOBILE_LAN_PORT = 47330;
 /** Recheck while Settings polls status so rules added by hand show up. */
 const FIREWALL_RECHECK_MS = 30_000;
 const TOKEN_BYTES = 32;
-const demo = () => !app.isPackaged && app.commandLine.hasSwitch('mobile-demo') &&
-  app.commandLine.hasSwitch('user-data-dir') && app.commandLine.hasSwitch('proxy-endpoint');
+const demo = () => {
+  const rt = hostRuntime();
+  return !rt.isPackaged() && rt.hasCliSwitch('mobile-demo') && rt.hasCliSwitch('user-data-dir') && rt.hasCliSwitch('proxy-endpoint');
+};
+let linkFromPhone: LinkFromPhone | undefined;
 let running: Awaited<ReturnType<typeof startMobileServer>> | null = null;
 let pushes: ReturnType<typeof mobileActivityPush> | null = null;
 let pairing: ReturnType<typeof createMobilePairing> | null = null;
@@ -57,7 +59,7 @@ export function mobileStatus(): MobileServerStatus {
 
 /** Read per code and snapshot, so phones get the desktop's current addresses. */
 function lanRoute(): MobileLan | undefined {
-  return lan?.active ? { pin: lan.pin, port: lan.port, hosts: mobileLanHosts(networkInterfaces()) } : undefined;
+  return lan?.active ? { pin: lan.pin, port: lan.port, hosts: lan.hosts } : undefined;
 }
 
 export function mobilePairingCode(transport: Exclude<MobileTransport, 'simulator'>, origin?: string): MobilePairingCode {
@@ -93,14 +95,15 @@ function readMobileUiBundle(root: string) {
 }
 
 function aboutDesktop(access: ReturnType<typeof createMobilePairing>, phoneId: string | null): MobileDesktopInfo {
-  const { version, build, modified } = parseBuildInfo(app.getVersion(), __APP_BUILD__, null);
+  const { version, build, modified } = parseBuildInfo(hostRuntime().appVersion(), __APP_BUILD__, null);
   return { app: APP_NAME, dev: IS_DEV_BUILD, version, build, modified, machine: desktopMachineName(), pairedAt: access.pairedAt(phoneId) };
 }
 
 async function listen(key: string): Promise<void> {
-  const root = path.join(app.getAppPath(), 'out', 'mobile-ui');
+  const rt = hostRuntime();
+  const root = path.join(rt.appPath(), 'out', 'mobile-ui');
   // Packaged builds cache mobile UI in memory; unpackaged dev builds read fresh from disk per request.
-  const ui = app.isPackaged ? readMobileUiBundle(root) : () => readMobileUiBundle(root);
+  const ui = rt.isPackaged() ? readMobileUiBundle(root) : () => readMobileUiBundle(root);
   const access = createMobilePairing(key);
   const sender = mobileActivityPush();
   try {
@@ -108,7 +111,7 @@ async function listen(key: string): Promise<void> {
     running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, overview, ui, sender.register, async ({ accountId, grantId }) => {
       if (!usage.latest()?.credentials.some((c) => c.authIndex === accountId && !c.disabled && !c.apiKey)) throw new Error('Account not found');
       return usage.useResetCredit(accountId, grantId);
-    }, (phoneId) => aboutDesktop(access, phoneId));
+    }, (phoneId) => aboutDesktop(access, phoneId), linkFromPhone);
   } catch (error) { sender.close(); throw error; }
   pushes = sender;
   pairing = access;
@@ -203,7 +206,8 @@ export async function setMobileEnabled(enabled: boolean): Promise<MobileServerSt
   return mobileStatus();
 }
 
-export function restoreMobileAccess(): void {
+export function restoreMobileAccess(link?: LinkFromPhone): void {
+  linkFromPhone = link;
   if (demo() || getSecrets().mobileAccess) {
     void setMobileEnabled(true).catch((error: unknown) => console.error('[mobile] could not start:', error));
   }

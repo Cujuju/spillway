@@ -31,6 +31,7 @@ it('pages stable attempt tuples and ranked nodes after cursor-row deletion, bind
   });
   const tail = log.traceQuery({ ...query, before: page.next! });
   expect(page.nodes).toHaveLength(TRACE_PAGE_SIZE); expect(tail.nodes.length).toBeGreaterThan(0);
+  expect(page.total).toBe(page.nodes.length + tail.nodes.length); expect(tail.total).toBe(page.total - 1);
   expect(new Set([...page.nodes, ...tail.nodes].map((n) => n.id)).size).toBe(page.nodes.length + tail.nodes.length);
   expect(() => log.traceQuery({ ...query, sort: 'recent', before: page.next! })).toThrow('does not match');
 });

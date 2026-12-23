@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { Cdp } from './demo/cdp.mts';
-import { sleep } from './demo/cdp.mts';
+import type { Cdp } from '@cujuju/electron-demo-screenshots';
+import { sleep } from '@cujuju/electron-demo-screenshots';
 
 // A hung renderer must not stall the report.
 const PAGE_STATE_TIMEOUT_MS = 5_000;

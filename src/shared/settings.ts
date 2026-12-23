@@ -81,7 +81,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const d = DEFAULT_SETTINGS;
   const r = obj(raw);
   const g = obj(r.general), p = obj(r.proxy), db = obj(r.dashboard), t = obj(r.trayIcons), n = obj(r.notifications), u = obj(r.updates);
-  const a = obj(r.activity), m = obj(r.mobile);
+  const a = obj(r.activity), m = obj(r.mobile), w = obj(r.webAccess);
   const warn = int(t.warnAtPercentUsed, d.trayIcons.warnAtPercentUsed, 1, 99);
   return {
     general: {
@@ -158,6 +158,10 @@ export function normalizeSettings(raw: unknown): AppSettings {
     },
     mobile: {
       activityRelayUrl: normalizeActivityRelayUrl(m.activityRelayUrl) ?? d.mobile.activityRelayUrl,
+    },
+    webAccess: {
+      enabled: bool(w.enabled, d.webAccess.enabled),
+      lan: bool(w.lan, d.webAccess.lan),
     },
   };
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,26 +6,38 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 const dir = mkdtempSync(path.join(os.tmpdir(), 'spillway-secrets-'));
 const secretsFile = path.join(dir, 'secrets.bin');
 const settingsFile = path.join(dir, 'settings.json');
+const webLoginCodesDir = path.join(dir, 'login-codes');
+
+import { DEFAULT_SETTINGS } from '@shared/settings';
+import type { Handlers } from './ipcHandlers';
+import { createNodeRuntime } from './nodeRuntime';
+import { setHostRuntime } from './runtime';
+import { webAddresses } from './webAddresses';
+import type { WebServer } from './webServer';
 
 // Without OS encryption the file is plain JSON, which lets the test read it. `encrypting` stands in for Keychain, DPAPI or a keyring.
-const storage = vi.hoisted(() => ({ encrypting: false, failedDecrypts: 0 }));
+const storage = { encrypting: false, failedDecrypts: 0 };
 const CIPHER = 'cipher:';
-vi.mock('electron', () => ({ safeStorage: {
-  isAsyncEncryptionAvailable: async () => storage.encrypting,
-  encryptStringAsync: async (text: string) => Buffer.from(CIPHER + text),
-  async decryptStringAsync(buf: Buffer) {
-    if (storage.failedDecrypts > 0) { storage.failedDecrypts--; throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'); }
-    return { result: buf.toString().slice(CIPHER.length), shouldReEncrypt: false };
+setHostRuntime({
+  ...createNodeRuntime(),
+  secrets: {
+    isEncryptionAvailable: async () => storage.encrypting,
+    encrypt: async (text: string) => Buffer.from(CIPHER + text),
+    async decrypt(buf: Buffer) {
+      if (storage.failedDecrypts > 0) { storage.failedDecrypts--; throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'); }
+      return { result: buf.toString().slice(CIPHER.length), shouldReEncrypt: false };
+    },
   },
-} }));
-vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile } }));
+});
+vi.mock('./paths', () => ({ appPaths: { secretsFile, settingsFile, webLoginCodesDir } }));
+vi.mock('./webAddresses', () => ({ webAddresses: vi.fn() }));
 
-const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey } = await import('./settingsStore');
+const { getSettings, setSettings, loadSecrets, setClickHouseCredentials, getSecrets, regenerateClientApiKey, ensureWebAccessToken, rotateWebAccessToken, saveWebLink, removeWebLink, onWebAccessChange, setRemoteInstances } = await import('./settingsStore');
 
-const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { force: true }); };
+const clearDir = () => { for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true }); };
 beforeEach(clearDir);
 afterEach(() => { clearDir(); storage.encrypting = false; storage.failedDecrypts = 0; });
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => { setHostRuntime(null); rmSync(dir, { recursive: true, force: true }); });
 
 it('keeps the saved theme in memory when writing a new selection fails', () => {
   const saved = setSettings({ general: { theme: 'dark' } });
@@ -40,6 +52,19 @@ it('keeps the saved theme in memory when writing a new selection fails', () => {
 });
 
 describe('secrets', () => {
+  it.skipIf(process.platform === 'win32')('keeps secrets private on creation, reload, and mutation', async () => {
+    const privateMode = 0o600;
+    const permissionBits = 0o777;
+    const mode = () => statSync(secretsFile).mode & permissionBits;
+    await loadSecrets();
+    expect(mode()).toBe(privateMode);
+    chmodSync(secretsFile, 0o644);
+    await loadSecrets();
+    expect(mode()).toBe(privateMode);
+    await regenerateClientApiKey();
+    expect(mode()).toBe(privateMode);
+  });
+
   it('preserves main-only destination credentials across reload and concurrent key changes', async () => {
     const initial = await loadSecrets();
     await Promise.all([setClickHouseCredentials({ username: 'export-user', password: 'export-secret' }), regenerateClientApiKey()]);
@@ -60,6 +85,92 @@ describe('secrets', () => {
     expect(loaded.clientApiKey).toBe('old-client');
     expect(loaded.databaseKey).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.parse(readFileSync(secretsFile, 'utf8'))).toEqual(loaded);
+  });
+
+  it('creates, preserves, and rotates the web access token across reloads', async () => {
+    await loadSecrets();
+    const first = await ensureWebAccessToken();
+    expect(first).not.toBe('');
+    expect(await ensureWebAccessToken()).toBe(first);
+    expect((await loadSecrets()).webAccessToken).toBe(first);
+
+    const { webAccessHandlers } = await import('./webAccessHandlers');
+    let discovered!: () => void;
+    vi.mocked(webAddresses).mockReturnValue(new Promise((resolve) => { discovered = () => resolve([]); }));
+    const { webAccess } = webAccessHandlers({ server: () => ({}) as WebServer, addresses: () => webAddresses({ host: 'localhost', port: 0 }) });
+    const reading = webAccess();
+    const rotated = await rotateWebAccessToken();
+    discovered();
+    await expect(reading).resolves.toMatchObject({ token: first });
+    await expect(webAccess()).resolves.toMatchObject({ token: rotated });
+    expect(rotated).not.toBe(first);
+    expect((await loadSecrets()).webAccessToken).toBe(rotated);
+  });
+
+  it('spends an invite that a rotation overtakes', async () => {
+    await loadSecrets();
+    await ensureWebAccessToken();
+    const { webAccessHandlers } = await import('./webAccessHandlers');
+    const { redeemLoginCode } = await import('./webLoginCodes');
+    let discovered!: () => void;
+    const addresses = vi.fn(async () => []).mockReturnValueOnce(new Promise<never[]>((resolve) => { discovered = () => resolve([]); }));
+    const { webInvite, rotateWebToken } = webAccessHandlers({ server: () => ({ revokeTokenAccess: () => undefined }) as unknown as WebServer, addresses });
+    const inviting = webInvite();
+    await rotateWebToken();
+    discovered();
+    expect(redeemLoginCode(webLoginCodesDir, (await inviting)!.code)).toBe(false);
+    expect(redeemLoginCode(webLoginCodesDir, (await webInvite())!.code)).toBe(true);
+  });
+
+  it('keeps web access and the proxy program from remote settings changes', async () => {
+    const { remoteHandlers } = await import('./webAccessHandlers');
+    const saved = { ...DEFAULT_SETTINGS, webAccess: { enabled: true, lan: true }, proxy: { ...DEFAULT_SETTINGS.proxy, executablePath: 'C:/local.exe' } };
+    const next = { ...DEFAULT_SETTINGS, proxy: { ...DEFAULT_SETTINGS.proxy, port: 9000, executablePath: '//elsewhere/other.exe' } };
+    const current = setSettings(saved);
+    const received = vi.fn();
+    void remoteHandlers({ setSettings: received } as unknown as Handlers).setSettings(next);
+    expect(received).toHaveBeenCalledExactlyOnceWith({ ...next, webAccess: current.webAccess, proxy: { ...next.proxy, executablePath: 'C:/local.exe' } });
+  });
+
+  it('reports token and link changes once they are saved', async () => {
+    await loadSecrets();
+    const seen: unknown[] = [];
+    onWebAccessChange(() => seen.push([getSecrets().webAccessToken, getSecrets().webLinks?.length ?? 0]));
+    await saveWebLink({ id: 'desk', name: 'Desk', linkedAt: 1, tokenHash: 'a'.repeat(64) });
+    const token = await rotateWebAccessToken();
+    await removeWebLink('desk');
+    expect(seen).toEqual([[undefined, 1], [token, 1], [token, 0]]);
+  });
+
+  it('keeps linked Spillways through a token rotation and reload', async () => {
+    const link = { id: 'desk', name: 'Desk', linkedAt: 1, tokenHash: 'a'.repeat(64) };
+    await loadSecrets();
+    await saveWebLink(link);
+    await saveWebLink({ ...link, name: 'Renamed' });
+    await rotateWebAccessToken();
+    expect((await loadSecrets()).webLinks).toEqual([{ ...link, name: 'Renamed' }]);
+    await removeWebLink('desk');
+    expect((await loadSecrets()).webLinks).toEqual([]);
+  });
+});
+
+describe('linked remote instances', () => {
+  const linked = { id: 'debian', label: 'Debian', url: 'https://debian.tailnet.ts.net', token: 'remote-web-token' };
+
+  it('keeps instances and their tokens only in the encrypted secrets file, across reloads', async () => {
+    storage.encrypting = true;
+    await loadSecrets();
+    setSettings({ general: { theme: 'dark' } });
+    const remote = { ...linked, pending: 'pending-remote-token' };
+    await setRemoteInstances([remote]);
+    expect(readFileSync(secretsFile, 'utf8').startsWith(CIPHER)).toBe(true);
+    expect(readFileSync(settingsFile, 'utf8')).not.toContain(linked.token);
+    expect((await loadSecrets()).remoteInstances).toEqual([remote]);
+  });
+
+  it('drops malformed entries and keeps the rest', async () => {
+    writeFileSync(secretsFile, JSON.stringify({ clientApiKey: 'k', remoteInstances: [linked, { id: 'no-token', label: 'x', url: 'http://h' }, null] }));
+    expect((await loadSecrets()).remoteInstances).toEqual([linked]);
   });
 });
 

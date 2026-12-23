@@ -1,8 +1,24 @@
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
+import Palette from 'lucide-solid/icons/palette';
+import Bell from 'lucide-solid/icons/bell';
+import Power from 'lucide-solid/icons/power';
+import Route from 'lucide-solid/icons/route';
+import Timer from 'lucide-solid/icons/timer';
+import LayoutDashboard from 'lucide-solid/icons/layout-dashboard';
+import HardDrive from 'lucide-solid/icons/hard-drive';
+import FileText from 'lucide-solid/icons/file-text';
+import Database from 'lucide-solid/icons/database';
+import CircleDollarSign from 'lucide-solid/icons/circle-dollar-sign';
+import Smartphone from 'lucide-solid/icons/smartphone';
+import Download from 'lucide-solid/icons/download';
+import Info from 'lucide-solid/icons/info';
+import ServerIcon from 'lucide-solid/icons/server';
 import { createSignal, Match, Show, Switch } from 'solid-js';
 import type { ApiKeyOrder, AppSettings, RoutingStrategy, ServerErrorAction } from '@shared/settings';
 import { AboutSection } from '../components/AboutSection';
 import { ActivityStorageSettings } from '../components/ActivityStorage';
 import { ClickHouseSettings } from '../components/ClickHouseSettings';
+import { InstancesSettings } from '../components/InstancesSettings';
 import { RequestCaptureSettings } from '../components/RequestCapture';
 import { MobileSettings } from '../components/MobileSettings';
 import { NotificationSettings } from '../components/NotificationSettings';
@@ -20,10 +36,29 @@ import { setSettingsSection as setSection, settings, settingsSection as section,
 const ICON_PX = 14;
 
 const NAV: NavGroup<SettingsSection>[] = [
-  { group: 'App', items: [{ id: 'general', label: 'General' }, { id: 'appearance', label: 'Appearance' }, { id: 'notifications', label: 'Notifications' }, { id: 'startup', label: 'Startup' }] },
-  { group: 'Proxy', items: [{ id: 'proxy', label: 'Routing & server' }, { id: 'windowStart', label: 'Rolling windows' }, { id: 'dashboard', label: 'Dashboard' }] },
-  { group: 'Data', items: [{ id: 'storage', label: 'Storage' }, { id: 'capture', label: 'Request capture' }, { id: 'clickhouse', label: 'ClickHouse', title: 'ClickHouse export' }, { id: 'planPrices', label: 'Plan prices' }] },
-  { group: 'System', items: [{ id: 'mobile', label: 'Mobile' }, { id: 'updates', label: 'Updates' }, { id: 'about', label: 'About', gapBefore: true }] },
+  { group: 'App', items: [
+    { id: 'general', icon: SlidersHorizontal, label: 'General' },
+    { id: 'appearance', icon: Palette, label: 'Appearance' },
+    { id: 'notifications', icon: Bell, label: 'Notifications' },
+    { id: 'startup', icon: Power, label: 'Startup' },
+  ] },
+  { group: 'Proxy', items: [
+    { id: 'proxy', icon: Route, label: 'Routing & server' },
+    { id: 'windowStart', icon: Timer, label: 'Rolling windows' },
+    { id: 'dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+  ] },
+  { group: 'Data', items: [
+    { id: 'storage', icon: HardDrive, label: 'Storage' },
+    { id: 'capture', icon: FileText, label: 'Request capture' },
+    { id: 'clickhouse', icon: Database, label: 'ClickHouse', title: 'ClickHouse export' },
+    { id: 'planPrices', icon: CircleDollarSign, label: 'Plan prices' },
+  ] },
+  { group: 'System', items: [
+    { id: 'mobile', icon: Smartphone, label: 'Mobile' },
+    { id: 'instances', icon: ServerIcon, label: 'Instances' },
+    { id: 'updates', icon: Download, label: 'Updates' },
+    { id: 'about', icon: Info, label: 'About', gapBefore: true },
+  ] },
 ];
 
 const STRATEGIES: { value: RoutingStrategy; label: string; help: string }[] = [
@@ -55,13 +90,17 @@ const set = (fn: (d: Draft) => void) => void updateSettings(fn);
 function Startup() {
   const g = () => settings().general;
   return (
-    <SettingsGroup>
+    <SettingsGroup title="When you sign in">
       <SettingRow label="Launch at login" help={`Open when you sign in to ${OS_NAME}. Installed builds only.`}>
         <Toggle value={g().launchAtLogin} onChange={(v) => set((d) => void (d.general.launchAtLogin = v))} />
       </SettingRow>
-      <SettingRow label="Start minimized" help={`Open to the ${TRAY_NAME}, without the window.`}>
+      <SettingRow label="Start minimized" help={`At login, open to the ${TRAY_NAME} without the window.`}>
         <Toggle value={g().startMinimized} onChange={(v) => set((d) => void (d.general.startMinimized = v))} />
       </SettingRow>
+      <p class="card card-wash startup-outcome">
+        {g().launchAtLogin ? `Spillway will open at login${g().startMinimized ? ' in the ' + TRAY_NAME : ' with the window visible'}.`
+          : 'Spillway won’t open automatically at login. Start minimized only affects login launches.'}
+      </p>
     </SettingsGroup>
   );
 }
@@ -172,6 +211,7 @@ function DashboardSection() {
         <Toggle value={db().showEmails} onChange={(v) => set((d) => void (d.dashboard.showEmails = v))} />
       </SettingRow>
       <SettingRow label="Forecast length" help="How far ahead the chart projects usage. The chart's Next menu sets it too.">
+        <span class="forecast-sample" aria-hidden="true" />
         <NumberField value={db().forecastHours} unit="h" onCommit={(v) => set((d) => void (d.dashboard.forecastHours = v))} />
       </SettingRow>
       <SettingRow label="Drain-rate lookback" help="History behind the %/hour rate and the chart's default range.">
@@ -201,6 +241,7 @@ export function Settings() {
         <Match when={section() === 'storage'}><ActivityStorageSettings /></Match>
         <Match when={section() === 'clickhouse'}><ClickHouseSettings /></Match>
         <Match when={section() === 'planPrices'}><PlanPriceSettings /></Match>
+        <Match when={section() === 'instances'}><InstancesSettings /></Match>
         <Match when={section() === 'about'}><AboutSection /></Match>
       </Switch>
     </SectionedPage>

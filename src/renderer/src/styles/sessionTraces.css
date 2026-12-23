@@ -52,7 +52,9 @@
 .trace-node:hover {
   background: var(--color-row-hover);
 }
+.trace-table .period-scale { margin-top: var(--spacing-1); }
 .trace-node[aria-pressed='true'] {
+  box-shadow: inset var(--border-width-strong) 0 var(--color-accent-light);
   background: var(--color-accent-subtle);
 }
 .trace-node-top {

@@ -1,11 +1,12 @@
-import { safeStorage } from 'electron';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
 import type { MobilePhone } from '@shared/mobileCompanion';
 import { appPaths } from './paths';
+import { hostRuntime } from './runtime';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
+import type { StoredWebLink } from './webLinks';
 import { ACTIVITY_ORIGIN, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
@@ -35,10 +36,40 @@ interface Secrets {
   mobileTailcat?: Record<string, unknown>;
   /** LAN listener certificate and key (`mobile/transport/lan.go`); its pin is in every pairing code. */
   mobileLan?: Record<string, unknown>;
+  /** Bearer/session login token for the headless web UI server. */
+  webAccessToken?: string;
+  /** Names this Spillway to linked ones, so two addresses are never taken for two instances. */
+  webInstanceId?: string;
+  /** Spillways linked to this one, each with its own credential (webLinks.ts). */
+  webLinks?: StoredWebLink[];
   clickhouse?: ClickHouseCredentials & { endpoint: string };
+  /** Linked Spillway instances with their credentials (remoteSession.ts). */
+  remoteInstances?: StoredRemoteInstance[];
 }
 
+/**
+ * A linked instance as saved. `linked`: the token is this app's own credential there, not the access token.
+ * `instance`: that Spillway's webInstanceId.
+ */
+export interface StoredRemoteInstance {
+  id: string;
+  label: string;
+  url: string;
+  token: string;
+  /** `token` is this app's own credential there, not the access token. */
+  linked?: true;
+  /** A credential that may be registered there, until a reply confirms it. */
+  pending?: string;
+  /** Where `pending` belongs, when the instance is moving there from `url`. */
+  pendingUrl?: string;
+  /** Which Spillway it is (webInstanceId), once known. */
+  instance?: string;
+}
+const validRemoteInstance = (r: Partial<StoredRemoteInstance> | null): r is StoredRemoteInstance =>
+  !!r && present(r.id) && present(r.label) && present(r.url) && present(r.token);
+
 const SECRET_BYTES = 32;
+const PRIVATE_FILE_MODE = 0o600;
 
 /** Write-then-rename so a crash mid-write never leaves a truncated file. */
 export function writeFileAtomic(file: string, data: string | Buffer, options?: { mode?: number }): void {
@@ -93,6 +124,11 @@ function validMobilePhone(phone: StoredMobilePhone | null): phone is StoredMobil
     && typeof phone.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(phone.tokenHash);
 }
 
+function validWebLink(link: StoredWebLink | null): link is StoredWebLink {
+  return !!link && present(link.id) && present(link.name) && Number.isSafeInteger(link.linkedAt)
+    && typeof link.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(link.tokenHash);
+}
+
 function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
   return !!activity && present(activity.id) && typeof activity.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(activity.token)
     && Array.isArray(activity.hidden) && activity.hidden.every((v) => typeof v === 'string') && typeof activity.sandbox === 'boolean'
@@ -106,8 +142,9 @@ function validLiveActivity(activity: StoredLiveActivity | null): activity is Sto
 
 async function encode(value: Secrets): Promise<Buffer> {
   const json = JSON.stringify(value);
-  // safeStorage uses DPAPI on Windows; without it the file still stays in the user profile.
-  return (await safeStorage.isAsyncEncryptionAvailable()) ? safeStorage.encryptStringAsync(json) : Buffer.from(json, 'utf8');
+  const { secrets } = hostRuntime();
+  // Uses OS keychain/DPAPI when available; otherwise keeps the file in the user profile.
+  return (await secrets.isEncryptionAvailable()) ? secrets.encrypt(json) : Buffer.from(json, 'utf8');
 }
 
 /** Parses secrets JSON; null when the text isn't a secrets object (ciphertext, corruption). */
@@ -134,7 +171,11 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
+      ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
+      ...(present(parsed.webInstanceId) ? { webInstanceId: parsed.webInstanceId } : {}),
+      ...(Array.isArray(parsed.webLinks) ? { webLinks: parsed.webLinks.filter(validWebLink) } : {}),
       ...(clickhouse ? { clickhouse } : {}),
+      ...(Array.isArray(parsed.remoteInstances) ? { remoteInstances: parsed.remoteInstances.filter(validRemoteInstance) } : {}),
     },
     // Files from older versions lack later keys; they get them and are rewritten.
     complete: present(parsed.managementKey) && present(parsed.databaseKey),
@@ -143,12 +184,13 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
 
 /** Reads an existing secrets file; throws when it can't (OS store locked or unavailable, corruption). */
 async function decode(buf: Buffer): Promise<{ value: Secrets; reEncrypt: boolean }> {
-  const encrypting = await safeStorage.isAsyncEncryptionAvailable();
+  const { secrets } = hostRuntime();
+  const encrypting = await secrets.isEncryptionAvailable();
   // Plain JSON was written while OS encryption was unavailable; encrypt it once it is.
   const plain = parseSecrets(buf.toString('utf8'));
   if (plain) return { value: plain.value, reEncrypt: encrypting || !plain.complete };
   if (!encrypting) throw new Error('OS encryption is unavailable');
-  const r = await safeStorage.decryptStringAsync(buf);
+  const r = await secrets.decrypt(buf);
   const decrypted = parseSecrets(r.result);
   if (!decrypted) throw new Error('decrypted secrets are malformed');
   return { value: decrypted.value, reEncrypt: r.shouldReEncrypt || !decrypted.complete };
@@ -182,8 +224,15 @@ export async function loadSecrets(recover?: SecretsRecovery): Promise<Secrets> {
   }
   secrets = decoded?.value ?? { clientApiKey: newSecret(), managementKey: newSecret(), databaseKey: newDatabaseKey() };
   // Rewrite when new, stored as plain text, or encrypted under a rotated key.
-  if (!decoded || decoded.reEncrypt) writeFileAtomic(file, await encode(secrets));
+  if (!decoded || decoded.reEncrypt) writeFileAtomic(file, await encode(secrets), { mode: PRIVATE_FILE_MODE });
+  else if (process.platform !== 'win32') chmodSync(file, PRIVATE_FILE_MODE);
   return secrets;
+}
+
+/** Reads the daemon's current token without making any changes to its profile. */
+export async function readWebAccessToken(): Promise<string | undefined> {
+  const { value } = await decode(readFileSync(appPaths.secretsFile));
+  return value.webAccessToken;
 }
 
 export function getSecrets(): Secrets {
@@ -195,7 +244,7 @@ let secretWrites = Promise.resolve();
 function mutateSecrets(change: (value: Secrets) => Secrets): Promise<void> {
   const operation = secretWrites.then(async () => {
     const next = change(getSecrets());
-    writeFileAtomic(appPaths.secretsFile, await encode(next));
+    writeFileAtomic(appPaths.secretsFile, await encode(next), { mode: PRIVATE_FILE_MODE });
     secrets = next;
   });
   secretWrites = operation.catch(() => { /* The caller receives the failure; later writes may still succeed. */ });
@@ -209,6 +258,10 @@ export async function regenerateClientApiKey(): Promise<string> {
 export function setClickHouseCredentials(raw: ClickHouseCredentials | null, endpoint = ''): Promise<void> {
   const credentials = raw === null ? undefined : { ...validateClickHouseCredentials(raw), endpoint };
   return mutateSecrets((value) => ({ ...value, clickhouse: credentials }));
+}
+
+export function setRemoteInstances(remoteInstances: StoredRemoteInstance[]): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, remoteInstances }));
 }
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
@@ -242,4 +295,36 @@ export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promis
 
 export function setMobileLan(mobileLan: Record<string, unknown>): Promise<void> {
   return mutateSecrets((value) => ({ ...value, mobileLan }));
+}
+
+const webAccessListeners = new Set<() => void>();
+/** Runs after the access token or the Spillways linked to this one change. */
+export function onWebAccessChange(listener: () => void): void { webAccessListeners.add(listener); }
+async function mutateWebAccess(change: Parameters<typeof mutateSecrets>[0]): Promise<void> {
+  await mutateSecrets(change);
+  for (const listener of webAccessListeners) listener();
+}
+
+export function saveWebLink(link: StoredWebLink): Promise<void> {
+  return mutateWebAccess((value) => ({ ...value, webLinks: [...(value.webLinks ?? []).filter((saved) => saved.id !== link.id), link] }));
+}
+
+export function removeWebLink(id: string): Promise<void> {
+  return mutateWebAccess((value) => ({ ...value, webLinks: value.webLinks?.filter((link) => link.id !== id) }));
+}
+
+/** The access token, and the instance id made with it. */
+export async function ensureWebAccessToken(): Promise<string> {
+  const { webAccessToken, webInstanceId } = getSecrets();
+  if (webAccessToken && webInstanceId) return webAccessToken;
+  const token = newSecret();
+  await mutateSecrets((value) => ({ ...value, webAccessToken: value.webAccessToken ?? token, webInstanceId: value.webInstanceId ?? randomUUID() }));
+  return getSecrets().webAccessToken!;
+}
+
+/** Linked Spillways keep working: they hold their own credentials. */
+export async function rotateWebAccessToken(): Promise<string> {
+  const token = newSecret();
+  await mutateWebAccess((value) => ({ ...value, webAccessToken: token }));
+  return token;
 }

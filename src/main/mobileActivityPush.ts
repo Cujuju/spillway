@@ -1,7 +1,7 @@
-import { powerMonitor } from 'electron';
 import { ACTIVITY_ORIGIN, DEFAULT_ACTIVITY_RELAY_URL, MAX_PROVIDER_ORDER, normalizeActivityRelayUrl, quotaActivityContent, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 import { mobileQuotaSnapshot } from './mobileData';
 import { logLiveActivity } from './liveActivityLog';
+import { hostRuntime } from './runtime';
 import { getSecrets, getSettings, setMobileActivities, type LiveActivityRestart } from './settingsStore';
 import { usage } from './usagePoller';
 
@@ -261,8 +261,7 @@ export function mobileActivityPush() {
 
   usage.on('snapshot', refresh);
   // Timers pause while the computer sleeps; re-arm from the wall clock.
-  const rearm = () => scheduleWake();
-  powerMonitor.on('resume', rearm);
+  const offResume = hostRuntime().onResume(() => scheduleWake());
   return {
     async register(registration: Registration | { end: true } | { startToken: string }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
       // The phone's "End Live Activity": stop updates and restarts for that phone.
@@ -352,6 +351,6 @@ export function mobileActivityPush() {
         }
       }
     },
-    close() { usage.off('snapshot', refresh); powerMonitor.off('resume', rearm); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); minSendAtByToken.clear(); },
+    close() { usage.off('snapshot', refresh); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); minSendAtByToken.clear(); },
   };
 }

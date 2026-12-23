@@ -142,12 +142,42 @@ jobs:
       - name: Smoke test on Linux
         if: matrix.platform == 'linux'
         run: xvfb-run --auto-servernum pnpm smoke
+      - name: Smoke test headless on Linux (no X11)
+        if: matrix.platform == 'linux'
+        run: pnpm build:headless && node --conditions=cujuju-source scripts/demo/smokeHeadless.mts
+      - name: Import the Spillway signing identity on the ephemeral Mac runner
+        if: matrix.platform == 'darwin'
+        env:
+          P12: ${{ secrets.SPILLWAY_MAC_P12 }}
+          P12_PASSWORD: ${{ secrets.SPILLWAY_MAC_P12_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          keychain="$RUNNER_TEMP/spillway.keychain-db"
+          archive="$RUNNER_TEMP/spillway.p12"
+          trap 'rm -f "$archive"' EXIT
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          printf '%s' "$P12" | base64 -D > "$archive"
+          security import "$archive" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          echo "SPILLWAY_MAC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Package
         run: pnpm package
+      - name: Remove the Mac signing identity
+        if: always() && matrix.platform == 'darwin'
+        run: |
+          keychain="$RUNNER_TEMP/spillway.keychain-db"
+          if test -f "$keychain"; then security delete-keychain "$keychain"; fi
       # Both macOS packages start, open native SQLite and run their bundled proxy; x64 runs under Rosetta on the arm64 runner.
       - name: Launch both macOS packages
         if: matrix.platform == 'darwin'
         run: |
+          for bundle in dist/{mac-arm64,mac}/Spillway.app; do
+            codesign --verify --deep --strict -R='identifier "dev.cujuju.spillway" and certificate leaf = H"003267a7a4d99d978bbb4f6ad5cf6abc97ccae32"' "$bundle"
+          done
           /usr/sbin/softwareupdate --install-rosetta --agree-to-license
           node scripts/packagedCheck.mts dist/mac-arm64/Spillway.app
           node scripts/packagedCheck.mts dist/mac/Spillway.app --rosetta
@@ -161,6 +191,9 @@ jobs:
           if (!process.env.UPDATE_KEY_CONTENTS) throw new Error('SPILLWAY_UPDATE_KEY is required');
           fs.writeFileSync(key, process.env.UPDATE_KEY_CONTENTS, { mode: 0o600 });
           fs.appendFileSync(process.env.GITHUB_ENV, 'SPILLWAY_UPDATE_KEY=' + key + '\n');"
+      - name: Package Linux headless tarball
+        if: matrix.platform == 'linux'
+        run: pnpm package:headless -- --require-proxy
       - name: Publish signed nightly updates
         if: needs.plan.outputs.mode == 'nightly' && !matrix.published
         env:

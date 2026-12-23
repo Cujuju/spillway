@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { hostname } from 'node:os';
 import { zstdDecompressSync } from 'node:zlib';
-import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_DISCARD_REASONS, CLICKHOUSE_OUTBOX_BYTES, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig, type ClickHouseBatch, type ClickHouseConfig, type ClickHouseDiscardReason, type ClickHouseStatus, type ClickHouseStoreName } from '@shared/clickhouse';
+import { CLICKHOUSE_BATCH_BYTES, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_DISCARD_REASONS, CLICKHOUSE_OUTBOX_BYTES, CLICKHOUSE_SOURCE_LABEL_MAX, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig, type ClickHouseBatch, type ClickHouseConfig, type ClickHouseDiscardReason, type ClickHouseStatus, type ClickHouseStoreName } from '@shared/clickhouse';
 import type { Db } from './activityDb';
 import type { ArchiveFact, ArchiveFactSink, ArchiveStore } from './archiveStore';
 import { pieceBytes, rebuild, type PieceDetail } from './archivePieces';
@@ -17,6 +18,26 @@ const RETRY_INITIAL_MS = 1_000, RETRY_MAX_MS = 300_000, RETRY_MAX_EXPONENT = 9;
 const RETRY_JITTER_FRACTION = 0.5;
 const RAW_DELIVERY_DESTINATION = 'clickhouseRawDeliveryDestination';
 const CDC_DELIVERY_DESTINATION = 'clickhouseCdcDeliveryDestination';
+const CLICKHOUSE_DEFAULTS_KEY = 'clickhouseDefaults';
+const CLICKHOUSE_SOURCE_LABEL_PREFIX = 'spillway-';
+const LEGACY_DEFAULT_DATABASE = 'default';
+
+/** Default ClickHouse source label for this machine: `spillway-<hostname>`. */
+export function defaultClickHouseSourceLabel(host = hostname()): string {
+  const [label = ''] = host.split('.');
+  const clean = label.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+  if (!clean) return '';
+  let out = '';
+  for (const ch of `${CLICKHOUSE_SOURCE_LABEL_PREFIX}${clean}`) {
+    if (out.length + ch.length > CLICKHOUSE_SOURCE_LABEL_MAX) break;
+    out += ch;
+  }
+  return out.trim();
+}
+
+export function defaultClickHouseConfig(host = hostname()): ClickHouseConfig {
+  return { ...DEFAULT_CLICKHOUSE_CONFIG, sourceLabel: defaultClickHouseSourceLabel(host) };
+}
 const localPieceIds = (list = '') => list.split(',').map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 // A trigger adds each reason's count to clickhouse_export.discarded; `unattributed` is the remainder older builds wrote.
 // The legacy oversized column seeds its reason once.
@@ -50,6 +71,24 @@ CREATE TRIGGER IF NOT EXISTS clickhouse_outbox_delete AFTER DELETE ON clickhouse
  UPDATE clickhouse_export SET queued_rows=queued_rows-1,queued_bytes=queued_bytes-OLD.bytes;
 END;
 ` + CDC_SCHEMA;
+
+export function installClickHouseSchema(db: Db, host = hostname()): void {
+  db.exec(CLICKHOUSE_SCHEMA);
+  if (db.prepare('SELECT 1 FROM archive_meta WHERE key=?').get(CLICKHOUSE_DEFAULTS_KEY)) return;
+  const row = db.prepare('SELECT config FROM clickhouse_export WHERE singleton=1').get() as { config: string } | undefined;
+  if (row) {
+    const current = validateClickHouseConfig(JSON.parse(row.config));
+    if (!current.enabled && !current.endpoint) {
+      const next: ClickHouseConfig = {
+        ...current,
+        database: current.database === LEGACY_DEFAULT_DATABASE ? DEFAULT_CLICKHOUSE_CONFIG.database : current.database,
+        sourceLabel: current.sourceLabel || defaultClickHouseSourceLabel(host),
+      };
+      db.prepare('UPDATE clickhouse_export SET config=? WHERE singleton=1').run(JSON.stringify(next));
+    }
+  }
+  db.prepare('INSERT OR REPLACE INTO archive_meta(key,value) VALUES(?,?)').run(CLICKHOUSE_DEFAULTS_KEY, '1');
+}
 export const clickhouseDestination = (c: ClickHouseConfig): string => createHash('sha256').update(JSON.stringify([c.endpoint, c.database, c.tablePrefix])).digest('hex');
 /** Statements the export runs per row, prepared once per connection. */
 const statementsFor = connectionStatements({

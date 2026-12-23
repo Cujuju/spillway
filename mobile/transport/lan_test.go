@@ -69,6 +69,18 @@ func TestLanRequestReachesDesktopOnlyWithPinnedCertificate(t *testing.T) {
 	}
 }
 
+func TestLanRequestForwardsLinkRequests(t *testing.T) {
+	lan := startLanFixture(t, nil)
+	operation, err := OperationFor("link", `{"link":"http://box/#login=code"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := LanRequest(context.Background(), lan.endpoint, lan.host.Pin, "token", operation)
+	if err != nil || reply.Status != http.StatusOK || reply.Body != `{"path":"/v1/link"}` {
+		t.Fatalf("link request: %v %+v", err, reply)
+	}
+}
+
 func TestLanListenerRefusesPlainHTTPAndOtherPaths(t *testing.T) {
 	lan := startLanFixture(t, nil)
 	res, err := http.Get("http://" + lan.endpoint + overviewPath)

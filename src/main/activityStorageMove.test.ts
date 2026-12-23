@@ -23,6 +23,7 @@ it('moves growing files together, keeps profile files, and can return to the def
   expect(storage.directory).toBe(storage.defaultDirectory);
   const entries = [
     'activity.db', 'activity.db-wal', 'activity.db.pre-merge-123', 'activity.db-wal.pre-merge-123',
+    'history-cache.db', 'history-cache.db-wal', 'history-cache.db-shm',
     'usage-history.json', 'window-summaries.json', 'observed-spans.json', 'reset-credits.jsonl', 'proxy/captures.db', 'proxy/proxy.log',
   ];
   await Promise.all(entries.map((entry) => put(profile, entry, entry)));

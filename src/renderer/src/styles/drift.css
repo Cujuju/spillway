@@ -6,7 +6,7 @@
   gap: var(--card-gap);
   margin-top: var(--page-gap);
   /* A card that wants a full row asks for it; the rest share columns at least this wide. */
-  --drift-card-min: 340px;
+  --drift-card-min: 300px;
   /* Fits a version change and two detail lines side by side. */
   --drift-change-min: 260px;
 }
@@ -89,13 +89,17 @@
 /* ── Metric cards ──────────────────────────────────────────────── */
 .drift-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--drift-card-min), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--drift-card-min)), 1fr));
   gap: var(--card-gap);
 }
+.drift-grid > .drift-metric { margin-top: 0; }
 .drift-metric { --card-pad: var(--spacing-3_5); display: flex; flex-direction: column; gap: var(--spacing-1_5); min-width: 0; }
 .drift-metric.featured { grid-column: 1 / -1; }
-.drift-metric.unusual { border-color: var(--color-amber-border); }
-.drift-metric-head { display: flex; align-items: center; gap: var(--spacing-1_5); }
+.drift-metric.unusual {
+  border-color: var(--color-amber-border);
+  background: linear-gradient(120deg, var(--color-amber-subtle), transparent), var(--glass-panel);
+}
+.drift-metric-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1_5); }
 .drift-metric-title {
   margin: 0;
   font-size: var(--text-xxs);

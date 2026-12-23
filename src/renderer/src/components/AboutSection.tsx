@@ -24,13 +24,6 @@ function CreditGroup(props: { title: string; credits: readonly Credit[] }) {
       <For each={props.credits}>
         {(c) => (
           <SettingRow label={c.name} help={c.role}>
-            <Show when={c.sponsorUrl}>
-              {(url) => (
-                <button type="button" class="btn" title={url()} onClick={() => void window.api.openExternal(url())}>
-                  <span aria-hidden="true">❤️</span> Sponsor
-                </button>
-              )}
-            </Show>
             <LinkButton url={c.url} />
           </SettingRow>
         )}
@@ -47,7 +40,7 @@ export function AboutSection() {
   const [build] = createResource(() => window.api.appBuild());
   return (
     <>
-      <section class="card about-hero">
+      <section class="card card-wash about-hero">
         <img class="about-logo" src="./logo.png" srcset="./logo.png 1x, ./logo@2x.png 2x, ./logo@3x.png 3x" alt={`${APP_NAME} logo`} />
         <div class="about-text">
           <div class="about-name">{APP_NAME}</div>

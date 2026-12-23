@@ -4,11 +4,6 @@
   gap: var(--spacing-2_5);
   margin-bottom: var(--spacing-3_5);
 }
-.toolbar h2 {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 600;
-}
 .search {
   flex: 1;
   min-width: 0;
@@ -32,133 +27,6 @@
   font-size: var(--text-md);
 }
 
-/* Rows share one name column sized to the widest name (up to 280px), so bars line up and no row reserves empty space. */
-.account-list {
-  --limit-min: 150px;
-  --limit-gap: var(--spacing-3);
-  display: grid;
-  /* Widest the account name column grows. */
-  --account-name-max: 280px;
-  grid-template-columns: fit-content(var(--account-name-max)) minmax(0, 1fr);
-  column-gap: var(--spacing-4);
-}
-.account-list > .empty-state {
-  grid-column: 1 / -1;
-}
-.account-row,
-.account-head {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-  padding: var(--spacing-3) var(--spacing-1);
-  border-bottom: var(--border-width) solid var(--glass-rule);
-}
-.account-head {
-  position: sticky;
-  /* Cover the page's top padding as rows scroll underneath. */
-  top: calc(-1 * var(--page-pad));
-  z-index: var(--z-raised);
-  background: var(--color-background);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  padding-block: var(--spacing-1_5);
-}
-/* Measure the same wrapping grid as the rows even when its heading is clipped. */
-.limits-heading {
-  align-self: start;
-  overflow-wrap: anywhere;
-}
-.account-list:not(.columned) .account-head {
-  height: 0;
-  padding-block: 0;
-  overflow: hidden;
-  visibility: hidden;
-  border: 0;
-}
-.columned .limit {
-  /* Reserve the same space for “On pace” and “100%” in every row so equal readings have equal lengths. */
-  --figures-width: 13ch;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--figures-width);
-  column-gap: var(--spacing-2);
-  align-items: center;
-}
-.columned .limit-head {
-  grid-area: 1 / 2;
-  min-width: 0;
-}
-.columned .limit-figures {
-  flex: 1;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.columned .limit-head .truncate {
-  display: none;
-}
-.columned .limit-foot {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-.account-row:last-child {
-  border-bottom: 0;
-}
-.account-name {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  font-size: var(--text-md);
-}
-/* Sized to the name line, so the button adds no height to the row. */
-.account-name > .icon-btn {
-  --name-btn-size: 24px;
-  flex-shrink: 0;
-  width: var(--name-btn-size);
-  height: var(--name-btn-size);
-}
-.account-meta {
-  margin-top: var(--spacing-1_5);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: var(--leading-loose);
-}
-/* Email with the account's reset credits beside it; the email truncates first. */
-.account-meta-line {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1_5);
-  min-width: 0;
-  white-space: nowrap;
-}
-.account-meta .back {
-  color: var(--color-red-light);
-}
-/* The bars block is as wide as the fullest row and hugs the right edge; spare width springs open before it. */
-.limits {
-  /* Fills the column: --limit-slots equal tracks when they fit at --limit-min, else they wrap. */
-  --limit-share: calc((100% - (var(--limit-slots, 1) - 1) * var(--limit-gap)) / var(--limit-slots, 1));
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(max(var(--limit-min), var(--limit-share)), 1fr));
-  gap: var(--limit-gap);
-}
-.limit-head {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-  font-size: var(--text-sm);
-}
-.limit-head .value {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.limit-figures {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1_5);
-}
 /* Visible overflow lets the pace tick stand proud of the bar. */
 .limit-bar {
   position: relative;
@@ -180,43 +48,12 @@
 }
 /* Forecast: striped span to the projected figure at reset. */
 .pace-forecast {
-  --hatch-gap: 3px;
-  --hatch-width: 2px;
   position: absolute;
   top: 0;
   height: 100%;
   border-radius: inherit;
-  background: repeating-linear-gradient(
-    115deg, transparent 0 var(--hatch-gap), var(--quota-hatch) var(--hatch-gap) calc(var(--hatch-gap) + var(--hatch-width))
-  );
+  background: var(--forecast-stripes);
   transition: left var(--duration-bar) ease, width var(--duration-bar) ease;
-}
-/* Right of the reset caption, same row; truncates before the reset does. */
-.limit-forecast {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-}
-.limit-forecast.runs-out {
-  color: var(--color-red-light);
-}
-.limit-bar > div {
-  height: 100%;
-  background: var(--quota-sheen), var(--quota-fill);
-  border-radius: var(--radius-pill);
-  transition: width var(--duration-bar) ease, background-color var(--duration-bar) ease;
-}
-.limit-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-.limit-foot.exhausted {
-  color: var(--color-red-light);
 }
 .reset-time {
   white-space: nowrap;
@@ -224,9 +61,6 @@
 .reset-time svg {
   vertical-align: var(--icon-baseline-shift);
   margin-right: var(--icon-text-gap);
-}
-.limit.empty {
-  opacity: var(--opacity-dim);
 }
 
 .empty-state {

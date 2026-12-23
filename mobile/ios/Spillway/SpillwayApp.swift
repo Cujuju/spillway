@@ -116,7 +116,7 @@ final class CompanionController: UIViewController, UITabBarDelegate {
             source: "document.documentElement.style.setProperty('--native-tab-bar', '\(Self.tabBarHeight)px')",
             injectionTime: .atDocumentEnd, forMainFrameOnly: true
         ))
-        if !bridge.holdsBundledUI,
+        if !bridge.holdsPage,
            let desktop = try? PairingStore.load().first,
            let version = DesktopUICache.version(for: desktop.id),
            let cached = DesktopUICache.page(for: desktop.id, version: version, shell: page) {

@@ -1,6 +1,24 @@
 import type { MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
+import type { WebAccess, WebInvite } from './webAccess';
+import type { RemoteInstanceDraft, RemoteInstancesState, RemoteLinkResult, RemoteSaveResult, RemoteTestResult } from './remoteInstances';
 export interface ArchiveMigrationState { state: 'idle' | 'migrating'; done: number; total: number }
+export interface ActivityCompactionState {
+  state: 'idle' | 'compacting' | 'done' | 'skipped' | 'failed';
+  done: number;
+  total: number;
+  beforeBytes: number;
+  afterBytes: number;
+  message: string | null;
+}
+export interface ActivityCompactionStatus {
+  fileBytes: number;
+  freeBytes: number;
+  liveBytes: number;
+  requiredFreeBytes: number;
+  availableBytes: number;
+  compactable: boolean;
+}
 export interface ActivityImportState { state: 'idle' | 'importing'; filesDone: number; filesTotal: number; recordsImported: number; error: string | null }
 import type { ArchiveDetail, ArchivePolicy, ArchiveStatus } from './archive';
 import type { ArchiveExportJob, ArchiveExportOptions } from './archiveExport';
@@ -81,6 +99,8 @@ export interface DesktopApi {
   traceAttempts(query: TraceAttemptQuery): Promise<TraceAttemptPage>;
   platform: string;
   noticeOverlaySupported: boolean;
+  /** True when running in a browser against a Spillway's web server instead of Electron. */
+  isWeb?: boolean;
   /** OS clock setting (src/shared/timeFormat.ts). */
   hourCycle: HourCycle;
 
@@ -122,6 +142,30 @@ export interface DesktopApi {
   /** Lifts every lockout; returns the list after. */
   resetManagementLockouts(): Promise<ManagementLockout[]>;
 
+  /** Linked Spillway instances and which one this window shows; always answered by this app. */
+  remoteInstances(): Promise<RemoteInstancesState>;
+  /** A new link is then linked with the others here, as linkInstance does. */
+  saveRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteSaveResult>;
+  removeRemoteInstance(id: string): Promise<RemoteInstancesState>;
+  testRemoteInstance(draft: RemoteInstanceDraft): Promise<RemoteTestResult>;
+  /** Shows another instance (null: this app's own) and reloads the window against it. */
+  selectRemoteInstance(id: string | null): Promise<void>;
+
+  /** Links the Spillway a sign-in link came from, then links it and the others here to each other. */
+  linkInstance(link: string): Promise<RemoteLinkResult>;
+  /** Links the linked Spillways to each other: all of them, or only `id` with the rest. Returns what failed. */
+  introduceInstances(id: string | null): Promise<string[]>;
+  /** What an introducing Spillway calls on this one. Introduces nobody further. */
+  acceptInvite(invite: WebInvite): Promise<void>;
+
+  /** How to reach the shown instance's web server; null when it doesn't run one. */
+  webAccess(): Promise<WebAccess | null>;
+  /** A one-time invite to link or sign in to the shown instance; null when it doesn't serve its web API. */
+  webInvite(): Promise<WebInvite | null>;
+  /** Replaces the access token and signs browsers out. Linked Spillways stay linked. */
+  rotateWebToken(): Promise<WebAccess>;
+  removeWebLink(id: string): Promise<WebAccess>;
+
   updateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): Promise<void>;
@@ -141,6 +185,10 @@ export interface DesktopApi {
   clearHistory(): Promise<void>;
   activityStorageStatus(): Promise<{ directory: string; defaultDirectory: string }>;
   moveActivityStorage(useDefault?: boolean): Promise<void>;
+  activityCompactionState(): Promise<ActivityCompactionState>;
+  activityCompactionStatus(): Promise<ActivityCompactionStatus>;
+  /** Main confirms; resolves when the user cancels, restarts Spillway on approval. */
+  compactActivityStorage(): Promise<void>;
   /** One page of stored attempts, newest first. */
   activityPage(query: ActivityPageQuery): Promise<ActivityPage>;
   activityHistory(): Promise<OlderRead<OlderBuckets>>;
@@ -175,6 +223,8 @@ export interface DesktopApi {
   oauthStart(target: OAuthTarget): Promise<OAuthStart>;
   oauthStatus(state: string): Promise<OAuthStatus>;
   oauthCancel(state: string): Promise<void>;
+  /** Completes sign-in `state` with the pasted redirect URL, `code#state`, or bare code. */
+  oauthSubmitCallback(state: string, input: string): Promise<void>;
   setCredentialDisabled(credentialId: string, disabled: boolean): Promise<void>;
   setCredentialNote(credentialId: string, note: string): Promise<void>;
   setCredentialPriority(credentialId: string, priority: number): Promise<void>;
@@ -232,15 +282,19 @@ export interface DesktopApi {
   onOpenSettings(cb: (section: string) => void): () => void;
   onOpenProxy(cb: () => void): () => void;
   onClientSetupChanged(cb: () => void): () => void;
+  /** The shown instance's access token, or the Spillways linked to it, changed. */
+  onWebAccessChanged(cb: () => void): () => void;
   onSettings(cb: (s: AppSettings) => void): () => void;
   onActivityImport(cb: (state: ActivityImportState) => void): () => void;
   onArchiveMigration(cb: (state: ArchiveMigrationState) => void): () => void;
+  onActivityCompaction(cb: (state: ActivityCompactionState) => void): () => void;
   onActivityReset(cb: () => void): () => void;
   onPriceCatalog(cb: (state: PriceCatalogState) => void): () => void;
   onActivity(cb: (e: StoredActivityEvent) => void): () => void;
   onActivityBuckets(cb: (delta: ActivityBucketDelta) => void): () => void;
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
   onTaskbarDark(cb: (dark: boolean) => void): () => void;
+  onRemoteInstances(cb: (state: RemoteInstancesState) => void): () => void;
 }
 
-export { INVOKE, SEND, EVENTS } from './ipcChannels';
+export { INVOKE, SEND, EVENTS, PAGE_GENERATION } from './ipcChannels';

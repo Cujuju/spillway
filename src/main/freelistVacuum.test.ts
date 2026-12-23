@@ -32,6 +32,14 @@ it('is the only code that runs incremental_vacuum', () => {
   expect(offenders).toEqual([]);
 });
 
+it('limits VACUUM to freelist maintenance, launch compaction and the one-time migration', () => {
+  const allowed = new Set(['freelistVacuum.ts', 'activityCompaction.ts', 'activityDb.ts']);
+  const offenders = globSync('src/main/**/*.ts')
+    .filter((file) => !file.endsWith('.test.ts') && !allowed.has(path.basename(file)))
+    .filter((file) => /\bVACUUM\b/.test(readFileSync(file, 'utf8')));
+  expect(offenders).toEqual([]);
+});
+
 it('reclaims at most one slice per step', () => {
   const db = freedDb();
   try {

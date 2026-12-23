@@ -23,6 +23,9 @@ function Sample(props: { palette: Palette }) {
         Quota left
         <span class="badge compact">5-hour</span>
       </span>
+      <svg viewBox="0 0 180 20" class="theme-chart" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 16 L14 12 26 14 44 6 58 11 70 7 84 10 100 3 117 8 128 6 140 13 157 7 167 9 180 3" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" />
+      </svg>
       <span class="theme-quotas">
         <For each={SAMPLE_QUOTAS}>
           {({ provider, used }) => {

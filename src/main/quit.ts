@@ -4,6 +4,7 @@ import { app, dialog } from 'electron';
 import { APP_NAME } from '@shared/app';
 import { takeQuitReason } from './quitReason';
 import { getSettings } from './settingsStore';
+import { isQuitting } from './window';
 
 const CONFIRM_BUTTON = 0;
 /** One confirmation at a time: a second Quit while it is open does nothing. */
@@ -29,6 +30,8 @@ export function consumeProxyHandoffIntent(): boolean {
 export async function requestQuit(
   { relaunch = false, confirmed = false, handoffProxy = relaunch }: { relaunch?: boolean; confirmed?: boolean; handoffProxy?: boolean } = {},
 ): Promise<void> {
+  // Once shutdown begins, another Quit or Restart neither asks again nor changes what the first committed to.
+  if (isQuitting()) return;
   if (!confirmed && getSettings().general.confirmQuit) {
     if (confirming) return;
     confirming = true;
@@ -48,7 +51,7 @@ export async function requestQuit(
           : 'The proxy restarts too, so Claude Code and other clients lose their connection briefly.')
         : 'The proxy stops too, so Claude Code and other clients lose their connection.',
     }).finally(() => { confirming = false; });
-    if (r.response !== CONFIRM_BUTTON) return;
+    if (r.response !== CONFIRM_BUTTON || isQuitting()) return;
   }
   if (relaunch) {
     if (handoffProxy) armProxyHandoff();

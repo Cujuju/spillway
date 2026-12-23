@@ -107,12 +107,14 @@ export function TrayIconSettings() {
           <Seg value={t().value} options={[{ value: 'remaining', label: '% remaining' }, { value: 'used', label: '% used' }] as const} onChange={(v) => void updateTrayIconOptions((options) => void (options.value = v))} />
         </SettingRow>
         <SettingRow label="Warn at" help={`Icons turn amber at ${thresholdWording()}.`}>
+          <span class="threshold-sample warn" aria-hidden="true" hidden={!t().warnColorEnabled} />
           <Toggle label="Warning color override" value={t().warnColorEnabled} onChange={() => void updateTrayIconOptions((options) => void (options.warnColorEnabled = !options.warnColorEnabled))} />
           <NumberField label="Warn at (%)" compact unit="%" disabled={!t().warnColorEnabled}
             value={thresholdInUnit(t().warnAtPercentUsed, t().value)}
             onCommit={(v) => setThreshold('warnAtPercentUsed', v)} />
         </SettingRow>
         <SettingRow label="Critical at" help={`Icons turn red at ${thresholdWording()}.`}>
+          <span class="threshold-sample critical" aria-hidden="true" hidden={!t().criticalColorEnabled} />
           <Toggle label="Critical color override" value={t().criticalColorEnabled} onChange={() => void updateTrayIconOptions((options) => void (options.criticalColorEnabled = !options.criticalColorEnabled))} />
           <NumberField label="Critical at (%)" compact unit="%" disabled={!t().criticalColorEnabled}
             value={thresholdInUnit(t().criticalAtPercentUsed, t().value)}

@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import UIKit
 import WebKit
 import VisionKit
@@ -20,8 +21,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var activeID: UUID?
     private enum DesktopResult { case success, rejected, unreachable }
     private var results: [UUID: DesktopResult] = [:]
+    /// Keeps the bundled page while pairing.
     private var holdBundled = false
-    var holdsBundledUI: Bool { holdBundled }
+    /// Keeps the shown page, whichever it is, from when its link form opens until Settings closes.
+    private var holdForm = false
+    var holdsPage: Bool { holdBundled || holdForm }
     private var startPairing = false
     private var visitedConnection = false
     private struct PendingLink {
@@ -107,10 +111,13 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 }
                 self.controller?.applyChrome(body)
                 self.controller?.desktopUIReady()
-                if body["tab"] == "connection" { visitedConnection = true }
-                if holdBundled && visitedConnection && !startPairing && pendingLink == nil && inFlightPairingCode == nil && body["tab"] != "connection" {
-                    holdBundled = false
-                    if let activeID, let active = try? PairingStore.desktop(activeID) {
+                if body["tab"] == "connection" {
+                    visitedConnection = true
+                    if body["form"] == "true" { holdForm = true }
+                } else if holdsPage {
+                    holdForm = false
+                    if visitedConnection && !startPairing && pendingLink == nil && inFlightPairingCode == nil { holdBundled = false }
+                    if !holdsPage, let activeID, let active = try? PairingStore.desktop(activeID) {
                         self.controller?.loadDesktopUI(active)
                     }
                 }
@@ -125,7 +132,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return (try json(DataScannerViewController.isSupported), nil)
             case "scan":
                 guard page == bundledPage, let controller = self.controller else { throw CompanionError.cameraUnavailable }
-                return (try await json(pairingScanner.scan(from: controller)), nil)
+                let code = try await pairingScanner.scan(from: controller, title: "Scan pairing QR code") { (try? Pairing.parse($0)) != nil }
+                return (try json(code), nil)
             case "pendingPairingLink":
                 guard page == bundledPage, let pending = pendingLink else { return ("null", nil) }
                 startPairing = false
@@ -230,6 +238,11 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 }
                 let ready = try await confirmIfNeeded(current)
                 return (try await request(ready.pairing, operation: .useResetCredit(payload)), nil)
+            case "linkSpillway":
+                guard let id = body["id"].flatMap(UUID.init(uuidString:)), let desktop = try PairingStore.desktop(id) else {
+                    throw CompanionError.listChanged
+                }
+                return (try await linkSpillway(to: desktop, pasted: body["link"]), nil)
             case "resume":
                 // No desktop answered yet on a cold launch, so the cached overview stands in until one does.
                 if lastSnapshot == nil, activeID == nil, let cached = SnapshotCache.load(),
@@ -248,6 +261,30 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         } catch {
             if let failure = error as? QuotaActivityController.Failure { return (nil, failure.rawValue) }
             return (nil, (error as? CompanionError)?.localizedDescription ?? CompanionError.unavailable.localizedDescription)
+        }
+    }
+
+    /// Sends another Spillway's sign-in link to `desktop`, which links it. "null" when the scan is cancelled.
+    private func linkSpillway(to desktop: PairedDesktop, pasted: String?) async throws -> String {
+        var input = pasted
+        if input == nil {
+            guard let controller else { throw CompanionError.cameraUnavailable }
+            input = try await pairingScanner.scan(from: controller, title: "Scan the other Spillway") { SignInLink($0) != nil }
+        }
+        guard let input else { return "null" }
+        guard let link = SignInLink(input) else { throw CompanionError.invalidLink }
+        // A linked machine can control every other, which a paired phone alone can't, so an unlocked phone isn't enough.
+        let owner = LAContext()
+        guard (try? await owner.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Link another Spillway to \(desktop.pairing.displayName)")) == true else {
+            throw CompanionError.ownerUnconfirmed
+        }
+        let ready = try await confirmIfNeeded(desktop)
+        do {
+            return try await request(ready.pairing, operation: .linkSpillway(json(link)))
+        } catch TransportFailure.status(404), TransportFailure.status(405) {
+            throw CompanionError.desktopOutdated
+        } catch TransportFailure.timeout {
+            throw CompanionError.linkTimedOut
         }
     }
 
@@ -543,7 +580,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
     func canLoadDesktopUI(_ desktop: PairedDesktop) -> Bool {
         (page == bundledPage || (page != nil && page == unverifiedPage))
-            && !holdBundled && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
+            && !holdsPage && activeID == desktop.id && (try? PairingStore.desktop(desktop.id)) == desktop
     }
 
     /// The snapshot's LAN route (`MobileSnapshot.lan`); nil when the desktop has none or the snapshot predates LAN routes.
@@ -579,7 +616,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         switch operation {
         case .confirm:
             request.setValue(pairing.invitation, forHTTPHeaderField: "X-Spillway-Pairing-Code")
-        case .registerActivity(let payload), .useResetCredit(let payload):
+        case .registerActivity(let payload), .useResetCredit(let payload), .linkSpillway(let payload):
             request.httpBody = Data(payload.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         case .overview, .ui:

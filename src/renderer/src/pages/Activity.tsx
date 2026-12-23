@@ -1,10 +1,9 @@
 import '../styles/activityScope.css';
-import { addCounts } from '@shared/activityCounts';
-import { bucketKey } from '../activityBucketStore';
+import { addCounts, bucketKey } from '@shared/activityCounts';
 import { ActivityImport } from '../components/ActivityImport';
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
-import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, type TimeFrame } from '../components/ActivityScopeLine';
+import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, rangeLabel, type TimeFrame } from '../components/ActivityScopeLine';
 import { DEFAULT_TRACE_FILTERS, TraceLimitNote, type TraceFilters } from '../components/TraceScopeParts';
 import { TRACE_MAX_DAYS } from '@shared/sessionTrace';
 import type { PendingChart } from '../components/ActivityBoard';
@@ -12,16 +11,20 @@ import { createCompareReport } from '../lib/compareReport';
 import { createThinkingReport } from '../lib/thinkingReport';
 import { createWasteReport } from '../lib/wasteReport';
 import type { PendingThinkingTile } from '../components/ThinkingView';
-import { createPlansReport } from '../lib/plansReport';
+import { buildPlansReport, createPlansReport } from '../lib/plansReport';
+import { traceViewQuery } from '../lib/traceViewQuery';
+import { createViewFigures, type ShownFigure } from '../lib/viewFigureLoader';
+import { bucketFigures, driftFigure, evalsFigure, plansFigure, thinkingFigure, tracesFigure, wasteFigure, type Figure } from '../lib/viewFigures';
 import { dayText, daysToFetch, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
 import type { RequestFilter } from '../components/ActivityRequests';
 import { lazyRetry } from '../lib/lazyRetry';
-import { Notice, Seg, Tabs } from '../components/ui';
+import { Notice, Seg } from '../components/ui';
+import { ViewTabs, type ViewTabGroup } from '../components/ViewTabs';
 import { accountGroups, clientOptions } from '../lib/accountScope';
 import { createDaySummaries } from '../lib/daySummaries';
 import { persistedSignal } from '../lib/persisted';
 import { TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
-import { activityBuckets, holdActivityDays, now, proxyStatus, settings, snapshot, subscribeActivityBuckets } from '../store';
+import { activityBuckets, activityBucketStatus, holdActivityDays, now, proxyStatus, settings, snapshot, subscribeActivityBuckets } from '../store';
 import { PageHeader } from '../components/PageHeader';
 import { appLocale } from '@shared/timeFormat';
 
@@ -39,7 +42,14 @@ const AddComboSelect = lazyRetry(() => import('../components/ActivityBoard').the
 const AddThinkingSelect = lazyRetry(() => import('../components/ThinkingView').then((m) => ({ default: m.AddThinkingSelect })));
 const ThinkingCoverage = lazyRetry(() => import('../components/ThinkingView').then((m) => ({ default: m.ThinkingCoverage })));
 
-const VIEWS = [{ value: 'overview', label: 'Overview' }, { value: 'plans', label: 'Plans' }, { value: 'waste', label: 'Waste' }, { value: 'requests', label: 'Requests' }, { value: 'traces', label: 'Traces' }, { value: 'drift', label: 'Drift' }, { value: 'totals', label: 'Totals' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] as const;
+const VIEW_GROUPS = [
+  { label: 'All', tone: 'plain', views: [{ value: 'overview', label: 'Overview' }] },
+  { label: 'Spend', tone: 'spend', views: [{ value: 'plans', label: 'Plans' }, { value: 'waste', label: 'Waste' }, { value: 'totals', label: 'Totals' }] },
+  { label: 'Traffic', tone: 'traffic', views: [{ value: 'requests', label: 'Requests' }, { value: 'traces', label: 'Traces' }] },
+  { label: 'Models', tone: 'models', views: [{ value: 'drift', label: 'Drift' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] },
+] as const satisfies readonly ViewTabGroup<string>[];
+type View = (typeof VIEW_GROUPS)[number]['views'][number]['value'];
+const VIEWS: readonly View[] = VIEW_GROUPS.flatMap((g) => g.views.map((v) => v.value));
 const FILTERS: readonly RequestFilter[] = ['all', 'failed'];
 /** Default custom span: the last 30 days. */
 const DEFAULT_CUSTOM_DAYS = 30;
@@ -96,7 +106,7 @@ export function Activity() {
       document.removeEventListener('visibilitychange', refresh);
     });
   });
-  const [view, setView] = persistedSignal('activity.view', 'overview', VIEWS.map((v) => v.value));
+  const [view, setView] = persistedSignal<View>('activity.view', 'overview', VIEWS);
   const [filter, setFilter] = persistedSignal<RequestFilter>('activity.filter', 'all', FILTERS);
   const [accounts, setAccounts] = persistedSignal<AccountScope>('activity.accounts', null, isKeyScope);
   const [clients, setClients] = persistedSignal<ClientScope>('activity.clients', null, isKeyScope);
@@ -143,6 +153,45 @@ export function Activity() {
     { value: 'failed' as const, label: `Failed ${days.stored().failed.toLocaleString(appLocale())}` },
   ]);
 
+  // The page's time frame covers every figure but those of views with their own.
+  const overviewFigures = createMemo(() => bucketFigures(buckets(), scope(), overviewSpan()));
+  /** A tab's own report as its figure: undefined while loading, null on failure. */
+  const live = <R,>(report: R | null | undefined, read: (r: R) => Figure) => (report ? read(report) : report as null | undefined);
+  const loadedFigure = createViewFigures(view, {
+    waste: {
+      key: () => JSON.stringify([scope(), overviewRangeKey()]),
+      load: async () => wasteFigure(await window.api.activityWaste({ scope: scope(), from: range() === 'all' ? null : currentOverviewSpan().from, to: currentOverviewSpan().to })),
+      live: () => live(waste(), wasteFigure),
+    },
+    traces: {
+      key: () => JSON.stringify([source(), traceRange(), traceRange() === 'custom' ? traceCustom() : null, history()?.state]),
+      load: async () => tracesFigure(await window.api.traceQuery(traceViewQuery({ source: source() }, { range: traceRange(), custom: traceCustom() }))),
+    },
+    drift: {
+      key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]),
+      load: async () => driftFigure(await window.api.driftQuery({ from: driftFrom(), to: driftTo(), scope: scope() })),
+    },
+    evals: { key: () => history()?.state ?? '', load: async () => evalsFigure(await window.api.evalList()) },
+    thinking: {
+      key: () => JSON.stringify([{ ...scope(), efforts: null }, overviewRangeKey()]),
+      load: async () => thinkingFigure(await window.api.activityThinking({ scope: { ...scope(), efforts: null }, ...currentOverviewSpan() })),
+      live: () => live(thinking.report(), thinkingFigure),
+    },
+    plans: {
+      key: () => JSON.stringify([snapshot()?.credentials.length ?? 0, settings().activity.planPrices, settings().activity.planAccountAliases]),
+      load: async () => plansFigure(buildPlansReport(await window.api.activityPlanMeasurements('full'), await window.api.activityTotals())),
+      live: () => live(plans.report(), plansFigure),
+    },
+  });
+  const figure = (v: View): ShownFigure | undefined => {
+    if (v !== 'overview' && v !== 'totals' && v !== 'requests') return loadedFigure(v);
+    return activityBucketStatus() === 'loading' ? undefined : { figure: overviewFigures()[v], stale: false };
+  };
+  const figureDates = (v: View): string | undefined => {
+    if (v === 'plans' || v === 'evals') return undefined;
+    return rangeLabel(v === 'traces' ? traceRange() : v === 'drift' ? driftRange() : range());
+  };
+
   // snapshot() is already masked when "Show emails" is off.
   const accountNames = createMemo(() => new Map((snapshot()?.credentials ?? []).map((c) => [c.authIndex, c.label])));
   const accountName = (authIndex: string | null) => (authIndex ? (accountNames().get(authIndex) ?? authIndex) : 'Unknown account');
@@ -178,7 +227,7 @@ export function Activity() {
         </div></Show>
       }>
         <h1 class="dash-title">Activity</h1>
-        <Tabs class="header-tabs" label="Activity views" value={view()} options={VIEWS} onChange={setView} />
+        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} figure={figure} note={figureDates} />
         <span class="header-status"><ActivityImport /></span>
       </PageHeader>
 

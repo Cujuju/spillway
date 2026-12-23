@@ -9,6 +9,8 @@ extension Color {
 struct ProviderMark: View {
     let brand: String
     var size: CGFloat = 13
+    /// The desktop's colour for a single-colour mark; nil keeps the mark's own or inherits.
+    var tint: Color?
     private func polygon(_ points: [CGPoint]) -> Path {
         Path { path in path.addLines(points); path.closeSubpath() }
     }
@@ -41,11 +43,12 @@ struct ProviderMark: View {
                         context.fill(polygon([.init(x: 12, y: 6.8), .init(x: 16.5, y: 16.2), .init(x: 12, y: 14.3), .init(x: 7.5, y: 16.2)]), with: .color(Color(rgb: 0x93c5fd)))
                     }
                 }
-            case "gemini", "gemini-cli", "gemini cli": Image(systemName: "sparkle").foregroundStyle(.blue)
+            case "gemini", "gemini-cli", "gemini cli": Image(systemName: "sparkle").foregroundStyle(tint ?? .blue)
             case "devin": Image(systemName: "chevron.left.forwardslash.chevron.right")
-            case "meta", "muse": Image(systemName: "infinity").foregroundStyle(.blue)
+            case "meta", "muse": Image(systemName: "infinity").foregroundStyle(tint ?? .blue)
             default: Text(brand.prefix(1).uppercased()).fontWeight(.bold)
             }
-        }.font(.system(size: size * 11 / 13)).frame(width: size, height: size).accessibilityHidden(true)
+        }.foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.foreground))
+            .font(.system(size: size * 11 / 13)).frame(width: size, height: size).accessibilityHidden(true)
     }
 }

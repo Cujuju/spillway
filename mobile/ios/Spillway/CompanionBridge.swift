@@ -361,12 +361,15 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             if !repaired { self?.learnLanRoute(nil, address: desktop.pairing.address) }
         }
         results[desktop.id] = nil
+        // Until a desktop answers after launch, any of them may be the source of the watch's quota.
+        let mayBeQuotaSource = activeID == nil || activeID == desktop.id
         if activeID == desktop.id { activeID = nil }
         if desktops.isEmpty || lastSnapshot?.desktopID == desktop.id { lastSnapshot = nil }
         if desktops.isEmpty {
             watch.unpaired()
             await quotaActivity.end()
         } else {
+            if mayBeQuotaSource { watch.clearQuota() }
             await quotaActivity.clearDesktop(desktop.id)
         }
         let removedDisplayedPage = page.map { DesktopUICache.contains($0, desktop: desktop.id) } ?? false

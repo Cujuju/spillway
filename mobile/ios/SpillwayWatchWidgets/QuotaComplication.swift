@@ -38,6 +38,9 @@ struct PoolTimeline: AppIntentTimelineProvider {
 
 struct PoolComplicationView: View {
     private static let staleOpacity = 0.5
+    /// Tinted faces give every accented colour the same hue, so only opacity separates a track from its fill.
+    private static let accentedTrackOpacity = 0.3
+    @Environment(\.widgetRenderingMode) private var renderingMode
     @Environment(\.widgetFamily) private var family
     let entry: PoolEntry
 
@@ -61,6 +64,10 @@ struct PoolComplicationView: View {
         .widgetURL(entry.pool.flatMap { PoolLink.url($0.id) })
     }
 
+    private func track(_ colors: WatchQuota.Colors) -> Color {
+        Color(hex: colors.track).opacity(renderingMode == .fullColor ? 1 : Self.accentedTrackOpacity)
+    }
+
     private func summary(_ pool: WatchQuota.Pool) -> String {
         pool.readings.reversed().map { "\($0.shortLabel) \($0.percent)" }.joined(separator: " · ")
     }
@@ -73,16 +80,15 @@ struct PoolComplicationView: View {
 
     private func circular(_ pool: WatchQuota.Pool, _ colors: WatchQuota.Colors) -> some View {
         ZStack {
-            QuotaGauge(readings: pool.readings, track: Color(hex: colors.track)).widgetAccentable()
-            ProviderMark(brand: pool.provider, size: 14).foregroundStyle(Color(hex: pool.color))
+            QuotaGauge(readings: pool.readings, track: track(colors)).widgetAccentable()
+            ProviderMark(brand: pool.provider, size: 14, tint: Color(hex: pool.color))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(pool))
     }
 
     private func corner(_ pool: WatchQuota.Pool) -> some View {
-        ProviderMark(brand: pool.provider, size: 22)
-            .foregroundStyle(Color(hex: pool.color))
+        ProviderMark(brand: pool.provider, size: 22, tint: Color(hex: pool.color))
             .widgetLabel {
                 if let outer = pool.readings.last {
                     Gauge(value: outer.left ?? 0, in: 0...100) { Text(outer.shortLabel) } currentValueLabel: { Text(outer.percent) }
@@ -95,10 +101,10 @@ struct PoolComplicationView: View {
 
     private func rectangular(_ pool: WatchQuota.Pool, _ colors: WatchQuota.Colors) -> some View {
         HStack(spacing: 8) {
-            QuotaGauge(readings: pool.readings, track: Color(hex: colors.track)).widgetAccentable()
+            QuotaGauge(readings: pool.readings, track: track(colors)).widgetAccentable()
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    ProviderMark(brand: pool.provider).foregroundStyle(Color(hex: pool.color))
+                    ProviderMark(brand: pool.provider, tint: Color(hex: pool.color))
                     Text(pool.name).font(.headline)
                 }
                 ForEach(pool.readings.reversed(), id: \.label) { reading in

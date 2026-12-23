@@ -36,20 +36,24 @@ export function watchQuota(rows: QuotaPoolRow[], look: { quotaAt: string | null;
   return {
     quotaAt: unixSeconds(look.quotaAt),
     colors: { background: palette.background, card: palette.surface, track: palette.input, text: palette.text, secondary: palette.secondary, critical: palette.red },
-    pools: orderProviderQuotaPools(rows, providers).map((row) => ({
-      id: quotaRowID(row),
-      provider: row.provider,
-      name: row.label ?? providerLabel(row.provider),
-      color: brands[providerColorKey(row.provider)],
-      readings: row.columns.map(({ label, pool }) => reading(label, pool && FULL - pool.remaining, false)),
-      accounts: row.accounts.map((c) => ({
-        id: c.authIndex,
-        label: look.showEmails ? c.label : maskEmails(c.label),
-        readings: row.columns.map(({ label, windowOf }) => {
-          const w = windowOf(c);
-          return reading(label, w?.usedPercent ?? null, w?.status === 'rejected', w?.resetsAt);
-        }),
-      })),
-    })),
+    pools: orderProviderQuotaPools(rows, providers).map((row) => {
+      const reported = row.columns.filter(({ pool, windowOf }) => pool || row.accounts.some((c) => windowOf(c)));
+      const columns = reported.length ? reported : row.columns;
+      return {
+        id: quotaRowID(row),
+        provider: row.provider,
+        name: row.label ?? providerLabel(row.provider),
+        color: brands[providerColorKey(row.provider)],
+        readings: columns.map(({ label, pool }) => reading(label, pool && FULL - pool.remaining, false)),
+        accounts: row.accounts.map((c) => ({
+          id: c.authIndex,
+          label: look.showEmails ? c.label : maskEmails(c.label),
+          readings: columns.map(({ label, windowOf }) => {
+            const w = windowOf(c);
+            return reading(label, w?.usedPercent ?? null, w?.status === 'rejected', w?.resetsAt);
+          }),
+        })),
+      };
+    }),
   };
 }

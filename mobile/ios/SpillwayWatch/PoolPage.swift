@@ -45,8 +45,7 @@ struct PoolPage: View {
                             .padding(.top, 2)
                     }
                 }.monospacedDigit().lineLimit(1)
-                ProviderMark(brand: pool.provider, size: size * 0.13)
-                    .foregroundStyle(Color(hex: pool.color))
+                ProviderMark(brand: pool.provider, size: size * 0.13, tint: Color(hex: pool.color))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, size * 0.04)
             }

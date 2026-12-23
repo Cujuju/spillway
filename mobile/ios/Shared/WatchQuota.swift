@@ -36,7 +36,7 @@ struct WatchQuota: Codable, Equatable, Sendable {
     var pools: [Pool]
 }
 
-/// One phone-to-watch update. `quota` is nil when there is nothing current to show, and `problem` says why.
+/// An empty update clears quota. A problem with `clearsQuota == false` keeps the last reading.
 struct WatchUpdate: Codable, Equatable, Sendable {
     enum Problem: String, Codable, Sendable {
         case notPaired, desktopOutdated, desktopUnreachable, phoneUnreachable

@@ -26,15 +26,19 @@ export function quotaPoolRows(snapshot: UsageSnapshot | null, samples: HistorySa
     });
     return accounts.length ? { remaining: remainingOf(accounts), accounts: accounts.length } : null;
   };
-  const windowIn = (kind: QuotaBucket): WindowOf => (c) =>
+  const windowIn = (kind: QuotaBucket, matches: (w: LimitWindow) => boolean): WindowOf => (c) =>
     c.windows.find((w) => {
-      if (w.scoped || w.usedPercent === null) return false;
+      if (w.scoped || !matches(w)) return false;
       // Codex primary and secondary are slot names. Either can hold the weekly window.
       if (c.provider === 'codex' && w.durationMs === null) return false;
       return windowBucket(c.provider, w) === kind;
     });
   const columns = (group: Credential[]) => {
-    const column = (label: string, kind: QuotaBucket) => ({ label, pool: summarize(group, windowIn(kind)), windowOf: windowIn(kind) });
+    const column = (label: string, kind: QuotaBucket) => {
+      const measured = windowIn(kind, (w) => w.usedPercent !== null);
+      const rejected = windowIn(kind, (w) => w.status === 'rejected');
+      return { label, pool: summarize(group, measured), windowOf: (c: Credential) => measured(c) ?? rejected(c) };
+    };
     const short = column('5h', 'fiveHour');
     return [...(short.pool ? [short] : []), column('Week', 'weekly')];
   };

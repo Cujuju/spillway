@@ -43,6 +43,19 @@ it('separates unreported, rejected and used-up windows', () => {
   expect(spent!.readings.map((r) => [r.left, r.exhausted])).toEqual([[0, true], [0, true]]);
 });
 
+it('shows rejected windows without measured usage on the account only', () => {
+  const { pools } = quota([account('a', 'claude', [limit('seven_day', WEEK_MS, null, 'rejected')])]);
+  expect(pools[0]!.readings[0]).toMatchObject({ left: null, exhausted: false });
+  expect(pools[0]!.accounts[0]!.readings[0]).toMatchObject({ left: 0, exhausted: true, resetsAt: Date.parse(RESET) / 1000 });
+});
+
+it('drops unreported columns when the pool has another window', () => {
+  const { pools: [gemini, thirdParty] } = quota([account('ag', 'antigravity', [limit('ag_gemini', FIVE_HOUR_MS, 20)])]);
+  expect(gemini!.readings.map((r) => r.label)).toEqual(['5h']);
+  expect(gemini!.accounts[0]!.readings.map((r) => r.label)).toEqual(['5h']);
+  expect(thirdParty!.readings).toMatchObject([{ label: 'Week', left: null }]);
+});
+
 it('splits Antigravity into its two quota families', () => {
   const { pools } = quota([account('ag', 'antigravity', [
     limit('ag_summary:gemini-weekly', WEEK_MS, 20), { ...limit('ag_summary:3p-weekly', WEEK_MS, 40), scoped: true },

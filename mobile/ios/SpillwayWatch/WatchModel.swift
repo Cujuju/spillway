@@ -76,9 +76,10 @@ final class WatchModel: NSObject, WCSessionDelegate {
     /// Updates can arrive out of order across WatchConnectivity's channels, so an older one is dropped.
     private func apply(_ update: WatchUpdate) {
         guard update.sentAt >= sentAt else { return }
-        sentAt = update.sentAt
+        // A failed refresh carries no quota, so it must not outrank a quota update still on its way.
+        if update.problem?.clearsQuota != false { sentAt = update.sentAt }
         problem = update.problem
-        let next = update.quota ?? (update.problem?.clearsQuota == true ? nil : quota)
+        let next = update.quota ?? (update.problem?.clearsQuota == false ? quota : nil)
         let renamed = next?.pools.map { [$0.id, $0.name] } != quota?.pools.map { [$0.id, $0.name] }
         let changed = next != quota
         quota = next

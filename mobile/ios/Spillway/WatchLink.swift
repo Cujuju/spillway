@@ -53,6 +53,11 @@ final class WatchLink: NSObject, WCSessionDelegate {
         send(WatchUpdate(problem: .notPaired))
     }
 
+    func clearQuota() {
+        quota = nil
+        send(WatchUpdate())
+    }
+
     func scheduleRefresh() {
         guard WCSession.isSupported(), session.activationState == .activated, session.isComplicationEnabled else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
@@ -115,12 +120,18 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        Task { await flush() }
+        Task { @MainActor in
+            flush()
+            scheduleRefresh()
+        }
     }
 
     /// Runs when the watch app is installed or its complication is added.
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
-        Task { await flush() }
+        Task { @MainActor in
+            flush()
+            scheduleRefresh()
+        }
     }
 
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}

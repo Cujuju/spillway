@@ -12,6 +12,8 @@
 - Links to it carry `pin` (the certificate's SHA-256), and every request goes through `pinnedFetch`. Never fall back from a pinned address to an unpinned one. `encryptedOnly` (`remoteClient.ts`) refuses `http://` outside loopback and Tailscale for every request to a linked instance; keep all of them behind it.
 - Discovery (`webAccess.discover`, headless `SPILLWAY_DISCOVERABLE=1`) runs the Go host's `discover` mode: `_spillway-web._tcp`, `spillway-<pin[:16]>`, TXT `name`. `runWebDiscovery` starts the host again when it stops. Announcements are unauthenticated claims. They may move a linked instance only after its full pin matches, and never link or send credentials.
 - Windows Firewall: `webService.firewall` checks Spillway's own exe for TCP and `spillway-tailcat.exe` for mDNS (`windowsFirewall.ts`, shared with [Mobile](mobile.md)). **Allow** replaces rules per program and protocol, so allowing one listener never removes the other's.
+- `remoteHub.ts` holds the links to other Spillways; `createRemoteView` (`remoteSession.ts`) holds which one a page shows. The desktop has one view; headless opens one per signed-in browser session (`headlessLinks.ts`), so browsers never switch each other. Every call names its page and a stale one gets 409.
+- On headless, only a signed-in browser gets a view. Bearer callers and linked Spillways use the plain handlers: never give them links, the access token or a sign-in code. Strip a shown machine's token and invites before they reach a browser.
 
 ## Configuration and plugins
 

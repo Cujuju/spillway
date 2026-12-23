@@ -41,7 +41,7 @@ function createServer(): WebServer {
     checkForUpdates: () => updates.check(),
     downloadUpdate: () => updates.download(),
     installUpdate: () => updates.quitAndInstall(),
-    acceptInvite: (invite) => remoteSession.accept(invite).then(() => undefined),
+    acceptInvite: (invite) => remoteSession.accept(invite, { introduced: true }).then(() => undefined),
   });
   return createWebServer({
     // So a Tailscale address that appears later still works; `reachesPrivately` drops the rest.
@@ -51,7 +51,7 @@ function createServer(): WebServer {
     handlers: remoteHandlers(handlers),
     getAccessToken: () => getSecrets().webAccessToken ?? '',
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
-    redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),
+    redeemLoginCode: (code, use) => redeemLoginCode(appPaths.webLoginCodesDir, code, use),
     instance: () => webInstance(true, running?.endpoint.lan),
     acceptsConnection: (socket) => reachesPrivately(socket),
     platform: process.platform,
@@ -149,6 +149,6 @@ export const webService = {
   handlers: {
     ...access,
     webAccess: async () => { await transition; return getSettings().webAccess.enabled ? access.webAccess() : null; },
-    webInvite: async () => { await transition; return access.webInvite(); },
+    webInvite: async (forLink?: boolean) => { await transition; return access.webInvite(forLink); },
   },
 };

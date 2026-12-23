@@ -2,6 +2,10 @@ import type { DesktopApi } from './ipc';
 
 /** Sync query each page's preload makes once: the instance generation its invokes are bound to (remoteSession.ts). */
 export const PAGE_GENERATION = 'remote:page-generation';
+/** The web UI's equivalents: the header and query parameter naming a page's generation, and the event that reloads the page after a switch. */
+export const PAGE_HEADER = 'x-spillway-page';
+export const PAGE_PARAMETER = 'page';
+export const PAGE_RELOAD = 'remote:page-reload';
 
 /** invoke channels: name → method on DesktopApi. Every invoke carries the page generation before its arguments. */
 export const INVOKE = {

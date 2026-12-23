@@ -1,9 +1,14 @@
-import { EVENTS, INVOKE, SEND, type DesktopApi } from '@shared/ipc';
+import { EVENTS, INVOKE, PAGE_HEADER, PAGE_PARAMETER, PAGE_RELOAD, SEND, type DesktopApi } from '@shared/ipc';
 import type { HourCycle } from '@shared/timeFormat';
 
 export type WebAuthStatus =
   | { authenticated: false }
-  | { authenticated: true; platform: string; hourCycle: HourCycle; isWeb: true };
+  | { authenticated: true; platform: string; hourCycle: HourCycle; isWeb: true; view?: WebPageView };
+
+/** Which Spillway this page is bound to, when the one serving it can show others. */
+interface WebPageView { page: string; shown: string | null }
+
+const HTTP_CONFLICT = 409;
 
 export async function fetchAuthStatus(): Promise<WebAuthStatus> {
   const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
@@ -42,29 +47,37 @@ async function copyText(text: string): Promise<void> {
   if (!copied) throw new Error('This browser blocked copying');
 }
 
-async function rpcCall(method: string, args: unknown[]): Promise<unknown> {
+/** Names the page a call comes from, so a stale one is refused. */
+const pageHeaders = (page: string | undefined): Record<string, string> =>
+  ({ 'content-type': 'application/json', ...(page === undefined ? {} : { [PAGE_HEADER]: page }) });
+
+async function rpcCall(method: string, args: unknown[], page: string | undefined): Promise<unknown> {
   while (args.length > 0 && args.at(-1) === undefined) args.pop();
   const res = await fetch(`/api/rpc/${encodeURIComponent(method)}`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json' },
+    headers: pageHeaders(page),
     body: JSON.stringify({ args }),
   });
   const body = await res.json().catch(() => null) as { result?: unknown; error?: { message?: string } } | null;
   if (!res.ok) {
+    // Another tab of this browser switched instances, and this one missed the event.
+    if (res.status === HTTP_CONFLICT) location.reload();
     throw new Error(body?.error?.message ?? `RPC ${method} failed (${res.status})`);
   }
   return body?.result;
 }
 
 /** Browser-side DesktopApi shim backed by HTTP RPC and Server-Sent Events. */
-export function createWebApi(status: { platform: string; hourCycle: HourCycle }): DesktopApi {
+export function createWebApi(status: { platform: string; hourCycle: HourCycle; view?: WebPageView }): DesktopApi {
+  const { view } = status;
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const events = new EventSource('/api/events', { withCredentials: true });
+  const events = new EventSource(view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events', { withCredentials: true });
   events.onmessage = (event) => {
     try {
       const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };
       if (typeof parsed.channel !== 'string') return;
+      if (parsed.channel === PAGE_RELOAD) return location.reload();
       const set = listeners.get(parsed.channel);
       if (!set) return;
       for (const cb of set) cb(parsed.payload);
@@ -78,10 +91,11 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle })
     hourCycle: status.hourCycle,
     noticeOverlaySupported: false,
     isWeb: true,
+    webView: view && { shown: view.shown },
   };
 
   for (const method of Object.keys(INVOKE)) {
-    api[method] = (...args: unknown[]) => rpcCall(method, args);
+    api[method] = (...args: unknown[]) => rpcCall(method, args, view?.page);
   }
 
   api.copyText = copyText;
@@ -95,7 +109,7 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle })
   for (const method of Object.keys(SEND)) {
     api[method] = method === 'quit'
       ? () => { void fetch('/api/send/quit', {
-        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        method: 'POST', credentials: 'same-origin', headers: pageHeaders(view?.page),
       }).catch(() => undefined); }
       : () => undefined;
   }

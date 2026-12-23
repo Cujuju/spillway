@@ -4,11 +4,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createSecureServer } from 'node:https';
 import type { Socket } from 'node:net';
 import path from 'node:path';
-import { INVOKE, SEND } from '@shared/ipcChannels';
+import { INVOKE, PAGE_HEADER, PAGE_PARAMETER, PAGE_RELOAD, SEND } from '@shared/ipcChannels';
 import type { HourCycle } from '@shared/timeFormat';
 import { WEB_LINK_PATH, type WebInstance } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
 import { linkForToken, parseLinkRequest, storedLink, type WebLinkStore } from './webLinks';
+import type { LoginCodeUse } from './webLoginCodes';
 
 export const DEFAULT_WEB_HOST = '127.0.0.1';
 export const EVERY_INTERFACE = '0.0.0.0';
@@ -27,6 +28,7 @@ export const SESSION_COOKIE_NAME = 'spillway_session';
 export const MAX_RPC_BODY_BYTES = 10 * 1024 * 1024;
 const SESSION_TOKEN_BYTES = 32;
 const SPENT_CODE_ERROR = 'This sign-in link expired or was already used';
+const SWITCHED_ERROR = 'This browser switched to another Spillway; the page is reloading';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -46,16 +48,39 @@ const MIME_TYPES: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 };
 
+/** The open pages of one browser session, as its view reaches them. */
+export interface WebViewClient {
+  emit(channel: string, payload: unknown): void;
+  reload(): void;
+}
+
+/** What one browser session sees when this Spillway can show others: its own instance, or a linked one. */
+export interface WebView {
+  /** The generation a page loading now is bound to; calls from any other page are refused. */
+  page(): string;
+  shown(): string | null;
+  /** Undefined: this Spillway's handlers answer. */
+  route(method: keyof typeof INVOKE, args: unknown[], page: string): Promise<unknown> | undefined;
+  passesLocalEvent(channel: string): boolean;
+  /** Whether any of its pages is open. */
+  watch(on: boolean): void;
+  dispose(): void;
+}
+
 export interface WebServerOptions {
   host?: string;
   port?: number;
   staticDir: string;
   handlers: Handlers;
+  /** Answers linked Spillways in place of `handlers`. */
+  linkHandlers?: Handlers;
+  /** Gives each browser session its own view; without it every one sees this Spillway only. */
+  openView?: (client: WebViewClient) => WebView;
   getAccessToken: () => string;
   /** Linked Spillways' own credentials; without it only the access token works. */
   links?: WebLinkStore;
   /** Spends a one-time sign-in code; false when unknown, used or expired. */
-  redeemLoginCode?: (code: string) => boolean;
+  redeemLoginCode?: (code: string, use: LoginCodeUse) => boolean;
   /** Identifies this Spillway to the ones linking to it. */
   instance?: () => WebInstance;
   /** Drops connections it rejects before reading them; without it all are served. */
@@ -182,7 +207,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
   const rootDir = path.resolve(options.staticDir);
   const platform = options.platform ?? process.platform;
   const hourCycle = options.hourCycle ?? null;
-  const sessions = new Set<string>();
+  const sessions = new Map<string, WebView | null>();
   const sseClients = new Map<ServerResponse, Caller>();
   let servers: Server[] = [];
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -215,18 +240,45 @@ export function createWebServer(options: WebServerOptions): WebServer {
     }
     const { token, code } = (body ?? {}) as { token?: unknown; code?: unknown };
     if (typeof code === 'string') {
-      if (!options.redeemLoginCode?.(code)) return sendJson(res, 401, { error: { message: SPENT_CODE_ERROR } });
+      if (!options.redeemLoginCode?.(code, 'sign-in')) return sendJson(res, 401, { error: { message: SPENT_CODE_ERROR } });
     } else if (typeof token !== 'string' || !tokensEqual(token, options.getAccessToken())) {
       return sendJson(res, 401, { error: { message: 'Invalid access token' } });
     }
     const session = randomBytes(SESSION_TOKEN_BYTES).toString('base64url');
-    sessions.add(session);
+    sessions.set(session, options.openView?.({
+      emit: (channel, payload) => sendWhere((caller) => caller.session === session, channel, payload),
+      reload: () => sendWhere((caller) => caller.session === session, PAGE_RELOAD, null),
+    }) ?? null);
     sendJson(res, 200, { authenticated: true }, { 'set-cookie': cookieHeader(session, isSecureRequest(req)) });
   }
 
-  function disconnectClient(client: ServerResponse): void {
+  function sendWhere(matches: (caller: Caller) => boolean, channel: string, payload: unknown): void {
+    let frame: string | undefined;
+    for (const [client, caller] of sseClients) {
+      if (client.destroyed || client.writableEnded || !matches(caller)) continue;
+      client.write(frame ??= `data: ${JSON.stringify({ channel, payload })}\n\n`);
+    }
+  }
+
+  const viewOf = ({ session }: Caller) => (session === null ? null : sessions.get(session) ?? null);
+
+  function removeClient(client: ServerResponse): void {
+    const caller = sseClients.get(client);
+    if (!caller) return;
     sseClients.delete(client);
+    if (![...sseClients.values()].some(({ session }) => session === caller.session)) viewOf(caller)?.watch(false);
+  }
+
+  function disconnectClient(client: ServerResponse): void {
+    removeClient(client);
     client.end();
+  }
+
+  function endSessions(ended: Iterable<string>): void {
+    for (const session of [...ended]) {
+      sessions.get(session)?.dispose();
+      sessions.delete(session);
+    }
   }
 
   function disconnectWhere(matches: (caller: Caller) => boolean): void {
@@ -253,7 +305,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     const { caller, bearerAuthenticated } = authenticate(req);
     const request = parseLinkRequest(body);
     if (request?.code !== undefined) {
-      if (!options.redeemLoginCode?.(request.code)) return sendJson(res, 401, { error: { message: SPENT_CODE_ERROR } });
+      if (!options.redeemLoginCode?.(request.code, 'link')) return sendJson(res, 401, { error: { message: SPENT_CODE_ERROR } });
     } else {
       if (!caller || !bearerAuthenticated) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
       if (!request) return sendJson(res, 400, { error: { message: 'Invalid link request' } });
@@ -265,7 +317,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
 
   function handleLogout(req: IncomingMessage, res: ServerResponse, sessionId: string | null): void {
     if (sessionId) {
-      sessions.delete(sessionId);
+      endSessions([sessionId]);
       disconnectWhere((caller) => caller.session === sessionId);
     }
     sendJson(res, 200, { authenticated: false }, { 'set-cookie': cookieHeader('', isSecureRequest(req), 0) });
@@ -285,24 +337,31 @@ export function createWebServer(options: WebServerOptions): WebServer {
     if (args !== undefined && !Array.isArray(args)) {
       return sendJson(res, 400, { error: { message: 'RPC args must be an array' } });
     }
-    const handler = options.handlers[method as keyof typeof INVOKE] as (...a: unknown[]) => unknown;
+    const name = method as keyof typeof INVOKE;
+    const view = viewOf(caller);
+    const page = String(req.headers[PAGE_HEADER] ?? '');
+    if (view && page !== view.page()) return sendJson(res, 409, { error: { message: SWITCHED_ERROR } });
+    const handlers = caller.link === null ? options.handlers : options.linkHandlers ?? options.handlers;
     try {
-      const result = await handler(...(args ?? []));
+      const result = await (view?.route(name, args ?? [], page) ?? (handlers[name] as (...a: unknown[]) => unknown)(...(args ?? [])));
       sendJson(res, 200, { result });
     } catch (err) {
       sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } });
     }
   }
 
-  function handleSend(res: ServerResponse, method: string): void {
+  function handleSend(req: IncomingMessage, res: ServerResponse, caller: Caller, method: string): void {
     if (!Object.hasOwn(SEND, method)) {
       return sendJson(res, 400, { error: { message: `Unknown send method: ${method}` } });
     }
+    // Quitting ends this Spillway, so only a page showing it may ask.
+    const view = viewOf(caller);
+    if (view && (req.headers[PAGE_HEADER] !== view.page() || view.shown() !== null)) return sendJson(res, 409, { error: { message: SWITCHED_ERROR } });
     if (method === 'quit') options.onQuit?.();
     sendJson(res, 200, { ok: true });
   }
 
-  function handleEvents(res: ServerResponse, caller: Caller): void {
+  function handleEvents(res: ServerResponse, caller: Caller, page: string | null): void {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
@@ -311,7 +370,11 @@ export function createWebServer(options: WebServerOptions): WebServer {
     });
     res.flushHeaders();
     sseClients.set(res, caller);
-    res.once('close', () => { sseClients.delete(res); });
+    res.once('close', () => removeClient(res));
+    const view = viewOf(caller);
+    view?.watch(true);
+    // It missed the switch while it was disconnected.
+    if (view && page !== view.page()) sendWhere((other) => other === caller, PAGE_RELOAD, null);
   }
 
   async function onRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -323,8 +386,9 @@ export function createWebServer(options: WebServerOptions): WebServer {
     if (rawPath === '/api/auth/status' && method === 'GET') {
       // The id alone is public: a Spillway about to link checks it for a link it already has.
       const instance = options.instance?.();
+      const view = caller && viewOf(caller);
       return caller
-        ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true, instance })
+        ? sendJson(res, 200, { authenticated: true, platform, hourCycle, isWeb: true, instance, ...(view ? { view: { page: view.page(), shown: view.shown() } } : {}) })
         : sendJson(res, 200, { authenticated: false, instance: instance && { id: instance.id } });
     }
 
@@ -346,11 +410,11 @@ export function createWebServer(options: WebServerOptions): WebServer {
         return sendJson(res, 415, { error: { message: 'Content-Type must be application/json' } });
       }
       if (rpc) return handleRpc(req, res, rawPath.slice('/api/rpc/'.length));
-      return handleSend(res, rawPath.slice('/api/send/'.length));
+      return handleSend(req, res, caller, rawPath.slice('/api/send/'.length));
     }
     if (rawPath === '/api/events' && method === 'GET') {
       if (!caller) return sendJson(res, 401, { error: { message: 'Unauthorized' } });
-      return handleEvents(res, caller);
+      return handleEvents(res, caller, new URLSearchParams(req.url?.split('?')[1]).get(PAGE_PARAMETER));
     }
     if (rawPath.startsWith('/api/')) return sendJson(res, 404, { error: { message: 'Not found' } });
 
@@ -398,6 +462,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       clearInterval(heartbeat);
       heartbeat = undefined;
       for (const client of sseClients.keys()) disconnectClient(client);
+      endSessions(sessions.keys());
       const closing = servers;
       servers = [];
       await Promise.all(closing.map((server) => new Promise<void>((resolve) => {
@@ -406,14 +471,10 @@ export function createWebServer(options: WebServerOptions): WebServer {
       })));
     },
     broadcast(channel, payload) {
-      if (sseClients.size === 0) return;
-      const frame = `data: ${JSON.stringify({ channel, payload })}\n\n`;
-      for (const client of sseClients.keys()) {
-        if (!client.destroyed && !client.writableEnded) client.write(frame);
-      }
+      sendWhere((caller) => viewOf(caller)?.passesLocalEvent(channel) ?? true, channel, payload);
     },
     revokeTokenAccess() {
-      sessions.clear();
+      endSessions(sessions.keys());
       disconnectWhere((caller) => caller.link === null);
     },
     disconnectLink(id) {

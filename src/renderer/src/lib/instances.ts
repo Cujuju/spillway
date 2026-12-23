@@ -2,13 +2,13 @@ import { createSignal } from 'solid-js';
 import type { RemoteConnection, RemoteInstanceInfo, RemoteInstancesState } from '@shared/remoteInstances';
 
 const [state, setState] = createSignal<RemoteInstancesState>({ activeId: null, instances: [], nearby: [], nearbyError: null });
-/** Linked instances and which one this window shows. Main answers these itself, even while a remote is shown. */
+/** Linked instances and which one this page shows. This Spillway answers these itself, even while a remote is shown. */
 export const instances = state;
 
 export const LOCAL_INSTANCE_LABEL = 'This Spillway';
 
-/** Remote instances need the desktop app: the web UI already is a remote view. */
-export const instancesSupported = () => !window.api.isWeb;
+/** The desktop app shows other instances, and so does headless to a signed-in browser. A desktop's web UI shows only itself. */
+export const instancesSupported = () => !window.api.isWeb || window.api.webView !== undefined;
 
 let watching = false;
 /** Follows main's instance list; an event that lands first wins over the initial read. */
@@ -42,7 +42,7 @@ export const CONNECTION_TONES: Record<RemoteConnection, string> = {
   unauthorized: 'red',
 };
 
-/** Shows `id` (null: this app's own) once main reloads the window. */
+/** Shows `id` (null: this app's own) once this Spillway reloads the page. */
 export function showInstance(id: string | null): Promise<void> {
   return window.api.selectRemoteInstance(id);
 }

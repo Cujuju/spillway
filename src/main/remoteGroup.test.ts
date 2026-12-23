@@ -18,7 +18,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 
 const eitherFetch: RemoteFetch = (url, init, pin) => (pin === undefined ? fetch(url, init) : pinnedFetch(url, init, pin));
 
-/** One whole Spillway: a real web server and the links it holds. `desktop: false` is headless, which holds none. */
+/** One whole Spillway: a real web server and the links it holds. `desktop: false` is an older headless, which holds none. */
 async function startSpillway(name: string, options: { desktop?: boolean; port?: number; fetch?: RemoteFetch; pin?: string } = {}) {
   const { desktop = true } = options;
   let reloads = 0;
@@ -37,13 +37,13 @@ async function startSpillway(name: string, options: { desktop?: boolean; port?: 
   const invite = async (): Promise<WebInvite | null> => (serving ? { code: issueLoginCode(dir), urls, pinned, instance: id } : null);
   const handlers = {
     webInvite: invite,
-    acceptInvite: async (received: WebInvite) => { await session.accept(received); },
+    acceptInvite: async (received: WebInvite) => { await session.accept(received, { introduced: true }); },
     proxyStatus: () => name,
   } as unknown as Handlers;
   const server = createWebServer({
     host: '127.0.0.1', port: options.port ?? 0, staticDir: dir, handlers, getAccessToken: () => accessToken,
     links: { list: () => links, save: async (link) => { links = [...links.filter((l) => l.id !== link.id), link]; } },
-    redeemLoginCode: (code) => redeemLoginCode(dir, code),
+    redeemLoginCode: (code, use) => redeemLoginCode(dir, code, use),
     instance: () => ({ id, name, linksOthers: desktop, pin: options.pin }),
   });
   const { port } = await server.start();
@@ -88,8 +88,9 @@ describe('linking Spillways into a group', () => {
     const [a, b, c] = [await startSpillway('a'), await startSpillway('b'), await startSpillway('c')];
     const server = await startSpillway('server', { desktop: false });
     expect(await a.paste(b.signInLink())).toEqual([]);
-    expect(await a.paste(server.signInLink())).toEqual([]);
-    expect(await a.paste(c.signInLink())).toEqual([]);
+    const outdated = ['server needs an update before it can control the others'];
+    expect(await a.paste(server.signInLink())).toEqual(outdated);
+    expect(await a.paste(c.signInLink())).toEqual(outdated);
 
     expect(a.linkedTo()).toEqual(['b', 'c', 'server']);
     expect(b.linkedTo()).toEqual(['a', 'c', 'server']);
@@ -253,7 +254,7 @@ describe('changes while linking', () => {
     const page = a.session.generation();
     await a.paste(b.signInLink());
     expect(a.remotes()).toMatchObject([{ id: 'old', label: 'Old', instance: b.id }]);
-    expect(a.session.generation()).toBeGreaterThan(page);
+    expect(a.session.generation()).not.toBe(page);
     expect(a.reloads()).toBe(2);
   });
 

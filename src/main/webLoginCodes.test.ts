@@ -18,27 +18,34 @@ function age(ms: number): void {
 it('spends a code once and never stores it readable', () => {
   const code = issueLoginCode(dir);
   expect(readdirSync(dir).join()).not.toContain(code);
-  expect(redeemLoginCode(dir, 'unknown')).toBe(false);
-  expect(redeemLoginCode(dir, '../../settings.json')).toBe(false);
-  expect(redeemLoginCode(dir, code)).toBe(true);
-  expect(redeemLoginCode(dir, code)).toBe(false);
+  expect(redeemLoginCode(dir, 'unknown', 'sign-in')).toBe(false);
+  expect(redeemLoginCode(dir, '../../settings.json', 'sign-in')).toBe(false);
+  expect(redeemLoginCode(dir, code, 'sign-in')).toBe(true);
+  expect(redeemLoginCode(dir, code, 'sign-in')).toBe(false);
 });
 
 it('rejects expired codes and drops them when issuing', () => {
   const code = issueLoginCode(dir);
   age(LOGIN_CODE_TTL_MS + 1000);
-  expect(redeemLoginCode(dir, code)).toBe(false);
+  expect(redeemLoginCode(dir, code, 'sign-in')).toBe(false);
   issueLoginCode(dir);
   age(LOGIN_CODE_TTL_MS + 1000);
   issueLoginCode(dir);
   expect(readdirSync(dir)).toHaveLength(1);
 });
 
+it('never signs a browser in with a code that only links', () => {
+  const code = issueLoginCode(dir, 'link');
+  expect(redeemLoginCode(dir, code, 'sign-in')).toBe(false);
+  expect(redeemLoginCode(dir, issueLoginCode(dir, 'link'), 'link')).toBe(true);
+  expect(redeemLoginCode(dir, issueLoginCode(dir), 'link')).toBe(true);
+});
+
 it('clears every code, and works before any was issued', () => {
-  expect(redeemLoginCode(dir, 'x')).toBe(false);
+  expect(redeemLoginCode(dir, 'x', 'sign-in')).toBe(false);
   const code = issueLoginCode(dir);
   clearLoginCodes(dir);
-  expect(redeemLoginCode(dir, code)).toBe(false);
+  expect(redeemLoginCode(dir, code, 'sign-in')).toBe(false);
 });
 
 it('carries the code in the fragment', () => {

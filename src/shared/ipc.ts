@@ -101,6 +101,8 @@ export interface DesktopApi {
   noticeOverlaySupported: boolean;
   /** True when running in a browser against a Spillway's web server instead of Electron. */
   isWeb?: boolean;
+  /** In a browser signed in to a Spillway that can show others: which one this page shows (null: the one serving it). */
+  webView?: { shown: string | null };
   /** OS clock setting (src/shared/timeFormat.ts). */
   hourCycle: HourCycle;
 
@@ -166,8 +168,8 @@ export interface DesktopApi {
 
   /** How to reach the shown instance's web server; null when it doesn't run one. */
   webAccess(): Promise<WebAccess | null>;
-  /** A one-time invite to link or sign in to the shown instance; null when it doesn't serve its web API. */
-  webInvite(): Promise<WebInvite | null>;
+  /** A one-time invite to link or sign in to the shown instance; null when it doesn't serve its web API. `forLink`: its code can't sign in a browser. */
+  webInvite(forLink?: boolean): Promise<WebInvite | null>;
   /** Replaces the access token and signs browsers out. Linked Spillways stay linked. */
   rotateWebToken(): Promise<WebAccess>;
   removeWebLink(id: string): Promise<WebAccess>;
@@ -303,4 +305,4 @@ export interface DesktopApi {
   onRemoteInstances(cb: (state: RemoteInstancesState) => void): () => void;
 }
 
-export { INVOKE, SEND, EVENTS, PAGE_GENERATION } from './ipcChannels';
+export { INVOKE, SEND, EVENTS, PAGE_GENERATION, PAGE_HEADER, PAGE_PARAMETER, PAGE_RELOAD } from './ipcChannels';

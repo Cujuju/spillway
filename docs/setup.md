@@ -64,7 +64,7 @@ Any Spillway can show and control any other: accounts, proxy, settings and activ
 
 With the iPhone app you can do step 3 by scanning: in **Settings**, tap a paired desktop that is already in the group, then **Link another Spillway**, and scan the QR code from step 2. The iPhone asks for Face ID or your passcode first.
 
-Pick the Spillway to show at the top of the sidebar. If a computer was off or unreachable, select **Link all** once it is back. Headless installs can be controlled, but can't show other computers. [Security](security.md) covers what a linked computer can do.
+Pick the Spillway to show at the top of the sidebar. If a computer was off or unreachable, select **Link all** once it is back. A headless install does the same from its web page, where each signed-in browser picks its own. A desktop app's web page shows only that computer. [Security](security.md) covers what a linked computer can do.
 
 ### On the local network
 

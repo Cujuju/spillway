@@ -8,9 +8,12 @@ const CREDENTIAL_BYTES = 32;
 const SELF_LINK_ERROR = 'That is this Spillway. Use the address or link of the one you want to add';
 export const CHANGED_ERROR = 'it was changed or removed here meanwhile';
 export const REMOVED_ERROR = 'That instance was removed';
+const MOVED_ERROR = "It is already linked here at another address. If that changed, paste a sign-in link from it on this machine";
 const UNCONFIRMED_ERROR = "Couldn't confirm the link. It finishes by itself when that Spillway answers again";
 
 const sameAddress = (a: RemoteAddress, b: RemoteAddress) => a.url === b.url && a.pin === b.pin;
+/** Certainly the same machine: at the same address, or proving the same certificate wherever it moved. */
+const sameServer = (a: RemoteAddress, b: RemoteAddress) => sameAddress(a, b) || (a.pin !== undefined && a.pin === b.pin);
 export const sameTarget = (a: RemoteTarget, b: RemoteTarget) => sameAddress(a, b) && a.token === b.token;
 /** Where an entry's pending credential belongs. */
 const pendingAddress = (r: StoredRemoteInstance): RemoteAddress => (r.pendingUrl ? { url: r.pendingUrl, pin: r.pendingPin } : { url: r.url, pin: r.pin });
@@ -27,10 +30,17 @@ export interface RemoteLinksOptions {
   machineName(): string;
   /** This app's own id (webInstanceId), so it never links to itself; undefined until it first serves its web API. */
   instanceId(): string | undefined;
-  /** An entry got its own credential. `identified`: which Spillway it is wasn't known before. */
-  onLinked(entry: StoredRemoteInstance, identified: boolean): void;
+  /** An entry got its own credential. `replaced`: another Spillway may have answered there before. */
+  onLinked(entry: StoredRemoteInstance, replaced: boolean): void;
   /** An entry can't get a credential, being this Spillway or one another entry holds. */
   onTaken(id: string, reason: string): void;
+}
+
+export interface AcceptOptions {
+  /** Another machine sent the invite, so it can't move an existing link to a machine that only claims to be the same. */
+  introduced?: boolean;
+  /** Aborted once whoever asked is signed out. */
+  signal?: AbortSignal;
 }
 
 /** The entries for other Spillways, and the lasting credential each one gets. */
@@ -54,8 +64,8 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
   }
 
   /** One at a time, so a token and an invite for the same Spillway never add it twice. */
-  function addOne<T>(work: () => Promise<T>): Promise<T> {
-    const result = adding.then(work);
+  function addOne<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const result = adding.then(() => { signal?.throwIfAborted(); return work(); });
     adding = result.catch(() => undefined);
     return result;
   }
@@ -114,7 +124,7 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
       await update((list) => list.map((r) => (isMoving(r) ? { id, label: r.label, ...to, token, linked: true, instance: r.instance } : r)));
       const moved = find(id);
       if (moved?.token !== token) return false;
-      options.onLinked(moved, false);
+      options.onLinked(moved, !sameServer(target, to));
       return true;
     }
     if ((await probeRemote(options.fetch, target)).connection !== 'online') return false;
@@ -138,7 +148,7 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
   }
 
   /** Links the Spillway an invite came from. A link that still works is kept, and one that doesn't is replaced. */
-  async function acceptNow({ urls, pinned, code, instance: expected }: WebInvite, listed: StoredRemoteInstance[]): Promise<StoredRemoteInstance> {
+  async function acceptNow({ urls, pinned, code, instance: expected }: WebInvite, listed: StoredRemoteInstance[], accepting: AcceptOptions): Promise<StoredRemoteInstance> {
     const addresses: RemoteAddress[] = [...urls.filter(isEncryptedUrl).map((url) => ({ url })), ...(pinned?.urls ?? []).map((url) => ({ url, pin: pinned!.pin }))];
     if (addresses.length === 0 && urls.length > 0) throw new Error(UNENCRYPTED_ERROR);
     const probes = await Promise.all(addresses.map((address) => probeRemote(options.fetch, { ...address, token: '' })));
@@ -156,7 +166,7 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
     const saved = entry && find(id);
     if (entry && (!saved || !sameAddress(saved, entry))) throw new Error(`Not linked: ${CHANGED_ERROR}`);
 
-    const linking = linkEntry(id, saved, { address, code, instance });
+    const linking = linkEntry(id, saved, { address, code, instance }, accepting);
     // Both register a credential under this id, so a claim waits for the link.
     const settled = linking.then(() => true, () => false).finally(() => claims.delete(id));
     claims.set(id, { target: saved ?? { ...address, token: '' }, result: settled });
@@ -165,13 +175,15 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
   }
 
   /** Only the new credential goes to the invite's address: a saved one stays with the address it was saved for. */
-  async function linkEntry(id: string, saved: StoredRemoteInstance | undefined, to: { address: RemoteAddress; code: string; instance: string }): Promise<StoredRemoteInstance> {
+  async function linkEntry(id: string, saved: StoredRemoteInstance | undefined, to: { address: RemoteAddress; code: string; instance: string }, { introduced, signal }: AcceptOptions): Promise<StoredRemoteInstance> {
     const { address, code, instance } = to;
     if (saved?.linked && saved.instance === instance && (await probeRemote(options.fetch, saved)).connection === 'online') {
       // Spends the code, which would otherwise still sign anyone in. Registering the same credential again changes nothing.
       await linkWithCode(options.fetch, saved, { id, name: options.machineName(), token: saved.token, code });
       return saved;
     }
+    if (introduced && saved && !sameServer(saved, address)) throw new Error(MOVED_ERROR);
+    signal?.throwIfAborted();
     const token = saved?.pending && sameAddress(pendingAddress(saved), address) ? saved.pending : newCredential();
     const isPending = (r: StoredRemoteInstance) => r.id === id && !!saved && sameAddress(r, saved) && r.pending === token;
     // Kept until confirmed: if only the reply is lost, the saved credential no longer works there.
@@ -197,7 +209,7 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
     if (!confirmed) throw new Error(UNCONFIRMED_ERROR);
     const linked = find(id);
     if (linked?.token !== token) throw new Error(`Not linked: ${CHANGED_ERROR}`);
-    options.onLinked(linked, saved?.instance !== instance);
+    options.onLinked(linked, saved?.instance !== instance || !sameServer(saved, address));
     return linked;
   }
 
@@ -211,13 +223,13 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
       const current = claims.get(target.id);
       return current && sameTarget(current.target, target) ? current.result : undefined;
     },
-    accept(invite: WebInvite): Promise<StoredRemoteInstance> {
+    accept(invite: WebInvite, accepting: AcceptOptions = {}): Promise<StoredRemoteInstance> {
       // An entry removed after this moment stays removed.
       const listed = options.store.list();
-      return addOne(() => acceptNow(invite, listed));
+      return addOne(() => acceptNow(invite, listed, accepting), accepting.signal);
     },
     /** Saves a new entry, or an existing one's new address or token, and returns what answered there. */
-    connect: (next: StoredRemoteInstance, isNew: boolean): Promise<RemoteProbe> => addOne(async () => {
+    connect: (next: StoredRemoteInstance, isNew: boolean, signal?: AbortSignal): Promise<RemoteProbe> => addOne(async () => {
       const answer = await probeRemote(options.fetch, next);
       await update((list) => {
         const taken = takenBy(list, answer.instance?.id, next.id);
@@ -228,6 +240,6 @@ export function createRemoteLinks(options: RemoteLinksOptions) {
         return list.map((r) => (r.id === next.id ? entry : r));
       });
       return answer;
-    }),
+    }, signal),
   };
 }

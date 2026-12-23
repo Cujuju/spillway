@@ -2,7 +2,7 @@ import type { UiHandlers } from './rpcHandlers';
 
 type Provided = 'updateStatus' | 'checkForUpdates' | 'downloadUpdate' | 'installUpdate' | 'acceptInvite' | 'webAccess' | 'webInvite' | 'rotateWebToken' | 'removeWebLink';
 
-/** UI handlers for web API callers: nobody is at this machine to answer a dialog, and its instance list is its own. */
+/** UI handlers for web API callers: nobody is at this machine to answer a dialog, and its links to others are its own. */
 export function unattendedUi(where: string): Omit<UiHandlers, Provided> {
   const unavailable = (feature: string) => () => { throw new Error(`${feature} is not available ${where}`); };
   return {

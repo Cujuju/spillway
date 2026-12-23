@@ -16,7 +16,7 @@ async function main(): Promise<void> {
     { setHourCycle },
     { systemHourCycle },
     { activityStorage, appPaths },
-    { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken, saveWebLink },
+    { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken, saveWebLink, setRemoteInstances },
     { createCoreServices },
     { createRpcHandlers },
     { loginUrlText, saveWebEndpoint },
@@ -26,6 +26,8 @@ async function main(): Promise<void> {
     { unattendedUi },
     { openWebLan, runWebDiscovery },
     { desktopMachineName },
+    { createHeadlessLinks },
+    { pinnedFetch },
   ] = await Promise.all([
     import('@shared/timeFormat'),
     import('./hourCycle'),
@@ -40,6 +42,8 @@ async function main(): Promise<void> {
     import('./unattendedUi'),
     import('./webLan'),
     import('./mobilePairing'),
+    import('./headlessLinks'),
+    import('./pinnedFetch'),
   ]);
 
   const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
@@ -102,6 +106,7 @@ async function main(): Promise<void> {
         console.error('[headless] could not install update during shutdown:', err);
         return false;
       });
+      links.dispose();
       try {
         await Promise.all([server.close(), discovery?.close()]);
       } finally {
@@ -126,25 +131,39 @@ async function main(): Promise<void> {
     onInstallRestart: () => { void shutdown('update-install'); },
   });
 
+  const accessSource = { server: () => server, addresses: () => webAddresses(endpoint), lanError: () => lanError };
+  // The access token and a full sign-in code open a browser session, and with it every link here. Other Spillways get neither.
+  const linkOnlyAccess = webAccessHandlers(accessSource, true);
+  const links = createHeadlessLinks({
+    store: { list: () => getSecrets().remoteInstances ?? [], save: setRemoteInstances },
+    fetch: (url, init, pin) => (pin === undefined ? runtime.fetch(url, init) : pinnedFetch(url, init, pin)),
+    machineName: desktopMachineName,
+    instanceId: () => getSecrets().webInstanceId,
+    self: { name: desktopMachineName(), invite: async () => linkOnlyAccess.webInvite(), accept: null },
+  });
+
   const handlers = createRpcHandlers({
     ...unattendedUi('in headless mode'),
     updateStatus: () => updater.status(),
     checkForUpdates: () => updater.check(),
     downloadUpdate: () => updater.download(),
     installUpdate: () => updater.quitAndInstall(),
-    acceptInvite: () => { throw new Error('Linking remote instances is not available in headless mode'); },
-    ...webAccessHandlers({ server: () => server, addresses: () => webAddresses(endpoint), lanError: () => lanError }),
+    acceptInvite: (invite) => links.accept(invite, { introduced: true }).then(() => undefined),
+    ...webAccessHandlers(accessSource),
   });
+  const forRemote = remoteHandlers(handlers);
 
   server = createWebServer({
     host,
     port,
     staticDir,
-    handlers: remoteHandlers(handlers),
+    handlers: forRemote,
+    linkHandlers: { ...forRemote, ...linkOnlyAccess },
+    openView: links.openView,
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
-    redeemLoginCode: (code) => redeemLoginCode(appPaths.webLoginCodesDir, code),
-    instance: () => webInstance(false, endpoint.lan),
+    redeemLoginCode: (code, use) => redeemLoginCode(appPaths.webLoginCodesDir, code, use),
+    instance: () => webInstance(true, endpoint.lan),
     platform: process.platform,
     hourCycle,
     onQuit: () => { void shutdown('quit', true); },
@@ -186,6 +205,7 @@ async function main(): Promise<void> {
   core.start();
   updater.setAutoCheck(getSettings().updates.autoCheck);
   core.startProxyIfConfigured();
+  links.start();
   console.log(`[headless] listening on http://${bound.host}:${bound.port}`);
   if (runtime.hasCliSwitch('discoverable') || process.env.SPILLWAY_DISCOVERABLE === '1') await openLan();
 

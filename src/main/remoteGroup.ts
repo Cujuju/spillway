@@ -5,7 +5,7 @@ export interface GroupMember {
   name: string;
   /** A fresh one-time invite to it; null while its web access is off. */
   invite(): Promise<WebInvite | null>;
-  /** Links it to the invite's Spillway; null when it can't hold links (headless), or already holds them all. */
+  /** Links it to the invite's Spillway; null when it can't hold links (an older headless), or already holds them all. */
   accept: ((invite: WebInvite) => Promise<unknown>) | null;
 }
 

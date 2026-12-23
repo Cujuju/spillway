@@ -88,11 +88,24 @@ SPILLWAY_DATA_DIR=/var/lib/spillway spillway-headless --rotate-token
 
 ## Linking from Another Spillway
 
-Print a sign-in link here with `spillway-headless --login-url`, then paste it into **Settings → Instances → Link another Spillway** in the desktop app. This machine is also linked to the desktop's other instances. To link by address and access token instead, use **Add**. Either way the desktop gets a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too.
+Print a sign-in link here with `spillway-headless --login-url`, then paste it into **Settings → Instances → Link another Spillway** in the desktop app. This machine is also linked to the desktop's other instances. To link by address and access token instead, use **Add**. Either way the desktop gets a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too, but doesn't show it or a sign-in link.
 
 - Linked Spillways are listed under **Settings → Instances** here. Remove one there to cut it off.
 - A desktop that isn't listed is too old to have its own credential, and needs the new token after a rotation.
 - A credential is only sent to the address it was saved for. If this machine's address changes, enter the new address and the access token. A Tailscale name avoids that, and so does linking over the [local network](#local-network) while the desktop has **Find other Spillways** on.
+
+## Controlling Other Spillways
+
+A browser signed in to this machine can show and control every Spillway linked to it.
+
+1. On the other computer, copy a sign-in link: **Settings → Instances** in the desktop app, or `spillway-headless --login-url`.
+2. In this machine's web page, open **Settings → Instances** and paste it into **Link another Spillway**. Every machine in the group is then linked to the others. If one was off, select **Link all** once it is back.
+3. Pick the Spillway to show at the top of the sidebar.
+
+- Linking from a desktop app adds this machine to the group too, with the same result.
+- Each browser session picks its own, so two browsers can show different machines. Tabs of one browser switch together.
+- Requests go through this machine. The other machines' credentials stay on it; [Security](security.md#exposure) covers how they are stored and who can use them.
+- A machine linked before this version could control others is one-way. Update it, then select **Link all** on any computer in the group to link it back.
 
 ## Connecting Remotely
 

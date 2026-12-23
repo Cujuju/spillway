@@ -3,6 +3,7 @@ import { createResource, createSignal, For, onCleanup, Show, untrack } from 'sol
 import { remoteAddressText } from '@shared/remoteInstances';
 import { dateTimeFormat } from '@shared/timeFormat';
 import { LOGIN_CODE_TTL_MINUTES, webLoginUrl, type WebAccess, type WebAddress, type WebLinkInfo } from '@shared/webAccess';
+import { activeInstance } from '../lib/instances';
 import { signIn } from '../lib/webApi';
 import { settings } from '../store';
 import { QrImage } from './QrImage';
@@ -50,7 +51,7 @@ export function WebAccessSettings(props: { name: string }) {
   const rotate = () => action(async () => {
     const next: WebAccess = await window.api.rotateWebToken();
     mutate(next);
-    if (!window.api.isWeb) return;
+    if (!window.api.isWeb || activeInstance()) return;
     // Rotation ended this browser's session too.
     await signIn({ token: next.token });
     location.reload();
@@ -72,15 +73,20 @@ export function WebAccessSettings(props: { name: string }) {
           <SettingRow label={ADDRESS_LABELS[address.kind]} help={addressHelp(address)}>
             <code>{address.url}</code>
             <CopyButton value={remoteAddressText(address)} what="address" chip />
-            <button type="button" class="btn icon-btn" title="Show sign-in link" aria-label={`Show a sign-in link for ${address.url}`} disabled={busy()} onClick={() => void showLink(address)}>
-              <QrCode size="1em" aria-hidden="true" />
-            </button>
+            <Show when={current().token}>
+              <button type="button" class="btn icon-btn" title="Show sign-in link" aria-label={`Show a sign-in link for ${address.url}`} disabled={busy()} onClick={() => void showLink(address)}>
+                <QrCode size="1em" aria-hidden="true" />
+              </button>
+            </Show>
           </SettingRow>
         )}</For>
-        <SettingRow label="Access token" help="Signs in a browser or links another Spillway. Anyone with it controls this instance.">
-          <input class="input origin-field" aria-label="Access token" type={revealed() ? 'text' : 'password'} autocomplete="off" readOnly value={current().token} onFocus={(e) => e.currentTarget.select()} />
-          <button type="button" class="btn" onClick={() => setRevealed(!revealed())}>{revealed() ? 'Hide' : 'Reveal'}</button>
-          <CopyButton value={current().token} what="access token" />
+        <SettingRow label="Access token" help={current().token ? 'Signs in a browser or links another Spillway. Anyone with it controls this instance.'
+          : `Not shown here. For it or a sign-in link, open ${props.name}'s own page, or run spillway-headless --login-url there if it is headless.`}>
+          <Show when={current().token}>
+            <input class="input origin-field" aria-label="Access token" type={revealed() ? 'text' : 'password'} autocomplete="off" readOnly value={current().token} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" class="btn" onClick={() => setRevealed(!revealed())}>{revealed() ? 'Hide' : 'Reveal'}</button>
+            <CopyButton value={current().token} what="access token" />
+          </Show>
           <button type="button" class="btn" disabled={busy()} onClick={() => setRotating(true)}>Rotate</button>
         </SettingRow>
         <Show when={error()}><Notice tone="error" role="alert">{error()}</Notice></Show>

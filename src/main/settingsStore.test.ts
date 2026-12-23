@@ -118,8 +118,8 @@ describe('secrets', () => {
     const inviting = webInvite();
     await rotateWebToken();
     discovered();
-    expect(redeemLoginCode(webLoginCodesDir, (await inviting)!.code)).toBe(false);
-    expect(redeemLoginCode(webLoginCodesDir, (await webInvite())!.code)).toBe(true);
+    expect(redeemLoginCode(webLoginCodesDir, (await inviting)!.code, 'sign-in')).toBe(false);
+    expect(redeemLoginCode(webLoginCodesDir, (await webInvite())!.code, 'sign-in')).toBe(true);
   });
 
   it('keeps web access and the proxy program from remote settings changes', async () => {

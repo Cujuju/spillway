@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js';
+import { instancesSupported } from './instances';
 import { persistedSignal } from './persisted';
 import { createRestartWatch, type PendingRestart, type RestartProbe, type RestartStep } from './restartWatch';
 import { fetchAuthStatus } from './webApi';
@@ -24,7 +25,8 @@ export const ownRestartPending = () => pendingRestarts()[OWN_INSTANCE] !== undef
 async function probe(): Promise<RestartProbe> {
   if (window.api.isWeb) {
     if (!(await fetchAuthStatus()).authenticated) return 'signed-out';
-  } else {
+  }
+  if (instancesSupported()) {
     // A linked instance is back once its event stream is, so the page never says so beside an "offline" sidebar.
     const { activeId, instances } = await window.api.remoteInstances();
     const linked = instances.find((i) => i.id === activeId);
@@ -46,8 +48,8 @@ function createWatch(activeId: string | null) {
   });
 }
 
-/** Main answers this itself. The web UI shows only its own instance, and asking over the network could fail. */
-const shownId = async () => (window.api.isWeb ? null : (await window.api.remoteInstances()).activeId);
+/** Main answers this itself. A web page learned it when it loaded, as asking over the network could fail. */
+const shownId = async () => (window.api.isWeb ? window.api.webView?.shown ?? null : (await window.api.remoteInstances()).activeId);
 
 let watch: Promise<ReturnType<typeof createWatch>> | undefined;
 /** One watch per page load: switching instances reloads the page. */

@@ -33,14 +33,14 @@ export interface WebAccessSource {
   lanError?(): string | null;
 }
 
-/** The Instances page's view of this Spillway's web server, and the changes it can make. */
-export function webAccessHandlers(source: WebAccessSource): Pick<Handlers, 'webAccess' | 'webInvite' | 'rotateWebToken' | 'removeWebLink'> {
+/** The Instances page's view of this web server, and the changes it can make. `linkOnly` callers get nothing that signs in a browser. */
+export function webAccessHandlers(source: WebAccessSource, linkOnly = false): Pick<Handlers, 'webAccess' | 'webInvite' | 'rotateWebToken' | 'removeWebLink'> {
   const read = async (): Promise<WebAccess> => {
     // Read before awaiting, so a request a rotation overtakes never returns the new token.
     const { webAccessToken, webLinks } = getSecrets();
     return {
       addresses: source.server() ? await source.addresses() : [],
-      token: webAccessToken ?? '',
+      token: linkOnly ? '' : webAccessToken ?? '',
       links: (webLinks ?? []).map(({ id, name, linkedAt }) => ({ id, name, linkedAt })),
       error: source.error?.() ?? null,
       lanError: source.lanError?.() ?? null,
@@ -48,10 +48,10 @@ export function webAccessHandlers(source: WebAccessSource): Pick<Handlers, 'webA
   };
   return {
     webAccess: read,
-    webInvite: async () => {
+    webInvite: async (forLink) => {
       if (!source.server()) return null;
       // Issued before awaiting, so a rotation that overtakes this request also spends its code.
-      const code = issueLoginCode(appPaths.webLoginCodesDir);
+      const code = issueLoginCode(appPaths.webLoginCodesDir, linkOnly || forLink ? 'link' : 'any');
       const addresses = await source.addresses();
       // Headless can also listen unencrypted on the local network, for browsers only.
       const urls = addresses.filter(({ pin, url }) => !pin && isEncryptedUrl(url)).map(({ url }) => url);

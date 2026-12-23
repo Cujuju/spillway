@@ -19,7 +19,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function InstancesSettings() {
   return <>
     <Show when={instancesSupported()}><LinkedInstances /></Show>
-    <Show when={instancesSupported() && !activeInstance()}><Nearby /><ThisComputer /></Show>
+    <Show when={!window.api.isWeb && !activeInstance()}><Nearby /><ThisComputer /></Show>
     <WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} />
   </>;
 }
@@ -143,7 +143,7 @@ function FirewallRow() {
   </>;
 }
 
-/** Links other Spillways serving their web UI, and chooses which one this window shows. */
+/** Links other Spillways serving their web UI, and chooses which one this page shows. */
 function LinkedInstances() {
   const [draft, setDraft] = createSignal<RemoteInstanceDraft | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -199,7 +199,7 @@ function LinkedInstances() {
   );
   return <>
     <SettingsGroup title="Instances">
-      <SettingRow label={LOCAL_INSTANCE_LABEL} help="This computer's proxy, accounts and activity.">{showButton(null)}</SettingRow>
+      <SettingRow label={LOCAL_INSTANCE_LABEL} help={window.api.isWeb ? 'The one serving this page.' : "This computer's proxy, accounts and activity."}>{showButton(null)}</SettingRow>
       <For each={instances().instances}>{(i) => (
         <SettingRow label={i.label} help={`${i.url} · ${CONNECTION_LABELS[i.connection]}${i.error ? `: ${i.error}` : ''}${i.linked ? '' : ' · Not linked yet'}`}>
           {showButton(i.id)}
@@ -215,7 +215,7 @@ function LinkedInstances() {
         <button class="btn" disabled={busy() || draft() !== null} onClick={() => edit(null)}>Add</button>
       </SettingRow>
       <Show when={instances().instances.length > 0}>
-        <SettingRow label="Link every instance to the others" help="So any of these computers can control all of them. Turn on “Let other Spillways control this computer” on each one first.">
+        <SettingRow label="Link every instance to the others" help="So any of these computers can control all of them. Turn on “Let other Spillways control this computer” in each desktop app first.">
           <button class="btn" disabled={busy()} onClick={() => void linkAll()}>Link all</button>
         </SettingRow>
       </Show>
@@ -247,7 +247,7 @@ function LinkedInstances() {
       <Dialog title={`Remove ${i().label}?`} onClose={() => setRemoving(null)} actions={<>
         <button class="btn" onClick={() => setRemoving(null)}>Cancel</button>
         <button class="btn danger" disabled={busy()} onClick={() => void remove(i())}>Remove</button>
-      </>}><p class="secondary">This forgets its address and token here. Nothing changes on that instance.{shownId() === i().id ? ' This window switches back to this Spillway.' : ''}</p></Dialog>
+      </>}><p class="secondary">This forgets its address and token here. Nothing changes on that instance.{shownId() === i().id ? ' This page switches back to this Spillway.' : ''}</p></Dialog>
     )}</Show>
   </>;
 }

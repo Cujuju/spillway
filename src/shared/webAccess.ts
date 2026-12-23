@@ -42,6 +42,7 @@ export interface WebLinkInfo {
 
 export interface WebAccess {
   addresses: WebAddress[];
+  /** Empty when withheld: headless gives it only to its own signed-in browsers, not to linked Spillways. */
   token: string;
   links: WebLinkInfo[];
   /** Why the server isn't running although it is turned on. */
@@ -61,7 +62,7 @@ export interface WebInvite {
   instance: string | null;
 }
 
-/** Which Spillway answered. `linksOthers`: it can hold links itself (the desktop app). */
+/** Which Spillway answered. `linksOthers`: it can hold links itself; false on headless before it could. */
 export interface WebInstance {
   id: string;
   name: string;

@@ -113,6 +113,7 @@ export interface DesktopApi {
 
   mobileStatus(): Promise<MobileServerStatus>;
   mobileRetryTailcat(): Promise<MobileServerStatus>;
+  mobileAllowLanFirewall(): Promise<MobileServerStatus>;
   mobileEnable(enabled: boolean): Promise<MobileServerStatus>;
   mobilePairingCode(transport: Exclude<MobileTransport, 'simulator'>, origin?: string): Promise<MobilePairingCode>;
   mobileTailscaleAddress(): Promise<string | null>;

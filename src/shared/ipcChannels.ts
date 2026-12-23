@@ -6,6 +6,7 @@ export const PAGE_GENERATION = 'remote:page-generation';
 /** invoke channels: name → method on DesktopApi. Every invoke carries the page generation before its arguments. */
 export const INVOKE = {
   mobileRetryTailcat: 'mobile:retry-tailcat',
+  mobileAllowLanFirewall: 'mobile:allow-lan-firewall',
   mobileStatus: 'mobile:status', mobileEnable: 'mobile:enable',
   mobilePairingCode: 'mobile:pairing-code', mobileRevokePhone: 'mobile:revoke-phone', mobileTailscaleAddress: 'mobile:tailscale-address',
   evalList: 'eval:list', evalGet: 'eval:get', evalCreate: 'eval:create', evalRevise: 'eval:revise', evalDelete: 'eval:delete', evalImport: 'eval:import',

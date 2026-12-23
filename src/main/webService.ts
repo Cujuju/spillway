@@ -27,8 +27,8 @@ const configuredPort = () => webPort(process.env.SPILLWAY_WEB_PORT);
 
 const access = webAccessHandlers({
   server: () => running?.server ?? null,
-  // The plain listener drops local network connections.
-  addresses: async () => (await webAddresses(running!.endpoint)).filter(({ kind, pin }) => kind !== 'network' || pin),
+  // The plain listener drops local network connections, and loopback is no use to other computers.
+  addresses: async () => (await webAddresses(running!.endpoint)).filter(({ kind, pin }) => (kind !== 'network' && kind !== 'local') || pin),
   error: () => failure,
   lanError: () => lanFailure,
 });

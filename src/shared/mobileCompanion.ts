@@ -74,6 +74,17 @@ export interface MobilePhone {
   transport: MobileTransport;
 }
 
+export type FirewallProfile = 'domain' | 'private' | 'public';
+/** Windows Firewall's inbound verdict for the LAN listener's binary, per profile. */
+export interface MobileLanFirewall {
+  /** Profiles of the networks connected now. */
+  connected: FirewallProfile[];
+  /** Profiles (all three evaluated) whose firewall blocks TCP to the listener port. */
+  listenerBlocked: FirewallProfile[];
+  /** Profiles whose firewall blocks mDNS (UDP 5353) to the binary. */
+  discoveryBlocked: FirewallProfile[];
+}
+
 export interface MobileServerStatus {
   url: string | null;
   tailcatReady: boolean;
@@ -83,7 +94,7 @@ export interface MobileServerStatus {
   phones: MobilePhone[];
   legacyAccess: boolean;
   /** The LAN listener; null while stopped. Undiscoverable means mDNS couldn't start, so phones use saved addresses. */
-  lan: { discoverable: boolean } | null;
+  lan: { discoverable: boolean; firewall: MobileLanFirewall | null; firewallError: string | null } | null;
   lanError: string | null;
 }
 export interface MobileAccount {

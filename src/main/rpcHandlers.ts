@@ -39,6 +39,7 @@ import { windowStarter } from './windowStarter';
 export type UiHandlers = Pick<
   Handlers,
   | 'pickProxyExecutable'
+  | 'mobileAllowLanFirewall'
   | 'openExternal'
   | 'openPath'
   | 'copyText'

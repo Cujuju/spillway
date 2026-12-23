@@ -7,6 +7,7 @@ export function unattendedUi(where: string): Omit<UiHandlers, Provided> {
   const unavailable = (feature: string) => () => { throw new Error(`${feature} is not available ${where}`); };
   return {
     pickProxyExecutable: unavailable('File picker'),
+    mobileAllowLanFirewall: unavailable('Allowing Spillway in Windows Firewall'),
     openExternal: async () => undefined,
     openPath: unavailable('Opening local paths'),
     copyText: async () => undefined,

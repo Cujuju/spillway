@@ -6,6 +6,7 @@ import { diagnosticExporter } from './diagnosticService';
 import { importEvalFile, prepareEvalExportSave } from './evalService';
 import { introduceInstances, linkInstance, thisDesktop } from './instanceLinks';
 import { compactActivityStorage, moveActivityStorage, requestedStorageDestination } from './ipcStorage';
+import { allowMobileLanFirewall } from './mobileService';
 import { previewNotice } from './notifier';
 import { PROXY_EXE_NAME } from './paths';
 import { requestQuit } from './quit';
@@ -20,6 +21,7 @@ export { quotaContext } from './ipcActivity';
 export { requestedStorageDestination } from './ipcStorage';
 
 const uiHandlers: UiHandlers = {
+  mobileAllowLanFirewall: allowMobileLanFirewall,
   pickProxyExecutable: async () => {
     const w = mainWindow();
     // macOS binaries have no extension, so only Windows filters by type.

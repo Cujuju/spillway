@@ -11,6 +11,7 @@ import { CLAUDE_BASE_URL_VAR, CLAUDE_HEADERS_VAR, claudeKeyHeader } from '@share
 import type { ClientSetupState, ManagedPolicyStatus } from '@shared/types';
 import type { ClientTarget } from './clientConfigText';
 import { hostRuntime } from './runtime';
+import { ELEVATION_DECLINED, psQuote, runWindowsElevated } from './windowsElevation';
 
 const run = promisify(execFile);
 
@@ -25,8 +26,6 @@ const DROP_IN_DIR = 'managed-settings.d';
 const POLICY_FILE_NAME = 'spillway.json';
 /** Claude Code writes settings with two-space indentation. */
 const JSON_INDENT = 2;
-/** Windows ERROR_CANCELLED: the user declined the UAC prompt. */
-const WIN_CANCELLED = 1223;
 /** AppleScript userCanceledErr: the user dismissed the password prompt. */
 const MAC_CANCELLED = '(-128)';
 /** Readable by every local user, as Claude Code requires; only the elevation can write it. */
@@ -61,7 +60,6 @@ export function managedPolicyStatus(target: ClientTarget, file = managedPolicyFi
 
 // ── Elevated file operations ──────────────────────────────────────
 
-const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Elevated PowerShell that copies `source` into place, or removes the file when `source` is null. */
@@ -70,22 +68,6 @@ export function windowsElevatedScript(file: string, source: string | null): stri
     ? `if (Test-Path -LiteralPath ${psQuote(file)}) { Remove-Item -LiteralPath ${psQuote(file)} -Force }`
     : `New-Item -ItemType Directory -Force -Path ${psQuote(path.win32.dirname(file))} | Out-Null; Copy-Item -LiteralPath ${psQuote(source)} -Destination ${psQuote(file)} -Force`;
   return `$ErrorActionPreference = 'Stop'; ${body}`;
-}
-
-/** Runs `inner` elevated via UAC and exits with its code; a declined prompt exits WIN_CANCELLED. */
-export function windowsLauncher(inner: string): string {
-  const encoded = Buffer.from(inner, 'utf16le').toString('base64');
-  return [
-    'try {',
-    `  $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'`,
-    '  exit $p.ExitCode',
-    '} catch {',
-    '  $e = $_.Exception',
-    '  while ($e -and -not ($e -is [System.ComponentModel.Win32Exception])) { $e = $e.InnerException }',
-    `  if ($e -and $e.NativeErrorCode -eq ${WIN_CANCELLED}) { exit ${WIN_CANCELLED} }`,
-    '  throw',
-    '}',
-  ].join('\n');
 }
 
 /** AppleScript that runs the copy or removal as root after the password prompt. */
@@ -100,8 +82,6 @@ export function unixElevatedScript(file: string, source: string | null): string 
     ? `/bin/rm -f ${shQuote(file)}`
     : `/bin/mkdir -p ${shQuote(path.posix.dirname(file))} && /bin/cp ${shQuote(source)} ${shQuote(file)} && /bin/chmod ${UNIX_FILE_MODE} ${shQuote(file)}`;
 }
-
-const DECLINED = 'Administrator approval was declined; nothing changed.';
 
 function canWriteDirectly(file: string): boolean {
   if (typeof process.getuid === 'function' && process.getuid() === 0) return true;
@@ -153,7 +133,7 @@ async function elevated(file: string, source: string | null): Promise<void> {
   }
   try {
     if (process.platform === 'win32') {
-      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', windowsLauncher(windowsElevatedScript(file, source))], { windowsHide: true });
+      await runWindowsElevated(windowsElevatedScript(file, source));
     } else if (process.platform === 'darwin') {
       await run('osascript', ['-e', macElevatedScript(file, source)]);
     } else if (process.platform === 'linux') {
@@ -163,7 +143,8 @@ async function elevated(file: string, source: string | null): Promise<void> {
     }
   } catch (err) {
     const e = err as { code?: number | string; stderr?: string };
-    if (e.code === WIN_CANCELLED || e.code === PKEXEC_CANCELLED || e.stderr?.includes(MAC_CANCELLED)) throw new Error(DECLINED);
+    if (err instanceof Error && err.message === ELEVATION_DECLINED) throw err;
+    if (e.code === PKEXEC_CANCELLED || e.stderr?.includes(MAC_CANCELLED)) throw new Error(ELEVATION_DECLINED);
     if (process.platform === 'linux' && e.code === 'ENOENT') throw new Error('Install polkit (pkexec) to update the managed policy.');
     throw new Error(`Couldn't update ${file}${e.stderr ? `: ${e.stderr.trim()}` : ''}`);
   }

@@ -1,5 +1,6 @@
 import '../styles/activityScope.css';
 import { addCounts, bucketKey } from '@shared/activityCounts';
+import { compareEfforts } from '@shared/effort';
 import { ActivityImport } from '../components/ActivityImport';
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
@@ -145,7 +146,7 @@ export function Activity() {
   // Plans covers every account and all retained history, so it shows no scope row.
   const plans = createPlansReport(() => view() === 'plans');
   const thinking = createThinkingReport(() => view() === 'thinking', scope, currentOverviewSpan, overviewRangeKey);
-  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort());
+  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts));
   const days = createDaySummaries(() => view() === 'requests', scope);
   // The stored and failed totals ride on the filter it switches between.
   const filterOptions = createMemo(() => [

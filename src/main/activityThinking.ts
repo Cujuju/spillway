@@ -1,12 +1,13 @@
 import { localDay } from '@shared/activityCounts';
 import { inScope, normalizeScope } from '@shared/activityScope';
+import { EFFORT_LEVELS } from '@shared/effort';
 import { currentRates, tokenCost } from '@shared/modelPrices';
 import { CHANGE_MAX_REQUESTS, LIGHT_THINKING_MAX, MIN_RATIO_TURNS, QUESTION_MAX_REQUESTS, THINKING_BUCKETS, TURN_KINDS, TYPICAL_THINKING_MAX, settingKey, type Alternative, type ThinkingQuery, type ThinkingReport, type ThinkingSetting, type TurnKind } from '@shared/thinking';
 import type { Db } from './activityDb';
 import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type RetainedTurns, type Request, type Turn } from './retainedTurns';
 
 export interface OfferedModel { id: string; provider: string; created?: number | null }
-const EFFORTS = ['ultra', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'none'];
+const EFFORTS = [...EFFORT_LEVELS].reverse();
 // Every provider offers medium; include it even without observed comparison turns.
 const UNIVERSAL_COMPARISON_EFFORT = 'medium';
 const DAYS_PER_WEEK = 7;

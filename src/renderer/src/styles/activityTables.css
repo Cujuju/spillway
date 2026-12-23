@@ -190,6 +190,8 @@ th[aria-sort] .sort-btn {
   position: sticky;
   top: var(--requests-head-height);
   z-index: var(--z-raised);
+  /* Opaque under the cells' translucent group and hover tints, so rows scrolling beneath don't show through. */
+  background: var(--color-surface-sunken);
 }
 .table.dense tr.day-row td {
   padding: 0;

@@ -44,6 +44,14 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         didSet { SnapshotCache.save(lastSnapshot) }
     }
     private let quotaActivity = QuotaActivityController()
+    private lazy var watch = WatchLink(displayOrder: { [quotaActivity] in quotaActivity.displayOrderJSON },
+                                       refresh: { [weak self] in
+        // Not `??`: nil from `refreshWatch` means success.
+        guard let self else { return .desktopUnreachable }
+        return await refreshWatch()
+    })
+    /// The shortest range; the watch shows quota only.
+    private static let watchRange = "24h"
     private let localNetwork = LocalNetwork()
     /// LAN routes snapshots reported, by pairing address (`PairingStore.lanRoutes`).
     private lazy var learnedRoutes = PairingStore.lanRoutes()
@@ -60,6 +68,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
     override init() {
         super.init()
+        _ = watch
         warmActiveDesktop()
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.warmActiveDesktop() }
@@ -187,6 +196,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     ?? desktops.first(where: { $0.id == activeID }) ?? desktops.first
                 await quotaActivity.saveDisplayOrder(order, content: body["content"], desktopID: target?.id,
                                                      register: target.map(registrar))
+                watch.displayOrderChanged()
                 return ("null", nil)
             case "endActivity":
                 // Tells the desktop to stop restarting it; an older desktop rejects this and the activity still ends.
@@ -245,7 +255,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 return (try await linkSpillway(to: desktop, pasted: body["link"]), nil)
             case "resume":
                 // No desktop answered yet on a cold launch, so the cached overview stands in until one does.
-                if lastSnapshot == nil, activeID == nil, let cached = SnapshotCache.load(),
+                if lastSnapshot == nil, let cached = SnapshotCache.load(), activeID == nil || activeID == cached.desktopID,
                    (try? PairingStore.desktop(cached.desktopID)) != nil, ranges.contains(cached.range) {
                     lastSnapshot = cached
                 }
@@ -303,7 +313,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             setActive(desktop)
         }
         if activeID == desktop.id {
-            quotaActivity.sync(desktopID: desktop.id, hasQuota: Self.hasQuota(payload), register: registrar(desktop))
+            publishQuota(desktop, payload)
         }
     }
 
@@ -353,8 +363,12 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         results[desktop.id] = nil
         if activeID == desktop.id { activeID = nil }
         if desktops.isEmpty || lastSnapshot?.desktopID == desktop.id { lastSnapshot = nil }
-        if desktops.isEmpty { await quotaActivity.end() }
-        else { await quotaActivity.clearDesktop(desktop.id) }
+        if desktops.isEmpty {
+            watch.unpaired()
+            await quotaActivity.end()
+        } else {
+            await quotaActivity.clearDesktop(desktop.id)
+        }
         let removedDisplayedPage = page.map { DesktopUICache.contains($0, desktop: desktop.id) } ?? false
         if rawID == nil || desktops.isEmpty || removedDisplayedPage {
             controller?.loadBundledUI()
@@ -500,7 +514,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     let ordered = try PairingStore.load()
                     if range == lastRange { lastSnapshot = CachedSnapshot(payload: payload, range: range, desktopID: ready.id) }
                     setActive(ready)
-                    quotaActivity.sync(desktopID: ready.id, hasQuota: Self.hasQuota(payload), register: registrar(ready))
+                    publishQuota(ready, payload)
                     for desktop in ordered.drop(while: { $0.id != ready.id }).dropFirst() where results[desktop.id] != .rejected {
                         results[desktop.id] = nil
                     }
@@ -555,13 +569,36 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                     remaining = current[...]
                 } else if let (ready, payload) = result {
                     setActive(ready)
-                    quotaActivity.sync(desktopID: ready.id, hasQuota: Self.hasQuota(payload), register: registrar(ready))
+                    publishQuota(ready, payload)
                     controller?.refreshData()
                     return
                 }
             }
         }
     }
+
+    /// Passes the active desktop's quota on to the Live Activity and Apple Watch.
+    private func publishQuota(_ desktop: PairedDesktop, _ payload: String) {
+        // iOS refuses to start an activity from the background, and a refused start isn't retried until the next launch.
+        let canStart = UIApplication.shared.applicationState != .background
+        quotaActivity.sync(desktopID: desktop.id, hasQuota: canStart && Self.hasQuota(payload), register: registrar(desktop))
+        if payload != "null" { watch.publish(payload: payload) }
+    }
+
+    /// Fetches quota for the watch, trying desktops in order as the page does. Nil once it is published.
+    private func refreshWatch() async -> WatchUpdate.Problem? {
+        do {
+            _ = try await snapshot(Self.watchRange)
+            return nil
+        } catch CompanionError.notPaired, CompanionError.rejected {
+            return .notPaired
+        } catch {
+            return .desktopUnreachable
+        }
+    }
+
+    func scheduleWatchRefresh() { watch.scheduleRefresh() }
+    func backgroundWatchRefresh() async { await watch.backgroundRefresh() }
 
     /// The snapshot has a quota reading for a Live Activity to show (a non-null `pool` in MobileSnapshot's `providerQuotaPools`).
     private static func hasQuota(_ payload: String) -> Bool {
@@ -577,6 +614,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         activeID = desktop.id
         if canLoadDesktopUI(desktop) { controller?.loadDesktopUI(desktop) }
     }
+
+    /// The desktop that answered last; set before the page exists when Apple Watch launched the app.
+    var activeDesktop: PairedDesktop? { activeID.flatMap { try? PairingStore.desktop($0) } }
 
     func canLoadDesktopUI(_ desktop: PairedDesktop) -> Bool {
         (page == bundledPage || (page != nil && page == unverifiedPage))

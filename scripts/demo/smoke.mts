@@ -203,6 +203,7 @@ async function checkMobileApi(cdp: Cdp, exited: () => string | null): Promise<vo
       if (!data.providerQuotaPools?.some((row) => row.provider === 'antigravity' && row.id === id &&
         row.columns.some((column) => column.label === label && column.pool?.accounts))) return null;
     }
+    if (!data.watch?.pools.some((pool) => pool.readings.some((reading) => reading.left !== null) && pool.accounts.length > 0)) return null;
     return data.accounts.some((account) => account.windows.some((window) => window.usedPercent !== null)) &&
       data.buckets.some((bucket) => bucket.requests > 0 && bucket.outputTokens > 0) ? true : null;
   }, exited);

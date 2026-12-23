@@ -1,4 +1,4 @@
-import { mobileProviderQuotaPools } from './mobileProviderQuotaPools';
+import { mobileProviderQuotaPools, providerQuotas, quotaPoolRows } from './mobileProviderQuotaPools';
 import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { rollPastResets } from '@shared/usageWindows';
@@ -17,6 +17,7 @@ import { clickhouseActivityReader } from './clickhouseService';
 import { proxy } from './proxySupervisor';
 import { getSettings } from './settingsStore';
 import { usage } from './usagePoller';
+import { watchQuota } from './watchQuota';
 
 export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boolean): MobileAccount[] {
   return (snapshot?.credentials ?? []).filter((c) => !c.disabled && !c.apiKey).map((c) => ({
@@ -103,6 +104,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   const settings = getSettings();
   const { showEmails, drainLookbackHours, forecastHours, refreshIntervalSeconds } = settings.dashboard;
   const samples = history.all();
+  const poolRows = quotaPoolRows(current, samples, values);
   const quotaGraphs = buildMobileQuotaGraphs({
     snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast, sessionValues: values,
     strategy: snapshot?.strategy ?? settings.proxy.strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now: fetchedAt, showEmails,
@@ -113,7 +115,8 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
     quotaAt: snapshot?.fetchedAt ?? null,
     proxyState: proxy.getStatus().state,
     accounts: mobileAccounts(current, showEmails),
-    providerQuotaPools: mobileProviderQuotaPools(current, samples, values),
+    providerQuotaPools: providerQuotas(poolRows),
+    watch: watchQuota(poolRows, { quotaAt: snapshot?.fetchedAt ?? null, theme: settings.general.theme, showEmails }),
     ...(quotaGraphs ? { quotaGraphs } : {}),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,

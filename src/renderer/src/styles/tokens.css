@@ -126,19 +126,9 @@
   /* Approximate Windows taskbar colours, so tray previews match what the tray shows. */
   --color-taskbar-dark: #101010;
   --color-taskbar-light: #eeeeee;
-
-  /* Provider identity colours; Claude matches Theo's dashboard orange, Codex OpenAI's green. */
-  --provider-claude: #d97757;
-  --provider-codex: #10a37f;
-  --provider-antigravity: #3b82f6;
-  --provider-kimi: #0ea5e9;
-  --provider-devin: #14b8a6;
-  --provider-meta: #3b82f6;
-  --provider-gemini: #8b5cf6;
-  --provider-other: #94a3b8;
 }
 
-/* Base colours come from the active theme (src/shared/themes.ts), set inline on <html> or a .theme-scope preview.
+/* Base and provider colours come from the active theme (src/shared/themes.ts), set inline on <html> or a .theme-scope preview.
    Tints derive here, per scope, so a preview recomputes them from its own palette. */
 :root,
 .theme-scope {
@@ -160,8 +150,6 @@
   /* Thinking report series, one per compared setting: accent, teal. Hue mixes of palette colours, so status colours keep their meaning. */
   --color-series-1: var(--color-accent-light);
   --color-series-2: color-mix(in oklch, var(--color-green), var(--color-accent-light) 30%);
-  /* xAI's brand mark is monochrome, so it follows the text colour. */
-  --provider-xai: var(--color-text);
 
   /* Window lighting. Each scope mixes its own palette, including the miniature in Settings. */
   --light-left: color-mix(in oklab, var(--color-surface-hover) 52%, var(--color-accent-light));
@@ -234,7 +222,7 @@
 
 /* The projected span overlays the fill in remaining mode and the empty track in used mode. */
 .limit-bar {
-  --quota-fill: color-mix(in srgb, var(--quota-color) 83%, var(--color-background));
+  --quota-fill: color-mix(in srgb, var(--quota-color) 83%, var(--color-background)); /* QUOTA_FILL_SHARE in lib/quotaColor.ts */
 }
 .limit-bar, .plans-track-projected, .forecast-sample {
   --quota-hatch: color-mix(in srgb, var(--color-background) 52%, transparent);

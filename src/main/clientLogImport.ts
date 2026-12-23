@@ -8,6 +8,7 @@ import { ARCHIVE_SUFFIX, archiveChunks, CHECKPOINT_ANCHOR_BYTES, PredecessorMism
 import { readAntigravityConversation } from './antigravityConversation';
 import { awaitsConversation, conversationOnlyRecords } from './clientLogAntigravity';
 import { parseClientRecord, parseLogRecord, type LogContext } from './clientLogParser';
+import { projectWorkspace } from './projectFolder';
 import type { ActivityEvent } from '@shared/types';
 
 const READ_CHUNK_BYTES = 256 * 1024;
@@ -211,9 +212,15 @@ export async function importClientFile(file: string, provider: ClientLogProvider
       context.authIndex = authIndex;
       for (const e of events) e.authIndex = authIndex;
     };
+    /** Logs record the working folder; requests store its project, resolved while the worktree still exists. */
+    const parseRecord = (r: NonNullable<ReturnType<typeof parseLogRecord>>): ActivityEvent | null => {
+      const e = parseClientRecord(r, provider, context, conversation);
+      if (e?.workspace) e.workspace = projectWorkspace(e.workspace);
+      return e;
+    };
     // Steps only the database holds join the batch that completes the transcript, after every transcript line.
     const conversationEvents = () => conversation
-      ? conversationOnlyRecords(conversation, context, (r) => parseClientRecord(r, provider, context, conversation)) : [];
+      ? conversationOnlyRecords(conversation, context, parseRecord) : [];
     const finishedConversation = conversationState === undefined ? {} : { conversation: conversationState };
     let offset = recheck?.offset ?? cp?.offset ?? 0;
     let position = offset;
@@ -252,7 +259,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
             if (r && !awaiting && provider === 'antigravity' && awaitsConversation(r, conversation)) {
               awaiting = { offset: offset + at, context: structuredClone(context), conversation: conversationState ?? null };
             }
-            const e = r && parseClientRecord(r, provider, context, conversation);
+            const e = r && parseRecord(r);
             if (e) events.push(e);
             at = next + 1;
           }

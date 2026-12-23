@@ -13,6 +13,7 @@ import './styles/providerBandsLayout.css';
 import '@cujuju/solidjs-kv-tooltip/styles.css';
 import './styles/activity.css';
 import './styles/activityTables.css';
+import './styles/requestColumns.css';
 import './styles/pool.css';
 import './styles/account.css';
 import './styles/thinking.css';

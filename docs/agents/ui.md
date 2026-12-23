@@ -3,6 +3,7 @@
 ## Themes, sidebar and About
 
 - Themes: one palette per theme in `src/shared/themes.ts`, used by the renderer (inline CSS vars) and the window background. Tints derive in `tokens.css`; don't hardcode colours.
+- Requests columns: `REQUEST_COLUMNS` (`lib/requestSort.ts`) defines them, `REQUEST_CELLS` renders them, and the saved layout (`lib/requestColumns.ts`) picks and orders them. A new column needs an entry in both; saved layouts pick it up. The configurator follows StockApp's Positions customizer.
 - Proxy status has one indicator: the sidebar's Proxy icon, tinted by state.
 - About (Settings → About; macOS app menu opens it): credits live in `src/renderer/src/lib/credits.ts`, one entry per contributor. Logo sizes come from `scripts/make-icon.ps1`.
 

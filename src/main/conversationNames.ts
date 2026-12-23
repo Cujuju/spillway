@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { clientHomes } from './clientHomes';
-import { antigravitySummaryDbs, t3UserdataDir } from './clientLogPaths';
+import { antigravitySummaryDbs, t3StateDb } from './clientLogPaths';
 
 /** Titles change after a conversation starts (T3 Code renames threads), so title lists are reread at most this often. */
 const TITLE_LIST_REFRESH_MS = 30_000;
@@ -13,8 +13,7 @@ export const MAX_IDS_PER_CALL = 1000;
 const SESSION_ID = /^(claude|codex|agy):(.+?)(?::agent:.+)?$/;
 /** Claude Code names transcripts by session UUID; checked before it becomes part of a path. */
 const CLAUDE_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** T3 Code's own database (internal schema, read-only): each thread's provider session and its title. */
-const t3StateDb = () => path.join(t3UserdataDir(), 'statev2.sqlite');
+/** Each T3 Code thread's provider session and its title. */
 const T3_TITLES_SQL = `
 SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS native, t.title AS title
 FROM orchestration_v2_projection_provider_threads p

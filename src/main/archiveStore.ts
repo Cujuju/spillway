@@ -134,7 +134,7 @@ export class ArchiveStore {
       validPages.push(page);
     }
     if (!validPages.length) return;
-    const commit = (work: () => void) => durable ? durableTransaction(this.db, work) : this.db.transaction(work)();
+    const commit = (work: () => void) => durable ? durableTransaction(this.db, work) : this.db.transaction(work).immediate();
     let inlineDeleted = false;
     commit(() => {
       let inlineMore = false;

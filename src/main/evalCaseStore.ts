@@ -77,7 +77,7 @@ export class EvalCaseStore {
       const capture = portableCapture(entry, JSON.stringify({ requestCut, responseCut, request, response, requestType, responseType, requestEncoding, responseEncoding, format, requestDecoded, responseDecoded, frames }), JSON.stringify(attempts), includeBodies === true);
       const c = this.fromCapture(capture, validateAnnotation(annotation), null, `case:${operation}`);
       this.insert(c, operation); return c;
-    })();
+    }).immediate();
   }
   private fromCapture(capture: PortableCapture, annotation: EvalAnnotation, source: string | null, id = `case:${randomUUID()}`): EvalCase {
     return { type: 'eval-case', schemaVersion: 1, id, revision: 1, parentRevision: null, createdAt: source ? capture.entry.at : new Date().toISOString(), annotation, capture,
@@ -89,7 +89,7 @@ export class EvalCaseStore {
       const old = this.get(id); if (old.revision !== expectedRevision) throw new Error('Case changed; reload before creating a revision');
       const c: EvalCase = { ...old, revision: old.revision + 1, parentRevision: old.revision, createdAt: new Date().toISOString(), annotation: validateAnnotation(annotation) };
       this.insert(c, operation); return c;
-    })();
+    }).immediate();
   }
   delete(id: string): void { this.db.transaction(() => { this.db.prepare("DELETE FROM eval_replays WHERE json_extract(summary,'$.caseId')=?").run(id); this.db.prepare('DELETE FROM eval_cases WHERE id=?').run(id); this.db.prepare('DELETE FROM archive_pins WHERE case_id=?').run(id); collectPieces(this.db); })(); }
   clear(): void { this.db.transaction(() => { this.db.exec('DELETE FROM eval_cases; DELETE FROM eval_replays; DELETE FROM archive_pins'); collectPieces(this.db); })(); }

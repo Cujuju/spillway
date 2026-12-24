@@ -29,7 +29,7 @@ export function durableTransaction<T>(db: Db, work: () => T): T {
     return db.transaction(work)();
   }
   if (previous !== FULL) db.pragma('synchronous = FULL');
-  try { return db.transaction(work)(); }
+  try { return db.transaction(work).immediate(); }
   finally { if (previous !== FULL) db.pragma(`synchronous = ${previous}`); }
 }
 

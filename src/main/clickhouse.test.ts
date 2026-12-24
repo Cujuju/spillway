@@ -281,3 +281,14 @@ it('defaults database to spillway and source label to spillway-<machine> without
   installClickHouseSchema(db, 'Studio-Mac.local');
   expect(store.config()).toMatchObject({ database: 'default', sourceLabel: '' });
 });
+it('saves the config while the price worker is writing on its own connection', () => {
+  const { db, store, file } = setup(); enable(store); store.append(fact());
+  const other = openActivityDb(file, 'ab'.repeat(32)); dbs.push(other);
+  other.pragma('busy_timeout = 0');
+  const write = () => { try { other.prepare("INSERT OR REPLACE INTO meta VALUES ('other-writer', '1')").run(); } catch { /* Locked out until the save commits. */ } };
+  const prepare = db.prepare.bind(db);
+  // Lands right after the save's first read of its transaction and before its first write.
+  vi.spyOn(db, 'prepare').mockImplementationOnce((sql: string) => { write(); return prepare(sql); });
+  store.configure({ ...config, endpoint: 'http://127.0.0.1:8124' });
+  expect(store.config().endpoint).toBe('http://127.0.0.1:8124');
+});

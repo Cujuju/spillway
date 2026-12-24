@@ -1,6 +1,7 @@
 import { relabelIdentities, repairMatchedIdentities, type IdentityRow } from './usageLedger';
 import { splitAntigravityModelEffort } from './clientLogParser';
 import { clientLogKey, isClientLogFile } from './clientLogPaths';
+import { START_ANCHOR } from './clientLogArchive';
 import { migrateAntigravityCheckpointSessions } from './activityRelink';
 import { installArchiveSchema } from './archiveStore';
 import { installClickHouseSchema } from './clickhouseStore';
@@ -218,7 +219,9 @@ export function openActivityDb(file: string, hexKey: string): Db {
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(ANTIGRAVITY_CONVERSATION_BACKFILL, '1');
       }
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(PROJECT_BACKFILL)) {
-        db.exec('DELETE FROM client_log_checkpoints');
+        // Not deleted: `refill` keeps history cleared since the first read from coming back.
+        db.prepare(`UPDATE client_log_checkpoints SET state = json_set(json_remove(state, '$.complete', '$.recheck'),
+          '$.offset', 0, '$.context', json('{}'), '$.anchor', ?, '$.refill', json_extract(state, '$.offset'))`).run(START_ANCHOR);
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(PROJECT_BACKFILL, '1');
       }
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(ANTIGRAVITY_CHECKPOINT_SESSIONS)) {

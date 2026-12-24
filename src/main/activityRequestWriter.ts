@@ -9,6 +9,7 @@ import type { ActivityTotalsCache } from './activityTotalsCache';
 import { oldestKeptDay, preserveImportedCost } from './activityTransfer';
 import { antigravityLogContext, antigravityOAuthTokenPath, clientLogKey, type ClientLogProvider } from './clientLogPaths';
 import { readAntigravityOAuthEmail } from './clientLogSync';
+import type { ImportedEvent } from './clientLogImport';
 import { connectionStatements } from './connectionStatements';
 import { matchLegacyUsage } from './legacyUsage';
 import { accountLinkKey, API_KEY_ACCOUNT, credentialIdHash, type PlanAccounts } from './planAccounts';
@@ -125,13 +126,16 @@ export class ActivityRequestWriter {
     return this.checkpoints.get(file);
   }
 
-  importEvents(events: AccountedActivityEvent[], checkpoint?: { file: string; state: string }): boolean {
+  importEvents(events: (AccountedActivityEvent & Pick<ImportedEvent, 'refill'>)[], checkpoint?: { file: string; state: string }): boolean {
     try {
       const { changed, pruned } = this.db.transaction(() => {
         const changes = () => (this.statements.changes.get() as { n: number }).n;
         const before = events.length ? changes() : 0;
         const batch: ImportBatch = { dirty: new Map(), mutations: 0 };
-        for (const e of events) this.appendRequest(e, batch);
+        for (const { refill, ...e } of events) {
+          if (refill && !this.statements.identity.get(identityKey(e))) continue;
+          this.appendRequest(e, batch);
+        }
         for (const [key, total] of batch.dirty) this.statements.saveTotal.run(key, JSON.stringify(total));
         if (batch.mutations) {
           const watermark = this.totalsCache.bumpBucketWatermark(batch.mutations);

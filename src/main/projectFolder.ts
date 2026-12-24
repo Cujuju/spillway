@@ -34,15 +34,6 @@ function readT3Worktrees(): Map<string, string> {
   return projects;
 }
 
-/** The first non-null answer for `folder` or its nearest parent. */
-function nearest(folder: string, find: (dir: string) => string | null): string | null {
-  for (let dir = folder; ; dir = path.dirname(dir)) {
-    const found = find(dir);
-    if (found !== null) return found;
-    if (path.dirname(dir) === dir) return null;
-  }
-}
-
 /** The repository `dir` is the top of, following a linked worktree to its main checkout; null when it is not one. */
 function repositoryAt(dir: string): string | null {
   const git = path.join(dir, '.git');
@@ -57,7 +48,15 @@ let worktrees = new Map<string, string>();
 let resolved = new Map<string, string>();
 let readAt = 0;
 
-/** The project a working folder belongs to: T3 Code's record first, since it covers deleted worktrees, then git, else the folder. */
+/** The project of `folder` or its nearest parent that has one, else `folder`. T3 Code's record covers deleted worktrees. */
+function findProject(folder: string): string {
+  for (let dir = folder; ; dir = path.dirname(dir)) {
+    const found = worktrees.get(clientLogKey(dir)) ?? repositoryAt(dir);
+    if (found !== null) return found;
+    if (path.dirname(dir) === dir) return folder;
+  }
+}
+
 function projectFolder(folder: string): string {
   if (Date.now() - readAt >= FOLDERS_REFRESH_MS) {
     readAt = Date.now();
@@ -67,7 +66,7 @@ function projectFolder(folder: string): string {
   let project = resolved.get(folder);
   if (project === undefined) {
     try {
-      project = nearest(folder, (dir) => worktrees.get(clientLogKey(dir)) ?? null) ?? nearest(folder, repositoryAt) ?? folder;
+      project = findProject(folder);
     } catch {
       // An unreadable folder still names itself.
       project = folder;

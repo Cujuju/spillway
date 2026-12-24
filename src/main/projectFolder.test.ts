@@ -55,10 +55,14 @@ it("names a deleted T3 Code worktree's project from T3 Code's records", async ()
     const thread = db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?)');
     thread.run('t', 'p', JSON.stringify({ worktreePath: at('gone', 't3-1') }));
     thread.run('local', 'p', '{}');
+    thread.run('nested', 'p', JSON.stringify({ worktreePath: at('trees', 't3-3') }));
   } finally { db.close(); }
+  await mkdir(at('trees', 't3-3', 'toolkit', '.git'), { recursive: true });
   const project = await load();
   expect(project(at('gone', 't3-1', 'src'))).toBe(uri(at('api')));
   expect(project(at('gone', 't3-2'))).toBe(uri(at('gone', 't3-2')));
+  expect(project(at('trees', 't3-3', 'src'))).toBe(uri(at('api')));
+  expect(project(at('trees', 't3-3', 'toolkit', 'src'))).toBe(uri(at('trees', 't3-3', 'toolkit')));
 });
 
 const claude = (id: string, cwd: string) => ({ timestamp: '2026-12-01T00:00:00Z', type: 'assistant', sessionId: 's', cwd, message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 1 } } });

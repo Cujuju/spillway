@@ -38,6 +38,7 @@ import type { CompareQuery } from '@shared/activityCompare';
 import type { QuotaWindowSummary } from '@shared/quotaValue';
 import type { WasteQuery } from '@shared/activityWaste';
 export { oldestKeptDay, lastDays } from './activityTransfer';
+import type { ImportedEvent } from './clientLogImport';
 import { clientLogKey, type ClientLogProvider } from './clientLogPaths';
 import { emptyDecodeCounts, localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST, type ActivityScope } from '@shared/activityScope';
@@ -204,10 +205,10 @@ export class ActivityLog {
   }
 
   checkpoint(file: string): string | undefined { return this.writer.checkpoint(file); }
-  importBatch(file: string, state: string, events: ActivityEvent[]): boolean {
+  importBatch(file: string, state: string, events: ImportedEvent[]): boolean {
     return this.importEvents(events, { file: clientLogKey(file), state });
   }
-  importEvents(events: AccountedActivityEvent[], checkpoint?: { file: string; state: string }): boolean {
+  importEvents(events: (AccountedActivityEvent & Pick<ImportedEvent, 'refill'>)[], checkpoint?: { file: string; state: string }): boolean {
     return this.writer.importEvents(events, checkpoint);
   }
   exportEvents(): Generator<AccountedActivityEvent> { return exportActivityEvents(this.db); }

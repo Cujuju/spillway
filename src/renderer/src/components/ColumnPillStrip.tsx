@@ -27,6 +27,11 @@ export function ColumnPillStrip(props: {
     onReorder: (from, to) => props.onMove(from, to),
     onRemove: (id) => hide(id as SortKey, false),
   });
+  // Undo, redo and reset can also remove the open slot's seam.
+  createEffect(() => {
+    const before = slot()?.before;
+    if (before && (!props.hidden.length || !props.shown.includes(before))) setSlot(null);
+  });
   onCleanup(() => props.onSpotlight(null));
   /** The dragged column stays lit; pills it passes over don't take the spotlight. */
   const point = (key: SortKey | null) => { if (!reorder.isDragging()) props.onSpotlight(key); };
@@ -37,7 +42,6 @@ export function ColumnPillStrip(props: {
     const i = props.shown.indexOf(key);
     const next = props.shown[i + 1] ?? props.shown[i - 1];
     props.onSpotlight(null);
-    if (slot()?.before === key) setSlot(null);
     props.onHide(key);
     if (keepFocus) (next ? pills.get(next) : addButton)?.focus();
   };

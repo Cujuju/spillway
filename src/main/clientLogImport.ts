@@ -18,12 +18,15 @@ const MAX_BATCH_LINES = 128;
 const CHECKPOINT_VERSION = 2;
 /** First Antigravity model line read before agy's database finished its step: offset, prior context, database stamp. Re-read when the stamp changes. */
 export interface Recheck { offset: number; context: LogContext; conversation: string | null }
-/** `conversation`: stamp of agy's conversation database (null when absent) an Antigravity import last read; a change re-imports. */
-export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck }
+/** `conversation`: stamp of agy's conversation database (null when absent) last read; a change re-imports.
+ * `refill`: bytes already imported before a migration's re-read; what was cleared since stays cleared. */
+export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck; refill?: number }
+/** `refill`: read from a log's already imported part, so it only fills in a request still known. */
+export type ImportedEvent = ActivityEvent & { refill?: boolean };
 export interface ImportSink {
   checkpoint(file: string): string | undefined;
   /** False means only the checkpoint changed; void preserves sinks without accounting feedback. */
-  importBatch(file: string, state: string, events: ActivityEvent[]): boolean | void;
+  importBatch(file: string, state: string, events: ImportedEvent[]): boolean | void;
   /** Resolves a local login email to a proxy credential's authIndex when known. */
   resolveAccount?(provider: ClientLogProvider, email: string): string | null;
   /** Backfills parentSessionId onto retained sessions whose parent mapping arrived after import. */
@@ -219,8 +222,12 @@ export async function importClientFile(file: string, provider: ClientLogProvider
       return e;
     };
     // Steps only the database holds join the batch that completes the transcript, after every transcript line.
-    const conversationEvents = () => conversation
-      ? conversationOnlyRecords(conversation, context, parseRecord) : [];
+    const refill = cp?.refill ?? 0;
+    const conversationEvents = (): ImportedEvent[] => {
+      const events: ImportedEvent[] = conversation ? conversationOnlyRecords(conversation, context, parseRecord) : [];
+      if (refill && conversationState === cp?.conversation) for (const e of events) e.refill = true;
+      return events;
+    };
     const finishedConversation = conversationState === undefined ? {} : { conversation: conversationState };
     let offset = recheck?.offset ?? cp?.offset ?? 0;
     let position = offset;
@@ -228,7 +235,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     let changed = false;
     const checkpointState = (complete: boolean): Checkpoint => ({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
       birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail),
-      ...(awaiting ? { recheck: awaiting } : {}), ...(complete ? { complete, ...finishedConversation } : {}) });
+      ...(awaiting ? { recheck: awaiting } : {}), ...(complete ? { complete, ...finishedConversation } : refill ? { refill, conversation: cp?.conversation } : {}) });
     async function* chunks(): AsyncGenerator<Buffer> {
       if (archived) { yield* archiveChunks(file, offset, predecessor?.anchor); return; }
       while (position < info.size && !stopped()) {
@@ -252,7 +259,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
             boundary = next;
           }
           end = boundary;
-          const events: ActivityEvent[] = [];
+          const events: ImportedEvent[] = [];
           for (let at = 0; at < end;) {
             const next = pending.indexOf(10, at);
             const r = parseLogRecord(pending.subarray(at, next).toString('utf8'));
@@ -260,7 +267,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
               awaiting = { offset: offset + at, context: structuredClone(context), conversation: conversationState ?? null };
             }
             const e = r && parseRecord(r);
-            if (e) events.push(e);
+            if (e) events.push(offset + at < refill ? { ...e, refill: true } : e);
             at = next + 1;
           }
           const consumed = end + 1;

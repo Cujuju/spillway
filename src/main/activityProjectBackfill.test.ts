@@ -1,5 +1,9 @@
+import { appendFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { beforeEach, expect, it } from 'vitest';
-import { activityLog, daysAgo, dbFile, event, localDay, secrets, storedCount } from './activityLog.fixture';
+import { activityLog, daysAgo, dbFile, dir, event, localDay, secrets, storedCount } from './activityLog.fixture';
+import { openActivityDb } from './activityDb';
+import { importClientFile } from './clientLogImport';
 
 const PROJECT = 'file:///work/api';
 const at = daysAgo(0);
@@ -20,19 +24,26 @@ it.each([
   expect(stored()[0]).toMatchObject({ source: 'proxy', workspace: PROJECT });
 });
 
-it('re-reads every client log once after upgrading', async () => {
+it.each([
+  ['fills stored requests', false],
+  ['leaves cleared history cleared', true],
+])('re-reading logs once after upgrading %s', async (_name, cleared) => {
+  const file = path.join(dir, `upgrade-${cleared}.jsonl`);
+  const line = (id: string) => JSON.stringify({ timestamp: at.toISOString(), type: 'assistant', sessionId: 's', cwd: '/work/api', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 } } }) + '\n';
+  const importLog = (strip = false) => importClientFile(file, 'claude', {
+    checkpoint: (f) => activityLog.checkpoint(f),
+    importBatch: (f, state, events) => activityLog.importBatch(f, state, strip ? events.map((e) => ({ ...e, workspace: undefined })) : events),
+  });
+  writeFileSync(file, line('old'));
+  await importLog(true);
+  if (cleared) activityLog.clear();
   activityLog.close();
-  const { openActivityDb } = await import('./activityDb');
-  const checkpoints = (change?: string) => {
-    const db = openActivityDb(dbFile, secrets.databaseKey);
-    try {
-      const n = db.prepare('SELECT count(*) FROM client_log_checkpoints').pluck().get();
-      if (change) db.exec(change);
-      return n;
-    } finally { db.close(); }
-  };
-  const saved = "INSERT OR REPLACE INTO client_log_checkpoints VALUES ('/claude/projects/p/s.jsonl', '{}')";
-  checkpoints(`DELETE FROM meta WHERE key = 'client-log-project-backfilled-v1'; ${saved}`);
-  expect(checkpoints(saved)).toBe(0);
-  expect(checkpoints('DELETE FROM client_log_checkpoints')).toBe(1);
+  const db = openActivityDb(dbFile, secrets.databaseKey);
+  db.exec("DELETE FROM meta WHERE key = 'client-log-project-backfilled-v1'");
+  db.close();
+
+  appendFileSync(file, line('new'));
+  await importLog();
+  expect(stored().map((r) => [r.upstreamId, r.workspace]).sort()).toEqual([['new', PROJECT], ...(cleared ? [] : [['old', PROJECT]])]);
+  expect(await importLog()).toBe(false);
 });

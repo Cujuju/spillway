@@ -98,7 +98,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   priceSnapshot: () => log.priceSnapshot(),
   pricesChanged: () => { log.pricesChanged(); reset(); },
   setPrices: (prices) => log.setPrices(prices),
-  canaryLastRunAt: () => log.canaryLastRunAt(),
+  canaryLastRunAt: () => log.canaryLastRunAt(), canaryAnchor: () => log.canaryAnchor(), setCanaryAnchor: (at) => log.setCanaryAnchor(at),
   driftQuery: (q) => log.driftQuery(q), canarySave: (r) => log.canarySave(r), canaryResults: (q) => log.canaryResults(q),
   health: (scope) => log.health(scope),
   saveReplay: (outcome) => log.saveReplay(outcome),

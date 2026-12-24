@@ -15,6 +15,8 @@ export const CANARY_SNAPSHOT_RETRY_MS = 5_000;
 export class CanaryService extends EventEmitter {
   private running = false;
   private lastRunAt: string | null = null;
+  /** When probes were enabled or last started; stored, so a restart neither delays nor repeats a run. */
+  private anchorAt: string | null = null;
   private lastError: string | null = null;
   private dueAt: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -23,15 +25,21 @@ export class CanaryService extends EventEmitter {
     return { running: this.running, lastRunAt: this.lastRunAt, lastError: this.lastError, callsPerRun: s.targets.length * CANARY_PROBES.length, nextRunAt: s.enabled && !this.running && proxy.isRunning() ? this.dueAt : null };
   }
   async attach(): Promise<void> {
-    this.lastRunAt = await activityLog.call('canaryLastRunAt');
+    [this.lastRunAt, this.anchorAt] = await Promise.all([activityLog.call('canaryLastRunAt'), activityLog.call('canaryAnchor')]);
     onSettingsChange(() => this.schedule());
     proxy.on('status', () => this.schedule());
     this.schedule();
   }
+  private setAnchor(at: string | null): void {
+    if (at === this.anchorAt) return;
+    this.anchorAt = at;
+    void activityLog.call('setCanaryAnchor', at).catch((e) => console.error('[canary] could not save the schedule:', e));
+  }
   private schedule(retry = false): void {
     clearTimeout(this.timer);
     const s = getSettings().canary;
-    this.dueAt = new Date(retry ? Date.now() + CANARY_SNAPSHOT_RETRY_MS : (this.lastRunAt ? Date.parse(this.lastRunAt) : Date.now()) + s.intervalHours * HOUR_MS).toISOString();
+    this.setAnchor(s.enabled ? this.anchorAt ?? this.lastRunAt ?? new Date().toISOString() : null);
+    this.dueAt = new Date(retry ? Date.now() + CANARY_SNAPSHOT_RETRY_MS : (this.anchorAt ? Date.parse(this.anchorAt) : Date.now()) + s.intervalHours * HOUR_MS).toISOString();
     const next = this.status().nextRunAt;
     if (next) this.timer = setTimeout(() => {
       if (!usage.latest()?.credentials.length) { this.schedule(true); return; }
@@ -46,6 +54,7 @@ export class CanaryService extends EventEmitter {
     if (!clientApiKey) throw new Error('Proxy client authentication is unavailable');
     if (!usage.latest()?.credentials.length) throw new Error('Wait for a usage snapshot with credentials before running canaries');
     this.running = true; this.lastRunAt = new Date().toISOString(); this.lastError = null;
+    this.setAnchor(this.lastRunAt);
     clearTimeout(this.timer); this.emit('change', this.status());
     void this.execute({ endpoint: status.endpoint, clientApiKey });
     return this.status();

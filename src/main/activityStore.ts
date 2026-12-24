@@ -90,6 +90,13 @@ export class ActivityLog {
   canaryLastRunAt(): string | null {
     return (this.db.prepare("SELECT max(json_extract(result, '$.at')) AS at FROM canary_results").get() as { at: string | null }).at;
   }
+  canaryAnchor(): string | null {
+    return (this.db.prepare("SELECT value FROM meta WHERE key = 'canary-anchor'").get() as { value: string } | undefined)?.value ?? null;
+  }
+  setCanaryAnchor(at: string | null): void {
+    if (at) this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('canary-anchor', ?)").run(at);
+    else this.db.prepare("DELETE FROM meta WHERE key = 'canary-anchor'").run();
+  }
   canarySave(results: CanaryResult[]) { storeCanaryResults(this.db, results); }
   canaryResults(q: { from: string; to: string }) { return queryCanaryResults(this.db, q); }
   private get cases() { return new EvalCaseStore(this.db, this.archive); }

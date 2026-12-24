@@ -35,7 +35,9 @@ export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method | keyof HistoryMethod
   'clickhouseStatus', 'clickhouseRetry', 'clickhouseClear', 'clickhouseConfigure', 'activityOlderBoundaries', 'archiveStatus', 'archiveSyncState', 'thinking', 'compare', 'planMeasurements', 'planWindows',
 ]);
 export interface HistoryMethods {
-  historySync: import('./activityHistory').ActivityHistory['sync'];
+  /** Returns at once; `history-fetched` follows, so ClickHouse never holds the read queue. */
+  historyFetch: () => void;
+  historyMerge: import('./activityHistory').ActivityHistory['merge'];
 }
 type WorkerMethods = ActivityMethods & EvalMethods & HistoryMethods;
 export type Request = { [K in keyof WorkerMethods]: { id: number; method: K; args: Parameters<WorkerMethods[K]> } }[keyof WorkerMethods];
@@ -45,6 +47,7 @@ export type WorkerMessage = Reply
   | { event: 'migration'; value: ArchiveMigrationState }
   | { event: 'compaction'; value: CompactionOutcome | { state: 'compacting'; done: number; total: number } }
   | { event: 'reset' }
+  | { event: 'history-fetched'; value: { error?: string } }
   | { event: 'buckets'; value: ActivityBucketDelta };
 /** Each worker installs the main process's price catalog before it prices anything. */
 export type WorkerConfig = ActivityConfig & { catalogPrices: CatalogPrices };

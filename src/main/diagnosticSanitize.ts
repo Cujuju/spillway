@@ -32,7 +32,7 @@ export class DiagnosticSanitizer {
       .replace(/-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?(?:-----END [^-]+-----|$)/g, REDACTED)
       .replace(/(?:Bearer|Basic)\s+[a-z0-9._~+\/-]+=*/gi, REDACTED)
       .replace(/(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)/gi, REDACTED)
-      .replace(/\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, REDACTED)
+      .replace(/\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)(?:\\*["'])?\s*[:=]\s*(?:(\\*["'])[\s\S]*?(?<!\\)\1|[^\s,;]+)/gi, REDACTED)
       .replace(/https?:\/\/[^\s<>"']+/gi, '[url omitted]')
       .replace(/\b[A-Z]:[\\/][^\s<>"']+|\/(?:Users|home|root|etc|var|tmp)\/[^\s<>"']+/g, '[path omitted]');
     result = redactEmails(result);

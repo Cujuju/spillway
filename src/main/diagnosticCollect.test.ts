@@ -108,3 +108,11 @@ it('handles repeated-boundary email poison with a single token scan and keeps ou
   expect(payload.content).toBeDefined(); expect(s.text(`${'a.'.repeat(150)}@example.com`)).toBe('[redacted]');
   expect(s.text('x'.repeat(2 * 1024 * 1024)).length).toBeLessThan(4200);
 });
+it.each([1, 2, 3])('redacts credentials in JSON nested %i strings deep and leaves the text around them', (depth) => {
+  let raw = JSON.stringify({ api_key: 'abcd1234hunter2', password: 'correct "horse"', database: { secret: 's3cr3t value' }, name: 'kept' });
+  for (let i = 0; i < depth; i++) raw = JSON.stringify({ nested: raw });
+  let value = new DiagnosticSanitizer().payload(raw).content as { nested: string };
+  for (let i = 1; i < depth; i++) value = JSON.parse(value.nested);
+  expect(value.nested).not.toMatch(/abcd1234|correct|horse|s3cr3t|value/);
+  expect(value.nested).toContain('"name":"kept"}');
+});

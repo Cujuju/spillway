@@ -102,7 +102,7 @@ export function decodeCaseFile(bytes: Buffer): { cases: EvalCase[]; captures: Po
 export function redactExport(c: EvalCase, includeBodies: boolean, secrets: string[] = []): EvalCase {
   const scrub = (text: string): string => {
     for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
-    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]').replace(/((?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*["']?\s*[:=]\s*["']?)[^\s,"'\\}]+/gi, '$1[REDACTED]');
+    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]').replace(/((?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*(?:\\*["']\s*)?[:=]\s*(?:\\*["'])?)[^\s,"'\\}]+/gi, '$1[REDACTED]');
   };
   const walk = (v: unknown, depth = 0): unknown => {
     if (depth > 64) throw new Error('Export nesting exceeds limit');

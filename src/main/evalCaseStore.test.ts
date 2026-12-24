@@ -154,6 +154,15 @@ it('exports omit bodies by default, redact credential patterns and rehash change
   const raw = store.export(c.id, 1, true); expect(raw).not.toContain('secretValue123'); expect(raw).not.toContain('should-not-export'); expect(raw).not.toContain('abcdef123456'); expect(raw).not.toContain('sk-exampleSecret123456');
   expect(decodeCaseFile(Buffer.from(raw)).cases[0]!.capture.payload.state).toBe('included');
 });
+it.each([1, 2, 3])('redacts credentials in JSON nested %i strings deep and keeps every level parseable', (depth) => {
+  const c = evalFixture();
+  let request = JSON.stringify({ api_key: 'abcd1234hunter2', password: 'correct-horse', database: { secret: 's3cr3tvalue', name: 'kept' } }, null, 1);
+  for (let i = 0; i < depth; i++) request = JSON.stringify({ nested: request });
+  c.capture.payload.data!.request = request;
+  let value = JSON.parse(redactExport(c, true).capture.payload.data!.request);
+  for (let i = 0; i < depth; i++) value = JSON.parse(value.nested);
+  expect(value).toEqual({ api_key: '[REDACTED]', password: '[REDACTED]', database: { secret: '[REDACTED]', name: 'kept' } });
+});
 it('native file reader rejects directories and malformed files without committing', async () => {
   const { store, dir } = setup();
   await expect(store.importFile(dir)).rejects.toThrow();

@@ -8,12 +8,29 @@ export type WebAuthStatus =
 /** Which Spillway this page is bound to, when the one serving it can show others. */
 interface WebPageView { page: string; shown: string | null }
 
+const HTTP_UNAUTHORIZED = 401;
 const HTTP_CONFLICT = 409;
+/** How often a server that isn't answering is asked whether it still knows this browser. */
+const SESSION_CHECK_MS = 5_000;
 
 export async function fetchAuthStatus(): Promise<WebAuthStatus> {
   const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
   if (!res.ok) throw new Error(`Auth status failed (${res.status})`);
   return res.json() as Promise<WebAuthStatus>;
+}
+
+let checkingSession = false;
+/** The server forgets its sessions when it restarts; loading the page again then asks to sign in. */
+async function reloadIfSignedOut(): Promise<void> {
+  if (checkingSession) return;
+  checkingSession = true;
+  try {
+    const { authenticated } = await fetchAuthStatus();
+    if (!authenticated) return location.reload();
+    checkingSession = false;
+  } catch {
+    setTimeout(() => { checkingSession = false; void reloadIfSignedOut(); }, SESSION_CHECK_MS);
+  }
 }
 
 /** A one-time code comes from a `--login-url` link. */
@@ -63,6 +80,7 @@ async function rpcCall(method: string, args: unknown[], page: string | undefined
   if (!res.ok) {
     // Another tab of this browser switched instances, and this one missed the event.
     if (res.status === HTTP_CONFLICT) location.reload();
+    if (res.status === HTTP_UNAUTHORIZED) void reloadIfSignedOut();
     throw new Error(body?.error?.message ?? `RPC ${method} failed (${res.status})`);
   }
   return body?.result;
@@ -73,6 +91,8 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle; v
   const { view } = status;
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const events = new EventSource(view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events', { withCredentials: true });
+  // It retries a dropped connection itself, but closes for good when refused.
+  events.onerror = () => { if (events.readyState === EventSource.CLOSED) void reloadIfSignedOut(); };
   events.onmessage = (event) => {
     try {
       const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };

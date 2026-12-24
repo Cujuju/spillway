@@ -1,6 +1,6 @@
 import { queryDrift, storeCanaryResults, queryCanaryResults } from './driftStore';
 import type { DriftQuery } from '@shared/drift';
-import { queryRateLimitHealth } from './rateLimitHealth';
+import { HealthBaselines, queryRateLimitHealth } from './rateLimitHealth';
 import type { RateLimitHealthReport } from '@shared/rateLimitHealth';
 import { prepareTest } from './thinkingTestPlan';
 import type { TestPlanRequest, ThinkingTest } from '@shared/thinkingTest';
@@ -86,7 +86,9 @@ export class ActivityLog {
     return Object.fromEntries(rows.map((r) => [r.setting_key, JSON.parse(r.test)]));
   }
   driftQuery(q: DriftQuery) { return queryDrift(this.db, q); }
-  health(scope: ActivityScope): RateLimitHealthReport { return queryRateLimitHealth(this.db, scope); }
+  /** Dropped by whatever changes requests without moving their ids: a history merge, a clear or another file. */
+  readonly healthBaselines = new HealthBaselines();
+  health(scope: ActivityScope): RateLimitHealthReport { return queryRateLimitHealth(this.db, scope, Date.now(), this.healthBaselines); }
   canaryLastRunAt(): string | null {
     return (this.db.prepare("SELECT max(json_extract(result, '$.at')) AS at FROM canary_results").get() as { at: string | null }).at;
   }
@@ -275,6 +277,7 @@ export class ActivityLog {
   clear(): void {
     this.exporter?.cancelCurrent();
     this.retainedTurns.clear();
+    this.healthBaselines.clear();
     durableTransaction(this.db, () => {
       this.db.exec(`DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`);
       this.db.exec(ARCHIVE_CLEAR_SQL);
@@ -291,6 +294,7 @@ export class ActivityLog {
     this.exporter?.cancelCurrent(); this.exporter = null;
     this.exportStartupWarning = null;
     this.retainedTurns.clear();
+    this.healthBaselines.clear();
     this.conn?.close();
     this.conn = null;
     this.archiveStore = null;

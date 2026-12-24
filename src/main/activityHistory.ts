@@ -101,6 +101,7 @@ export class ActivityHistory {
         return match && match !== 'unrelated' ? match.authIndex : auth;
       });
       this.log.pricesChanged();
+      this.log.healthBaselines.clear();
       invalidateSpend(db);
       this.buckets = totals.map(toBucket);
       this.version = version;

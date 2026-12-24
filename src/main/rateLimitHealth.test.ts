@@ -4,7 +4,7 @@ import { localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { normalizeOutputTiming, OUTPUT_TIMING_VERSION } from '@shared/outputTiming';
 import { HEALTH_BASELINE_DAYS, HEALTH_WINDOW_MS } from '@shared/rateLimitHealth';
-import { queryRateLimitHealth } from './rateLimitHealth';
+import { HEALTH_BASELINE_HOLD_MS, HealthBaselines, queryRateLimitHealth } from './rateLimitHealth';
 
 const now = new Date(2026, 10, 29, 0, 30, 0, 100).getTime();
 const cutoff = now - HEALTH_WINDOW_MS;
@@ -89,6 +89,42 @@ it('schedules the oldest eligible baseline sample before the oldest recent event
   add(iso(oldestBaseline + 1));
   add(iso(now - 10 * MINUTE_MS));
   expect(queryRateLimitHealth(db, EVERY_REQUEST, now)).toMatchObject({ nextExpiryAt: iso(now + MINUTE_MS) });
+});
+
+it('holds the baseline between live refreshes while new requests still count', () => {
+  const held = new HealthBaselines();
+  const read = (at = now) => queryRateLimitHealth(db, EVERY_REQUEST, at, held).models[0];
+  add(prior, {}, 10);
+  add(recent, { outputTokens: 40 }, 3);
+  expect(read()).toMatchObject({ status: 'slowdown', recentAttempts: 3, baselineDecodeCount: 10 });
+  add(prior, {}, 10);
+  add(recent, { failed: true, statusCode: 429 });
+  expect(read(now + HEALTH_BASELINE_HOLD_MS - 1)).toMatchObject({ status: 'rate-limited', recentAttempts: 4, baselineDecodeCount: 10 });
+  expect(read(now + HEALTH_BASELINE_HOLD_MS)).toMatchObject({ baselineDecodeCount: 20 });
+  expect(queryRateLimitHealth(db, { accounts: ['b'], clients: null }, now, held).models).toEqual([]);
+});
+
+it('drops a held baseline once requests are deleted', () => {
+  const held = new HealthBaselines();
+  const count = () => queryRateLimitHealth(db, EVERY_REQUEST, now, held).models[0]?.baselineDecodeCount;
+  add(prior, {}, 12);
+  add(recent, {}, 3);
+  expect(count()).toBe(12);
+  db.exec('DELETE FROM requests WHERE rowid <= 2');
+  expect(count()).toBe(10);
+  db.exec('DELETE FROM requests');
+  add(recent, {}, 3);
+  expect(count()).toBe(0);
+});
+
+it('does not ask for a refresh before a held baseline is read again', () => {
+  const MINUTE_MS = 60_000;
+  const held = new HealthBaselines();
+  add(iso(cutoff - HEALTH_BASELINE_DAYS * 24 * HEALTH_WINDOW_MS + MINUTE_MS));
+  add(iso(now - 10 * MINUTE_MS));
+  for (const at of [now, now + 2 * MINUTE_MS]) {
+    expect(queryRateLimitHealth(db, EVERY_REQUEST, at, held).nextExpiryAt).toBe(iso(now + HEALTH_BASELINE_HOLD_MS));
+  }
 });
 
 it('keeps matching account baselines when proxy traffic shifts to a steady slower account', () => {

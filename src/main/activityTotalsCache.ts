@@ -30,13 +30,12 @@ export class ActivityTotalsCache {
     for (const total of this.load().values()) {
       if (totals === null || total.day < totals) totals = total.day;
     }
-    // A day past retention stays stored until the next prune, so the oldest stored day bounds remote reads too.
-    const kept = oldestKeptDay(Date.now(), retentionDays);
+    // Remote reads end where local rows begin, wherever retention or an unfinished prune puts the cutoff.
     const stored = oldestRetainedDay(this.db);
-    const local = stored !== null && stored < kept ? stored : kept;
-    // A pending prune keeps its cutoff after retention rises; the days it still hides stay remote.
+    if (stored !== null) return { totals, requests: stored };
+    const kept = oldestKeptDay(Date.now(), retentionDays);
     const pending = pruningBefore(this.db);
-    return { totals, requests: pending !== null && pending > local ? pending : local };
+    return { totals, requests: pending !== null && pending > kept ? pending : kept };
   }
 
   /** Totals for the latest `days` local days; null returns all. */

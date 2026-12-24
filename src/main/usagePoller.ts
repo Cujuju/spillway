@@ -6,7 +6,7 @@ import { resetText } from '@shared/resetTime';
 import type { ResetCreditOutcome, UsageSnapshot } from '@shared/types';
 import { rollPastResets } from '@shared/usageWindows';
 import { history } from './historyStore';
-import { management, UsageRefreshError } from './managementClient';
+import { management, ManagementError, UsageRefreshError } from './managementClient';
 import { proxy } from './proxySupervisor';
 import { resetCreditLog } from './resetCreditLog';
 import { getSettings } from './settingsStore';
@@ -38,6 +38,9 @@ export function usageNotice(event: UsageEvent): NoticeInput | null {
   return null;
 }
 
+/** A timeout, dropped connection or 5xx can follow a spend; a 4xx, or 503 for a missing service, precedes it. */
+const mayHaveSpent = (err: unknown) => !(err instanceof ManagementError) || (err.status >= 500 && err.status !== 503);
+
 class UsagePoller extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private last: UsageSnapshot | null = null;
@@ -45,7 +48,7 @@ class UsagePoller extends EventEmitter {
   private pollPending = false;
   private mutations: Promise<void> = Promise.resolve();
   private mutationRevision = 0;
-  /** Accounts whose applied reset was not re-read: authIndex → when the spend answered. */
+  /** Accounts whose reset was applied, or may have been, and not re-read: authIndex → when the spend ended. */
   private awaitingRefresh = new Map<string, number>();
   lastError: string | null = null;
 
@@ -160,7 +163,7 @@ class UsagePoller extends EventEmitter {
         const outcome = err instanceof UsageRefreshError ? err.outcome ?? null : null;
         resetCreditLog.use(credential, grantId, outcome, err instanceof Error ? err.message : String(err));
         // The held credits on screen predate the spend; a repeat could spend another (Codex redeems by fresh ID).
-        if (outcome === 'reset') this.awaitingRefresh.set(authIndex, Date.now());
+        if (outcome === 'reset' || (outcome === null && mayHaveSpent(err))) this.awaitingRefresh.set(authIndex, Date.now());
         if (err instanceof UsageRefreshError) this.acceptMutation(err.snapshot);
         throw err;
       }

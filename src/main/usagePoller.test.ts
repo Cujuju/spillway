@@ -10,7 +10,7 @@ vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true } }));
 vi.mock('./settingsStore', () => ({ getSettings: vi.fn() }));
 vi.mock('./usageEvents', () => ({ diffUsage: () => [] }));
 const { usage, usageNotice } = await import('./usagePoller');
-const { management, UsageRefreshError } = await import('./managementClient');
+const { management, ManagementError, UsageRefreshError } = await import('./managementClient');
 const { getSettings } = await import('./settingsStore');
 const { resetCreditLog } = await import('./resetCreditLog');
 const snapshot = { strategy: 'soonest-reset', fetchedAt: new Date().toISOString(), credentials: [] };
@@ -132,9 +132,9 @@ it('logs every reset-credit spend with its outcome, including one whose follow-u
   expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, 'reset', null);
   vi.mocked(management.refreshUsage).mockResolvedValueOnce(accountSnapshot);
   await usage.refresh();
-  vi.mocked(management.useResetCredit).mockRejectedValueOnce(new Error('HTTP 500'));
-  await expect(usage.useResetCredit('idx')).rejects.toThrow('HTTP 500');
-  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, null, 'HTTP 500');
+  vi.mocked(management.useResetCredit).mockRejectedValueOnce(new ManagementError('HTTP 400', 400));
+  await expect(usage.useResetCredit('idx')).rejects.toThrow('HTTP 400');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, null, 'HTTP 400');
   vi.mocked(management.useResetCredit).mockRejectedValueOnce(new UsageRefreshError(accountSnapshot, ['down'], 'Reset applied, but usage refresh failed.', 'reset'));
   await expect(usage.useResetCredit('idx', 'g1')).rejects.toThrow('Reset applied');
   expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, 'g1', 'reset', 'Reset applied, but usage refresh failed.');
@@ -163,6 +163,28 @@ it('locks an account whose applied reset was not re-read until a lookup dated af
   expect(flagged()).toBeUndefined();
   vi.mocked(management.useResetCredit).mockResolvedValueOnce({ outcome: 'reset', snapshot: before });
   expect(await usage.useResetCredit('lock')).toBe('reset');
+});
+
+it.each([
+  { failure: new DOMException('The operation was aborted due to timeout', 'TimeoutError'), locks: true },
+  { failure: new TypeError('fetch failed'), locks: true },
+  { failure: new ManagementError('consume failed', 502), locks: true },
+  { failure: new Error('Unexpected reset outcome: undefined'), locks: true },
+  { failure: new ManagementError('unknown account', 404), locks: false },
+  { failure: new ManagementError('unavailable', 503), locks: false },
+])('a second spend after "$failure.message" is refused: $locks', async ({ failure, locks }) => {
+  const authIndex = `unknown-${failure.message}`;
+  const at = (checkedAt: number) => ({ ...snapshot, credentials: [{ id: authIndex, authIndex, provider: 'codex', windows: [],
+    resetCredits: { available: 2, applicable: 1, checkedAt: new Date(checkedAt).toISOString(), expiries: [] } } as unknown as Credential] });
+  vi.mocked(management.refreshUsage).mockResolvedValueOnce(at(Date.now() - 60_000));
+  await usage.refresh();
+  vi.mocked(management.useResetCredit).mockRejectedValueOnce(failure).mockResolvedValue({ outcome: 'reset', snapshot });
+  await expect(usage.useResetCredit(authIndex)).rejects.toBe(failure);
+  if (locks) await expect(usage.useResetCredit(authIndex)).rejects.toThrow('not re-read yet');
+  expect(management.useResetCredit).toHaveBeenCalledOnce();
+  vi.mocked(management.refreshUsage).mockResolvedValueOnce(at(Date.now() + 1_000));
+  await usage.refresh();
+  expect(await usage.useResetCredit(authIndex)).toBe('reset');
 });
 
 it('does not lock an account when the spend reported nothing spent', async () => {

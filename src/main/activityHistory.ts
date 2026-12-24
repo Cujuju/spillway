@@ -59,6 +59,7 @@ export class ActivityHistory {
   private mapping: ReturnType<typeof links> | undefined;
   private buckets: ReturnType<typeof toBucket>[] = [];
   private version = '';
+  private fetched = false;
 
   constructor(config: ActivityConfig, private source: HistorySource) {
     this.log = new ActivityLog({ ...config, readonly: true });
@@ -79,16 +80,23 @@ export class ActivityHistory {
   }
 
   async sync(accounts: PlanAccounts, credentials: QuotaContext['credentials']) {
-    const changed = await this.feed.refresh();
+    await this.fetch();
+    return this.merge(accounts, credentials);
+  }
+
+  /** Waits on the network without touching the merged tables, so reads can run meanwhile. */
+  async fetch(): Promise<void> {
+    if (await this.feed.refresh()) this.fetched = true;
+  }
+
+  merge(accounts: PlanAccounts, credentials: QuotaContext['credentials']) {
     const db = this.log.db;
     return db.transaction(() => {
       const watermark = db.prepare("SELECT value FROM main.meta WHERE key='bucket-watermark'").get();
       const oldest = db.prepare(`SELECT min(day) AS day FROM main.requests
         WHERE day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'')`).get();
       const version = JSON.stringify([watermark, oldest, accounts, credentials.map(c => c.id)]);
-      if (!changed && version === this.version) return { changed: false, buckets: this.buckets };
-      // A merge that fails must run again.
-      this.version = '';
+      if (!this.fetched && version === this.version) return { changed: false, buckets: this.buckets };
       this.samples.from = Date.now() - HISTORY_RETENTION_MS;
       const samples = db.prepare("SELECT origin,record FROM facts WHERE kind='usage-sample' AND origin!=? AND ms>=?");
       this.samples.samples = (samples.all(this.source.local, this.samples.from) as { origin: string; record: string }[])
@@ -106,6 +114,7 @@ export class ActivityHistory {
       invalidateSpend(db);
       this.buckets = totals.map(toBucket);
       this.version = version;
+      this.fetched = false;
       return { changed: true, buckets: this.buckets };
     })();
   }

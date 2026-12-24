@@ -3,7 +3,7 @@ import { ActivityHistory } from './activityHistory';
 import type { HistorySource } from './clickhouseHistory';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
-import type { Request, WorkerConfig } from './activityProtocol';
+import type { Request, WorkerConfig, WorkerMessage } from './activityProtocol';
 
 const port = parentPort!;
 installCatalogPrices((workerData as WorkerConfig).catalogPrices);
@@ -12,7 +12,11 @@ const history = config.history ? new ActivityHistory(config, config.history) : u
 const log = history?.log ?? new ActivityLog({ ...config, readonly: true });
 
 const methods = {
-  historySync: history?.sync.bind(history),
+  historyFetch: history && (() => {
+    void history.fetch().then(() => ({}), (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
+      .then((value) => port.postMessage({ event: 'history-fetched', value } satisfies WorkerMessage));
+  }),
+  historyMerge: history?.merge.bind(history),
   names: history?.names.bind(history),
   evalList: history?.evalList.bind(history),
   compare: history?.compare.bind(history),

@@ -3,7 +3,7 @@ import { statfs } from 'node:fs/promises';
 import type { ApiProviderList } from '@shared/apiProviders';
 import { parseBuildInfo } from '@shared/buildInfo';
 import type { ActivityCompactionStatus } from '@shared/ipc';
-import { proxyConfigChanged, proxyRestartNeeded, type AppSettings } from '@shared/settings';
+import type { AppSettings } from '@shared/settings';
 import { remoteOAuthFlow, type ClientId } from '@shared/types';
 import { compactionRequiredFreeBytes } from './activityCompaction';
 import { activityCompactionState, activityLog } from './activityService';
@@ -139,11 +139,7 @@ async function applySettings(next: AppSettings): Promise<AppSettings> {
   const prev = getSettings();
   const saved = setSettings(next);
   if (prev.dashboard.refreshIntervalSeconds !== saved.dashboard.refreshIntervalSeconds) usage.start();
-  if (proxy.isRunning() && proxyRestartNeeded(prev, saved)) {
-    await proxy.restart(REPORT_CONFIG_FAILURE);
-  } else if (proxy.isRunning() && proxyConfigChanged(prev, saved)) {
-    await proxy.applyConfig();
-  }
+  await proxy.syncSettings(prev, saved, REPORT_CONFIG_FAILURE);
   return getSettings();
 }
 

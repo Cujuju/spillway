@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, renameSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import { parseBuildInfo, type BuildInfo } from '@shared/buildInfo';
+import { proxyConfigChanged, proxyRestartNeeded, type AppSettings } from '@shared/settings';
 import type { LogLine, ProxyStatus } from '@shared/types';
 import { activityStorage, appPaths, resolveProxyExecutable } from './paths';
 import { hostRuntime } from './runtime';
@@ -51,6 +52,9 @@ class ProxySupervisor extends EventEmitter {
   private live: LiveProxy | null = null;
   private spawning: ChildProcess | null = null;
   private stopping = false;
+  /** Counts stop() calls, so a start or restart that one overtook gives up. */
+  private stops = 0;
+  private launching: Promise<void> | null = null;
   private handingOff = false;
   private readonly crashWindow = new CrashWindow({
     maxAttempts: MAX_CRASH_RESTARTS, windowMs: CRASH_WINDOW_MS, backoffBaseMs: RESTART_BACKOFF_BASE_MS,
@@ -150,11 +154,24 @@ class ProxySupervisor extends EventEmitter {
     return this.status.state === 'running';
   }
 
-  async start({ throwOnConfigError }: StartOptions = {}): Promise<void> {
+  async start(options: StartOptions = {}): Promise<void> {
     this.cancelRestart();
     const externalEndpoint = attachEndpoint();
     if (externalEndpoint) return this.attach(externalEndpoint);
     if (this.live || this.spawning) return;
+    this.stopping = false;
+    this.handingOff = false;
+    const stops = this.stops;
+    // An overtaken start may still hold a claimed proxy and its port; let it give up first.
+    const launching = (this.launching ?? Promise.resolve()).catch(() => {}).then(() => this.launch(stops, options));
+    this.launching = launching;
+    try { await launching; }
+    finally { if (this.launching === launching) this.launching = null; }
+  }
+
+  private async launch(stops: number, { throwOnConfigError }: StartOptions): Promise<void> {
+    const superseded = () => this.stops !== stops || this.live !== null || this.spawning !== null;
+    if (superseded()) return;
     const settings = getSettings();
     const exe = resolveProxyExecutable(settings.proxy.executablePath);
     const port = settings.proxy.port;
@@ -163,8 +180,6 @@ class ProxySupervisor extends EventEmitter {
       this.setStatus({ state: 'missing-binary', executablePath: null, port, endpoint, lastError: 'Proxy executable not found' });
       return;
     }
-    this.stopping = false;
-    this.handingOff = false;
 
     const [pathResult, staged] = await Promise.all([
       userPath(),
@@ -175,7 +190,7 @@ class ProxySupervisor extends EventEmitter {
         return null;
       }),
     ]);
-    if (!staged || this.stopping || this.live || this.spawning) return;
+    if (!staged || superseded()) return;
     if (pathResult.error) this.log('app', `using the inherited PATH; could not read the current one: ${pathResult.error}`);
 
     const secrets = getSecrets();
@@ -192,13 +207,13 @@ class ProxySupervisor extends EventEmitter {
 
     const consumed = consumeProxyHandoff(appPaths.proxyHandoffFile, secrets.databaseKey);
     if (consumed) {
-      const adopted = await this.tryAdoptHandoff(consumed, { exe, port, endpoint, binaryHash: staged.binaryHash, envHash, throwOnConfigError });
+      const adopted = await this.tryAdoptHandoff(consumed, { exe, port, endpoint, binaryHash: staged.binaryHash, envHash, stops, throwOnConfigError });
       if (adopted) return;
-      if (this.stopping || this.live || this.spawning) return;
+      if (superseded()) return;
     }
 
     const inUse = await portInUse(port, settings.proxy.allowLan);
-    if (this.stopping || this.live || this.spawning) return;
+    if (superseded()) return;
     if (inUse) {
       const lastError = `Port ${port} is already in use by another program`;
       this.log('app', lastError);
@@ -284,7 +299,7 @@ class ProxySupervisor extends EventEmitter {
 
   private async tryAdoptHandoff(
     consumed: ConsumedProxyHandoff,
-    target: { exe: string; port: number; endpoint: string; binaryHash: string; envHash: string; throwOnConfigError?: boolean },
+    target: { exe: string; port: number; endpoint: string; binaryHash: string; envHash: string; stops: number; throwOnConfigError?: boolean },
   ): Promise<boolean> {
     const { state, expired } = consumed;
     const alive = isPidAlive(state.pid);
@@ -305,7 +320,7 @@ class ProxySupervisor extends EventEmitter {
 
       if (claimed) {
         // If stop() raced while claim was in flight, immediately stop using the newly claimed password.
-        if (this.stopping) {
+        if (this.stops !== target.stops) {
           await management.shutdownAt(target.endpoint, password);
           if (!(await waitForPidExit(state.pid, GRACEFUL_STOP_MS))) {
             killPid(state.pid, 'SIGKILL');
@@ -516,6 +531,7 @@ class ProxySupervisor extends EventEmitter {
   async stop(): Promise<void> {
     this.cancelRestart();
     this.stopping = true;
+    this.stops++;
     this.handingOff = false;
     this.configApplication.reset();
     const live = this.live;
@@ -554,9 +570,26 @@ class ProxySupervisor extends EventEmitter {
   }
 
   async restart(options?: StartOptions): Promise<void> {
-    await this.stop();
+    const stopped = this.stop();
+    const stops = this.stops;
+    await stopped;
+    // A later stop wins, and a later restart starts the proxy itself.
+    if (this.stops !== stops) return;
     this.crashWindow.reset();
     await this.start(options);
+  }
+
+  /** Brings a running or starting proxy in line with saved settings; a stopped one stays stopped. */
+  async syncSettings(prev: AppSettings, next: AppSettings, options?: StartOptions): Promise<void> {
+    const configChanged = proxyConfigChanged(prev, next);
+    if (this.isRunning()) {
+      if (proxyRestartNeeded(prev, next)) await this.restart(options);
+      else if (configChanged) await this.applyConfig();
+      return;
+    }
+    const starting = (this.launching ?? this.live) !== null && !this.stopping && !this.handingOff;
+    // The proxy reads its config before it watches the file, so while it starts a rewrite could go unnoticed.
+    if (starting && (configChanged || proxyRestartNeeded(prev, next))) await this.restart(options);
   }
 }
 

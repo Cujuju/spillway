@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { ACTIVITY_RESTART_BACKOFF_MS, ActivityRpc, type RpcPort } from './activityRpc';
+import { ACTIVITY_QUEUE_CAP, ACTIVITY_RESTART_BACKOFF_MS, ActivityRpc, type RpcPort } from './activityRpc';
+import type { ActivityEvent } from '@shared/types';
 import type { Request } from './activityProtocol';
 import { ActivityRouter } from './activityRouter';
 
@@ -56,6 +57,30 @@ it('fails compaction and stops polling when the writer exits during the copy', a
     expect(activityCompactionState()).toMatchObject({ state: 'failed', message: expect.stringContaining(`exit ${exitCode}`) });
     expect(publish).toHaveBeenCalledExactlyOnceWith(activityCompactionState());
     expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    activityLog.cancel();
+    vi.useRealTimers();
+    logError.mockRestore();
+    vi.doUnmock('node:worker_threads');
+  }
+});
+
+it('keeps a compaction running when queued events overflow meanwhile', async () => {
+  const ports: MockPort[] = [];
+  vi.resetModules();
+  vi.doMock('node:worker_threads', () => ({ Worker: class extends MockPort {
+    constructor() { super(); ports.push(this); }
+  } }));
+  const { activityLog, activityCompactionState, activityImportState } = await import('./activityService');
+  const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.useFakeTimers();
+  try {
+    activityLog.start();
+    ports[0]!.emit('message', { event: 'compaction', value: { state: 'compacting', done: 0, total: 1024 } });
+    const appends = Array.from({ length: ACTIVITY_QUEUE_CAP + 1 }, () => activityLog.call('append', {} as ActivityEvent).catch((e: Error) => e.message));
+    expect(await appends[0]).toBe('Activity queue overflow');
+    expect(activityCompactionState().state).toBe('compacting');
+    expect(activityImportState().error).toContain('1 unacknowledged events dropped');
   } finally {
     activityLog.cancel();
     vi.useRealTimers();

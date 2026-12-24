@@ -101,9 +101,9 @@ it('consumes a short-disk request once and leaves the source bytes untouched', (
   requestCompaction(file);
   const started = vi.fn();
   const outcome = compactIfRequested(file, key, { started, freeBytes: () => available });
-  const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+  const mib = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
   expect(outcome).toEqual({
-    state: 'skipped', reason: `Compaction needs ${gib(required)} of free disk space. Only ${gib(available)} is available.`,
+    state: 'skipped', reason: `Compaction needs ${mib(required)} of free disk space. Only ${mib(available)} is available.`,
   });
   expect(started).not.toHaveBeenCalled();
   expect(readFileSync(file).equals(before)).toBe(true);

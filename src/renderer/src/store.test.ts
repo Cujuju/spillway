@@ -44,6 +44,26 @@ describe('settings IPC serialization', () => {
   });
 });
 
+describe('overlapping settings saves', () => {
+  it('keep every edit, in order, even after one fails', async () => {
+    const before = structuredClone(unwrap(settings()));
+    vi.spyOn(api, 'setSettings').mockRejectedValueOnce(new Error('disk full'));
+    try {
+      await Promise.all([
+        updateSettings((d) => { d.general.closeToTray = !before.general.closeToTray; }),
+        updateSettings((d) => { d.dashboard.drainLookbackHours = 48; }),
+        updateSettings((d) => { d.general.sidebarCollapsed = !before.general.sidebarCollapsed; }),
+        updateSettings((d) => { d.dashboard.drainLookbackHours += 1; }),
+      ]);
+      expect(settings().general).toMatchObject({ closeToTray: before.general.closeToTray, sidebarCollapsed: !before.general.sidebarCollapsed });
+      expect(settings().dashboard.drainLookbackHours).toBe(49);
+      expect(settingsError()).toBeNull();
+    } finally {
+      await updateSettings((d) => { Object.assign(d, before); });
+    }
+  });
+});
+
 describe('failed settings saves', () => {
   it('resolve, keep the saved settings, and report why until a save succeeds', async () => {
     const before = settings().general.sidebarCollapsed;

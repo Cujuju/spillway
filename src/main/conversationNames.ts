@@ -109,15 +109,27 @@ function readDbTitles(file: string, sql: string, client: string): Map<string, st
   return titles;
 }
 
+/** Paths of the files in Claude Code's project folders, by name; the first folder holding a name wins. */
+async function readClaudeFiles(): Promise<Map<string, string>> {
+  const projects = path.join(clientHomes().claude, 'projects');
+  const files = new Map<string, string>();
+  for (const dir of await readdir(projects).catch(() => [])) {
+    for (const name of await readdir(path.join(projects, dir)).catch(() => [])) {
+      if (!files.has(name)) files.set(name, path.join(projects, dir, name));
+    }
+  }
+  return files;
+}
+
 /** Names for proxy session IDs from the clients' own records: T3 Code thread titles, then Codex (index, then database) and Claude Code. */
 class ConversationNames {
   private titles = new Map<string, string>();
   private titlesReadAt = 0;
   /** Claude Code transcript titles by file, valid while the file's mtime holds. */
   private transcripts = new Map<string, { mtimeMs: number; title: string | null }>();
-  /** Claude Code project directories cached to avoid synchronous readdir on every lookup. */
-  private claudeProjectDirs: string[] = [];
-  private claudeDirsReadAt = 0;
+  /** Every Claude Code project's files by name, so an ID without a transcript costs no file access. */
+  private claudeFiles = new Map<string, string>();
+  private claudeFilesReadAt = 0;
 
   /** `signal` ends the lookup between sessions; an aborted call returns the names found so far. */
   async names(sessionIds: unknown, signal?: AbortSignal): Promise<Record<string, string>> {
@@ -152,22 +164,18 @@ class ConversationNames {
 
   private async claudeTitle(sessionUuid: string): Promise<string | null> {
     if (!CLAUDE_SESSION_UUID.test(sessionUuid)) return null;
-    const projects = path.join(clientHomes().claude, 'projects');
-    if (Date.now() - this.claudeDirsReadAt >= TITLE_LIST_REFRESH_MS) {
-      this.claudeDirsReadAt = Date.now();
-      this.claudeProjectDirs = await readdir(projects).catch(() => []);
+    if (Date.now() - this.claudeFilesReadAt >= TITLE_LIST_REFRESH_MS) {
+      this.claudeFilesReadAt = Date.now();
+      this.claudeFiles = await readClaudeFiles();
     }
-    for (const dir of this.claudeProjectDirs) {
-      const file = path.join(projects, dir, `${sessionUuid}.jsonl`);
-      const info = await stat(file).catch(() => null);
-      if (!info) continue;
-      const cached = this.transcripts.get(file);
-      if (cached?.mtimeMs === info.mtimeMs) return cached.title;
-      const title = claudeTranscriptTitle(await readFile(file, 'utf8').catch(() => ''));
-      this.transcripts.set(file, { mtimeMs: info.mtimeMs, title });
-      return title;
-    }
-    return null;
+    const file = this.claudeFiles.get(`${sessionUuid}.jsonl`);
+    const info = file && await stat(file).catch(() => null);
+    if (!info) return null;
+    const cached = this.transcripts.get(file);
+    if (cached?.mtimeMs === info.mtimeMs) return cached.title;
+    const title = claudeTranscriptTitle(await readFile(file, 'utf8').catch(() => ''));
+    this.transcripts.set(file, { mtimeMs: info.mtimeMs, title });
+    return title;
   }
 }
 

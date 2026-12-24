@@ -112,7 +112,8 @@ it('stores an append batch in order and ends it at the first failed append', asy
 });
 
 it('announces a batch only once it commits, and nothing when the commit fails', async ({ onTestFinished }) => {
-  onTestFinished(() => { state.buckets = []; });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { state.buckets = []; vi.useRealTimers(); });
   vi.resetModules();
   await import('./activityWorker');
   const { parentPort } = await import('node:worker_threads');
@@ -121,6 +122,7 @@ it('announces a batch only once it commits, and nothing when the commit fails', 
     state.postMessage.mockClear();
     parentPort!.emit('message', { id: 8, method: 'appendBatch', args: [[{ requestId: 'a' }]] });
     await new Promise((resolve) => setImmediate(resolve));
+    vi.runOnlyPendingTimers();
   };
   state.together.mockImplementationOnce((work) => {
     const result = work();
@@ -128,7 +130,9 @@ it('announces a batch only once it commits, and nothing when the commit fails', 
     return result;
   });
   await send();
-  expect(state.postMessage.mock.calls).toEqual([[{ event: 'reset' }], [{ id: 8, value: { stored: [{ id: 1 }] } }]]);
+  expect(state.postMessage).toHaveBeenCalledTimes(2);
+  expect(state.postMessage).toHaveBeenCalledWith({ event: 'reset' });
+  expect(state.postMessage).toHaveBeenCalledWith({ id: 8, value: { stored: [{ id: 1 }] } });
   state.together.mockImplementationOnce((work) => { work(); throw new Error('commit failed'); });
   await send();
   expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 8, value: { stored: [], error: 'commit failed' } });

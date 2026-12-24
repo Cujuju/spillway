@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { request } from 'node:https';
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import { connect, type TLSSocket } from 'node:tls';
+import { createGunzip } from 'node:zlib';
 import { WEB_PIN } from '@shared/webAccess';
 
 /** Connecting and the TLS handshake finish well within this on a local network. */
@@ -51,7 +52,7 @@ export async function pinnedFetch(rawUrl: string, init: RequestInit | undefined,
   return new Promise((resolve, reject) => {
     const req = request(url, {
       method: init?.method ?? 'GET',
-      headers: Object.fromEntries(new Headers(init?.headers)),
+      headers: { 'accept-encoding': 'gzip', ...Object.fromEntries(new Headers(init?.headers)) },
       signal: signal ?? undefined,
       createConnection: () => socket,
     });
@@ -61,7 +62,11 @@ export async function pinnedFetch(rawUrl: string, init: RequestInit | undefined,
       const headers = new Headers();
       for (const [name, value] of Object.entries(res.headers)) for (const item of [value ?? []].flat()) headers.append(name, item);
       if (BODILESS_STATUSES.has(status)) res.resume();
-      const body = BODILESS_STATUSES.has(status) ? null : Readable.toWeb(res) as ConstructorParameters<typeof Response>[0];
+      const gzipped = !BODILESS_STATUSES.has(status) && headers.get('content-encoding') === 'gzip';
+      // They describe the compressed bytes, and `fetch` callers get the decoded ones.
+      if (gzipped) for (const name of ['content-encoding', 'content-length']) headers.delete(name);
+      const decoded = gzipped ? pipeline(res, createGunzip(), () => undefined) : res;
+      const body = BODILESS_STATUSES.has(status) ? null : Readable.toWeb(decoded) as ConstructorParameters<typeof Response>[0];
       resolve(new Response(body, { status, headers }));
     });
     req.end(init?.body ?? undefined);

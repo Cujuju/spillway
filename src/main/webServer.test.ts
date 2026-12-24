@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Handlers } from './ipcHandlers';
 import { pinnedFetch } from './pinnedFetch';
@@ -12,6 +13,8 @@ import { createWebServer, SESSION_COOKIE_NAME, type WebServer } from './webServe
 const tempDirs: string[] = [];
 const servers: WebServer[] = [];
 
+const HASHED_SCRIPT = 'console.log("hashed");'.repeat(200);
+
 function makeStaticDir(): string {
   const parent = mkdtempSync(path.join(os.tmpdir(), 'spillway-web-'));
   tempDirs.push(parent);
@@ -19,6 +22,8 @@ function makeStaticDir(): string {
   mkdirSync(dir);
   writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body>Spillway</body></html>');
   writeFileSync(path.join(dir, 'app.js'), 'console.log("ok");');
+  mkdirSync(path.join(dir, 'assets'));
+  writeFileSync(path.join(dir, 'assets', 'Root-abcd1234.js'), HASHED_SCRIPT);
   writeFileSync(path.join(parent, 'outside-secret.txt'), 'secret-outside');
   return dir;
 }
@@ -386,5 +391,59 @@ describe('webServer', () => {
     const encodedTraversal = await rawGet(port, '/%2e%2e/outside-secret.txt');
     expect(encodedTraversal.status).toBe(403);
     expect(encodedTraversal.body).not.toContain('secret-outside');
+  });
+
+  it('lets browsers keep hashed files only, never the page answering for a missing one', async () => {
+    const { baseUrl } = await startTestServer();
+    const caching = async (file: string) => (await fetch(`${baseUrl}${file}`)).headers.get('cache-control');
+    expect(await caching('/assets/Root-abcd1234.js')).toBe('public, max-age=31536000, immutable');
+    expect(await caching('/assets/Root-gone0000.js')).toBe('no-cache');
+    expect(await caching('/assets/')).toBe('no-cache');
+    expect(await caching('/')).toBe('no-cache');
+    expect(await caching('/app.js')).toBe('no-cache');
+  });
+
+  it('compresses large replies and scripts only for clients that accept it', async () => {
+    const rows = Array.from({ length: 500 }, (_, id) => ({ id, name: 'é' }));
+    const { server, port, token } = await startTestServer({ handlers: {
+      usageHistory: () => rows, proxyStatus: () => 'small', getSettings: () => { throw new Error('x'.repeat(5_000)); },
+    } });
+    const raw = (method: string, url: string, encoding?: string) => new Promise<{ headers: IncomingHttpHeaders; body: Buffer; status?: number }>((resolve, reject) => {
+      const req = httpRequest({ host: '127.0.0.1', port, path: url, method, headers: {
+        authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(encoding === undefined ? {} : { 'accept-encoding': encoding }),
+      } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks), status: res.statusCode }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    const plain = JSON.stringify({ result: rows });
+
+    const packed = await raw('POST', '/api/rpc/usageHistory', 'gzip, br');
+    expect(packed.headers).toMatchObject({ 'content-encoding': 'gzip', 'content-length': String(packed.body.length), vary: 'Accept-Encoding' });
+    expect(packed.body.length).toBeLessThan(plain.length / 2);
+    expect(gunzipSync(packed.body).toString()).toBe(plain);
+    for (const encoding of [undefined, 'br', 'gzip;q=0']) {
+      const old = await raw('POST', '/api/rpc/usageHistory', encoding);
+      expect([old.headers['content-encoding'], old.body.toString()]).toEqual([undefined, plain]);
+    }
+    const failed = await raw('POST', '/api/rpc/getSettings', 'gzip');
+    expect([failed.status, JSON.parse(gunzipSync(failed.body).toString()).error.message.length]).toEqual([500, 5_000]);
+    expect((await raw('POST', '/api/rpc/proxyStatus', 'gzip')).headers['content-encoding']).toBeUndefined();
+
+    const script = await raw('GET', '/assets/Root-abcd1234.js', 'gzip');
+    expect([script.headers['content-encoding'], gunzipSync(script.body).toString()]).toEqual(['gzip', HASHED_SCRIPT]);
+    expect((await raw('HEAD', '/assets/Root-abcd1234.js', 'gzip')).headers['content-encoding']).toBe('gzip');
+    expect((await raw('GET', '/assets/Root-abcd1234.js')).body.toString()).toBe(HASHED_SCRIPT);
+
+    // A linked Spillway on the local network asks for it too, and reads it decoded.
+    const { pin, ...identity } = testCertificate();
+    const secure = `https://127.0.0.1:${await server.listenSecurely({ ...identity, port: 0 })}/api/rpc/usageHistory`;
+    const init = { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } };
+    const linked = await pinnedFetch(secure, init, pin);
+    expect([linked.headers.get('vary'), linked.headers.get('content-encoding')]).toEqual(['Accept-Encoding', null]);
+    expect(await linked.json()).toEqual({ result: rows });
   });
 });

@@ -27,6 +27,9 @@ export function t3UserdataDir(): string {
   return process.env.T3_USERDATA_DIR || path.join(process.env.T3CODE_HOME || path.join(homedir(), '.t3'), 'userdata');
 }
 
+/** T3 Code's own database (internal schema): open it read-only. */
+export const t3StateDb = () => path.join(t3UserdataDir(), 'statev2.sqlite');
+
 /** Derives conversation session and client variant from Antigravity's `.../brain/<id>/...` path. */
 export function antigravityLogContext(file: string): { session?: string; client: string } {
   const parts = file.split(/[\\/]+/).filter(Boolean);

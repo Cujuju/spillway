@@ -4,10 +4,11 @@ import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { antigravityConversationDbPath, antigravityLogContext, antigravityOAuthTokenPath, antigravitySummaryDbPath, clientLogKey, isClientLogFile, shouldSkipClientLogPath, type ClientLogProvider } from './clientLogPaths';
 import { fileStamp, readAntigravityParents } from './antigravityParents';
-import { ARCHIVE_SUFFIX, archiveChunks, CHECKPOINT_ANCHOR_BYTES, PredecessorMismatch } from './clientLogArchive';
+import { ARCHIVE_SUFFIX, archiveChunks, CHECKPOINT_ANCHOR_BYTES, PredecessorMismatch, verifyArchivePrefix } from './clientLogArchive';
 import { readAntigravityConversation } from './antigravityConversation';
 import { awaitsConversation, conversationOnlyRecords } from './clientLogAntigravity';
 import { parseClientRecord, parseLogRecord, type LogContext } from './clientLogParser';
+import { projectWorkspace } from './projectFolder';
 import type { ActivityEvent } from '@shared/types';
 
 const READ_CHUNK_BYTES = 256 * 1024;
@@ -17,12 +18,15 @@ const MAX_BATCH_LINES = 128;
 const CHECKPOINT_VERSION = 2;
 /** First Antigravity model line read before agy's database finished its step: offset, prior context, database stamp. Re-read when the stamp changes. */
 export interface Recheck { offset: number; context: LogContext; conversation: string | null }
-/** `conversation`: stamp of agy's conversation database (null when absent) an Antigravity import last read; a change re-imports. */
-export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck }
+/** `conversation`: stamp of agy's conversation database (null when absent) last read; a change re-imports.
+ * `refill`: how far it was read before a migration rewound it; what was cleared stays cleared. */
+export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck; refill?: Pick<Checkpoint, 'offset' | 'anchor' | 'conversation'> }
+/** `refill`: read from a log's already imported part, so it only fills in a request still known. */
+export type ImportedEvent = ActivityEvent & { refill?: boolean };
 export interface ImportSink {
   checkpoint(file: string): string | undefined;
   /** False means only the checkpoint changed; void preserves sinks without accounting feedback. */
-  importBatch(file: string, state: string, events: ActivityEvent[]): boolean | void;
+  importBatch(file: string, state: string, events: ImportedEvent[]): boolean | void;
   /** Resolves a local login email to a proxy credential's authIndex when known. */
   resolveAccount?(provider: ClientLogProvider, email: string): string | null;
   /** Backfills parentSessionId onto retained sessions whose parent mapping arrived after import. */
@@ -168,6 +172,9 @@ export async function importClientFile(file: string, provider: ClientLogProvider
         return importClientFile(file, provider, sink, stopped);
       };
     }
+    // The rewound checkpoint's own anchor covers no bytes, so the earlier read's is verified here.
+    if (predecessor?.refill) await verifyArchivePrefix(file, predecessor.refill.offset, predecessor.refill.anchor);
+    let refill = cp?.refill;
     let anchorTail: Buffer = Buffer.alloc(0);
     if (!archived) {
       handle = await open(file, 'r');
@@ -176,6 +183,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
         if (cp.anchor === hash('sha256', tail)) anchorTail = tail;
         else cp = undefined;
       }
+      if (refill && hash('sha256', await bytesBefore(handle, refill.offset)) !== refill.anchor) refill = undefined;
     }
     const conversationState = await conversationStamp(file, provider);
     const conversationDb = provider === 'antigravity' ? antigravityConversationDbPath(file) : null;
@@ -211,9 +219,18 @@ export async function importClientFile(file: string, provider: ClientLogProvider
       context.authIndex = authIndex;
       for (const e of events) e.authIndex = authIndex;
     };
+    /** Logs record the working folder; requests store its project, resolved while the worktree still exists. */
+    const parseRecord = (r: NonNullable<ReturnType<typeof parseLogRecord>>): ActivityEvent | null => {
+      const e = parseClientRecord(r, provider, context, conversation);
+      if (e?.workspace) e.workspace = projectWorkspace(e.workspace);
+      return e;
+    };
     // Steps only the database holds join the batch that completes the transcript, after every transcript line.
-    const conversationEvents = () => conversation
-      ? conversationOnlyRecords(conversation, context, (r) => parseClientRecord(r, provider, context, conversation)) : [];
+    const conversationEvents = (): ImportedEvent[] => {
+      const events: ImportedEvent[] = conversation ? conversationOnlyRecords(conversation, context, parseRecord) : [];
+      if (refill && conversationState === refill.conversation) for (const e of events) e.refill = true;
+      return events;
+    };
     const finishedConversation = conversationState === undefined ? {} : { conversation: conversationState };
     let offset = recheck?.offset ?? cp?.offset ?? 0;
     let position = offset;
@@ -221,7 +238,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     let changed = false;
     const checkpointState = (complete: boolean): Checkpoint => ({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
       birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail),
-      ...(awaiting ? { recheck: awaiting } : {}), ...(complete ? { complete, ...finishedConversation } : {}) });
+      ...(awaiting ? { recheck: awaiting } : {}), ...(complete ? { complete, ...finishedConversation } : {}), ...(refill ? { refill } : {}) });
     async function* chunks(): AsyncGenerator<Buffer> {
       if (archived) { yield* archiveChunks(file, offset, predecessor?.anchor); return; }
       while (position < info.size && !stopped()) {
@@ -245,15 +262,15 @@ export async function importClientFile(file: string, provider: ClientLogProvider
             boundary = next;
           }
           end = boundary;
-          const events: ActivityEvent[] = [];
+          const events: ImportedEvent[] = [];
           for (let at = 0; at < end;) {
             const next = pending.indexOf(10, at);
             const r = parseLogRecord(pending.subarray(at, next).toString('utf8'));
             if (r && !awaiting && provider === 'antigravity' && awaitsConversation(r, conversation)) {
               awaiting = { offset: offset + at, context: structuredClone(context), conversation: conversationState ?? null };
             }
-            const e = r && parseClientRecord(r, provider, context, conversation);
-            if (e) events.push(e);
+            const e = r && parseRecord(r);
+            if (e) events.push(refill && offset + at < refill.offset ? { ...e, refill: true } : e);
             at = next + 1;
           }
           const consumed = end + 1;

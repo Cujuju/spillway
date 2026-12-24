@@ -98,7 +98,8 @@ function fillMetadata(db: Db, identity: IdentityRow, primary: ActivityEvent, sec
   const outcome = mergeOutcome(primary, secondary);
   // Timing belongs to the counted row; a client log's measured timing fills only another client-log row.
   const bothLocal = primary.source === 'client-log' && secondary.source === 'client-log';
-  const workspace = primary.workspace ?? secondary.workspace ?? null;
+  // Only client logs record it; a re-read log's project replaces the folder an older version stored.
+  const workspace = secondary.workspace ?? primary.workspace ?? null;
   const fields = {
     ...(bothLocal ? { latencyMs: primary.latencyMs ?? secondary.latencyMs ?? null, ttftMs: primary.ttftMs ?? secondary.ttftMs ?? null } : {}),
     ...(bothLocal && resolvesPlaceholder(primary, secondary) ? { model: secondary.model } : {}),

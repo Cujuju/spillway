@@ -7,15 +7,17 @@ import { ACTIVITY_PAGE_SIZE, type StoredActivityEvent } from '@shared/types';
 import type { DaySummaries } from '../lib/daySummaries';
 import { conversationLabel } from '../lib/conversationNames';
 import { dayLabel } from '../lib/format';
+import { currentLayout, DEFAULT_LAYOUT, isColumnLayout, LOCKED_COLUMN, shownColumns, type ColumnLayout } from '../lib/requestColumns';
 import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
 import { mergeRefreshedRows, reconcileRows, refreshedShownCount, REQUEST_RENDER_BATCH } from '../lib/requestRows';
-import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, sortRequests, type RequestSort } from '../lib/requestSort';
+import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, sortRequests, type RequestSort, type SortKey } from '../lib/requestSort';
 import { now } from '../store';
 import { costText } from './activityFormat';
 import { RateLimitHealthPanel } from './RateLimitHealthPanel';
 import { ActivityRequestTableHeader } from './ActivityRequestTableControls';
-import { REQUEST_COLUMN_COUNT, RequestRow } from './RequestRow';
+import { RequestColumnCustomizer } from './RequestColumnCustomizer';
+import { RequestRow } from './RequestRow';
 import { appLocale } from '@shared/timeFormat';
 
 export type RequestFilter = 'all' | 'failed';
@@ -37,10 +39,17 @@ const isOpenMap = (v: unknown): v is Record<string, boolean> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'boolean');
 
 /** Stored requests, one collapsible section per day, newest day first; open days load more as they scroll. */
-export function ActivityRequests(props: { account: (authIndex: string | null) => string; scope: ActivityScope; filter: RequestFilter; days: DaySummaries }) {
+export function ActivityRequests(props: { account: (authIndex: string | null) => string; scope: ActivityScope; filter: RequestFilter; days: DaySummaries; customizing: boolean; onCustomized: () => void }) {
   /** Days the user opened or closed; the rest follow the default, where only today is open. */
   const [toggled, setToggled] = persistedSignal<Record<string, boolean>>('activity.openDays', {}, isOpenMap);
-  const [sort, setSort] = persistedSignal<RequestSort>('activity.requestSort', DEFAULT_SORT, isRequestSort);
+  const [savedLayout, setLayout] = persistedSignal<ColumnLayout>('activity.requestColumns', DEFAULT_LAYOUT, isColumnLayout);
+  const layout = createMemo(() => currentLayout(savedLayout()));
+  const columns = createMemo(() => [LOCKED_COLUMN, ...shownColumns(layout())]);
+  /** The column its configurator pill points at. */
+  const [spotlight, setSpotlight] = createSignal<SortKey | null>(null);
+  const [savedSort, setSort] = persistedSignal<RequestSort>('activity.requestSort', DEFAULT_SORT, isRequestSort);
+  /** A hidden column can't show that it orders the rows, so its sort waits until it is back. */
+  const sort = createMemo(() => (columns().includes(savedSort().key) ? savedSort() : DEFAULT_SORT));
   const [sections, setSections] = createSignal<Record<string, Section>>({});
   /** Bumped when the filters or order change, so loads started under the old ones are dropped. */
   let generation = 0;
@@ -102,9 +111,8 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
           const seen = replace ? null : new Set(cur.rows.map((e) => e.id));
           const merged = replace ? mergeRefreshedRows(page.events, buffer ?? []) : [...cur.rows, ...page.events.filter((e) => !seen!.has(e.id))];
           const rows = replace ? reconcileRows(cur.rows, merged) : merged;
-          const order = sort();
           const labels = { account: (id: string | null) => props.account(id), conversation: conversationLabel };
-          const orderedFor = (list: readonly StoredActivityEvent[]) => (isRecordedOrder(order) ? list : sortRequests(list, order, labels));
+          const orderedFor = (list: readonly StoredActivityEvent[]) => (isRecordedOrder(sort()) ? list : sortRequests(list, sort(), labels));
           const shown = replace
             ? refreshedShownCount(orderedFor(cur.rows), cur.shown, orderedFor(rows))
             : cur.loaded ? cur.shown + REQUEST_RENDER_BATCH : REQUEST_RENDER_BATCH;
@@ -192,10 +200,14 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     <>
     <RateLimitHealthPanel report={health()} account={props.account} compact />
     <div class="card table-card requests-card">
+      <Show when={props.customizing}>
+        <RequestColumnCustomizer layout={layout()} onLayout={setLayout} onSpotlight={setSpotlight} onClose={() => props.onCustomized()} />
+      </Show>
       <div class="requests-scroll">
       <table class="table dense">
-        <ActivityRequestTableHeader sort={sort()} onSort={setSort} />
-        <For each={shownDays()} fallback={<tbody><tr><td colSpan={REQUEST_COLUMN_COUNT} class="muted">No requests.</td></tr></tbody>}>
+        <colgroup><For each={columns()}>{(key) => <col classList={{ spotlit: spotlight() === key }} />}</For></colgroup>
+        <ActivityRequestTableHeader columns={columns()} spotlight={spotlight()} sort={sort()} onSort={setSort} />
+        <For each={shownDays()} fallback={<tbody><tr><td colSpan={columns().length} class="muted">No requests.</td></tr></tbody>}>
           {(day) => {
             const summary = () => props.days.byDay().get(day);
             // Same object until this day's section changes, so other days' updates don't re-sort it.
@@ -206,7 +218,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
             return (
               <tbody>
                 <tr class="group-row day-row">
-                  <td colSpan={REQUEST_COLUMN_COUNT}>
+                  <td colSpan={columns().length}>
                     <button type="button" class="day-toggle" aria-expanded={isOpen(day)} onClick={() => toggle(day)}>
                       <Show when={isOpen(day)} fallback={<ChevronRight size={CHEVRON_PX} />}>
                         <ChevronDown size={CHEVRON_PX} />
@@ -220,13 +232,13 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
                   </td>
                 </tr>
                 <Show when={isOpen(day)}>
-                  <For each={rows()}>{(e) => <RequestRow e={e} account={props.account} />}</For>
+                  <For each={rows()}>{(e) => <RequestRow e={e} account={props.account} columns={columns()} />}</For>
                   <Show when={own().error}>
-                    {(message) => <tr><td colSpan={REQUEST_COLUMN_COUNT} class="older-note">{message()}</td></tr>}
+                    {(message) => <tr><td colSpan={columns().length} class="older-note">{message()}</td></tr>}
                   </Show>
                   <Show when={hasMore()}>
                     <tr>
-                      <td class="more-cell" colSpan={REQUEST_COLUMN_COUNT} ref={(el) => watchEnd(el, day)}>
+                      <td class="more-cell" colSpan={columns().length} ref={(el) => watchEnd(el, day)}>
                         <button type="button" class="btn ghost" disabled={own().loading} onClick={() => loadMore(day)}>
                           {own().loading ? 'Loading…' : 'Show more'}
                         </button>
@@ -234,7 +246,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
                     </tr>
                   </Show>
                   <Show when={own().loaded && own().rows.length === 0}>
-                    <tr><td colSpan={REQUEST_COLUMN_COUNT} class="muted">No requests.</td></tr>
+                    <tr><td colSpan={columns().length} class="muted">No requests.</td></tr>
                   </Show>
                 </Show>
               </tbody>

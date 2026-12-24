@@ -25,7 +25,7 @@ export interface RequestColumn {
   value: (e: StoredActivityEvent, labels: RowLabels) => number | string | null;
 }
 
-/** A workspace URI's folder name ("file:///E:/work/my%20repo" → "my repo"); null when none was recorded. */
+/** A project URI's folder name ("file:///E:/work/my%20repo" → "my repo"); null when none was recorded. */
 export function workspaceLabel(uri: string | null | undefined): string | null {
   if (!uri) return null;
   const folder = uri.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
@@ -38,7 +38,7 @@ export const REQUEST_COLUMNS: readonly RequestColumn[] = [
   { key: 'account', label: 'Account · model', num: false, value: (e, l) => `${l.account(e.authIndex)} ${e.model}`.toLowerCase() },
   { key: 'effort', label: 'Effort', num: false, title: 'Effective upstream reasoning effort; unknown when not recorded', value: (e) => e.reasoningEffort ?? null },
   { key: 'conversation', label: 'Conversation', num: false, title: 'The client conversation; "moved" marks a switch to another account', value: (e, l) => l.conversation(e.sessionId).toLowerCase() || null },
-  { key: 'project', label: 'Project', num: false, title: 'Workspace folder the client recorded for the conversation (Antigravity); sort to group by repository', value: (e) => workspaceLabel(e.workspace)?.toLowerCase() ?? null },
+  { key: 'project', label: 'Project', num: false, title: 'Project the conversation started in, from this computer’s client logs; a worktree counts as its repository. Sort to group by project', value: (e) => workspaceLabel(e.workspace)?.toLowerCase() ?? null },
   { key: 'client', label: 'Client', num: false, title: 'The program that sent the request, from its User-Agent', value: (e) => e.client?.toLowerCase() ?? null },
   { key: 'result', label: 'Result', num: false, value: (e) => (e.failed ? (e.statusCode ?? null) : 0) },
   { key: 'input', label: UNCACHED_INPUT_LABEL, num: true, value: (e) => uncachedInputTokens(e.provider, e) },

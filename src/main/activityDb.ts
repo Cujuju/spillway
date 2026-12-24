@@ -1,6 +1,7 @@
 import { relabelIdentities, repairMatchedIdentities, type IdentityRow } from './usageLedger';
 import { splitAntigravityModelEffort } from './clientLogParser';
 import { clientLogKey, isClientLogFile } from './clientLogPaths';
+import { START_ANCHOR } from './clientLogArchive';
 import { migrateAntigravityCheckpointSessions } from './activityRelink';
 import { installArchiveSchema } from './archiveStore';
 import { installClickHouseSchema } from './clickhouseStore';
@@ -53,6 +54,8 @@ const TURN_METADATA_BACKFILL = 'client-log-turn-parent-backfilled-v1';
 const ANTIGRAVITY_EFFORT_NORMALIZED = 'antigravity-effort-normalized-v1';
 /** Antigravity transcripts re-read once from the start, so existing rows gain agy's conversation-database fields in place (v2: #533). */
 const ANTIGRAVITY_CONVERSATION_BACKFILL = 'antigravity-conversation-db-backfill-v2';
+/** Every client log re-read once, so stored Claude Code and Codex requests gain their project and Antigravity worktrees become theirs. */
+const PROJECT_BACKFILL = 'client-log-project-backfilled-v1';
 const ANTIGRAVITY_CHECKPOINT_SESSIONS = 'antigravity-checkpoint-agent-sessions-v1';
 /** Aggregated timing is proxy-only (aggregatesTiming); clears the client-log timing totals and identities gained before that. */
 const CLIENT_LOG_TIMING_CLEARED = 'client-log-timing-cleared-v1';
@@ -214,6 +217,13 @@ export function openActivityDb(file: string, hexKey: string): Db {
           if (isClientLogFile(file, 'antigravity')) forget.run(file);
         }
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(ANTIGRAVITY_CONVERSATION_BACKFILL, '1');
+      }
+      if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(PROJECT_BACKFILL)) {
+        // Not deleted: `refill` keeps history cleared since the first read from coming back.
+        db.prepare(`UPDATE client_log_checkpoints SET state = json_set(json_remove(state, '$.complete', '$.recheck', '$.conversation'),
+          '$.offset', 0, '$.context', json('{}'), '$.anchor', ?, '$.refill',
+          json_object('offset', json_extract(state, '$.offset'), 'anchor', json_extract(state, '$.anchor'), 'conversation', json_extract(state, '$.conversation')))`).run(START_ANCHOR);
+        db.prepare('INSERT INTO meta VALUES (?, ?)').run(PROJECT_BACKFILL, '1');
       }
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(ANTIGRAVITY_CHECKPOINT_SESSIONS)) {
         migrateAntigravityCheckpointSessions(db);

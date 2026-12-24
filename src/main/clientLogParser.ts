@@ -19,6 +19,8 @@ export interface LogContext {
   sessionKind?: SessionKind;
   model?: string;
   client?: string;
+  /** Folder the conversation started in; later `cd`s don't move it to another project. */
+  workspace?: string;
   authIndex?: string | null;
   turn?: string;
   total?: string;
@@ -82,6 +84,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
       return null;
     }
     context.version = text(r.version) ?? context.version;
+    context.workspace ??= text(r.cwd) ?? undefined;
     if (r.type === 'user') {
       const content = r.message?.content;
       if (Array.isArray(content)) {
@@ -125,6 +128,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
   } else {
     const p = r.payload;
     if (!p || typeof p !== 'object') return null;
+    if (r.type === 'session_meta' || r.type === 'turn_context') context.workspace ??= text(p.cwd) ?? undefined;
     if (r.type === 'session_meta') {
       context.version = text(p.cli_version) ?? undefined;
       context.client = clientName(text(p.originator)) ?? undefined;
@@ -215,6 +219,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
     tier: provider === 'claude' && (usage.speed === 'fast' || usage.speed === 'standard') ? usage.speed : null,
     sessionId: session ? `${sessionPrefix}:${session}` : null,
     movedFrom: null, userAgent: null, client: context.client ?? null,
+    ...(context.workspace ? { workspace: context.workspace } : {}),
     ...agy?.extras,
   };
 }

@@ -1,0 +1,255 @@
+/* Requests column configurator, after StockApp's Positions customizer: a banner and a strip of column pills above the table. */
+.column-customizer {
+  /* Pills, seams and chips share one height. */
+  --pill-height: 22px;
+  --pill-bg: var(--color-surface-input);
+  --pill-radius: calc(var(--pill-height) * var(--chip-radius-ratio));
+  flex-shrink: 0;
+  border-bottom: var(--border-width) solid var(--color-border-strong);
+}
+.column-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1_5) var(--spacing-3);
+  padding: var(--spacing-1_5) var(--spacing-3);
+  font-size: var(--text-xs);
+  background: var(--color-accent-subtle);
+  border-bottom: var(--border-width) solid var(--color-accent-border);
+}
+.column-banner .section-label,
+.column-add-panel .section-label {
+  margin: 0;
+}
+.scope-row-end .btn[aria-pressed='true'] {
+  background: var(--glass-sheen), var(--glass-active);
+  border-color: var(--color-nav-active-ring);
+}
+.column-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  margin-left: auto;
+}
+.column-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-2_5) var(--spacing-3);
+}
+.column-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  height: var(--pill-height);
+  padding: 0 var(--spacing-1_5);
+  border: var(--border-width) dashed var(--color-border-strong);
+  border-radius: var(--pill-radius);
+  background: var(--pill-bg);
+  color: var(--color-text-soft);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  user-select: none;
+  /* A finger drags the pill, not the page. */
+  touch-action: none;
+  cursor: grab;
+}
+.column-pill:hover,
+.column-pill:focus-within {
+  --pill-bg: var(--color-surface-hover);
+  border-style: solid;
+}
+.column-pill:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent-light);
+  outline-offset: var(--border-width);
+}
+.column-pill.locked {
+  --pill-bg: var(--color-accent-subtle);
+  border-style: solid;
+  border-color: var(--color-accent-border);
+  color: var(--color-text);
+  font-weight: 600;
+  cursor: default;
+}
+.column-pill.lifted {
+  --pill-bg: var(--color-surface-raised);
+  z-index: var(--z-dialog);
+  border-style: solid;
+  border-color: var(--color-accent-border);
+  color: var(--color-text);
+  box-shadow: var(--shadow-floating);
+  pointer-events: none;
+}
+.column-strip.dragging {
+  cursor: grabbing;
+}
+.column-pill.tear-off {
+  --pill-bg: color-mix(in srgb, var(--color-red) 18%, var(--color-surface-raised));
+  border-color: var(--color-danger-border);
+  color: var(--color-red-light);
+}
+.column-tear-badge {
+  --badge-size: 16px;
+  position: absolute;
+  top: calc(var(--badge-size) / -2);
+  right: calc(var(--badge-size) / -2);
+  display: grid;
+  place-items: center;
+  width: var(--badge-size);
+  height: var(--badge-size);
+  border-radius: var(--radius-pill);
+  background: var(--color-red);
+  color: var(--color-on-accent);
+}
+/* The drop line, centred in the gap beside the pill. */
+.column-pill.drop-before::before,
+.column-pill.drop-after::after {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--border-width-strong));
+  bottom: calc(-1 * var(--border-width-strong));
+  width: var(--border-width-strong);
+  background: var(--color-accent-light);
+}
+.column-pill.drop-before::before {
+  left: calc(-1 * var(--spacing-1));
+}
+.column-pill.drop-after::after {
+  right: calc(-1 * var(--spacing-1));
+}
+.column-pill-remove {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 0 var(--spacing-0_5);
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.column-pill-remove:hover,
+.column-pill-remove:focus-visible {
+  color: var(--color-red-light);
+}
+/* With a mouse the × covers the label's end on hover, so pills stay as narrow as their labels. */
+@media (hover: hover) {
+  .column-pill-remove {
+    position: absolute;
+    right: 0;
+    background: var(--pill-bg);
+    border-radius: var(--pill-radius);
+    opacity: 0;
+  }
+  .column-pill:hover .column-pill-remove,
+  .column-pill:focus-within .column-pill-remove {
+    opacity: 1;
+  }
+  .column-strip.dragging .column-pill-remove {
+    opacity: 0;
+  }
+}
+/* Insert here: fills the gap between two pills without moving them. */
+.column-seam {
+  --seam-width: 8px;
+  position: relative;
+  z-index: var(--z-raised);
+  width: var(--seam-width);
+  height: var(--pill-height);
+  margin-inline: calc(-1 * (var(--seam-width) + var(--spacing-1)) / 2);
+  padding: 0;
+  border: 0;
+  background: none;
+  opacity: 0;
+  cursor: pointer;
+}
+.column-seam:hover,
+.column-seam:focus-visible,
+.column-seam.open {
+  opacity: 1;
+}
+.column-strip.dragging .column-seam {
+  visibility: hidden;
+}
+.column-seam::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(50% - var(--border-width));
+  background: var(--color-accent);
+}
+.column-seam-orb {
+  --orb-size: 14px;
+  position: absolute;
+  inset: calc(50% - var(--orb-size) / 2);
+  display: grid;
+  place-items: center;
+  width: var(--orb-size);
+  height: var(--orb-size);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.column-add,
+.column-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: 0 var(--spacing-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.column-add {
+  height: var(--pill-height);
+  border: var(--border-width) dashed var(--color-accent-border);
+  border-radius: var(--pill-radius);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent-light);
+  font-weight: 600;
+}
+.column-add:hover,
+.column-add.open {
+  border-style: solid;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+/* The popover sits in the top layer, outside the customizer's variables. */
+.column-add-panel {
+  --add-panel-max-width: 360px;
+  display: grid;
+  gap: var(--spacing-2);
+  max-width: var(--add-panel-max-width);
+  padding: var(--spacing-2_5);
+  border: var(--border-width) solid var(--color-accent-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-sheen), var(--color-surface-raised);
+  box-shadow: var(--shadow-floating);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+.column-add-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+.column-chip {
+  height: var(--control-height);
+  border: var(--border-width) solid var(--glass-border);
+  border-radius: var(--radius-btn);
+  background: var(--glass-field);
+  color: var(--color-text-soft);
+}
+.column-chip:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-subtle);
+  color: var(--color-text);
+}
+/* The column whose pill is hovered or focused. */
+.requests-scroll col.spotlit {
+  background: var(--color-accent-subtle);
+}
+.requests-scroll thead th.spotlit {
+  background: var(--glass-active);
+  color: var(--color-text);
+}

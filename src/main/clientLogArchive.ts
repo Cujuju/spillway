@@ -5,6 +5,8 @@ import { createZstdDecompress } from 'node:zlib';
 export const ARCHIVE_SUFFIX = '.zst';
 /** Bytes before an offset that a resumed log must still hold. */
 export const CHECKPOINT_ANCHOR_BYTES = 256;
+/** The anchor of offset 0, which has no bytes before it. */
+export const START_ANCHOR = hash('sha256', '');
 /** The archive's skipped bytes differ from its plain predecessor's; nothing has been yielded yet. */
 export class PredecessorMismatch extends Error {}
 
@@ -29,4 +31,10 @@ export async function* archiveChunks(file: string, offset: number, anchor?: stri
     }
     if (anchor !== undefined) throw new PredecessorMismatch();
   } finally { input.destroy(); decoded.destroy(); }
+}
+
+/** Throws PredecessorMismatch unless the archive's bytes before `offset` hash to `anchor`. */
+export async function verifyArchivePrefix(file: string, offset: number, anchor: string): Promise<void> {
+  const chunks = archiveChunks(file, offset, anchor);
+  try { await chunks.next(); } finally { await chunks.return(undefined); }
 }

@@ -92,7 +92,7 @@ export interface ActivityEvent extends TransportMetadata {
   userAgent: string | null;
   /** clientName(userAgent), set when received; null for requests recorded before clients were. */
   client: string | null;
-  /** Workspace folder URI the client recorded for the conversation (Antigravity client logs); absent when unknown. */
+  /** Folder URI of the conversation's project, from client logs (a worktree counts as its repository); absent when unknown. */
   workspace?: string | null;
 }
 

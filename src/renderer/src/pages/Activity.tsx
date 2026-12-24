@@ -2,6 +2,7 @@ import '../styles/activityScope.css';
 import { addCounts, bucketKey } from '@shared/activityCounts';
 import { compareEfforts } from '@shared/effort';
 import { ActivityImport } from '../components/ActivityImport';
+import Columns3 from 'lucide-solid/icons/columns-3';
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
 import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, rangeLabel, type TimeFrame } from '../components/ActivityScopeLine';
@@ -63,6 +64,7 @@ const DRIFT_RANGES: readonly Range[] = ['30d', '90d', 'custom'];
 const DEFAULT_DRIFT_RANGE: Range = '30d';
 /** Default Drift custom span: long enough for a baseline plus a few weeks to judge. */
 const DEFAULT_DRIFT_CUSTOM_DAYS = 45;
+const COLUMNS_ICON_PX = 13;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const lastDays = (days: number): CustomRange => ({ from: dayText(Date.now() - (days - 1) * DAY_MS), to: dayText(Date.now()) });
 
@@ -108,6 +110,8 @@ export function Activity() {
     });
   });
   const [view, setView] = persistedSignal<View>('activity.view', 'overview', VIEWS);
+  /** The Requests column configurator is open. */
+  const [customizing, setCustomizing] = createSignal(false);
   const [filter, setFilter] = persistedSignal<RequestFilter>('activity.filter', 'all', FILTERS);
   const [accounts, setAccounts] = persistedSignal<AccountScope>('activity.accounts', null, isKeyScope);
   const [clients, setClients] = persistedSignal<ClientScope>('activity.clients', null, isKeyScope);
@@ -222,6 +226,7 @@ export function Activity() {
               <Seg label="Group by" value={period()} options={TOTALS_PERIODS} onChange={setPeriod} />
             </Show>
             <Show when={view() === 'requests'}>
+              <button type="button" class="btn" aria-pressed={customizing()} onClick={() => setCustomizing((v) => !v)}><Columns3 size={COLUMNS_ICON_PX} />Columns</button>
               <Seg label="Requests shown" value={filter()} options={filterOptions()} onChange={setFilter} />
             </Show>
           </div>
@@ -252,7 +257,7 @@ export function Activity() {
         <ActivityTotals account={accountName} scope={scope()} period={period()} />
       </Show>
       <Show when={view() === 'requests'}>
-        <ActivityRequests account={accountName} scope={scope()} filter={filter()} days={days} />
+        <ActivityRequests account={accountName} scope={scope()} filter={filter()} days={days} customizing={customizing()} onCustomized={() => setCustomizing(false)} />
       </Show>
       <Show when={view() === 'thinking'}><ThinkingView report={thinking.report()} query={thinking.query() || { scope: { ...scope(), efforts: null }, from: overviewSpan().from, to: overviewSpan().to }} placing={placingThinking()} onPlacingEnd={() => setPlacingThinking(null)} /></Show>
       <Show when={view() === 'evals'}><EvalCases traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} /></Show>

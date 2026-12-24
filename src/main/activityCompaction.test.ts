@@ -13,6 +13,7 @@ import {
 } from './activityCompaction';
 import { openActivityDb, openKeyed, WAL_SIZE_LIMIT_BYTES, type Db } from './activityDb';
 import { VACUUM_SLICE_PAGES } from './freelistVacuum';
+import { FAST_KEY_PRAGMA } from './vitest.setup';
 
 const KEY_BYTES = 32;
 const INCREMENTAL = 2;
@@ -141,14 +142,15 @@ it('survives a killed copy and removes its staging files on the next launch with
   const { file, key, staging, rows } = fixture(INTERRUPT_LIVE_ROWS);
   const script = `
     const Database = require('better-sqlite3-multiple-ciphers');
-    const [file, key, staging] = process.argv.slice(1);
+    const [file, key, staging, fastKey] = process.argv.slice(1);
     const db = new Database(file);
     db.pragma("cipher='chacha20'");
+    db.pragma(fastKey);
     db.pragma("hexkey='" + key + "'");
     db.prepare('VACUUM INTO ?').run(staging);
     db.close();
   `;
-  const child = spawn(process.execPath, ['--input-type=commonjs', '-e', script, file, key, staging], {
+  const child = spawn(process.execPath, ['--input-type=commonjs', '-e', script, file, key, staging, FAST_KEY_PRAGMA], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', windowsHide: true,
   });
   const exited = once(child, 'exit');

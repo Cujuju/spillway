@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { type ImportSink } from './clientLogSync';
 import type { ActivityEvent } from '@shared/types';
-import { mkdtemp, mkdir, writeFile, appendFile, rm, readdir, utimes, clientLogFiles, clientLogRoots, importClientFile, startClientLogSync } from './clientLogSync.fixture';
+import { watch, mkdtemp, mkdir, writeFile, appendFile, rm, readdir, utimes, clientLogFiles, clientLogRoots, importClientFile, startClientLogSync } from './clientLogSync.fixture';
 
 it('walks canonical Antigravity logs without reading skipped subtrees', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'spillway-walk-'));
@@ -194,6 +194,7 @@ it('re-imports a log awaiting its database on the next poll, which no watcher ev
     nextIdle();
     stop = startClientLogSync(sink, vi.fn(), (p) => { if (p.state === 'idle') done(); });
     await idle;
+    expect(watch).toHaveBeenCalled(); // The fixture's stub, not a real watcher.
     expect(thinking()).toEqual([215, 667, null]);
     await rm(db);
     writeConversationDb(db, CONVERSATION_STEPS);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addCounts, addEvent, emptyCounts, localDay, localNoon, scaleDetailCosts, withCountsFilled } from './activityCounts';
-import type { ActivityEvent } from './types';
+import type { ActivityCounts, ActivityEvent } from './types';
 import { parseOutputTiming } from './outputTiming';
 
 const event = (patch: Partial<ActivityEvent>): ActivityEvent => ({
@@ -26,6 +26,15 @@ describe('activity counts', () => {
     const total = emptyCounts();
     addCounts(total, counts);
     expect(total).toEqual({ ...emptyCounts(), requests: 2, costUsd: 3 });
+  });
+  it('sums every counter, taking one an older row lacks as zero', () => {
+    const keys = Object.keys(emptyCounts());
+    const counts = (scale: number) => Object.fromEntries(keys.map((k, i) => [k, (i + 1) * scale])) as unknown as ActivityCounts;
+    const row = counts(1);
+    addCounts(row, counts(100));
+    expect(row).toEqual(counts(101));
+    addCounts(row, {} as ActivityCounts);
+    expect(row).toEqual(counts(101));
   });
   it('sums cost for priced models and counts the rest as unpriced', () => {
     const row = emptyCounts();

@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ActivityBucket } from '@shared/types';
-const state = vi.hoisted(() => ({ postMessage: vi.fn(), prune: vi.fn(), start: vi.fn<typeof import('./clientLogSync').startClientLogSync>(() => () => Promise.resolve()), exportReset: vi.fn(), exportError: vi.fn(), archivePruneBackground: vi.fn(() => Promise.resolve()), vacuumFreelist: vi.fn(() => Promise.resolve()), clickhouseCdcPrune: vi.fn(function* () {}), append: vi.fn(), revision: 0, buckets: [] as ActivityBucket[], watermark: 0 }));
+const state = vi.hoisted(() => ({ postMessage: vi.fn(), prune: vi.fn(), start: vi.fn<typeof import('./clientLogSync').startClientLogSync>(() => () => Promise.resolve()), exportReset: vi.fn(), exportError: vi.fn(), archivePruneBackground: vi.fn(() => Promise.resolve()), vacuumFreelist: vi.fn(() => Promise.resolve()), clickhouseCdcPrune: vi.fn(function* () {}), append: vi.fn(), together: vi.fn((work: () => unknown) => work()), revision: 0, buckets: [] as ActivityBucket[], watermark: 0 }));
 vi.mock('node:worker_threads', () => ({ parentPort: Object.assign(new EventEmitter(), { postMessage: state.postMessage, close: vi.fn() }), workerData: { catalogPrices: {} } }));
 vi.mock('./activityStore', () => ({ ActivityLog: class {
   prune = state.prune; archiveExportReset = state.exportReset; archiveExportStartupError = state.exportError;
   archivePruneBackground = state.archivePruneBackground; vacuumFreelist = state.vacuumFreelist;
-  append = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
+  appendTogether = state.together; append = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
   clickhouseCdcPrune = state.clickhouseCdcPrune;
   get revision() { return state.revision; }
   get lastAppendBuckets() { return state.buckets; }
@@ -109,6 +109,29 @@ it('stores an append batch in order and ends it at the first failed append', asy
   await new Promise((resolve) => setImmediate(resolve));
   expect(state.append.mock.calls.map(([e]) => e.requestId)).toEqual(['a', 'b']);
   expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 7, value: { stored: [{ id: 1 }], error: 'disk full' } });
+});
+
+it('announces a batch only once it commits, and nothing when the commit fails', async ({ onTestFinished }) => {
+  onTestFinished(() => { state.buckets = []; });
+  vi.resetModules();
+  await import('./activityWorker');
+  const { parentPort } = await import('node:worker_threads');
+  state.append.mockReset().mockImplementation(() => { state.revision++; return { id: 1 }; });
+  const send = async () => {
+    state.postMessage.mockClear();
+    parentPort!.emit('message', { id: 8, method: 'appendBatch', args: [[{ requestId: 'a' }]] });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  state.together.mockImplementationOnce((work) => {
+    const result = work();
+    expect(state.postMessage).not.toHaveBeenCalled();
+    return result;
+  });
+  await send();
+  expect(state.postMessage.mock.calls).toEqual([[{ event: 'reset' }], [{ id: 8, value: { stored: [{ id: 1 }] } }]]);
+  state.together.mockImplementationOnce((work) => { work(); throw new Error('commit failed'); });
+  await send();
+  expect(state.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 8, value: { stored: [], error: 'commit failed' } });
 });
 
 it('runs periodic archive retention and stops it on close', async () => {

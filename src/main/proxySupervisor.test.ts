@@ -318,7 +318,7 @@ describe('proxy lifecycle', () => {
     const stopping = proxy.stop();
     await vi.advanceTimersByTimeAsync(8_000);
     await stopping;
-    expect(child.kill.mock.calls).toEqual([['SIGKILL']]);
+    expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
     expect(proxy.getStatus().state).toBe('stopped');
 
     await proxy.start();
@@ -329,6 +329,35 @@ describe('proxy lifecycle', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await stuckStop;
     expect(proxy.getStatus().lastError).toMatch(/did not exit after SIGKILL/);
+  });
+
+  it('ends a proxy that is not listening yet with SIGTERM instead of waiting out the grace period', async () => {
+    ping.mockResolvedValue(null);
+    const starting = proxy.start();
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+    shutdown.mockResolvedValueOnce(false);
+    const stoppedAt = vi.fn();
+    const started = Date.now();
+    void proxy.stop().then(() => stoppedAt(Date.now() - started));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await starting;
+    expect(stoppedAt).toHaveBeenCalledWith(0);
+    expect(children[0]!.kill.mock.calls).toEqual([['SIGTERM']]);
+    expect(proxy.getStatus().state).toBe('stopped');
+  });
+
+  it('repeats the shutdown request on Windows until a starting proxy accepts it', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    ping.mockResolvedValue(null);
+    const starting = proxy.start();
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+    shutdown.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    const stopping = proxy.stop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shutdown).toHaveBeenCalledTimes(3);
+    await Promise.all([starting, stopping]);
+    expect(children[0]!.kill).not.toHaveBeenCalled();
+    expect(proxy.getStatus().state).toBe('stopped');
   });
 
   it('still restarts a crashed proxy when enabled', async () => {
@@ -429,6 +458,25 @@ describe('proxy handoff and adoption', () => {
 
     expect(shutdownAt).toHaveBeenCalledOnce();
     expect(alivePids.has(pid)).toBe(false);
+    expect(proxy.getStatus().state).toBe('stopped');
+  });
+
+  it('sends SIGTERM to an adopted proxy that refuses the shutdown request', async () => {
+    const { killPid } = await import('./proxyProcess');
+    await proxy.start();
+    const pid = proxy.getStatus().pid!;
+    await proxy.handoff(async () => ({ drained: true, lastEventId: null }));
+    consumedHandoff = { state: writeProxyHandoff.mock.calls[0]![1] as import('./proxyHandoff').ProxyHandoffState, expired: false };
+    await proxy.start();
+    // The adopted proxy signals through the real process.kill.
+    const signals: unknown[] = [];
+    const kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => { signals.push(signal); alivePids.delete(pid); return true; });
+    try {
+      shutdown.mockResolvedValueOnce(false);
+      await proxy.stop();
+    } finally { kill.mockRestore(); }
+    expect(signals).toEqual(['SIGTERM']);
+    expect(killPid).not.toHaveBeenCalled();
     expect(proxy.getStatus().state).toBe('stopped');
   });
 

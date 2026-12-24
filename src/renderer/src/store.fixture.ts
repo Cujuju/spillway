@@ -53,7 +53,7 @@ function mockActivityEvents() {
       logListeners.add(listener);
       return () => logListeners.delete(listener);
     },
-    onMaximized: subscribe, onTaskbarDark: subscribe, onSettings: subscribe,
+    onMaximized: subscribe, onTaskbarDark: subscribe, onSettings: subscribe, onResync: subscribe,
     onActivity: (cb: () => void) => { live = cb; return () => {}; },
     onActivityBuckets: (cb: (value: ActivityBucketDelta) => void) => { delta = cb; return () => {}; },
     onActivityReset: (cb: () => void) => { reset = cb; return () => {}; },

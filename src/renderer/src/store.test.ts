@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComputed, createRoot } from 'solid-js';
 import { unwrap } from 'solid-js/store';
-import type { LogLine } from '@shared/types';
+import type { AppSettings } from '@shared/settings';
+import type { LogLine, ProxyStatus } from '@shared/types';
 import { api, cred, mockActivityEvents, snap, stubWindow, store } from './store.fixture';
 
 const { initStore, logs, retryStartup, setLogs, setSnapshot, settings, settingsError, shownText, snapshot, storeStartup, updateSettings, updateTrayIconOptions } = store;
@@ -254,5 +255,121 @@ describe('store keeps object identity across updates', () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toBe(before[1]);
     expect(after[0]?.look.color).toBe('#123456');
+  });
+});
+
+describe('catching up after the event stream reopened', () => {
+  const status = (state: string) => ({ state }) as unknown as ProxyStatus;
+  const line = (text: string): LogLine => ({ at: '', stream: 'stdout', text });
+
+  /** A started store beside a server whose events the test can drop. */
+  async function startConnected() {
+    vi.useFakeTimers();
+    const { log } = mockActivityEvents();
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const on = (name: string) => (cb: (payload: never) => void) => {
+      const set = listeners.get(name) ?? new Set();
+      listeners.set(name, set.add(cb as (payload: unknown) => void));
+      return () => set.delete(cb as (payload: unknown) => void);
+    };
+    const emit = (name: string, payload?: unknown) => { for (const cb of listeners.get(name) ?? []) cb(payload); };
+    const server = { settings: structuredClone(unwrap(settings())) as AppSettings, status: status('running'), logs: [line('before')] };
+    const { setSettings } = api;
+    Object.assign(api, {
+      onSettings: on('settings'), onProxyStatus: on('status'), onResync: on('resync'),
+      getSettings: async () => structuredClone(server.settings), proxyStatus: async () => server.status, proxyLogs: async () => [...server.logs],
+      setSettings: async (next: AppSettings) => { server.settings = await setSettings(next); return server.settings; },
+    });
+    await initStore();
+    const close = () => {
+      api.setSettings = setSettings;
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      stubWindow();
+    };
+    return { server, emit, log, close };
+  }
+
+  it('re-reads missed state, and the next save keeps settings changed meanwhile', async () => {
+    const { server, emit, close } = await startConnected();
+    try {
+      const { showEmails } = server.settings.dashboard;
+      const { sidebarCollapsed } = server.settings.general;
+      server.settings.dashboard.showEmails = !showEmails;
+      server.status = status('crashed');
+      server.logs = [line('before'), line('missed')];
+
+      emit('resync');
+      // Saved before the reads finish.
+      await updateSettings((d) => { d.general.sidebarCollapsed = !sidebarCollapsed; });
+      expect(server.settings.dashboard.showEmails).toBe(!showEmails);
+      expect(server.settings.general.sidebarCollapsed).toBe(!sidebarCollapsed);
+      await vi.waitFor(() => expect(store.proxyStatus()).toEqual(status('crashed')));
+      expect(settings().dashboard.showEmails).toBe(!showEmails);
+      expect(logs().map((l) => l.text)).toEqual(['before', 'missed']);
+      expect(storeStartup()).toEqual({ status: 'ready' });
+    } finally { close(); }
+  });
+
+  it('saves nothing over settings it could not read again', async () => {
+    const { server, emit, close } = await startConnected();
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { showEmails } = server.settings.dashboard;
+      server.settings.dashboard.showEmails = !showEmails;
+      const read = api as unknown as { getSettings(): Promise<AppSettings> };
+      const { getSettings } = read;
+      read.getSettings = async () => { throw new Error('offline'); };
+      emit('resync');
+      await updateSettings((d) => { d.general.sidebarCollapsed = !d.general.sidebarCollapsed; });
+      expect(settingsError()).toBe('offline');
+      expect(server.settings.dashboard.showEmails).toBe(!showEmails);
+
+      read.getSettings = getSettings;
+      await updateSettings((d) => { d.general.sidebarCollapsed = !d.general.sidebarCollapsed; });
+      expect(settingsError()).toBeNull();
+      expect(server.settings.dashboard.showEmails).toBe(!showEmails);
+    } finally { logError.mockRestore(); close(); }
+  });
+
+  it('keeps events and log lines that arrive while it reads', async () => {
+    const { server, emit, log, close } = await startConnected();
+    try {
+      const answers: (() => void)[] = [];
+      const held = <T>(value: T) => () => new Promise<T>((resolve) => { answers.push(() => resolve(value)); });
+      const newer = structuredClone(server.settings);
+      newer.general.sidebarCollapsed = !newer.general.sidebarCollapsed;
+      Object.assign(api, {
+        getSettings: held(structuredClone(server.settings)), proxyStatus: held(status('stopped')), proxyLogs: held([line('before'), line('both')]),
+      });
+
+      emit('resync');
+      emit('status', status('running again'));
+      emit('settings', newer);
+      log(line('both'));
+      log(line('after'));
+      for (const answer of answers) answer();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(store.proxyStatus()).toEqual(status('running again'));
+      expect(settings().general.sidebarCollapsed).toBe(newer.general.sidebarCollapsed);
+      expect(logs().map((l) => l.text)).toEqual(['before', 'both', 'after']);
+    } finally { close(); }
+  });
+
+  it('ignores an earlier catch-up that answers after a later one', async () => {
+    const { emit, close } = await startConnected();
+    try {
+      const answers: ((value: ProxyStatus) => void)[] = [];
+      Object.assign(api, { proxyStatus: () => new Promise<ProxyStatus>((resolve) => { answers.push(resolve); }) });
+      emit('resync');
+      emit('resync');
+      answers[1]!(status('newest'));
+      await vi.advanceTimersByTimeAsync(0);
+      answers[0]!(status('older'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.proxyStatus()).toEqual(status('newest'));
+    } finally { close(); }
   });
 });

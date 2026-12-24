@@ -40,6 +40,8 @@ export function createRemoteView(hub: RemoteHub, options: RemoteViewOptions) {
   let { watching } = options;
   let events: RemoteEvents | null = null;
   let switches = 0;
+  /** Stream connections since the shown page loaded; events between two of them were missed. */
+  let connects = 0;
   // Unique across views, so a tab left over from an ended browser session never matches the next one's.
   const viewId = randomUUID();
   const generation = () => `${viewId}:${switches}`;
@@ -55,12 +57,18 @@ export function createRemoteView(hub: RemoteHub, options: RemoteViewOptions) {
     let current = true;
     const stream = followRemoteEvents(hub.fetch, () => hub.find(target.id) ?? target,
       (channel, payload) => { if (current && INSTANCE_EVENTS.has(channel)) options.emit(channel, payload); },
-      (connection, error) => { if (current) hub.streamState(target.id, connection, error); });
+      (connection, error) => {
+        if (!current) return;
+        if (connection === 'connecting') connects++;
+        if (connection === 'online' && connects > 1) options.emit(EVENTS.onResync, undefined);
+        hub.streamState(target.id, connection, error);
+      });
     events = { close: () => { current = false; stream.close(); } };
   }
 
   function show(id: string | null): void {
     switches++;
+    connects = 0;
     activeId = id;
     openEvents();
     publish();

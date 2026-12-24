@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVENTS } from '@shared/ipcChannels';
 import { UNENCRYPTED_ERROR } from '@shared/remoteInstances';
 import type { Handlers } from './ipcHandlers';
-import type { RemoteFetch } from './remoteClient';
+import { REMOTE_EVENTS_RETRY_MS, type RemoteFetch } from './remoteClient';
 import { createRemoteSession, STALE_PAGE_ERROR, type RemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
 import type { StoredWebLink } from './webLinks';
@@ -43,7 +43,8 @@ function startSession(list: StoredRemoteInstance[], remoteFetch: RemoteFetch = f
   return { session: open(), open, emitted, reload, store };
 }
 
-const instanceEvents = (emitted: { channel: string; payload: unknown }[]) => emitted.filter((e) => e.channel !== EVENTS.onRemoteInstances);
+const OWN_EVENTS: ReadonlySet<string> = new Set([EVENTS.onRemoteInstances, EVENTS.onResync]);
+const instanceEvents = (emitted: { channel: string; payload: unknown }[]) => emitted.filter((e) => !OWN_EVENTS.has(e.channel));
 const connection = (session: RemoteSession, id: string) => session.state().instances.find((i) => i.id === id)?.connection;
 const waitLinked = (store: { list(): StoredRemoteInstance[] }, id: string) =>
   vi.waitFor(() => expect(store.list().find((r) => r.id === id)?.linked).toBe(true));
@@ -79,6 +80,24 @@ describe('remote session against real web servers', () => {
     a.server.broadcast(EVENTS.onMaximized, true);
     a.server.broadcast(EVENTS.onProxyStatus, { state: 'running' });
     await vi.waitFor(() => expect(instanceEvents(emitted)).toEqual([{ channel: EVENTS.onProxyStatus, payload: { state: 'running' } }]));
+  });
+
+  it('tells the page to catch up each time the event stream reopens, but not when it first opens', async () => {
+    const a = await startInstance('a', 'token-a', { keepsLinks: false });
+    const { session, emitted } = startSession([a.stored]);
+    const resyncs = () => emitted.filter((e) => e.channel === EVENTS.onResync).length;
+    session.select('a');
+    await waitOnline(session, 'a');
+    expect(resyncs()).toBe(0);
+
+    a.server.revokeTokenAccess();
+    await vi.waitFor(() => expect(connection(session, 'a')).toBe('offline'));
+    expect(resyncs()).toBe(0);
+    await vi.waitFor(() => expect(resyncs()).toBe(1), { timeout: 2 * REMOTE_EVENTS_RETRY_MS });
+
+    session.select('a');
+    await waitOnline(session, 'a');
+    expect(resyncs()).toBe(1);
   });
 
   it('switches without letting the previous instance reach the new page', async () => {

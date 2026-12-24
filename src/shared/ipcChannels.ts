@@ -157,4 +157,5 @@ export const EVENTS = {
   onUpdateStatus: 'update:status-changed',
   onTaskbarDark: 'tray:taskbar-dark-changed',
   onRemoteInstances: 'remote:changed',
+  onResync: 'remote:resync',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;

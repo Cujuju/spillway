@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js';
-import type { TraceAttempt, TraceCoverage, TraceNode, TraceQuery, TraceSource } from '@shared/sessionTrace';
-import { shownText } from '../store';
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js';
+import type { TraceAttempt, TraceCoverage, TraceNode, TracePage, TraceQuery, TraceSource } from '@shared/sessionTrace';
+import { liveActivityVersion, shownText } from '../store';
 import { persistedSignal } from '../lib/persisted';
 import { traceViewQuery, type TraceWindow } from '../lib/traceViewQuery';
 import { EXCHANGE_LAYOUTS, nodeLabel, type ExchangeLayout } from '../lib/traceFormat';
@@ -25,10 +25,11 @@ const QUERY_DEBOUNCE_MS = 200;
 
 /** Filters, usage source and time frame come from the page's scope sentence. */
 export function SessionTraces(props: {
+  active: boolean;
   account: (id: string | null) => string; source: TraceSource; window: TraceWindow;
   filters: TraceFilters; onFilters: (patch: Partial<TraceFilters>) => void;
-  /** The row cap when the time frame holds more requests; the page shows it in the scope row. */
-  onLimit: (limit: number | undefined) => void;
+  /** The first page of each query: undefined while it loads, null on failure. The page shows its row cap and count. */
+  onPage: (page: TracePage | null | undefined) => void;
   /** Starts an eval case from an exchange. */
   onEval: (traceId: string) => void;
 }) {
@@ -42,14 +43,15 @@ export function SessionTraces(props: {
   const [inspected, setInspected] = createSignal<string>();
   const [picked, setPicked] = createSignal<string[]>([]), [bundle, setBundle] = createSignal<string[]>();
   const [exporting, setExporting] = createSignal<{ selection: Pick<ArchiveExportOptions, 'query' | 'ids'>; subject: string }>();
-  let listGeneration = 0, attemptGeneration = 0;
+  let listGeneration = 0, attemptGeneration = 0, loadedVersion = 0;
   const load = async (q: TraceQuery, frame: TraceWindow, before?: string) => {
-    const gen = ++listGeneration; setBusy(true); setError(null);
+    const gen = ++listGeneration; setBusy(true); setError(null); loadedVersion = untrack(liveActivityVersion);
     try {
       const page = await window.api.traceQuery({ ...traceViewQuery(q, frame, before ? coverage() : undefined), before });
       if (gen !== listGeneration) return;
       setNodes((old) => before ? [...old, ...page.nodes] : page.nodes); setNext(page.next); setCoverage(page.coverage);
-    } catch (e) { if (gen === listGeneration) setError(String(e)); }
+      if (!before) props.onPage(page);
+    } catch (e) { if (gen === listGeneration) { setError(String(e)); if (!before) props.onPage(null); } }
     finally { if (gen === listGeneration) setBusy(false); }
   };
   const loadAttempts = async (node: TraceNode, q: TraceQuery, before?: string) => {
@@ -62,21 +64,29 @@ export function SessionTraces(props: {
     } catch (e) { if (gen === attemptGeneration) setAttemptError(String(e)); }
     finally { if (gen === attemptGeneration) setAttemptBusy(false); }
   };
+  const typedIn = (q: TraceQuery) => JSON.stringify([q.text, q.nodeId]);
+  let typed = untrack(() => typedIn(query()));
   createEffect(() => {
     const q = query(), frame = props.window;
     // Invalidate pending replies immediately, including during the search debounce.
     listGeneration++; attemptGeneration++; setSelected(undefined); setAttempts([]); setInspected(undefined);
-    setNodes([]); setNext(null); setCoverage(undefined); setBusy(true);
+    setNodes([]); setNext(null); setCoverage(undefined); setBusy(true); props.onPage(undefined);
+    const typing = typedIn(q) !== typed;
+    typed = typedIn(q);
+    if (!typing) { void load(q, frame); return; }
     const timer = setTimeout(() => void load(q, frame), QUERY_DEBOUNCE_MS);
     onCleanup(() => clearTimeout(timer));
   });
   onCleanup(window.api.onActivityReset(() => untrack(() => {
+    if (!props.active) return;
     void load(query(), props.window);
     const node = selected();
     if (node) void loadAttempts(node, query());
   })));
-  onCleanup(() => { listGeneration++; attemptGeneration++; props.onLimit(undefined); });
-  createEffect(() => { const c = coverage(); props.onLimit(c?.limited ? c.limit : undefined); });
+  createEffect(on(() => props.active, (active) => {
+    if (active && !busy() && loadedVersion !== liveActivityVersion()) void load(query(), props.window);
+  }, { defer: true }));
+  onCleanup(() => { listGeneration++; attemptGeneration++; });
   const choose = (n: TraceNode) => { setSelected(n); setAttempts([]); setAttemptNext(null); setInspected(undefined); void loadAttempts(n, query()); };
   const navigate = (sessionId: string) => props.onFilters({ nodeId: sessionNode(sessionId), parentSessionId: undefined, text: undefined });
   const refresh = () => { setSelected(undefined); setInspected(undefined); attemptGeneration++; void load(query(), props.window); };
@@ -94,7 +104,7 @@ export function SessionTraces(props: {
   };
 
   // The open exchange steps through the attempts that have one.
-  const step = createExchangeSteps(createMemo(() => attempts().flatMap((a) => (a.traceId ? [a.traceId] : []))), inspected, setInspected);
+  const step = createExchangeSteps(createMemo(() => attempts().flatMap((a) => (a.traceId ? [a.traceId] : []))), inspected, setInspected, createMemo(() => props.active));
   const exchange = (traceId: string) => (
     <RequestInspector traceId={traceId} onConversation={navigate} onClose={() => setInspected(undefined)} step={step()} onEval={props.onEval} />
   );

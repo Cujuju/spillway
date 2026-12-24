@@ -31,7 +31,10 @@ export function CanaryPanel(props: { from: string; to: string; models: string[] 
   const [editing, setEditing] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   // Refetch when a run starts or finishes; lastRunAt alone is set at the start.
-  const [results] = createResource(() => ({ from: props.from, to: props.to, ran: status()?.lastRunAt ?? null, running: status()?.running ?? false }), (q) => window.api.canaryResults({ from: q.from, to: q.to }));
+  const [results] = createResource(() => ({ from: props.from, to: props.to, ran: status()?.lastRunAt ?? null, running: status()?.running ?? false }), (q) => window.api.canaryResults({ from: q.from, to: q.to }).catch((err: unknown) => {
+    console.error('[activity] canary results failed:', err);
+    return [];
+  }));
   const days = createMemo(() => rangeDays(props.from, props.to));
   const targets = createMemo(() => canaryTargets(settings().canary.targets, results.latest ?? []));
   const daily = createMemo(() => canaryDaily(results.latest ?? [], days(), targets()));

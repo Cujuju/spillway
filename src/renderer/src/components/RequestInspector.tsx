@@ -16,6 +16,7 @@ import { byteSize, dateTime } from '../lib/format';
 import { HoverTip, InfoTip } from './ChartTip';
 import { DiagnosticBundle } from './DiagnosticBundle';
 import { ExchangeBody } from './ExchangeBody';
+import { useViewShown } from './ViewPane';
 import '../styles/archive.css';
 
 /** A pending capture's open WebSocket messages arrive while it is shown. */
@@ -64,6 +65,7 @@ export function RequestInspector(props: { traceId?: string | null; onConversatio
       (e: unknown) => { if (!(e instanceof DOMException && e.name === 'AbortError')) setParseError(String(e)); });
     onCleanup(() => parse.abort());
   });
+  const shown = useViewShown();
   let generation = 0;
   const load = async (trace: string | null | undefined, quiet = false) => {
     const gen = ++generation;
@@ -76,7 +78,7 @@ export function RequestInspector(props: { traceId?: string | null; onConversatio
   };
   createEffect(() => {
     const trace = props.traceId; void load(trace);
-    const timer = setInterval(() => { if (!settled(detail())) void load(trace, true); }, LIVE_REFRESH_MS);
+    const timer = setInterval(() => { if (shown() && !settled(detail())) void load(trace, true); }, LIVE_REFRESH_MS);
     onCleanup(() => { clearInterval(timer); generation++; });
   });
   return <div class="request-inspector">

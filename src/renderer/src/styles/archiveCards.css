@@ -123,6 +123,7 @@
 .archive-table,
 .trace-table {
   --record-table-max: 480px;
+  position: relative;
   max-height: var(--record-table-max);
   overflow: auto;
   margin-inline: calc(-1 * var(--card-pad));

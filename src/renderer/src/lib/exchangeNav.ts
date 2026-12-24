@@ -12,15 +12,15 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isConte
 const modalOpen = () => document.querySelector('.dialog-backdrop, :popover-open') !== null;
 
 /**
- * While an exchange is open, ↑/↓ step through `ids` and Esc closes it; keys typed into a field or a modal are left alone.
+ * While an exchange is open and `active`, ↑/↓ step through `ids` and Esc closes it, except in a field or modal.
  * Returns the inspector's step readout.
  */
-export function createExchangeSteps(ids: Accessor<readonly string[]>, open: Accessor<string | undefined>, setOpen: (id: string | undefined) => void): Accessor<InspectorStep> {
+export function createExchangeSteps(ids: Accessor<readonly string[]>, open: Accessor<string | undefined>, setOpen: (id: string | undefined) => void, active: Accessor<boolean> = () => true): Accessor<InspectorStep> {
   const exchanges = createMemo(() => [...new Set(ids())]);
   const position = createMemo(() => exchanges().indexOf(open() ?? ''));
   const onStep = (delta: -1 | 1) => { const id = exchanges()[position() + delta]; if (id) setOpen(id); };
   createEffect(() => {
-    if (!open()) return;
+    if (!open() || !active()) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || typing(e.target) || modalOpen()) return;
       if (e.key === 'Escape') { setOpen(undefined); return; }

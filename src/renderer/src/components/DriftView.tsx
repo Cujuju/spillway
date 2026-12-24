@@ -1,5 +1,5 @@
 import '../styles/drift.css';
-import { createMemo, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import Activity from 'lucide-solid/icons/activity';
 import CircleAlert from 'lucide-solid/icons/circle-alert';
@@ -11,6 +11,7 @@ import { dayLabel } from '../lib/format';
 import { persistedSignal, isStringOrNull } from '../lib/persisted';
 import { seriesLabel, shownSeries, summarizeSeries, verdict } from '../lib/driftView';
 import { rangeDays } from '../lib/canaryView';
+import type { DriftReportState } from '../lib/driftReport';
 import { createHealthReport } from '../lib/healthReport';
 import { settings } from '../store';
 import { CanaryPanel } from './CanaryPanel';
@@ -35,30 +36,28 @@ function SeriesChip(props: { s: DriftSeries; selected: boolean; flagged: number;
 }
 
 /** Activity → Drift: is a model behaving differently than it did, and did the client change at the same time? */
-export function DriftView(props: { scope: ActivityScope; from: string; to: string; account: (authIndex: string | null) => string }) {
-  const [revision, setRevision] = createSignal(0);
-  onCleanup(window.api.onActivityReset(() => setRevision((n) => n + 1)));
-  const health = createHealthReport(() => props.scope);
-  const [report] = createResource(() => (revision(), { from: props.from, to: props.to, scope: props.scope }), (q) => window.api.driftQuery(q));
+export function DriftView(props: { active: boolean; report: DriftReportState; scope: ActivityScope; from: string; to: string; account: (authIndex: string | null) => string }) {
+  const health = createHealthReport(() => props.active, () => props.scope);
+  const report = () => props.report.report();
   const [picked, setPicked] = persistedSignal<string | null>('activity.driftSeries', null, isStringOrNull);
-  const list = () => shownSeries(report.latest);
+  const list = () => shownSeries(report());
   const series = createMemo(() => list().find((s) => s.key === picked()) ?? list()[0] ?? null);
   const summaries = createMemo(() => (series() ? summarizeSeries(series()!) : []));
   const flaggedDays = (s: DriftSeries) => summarizeSeries(s).reduce((n, m) => n + m.flaggedDays, 0);
   const judgement = createMemo(() => (series() ? verdict(series()!, summaries()) : null));
   // Only a range longer than retention loses days; a young database just starts late.
   const retentionCut = () => rangeDays(props.from, props.to).length > settings().activity.retentionDays;
-  const models = createMemo(() => [...new Set((report.latest?.series ?? []).map((s) => s.model).filter(Boolean))]);
+  const models = createMemo(() => [...new Set((report()?.series ?? []).map((s) => s.model).filter(Boolean))]);
 
   return (
     <div class="drift">
       <RateLimitHealthPanel report={health()} account={props.account} />
-      <Show when={report.error}><Notice tone="error">Couldn’t load drift: {String(report.error?.message ?? report.error)}</Notice></Show>
+      <Show when={props.report.error()}>{(message) => <Notice tone="error">Couldn’t load drift: {message()}</Notice>}</Show>
       <Show when={retentionCut()}>
         <Notice tone="info">Activity keeps requests for {settings().activity.retentionDays} days, so this range starts empty. Raise Activity retention in Settings for a longer baseline.</Notice>
       </Show>
       <Show when={series()} fallback={
-        <Show when={report.latest}>
+        <Show when={report()}>
           <div class="card drift-empty">
             <Activity size={ICON_PX} />
             <div><h3>No requests in this range</h3><p class="muted">Drift compares each model and effort with its own recent history. Pick a longer range or wider filters.</p></div>

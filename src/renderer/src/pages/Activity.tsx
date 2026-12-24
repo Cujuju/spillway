@@ -3,24 +3,28 @@ import { addCounts, bucketKey } from '@shared/activityCounts';
 import { compareEfforts } from '@shared/effort';
 import { ActivityImport } from '../components/ActivityImport';
 import Columns3 from 'lucide-solid/icons/columns-3';
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
 import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, rangeLabel, type TimeFrame } from '../components/ActivityScopeLine';
 import { DEFAULT_TRACE_FILTERS, TraceLimitNote, type TraceFilters } from '../components/TraceScopeParts';
-import { TRACE_MAX_DAYS } from '@shared/sessionTrace';
+import { TRACE_MAX_DAYS, type TracePage } from '@shared/sessionTrace';
+import type { EvalCaseSummary } from '@shared/evalCase';
 import type { PendingChart } from '../components/ActivityBoard';
 import { createCompareReport } from '../lib/compareReport';
 import { createThinkingReport } from '../lib/thinkingReport';
 import { createWasteReport } from '../lib/wasteReport';
 import type { PendingThinkingTile } from '../components/ThinkingView';
-import { buildPlansReport, createPlansReport } from '../lib/plansReport';
+import { createPlansReport } from '../lib/plansReport';
 import { traceViewQuery } from '../lib/traceViewQuery';
-import { createViewFigures, type ShownFigure } from '../lib/viewFigureLoader';
+import { createDriftReport } from '../lib/driftReport';
+import { createTotalsReport } from '../lib/totalsReport';
+import { createHeld, createViewPanes, createViewScroll, type ShownFigure } from '../lib/viewPanes';
 import { bucketFigures, driftFigure, evalsFigure, plansFigure, thinkingFigure, tracesFigure, wasteFigure, type Figure } from '../lib/viewFigures';
 import { dayText, daysToFetch, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
 import type { RequestFilter } from '../components/ActivityRequests';
 import { lazyRetry } from '../lib/lazyRetry';
 import { Notice, Seg } from '../components/ui';
+import { ViewPane } from '../components/ViewPane';
 import { ViewTabs, type ViewTabGroup } from '../components/ViewTabs';
 import { accountGroups, clientOptions } from '../lib/accountScope';
 import { createDaySummaries } from '../lib/daySummaries';
@@ -129,7 +133,16 @@ export function Activity() {
   const driftTo = createMemo(() => dayText(driftSpan().to));
   const [traceFilters, setTraceFilters] = createSignal<TraceFilters>(DEFAULT_TRACE_FILTERS);
   const filterTraces = (patch: Partial<TraceFilters>) => setTraceFilters((f) => ({ ...f, ...patch }));
-  const [traceLimit, setTraceLimit] = createSignal<number>();
+  const [tracePage, setTracePage] = createSignal<TracePage | null>();
+  const traceLimit = () => { const c = tracePage()?.coverage; return c?.limited ? c.limit : undefined; };
+  const traceWindow = createMemo(() => ({ range: traceRange(), custom: traceCustom() }));
+  const tracesNarrowed = createMemo(() => { const f = traceFilters(); return !!(f.text || f.nodeId || f.parentSessionId); });
+  // The tab counts every session, so a narrowed list needs a count of its own.
+  const [unnarrowed] = createResource(() => tracesNarrowed() && { source: source(), window: traceWindow() },
+    (q) => window.api.traceQuery(traceViewQuery({ source: q.source }, q.window)).catch((err: unknown) => { console.error('[activity] trace count failed:', err); return null; }));
+  const everyTrace = createMemo<TracePage | null | undefined>((previous) => (tracesNarrowed() ? unnarrowed.latest : tracePage()) ?? (tracePage() === null ? null : previous));
+  const [evalCases, setEvalCases] = createSignal<EvalCaseSummary[] | null>();
+  const [requestsSettled, setRequestsSettled] = createSignal(false);
   /** The exchange a new eval case starts from: New eval case in Traces sets it and opens Evals. */
   const [evalSource, setEvalSource] = createSignal<string>();
   const startEval = (traceId: string) => { setEvalSource(traceId); setView('evals'); };
@@ -144,52 +157,52 @@ export function Activity() {
   const currentOverviewSpan = () => rangeSpan(range(), Date.now(), custom(), earliest());
   const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state]));
   const overviewRangeKey = createMemo(() => (range() === 'all' ? `all:${earliest() ?? ''}` : baseRangeKey()));
-  const compare = createCompareReport(() => view() === 'overview', scope, currentOverviewSpan, overviewRangeKey);
-  // Waste uses `from: null` in All mode, so earliest-bucket arrival never changes its range selection.
-  const waste = createWasteReport(() => view() === 'waste', scope, currentOverviewSpan, () => range() === 'all', baseRangeKey);
-  // Plans covers every account and all retained history, so it shows no scope row.
-  const plans = createPlansReport(() => view() === 'plans');
-  const thinking = createThinkingReport(() => view() === 'thinking', scope, currentOverviewSpan, overviewRangeKey);
   const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts));
-  const days = createDaySummaries(() => view() === 'requests', scope);
+  // The page's time frame covers every figure but those of views with their own.
+  const overviewFigures = createMemo(() => bucketFigures(buckets(), scope(), overviewSpan()));
+  // Reports load only in effects, which run once `panes` below exists.
+  const live = (v: View) => () => panes.live(v);
+  const compare = createCompareReport(live('overview'), scope, currentOverviewSpan, overviewRangeKey);
+  // Waste uses `from: null` in All mode, so earliest-bucket arrival never changes its range selection.
+  const waste = createWasteReport(live('waste'), scope, currentOverviewSpan, () => range() === 'all', baseRangeKey);
+  // Plans covers every account and all retained history, so it shows no scope row.
+  const plans = createPlansReport(live('plans'));
+  const thinking = createThinkingReport(live('thinking'), scope, currentOverviewSpan, overviewRangeKey);
+  const drift = createDriftReport(live('drift'), scope, () => ({ from: driftFrom(), to: driftTo() }));
+  const totals = createTotalsReport(live('totals'));
+  const days = createDaySummaries(live('requests'), () => requestScope());
+  /** A tab's own report as its figure: undefined while loading, null on failure. */
+  const createFigure = <R,>(report: Accessor<R | null | undefined>, figure: (r: R) => Figure) => createMemo(() => { const r = report(); return r ? figure(r) : r as null | undefined; });
+  // Background order: cheap reads first. Thinking, Plans and Overview share a worker with the open tab, so the last is the one just left.
+  const panes = createViewPanes<View>(view, {
+    waste: { key: () => JSON.stringify([scope(), overviewRangeKey()]), pending: () => waste.pending(), figure: createFigure(() => waste.report(), wasteFigure) },
+    traces: {
+      key: () => JSON.stringify([source(), traceRange(), traceRange() === 'custom' ? traceCustom() : null, history()?.state]),
+      pending: () => tracePage() === undefined, figure: createFigure(everyTrace, tracesFigure),
+    },
+    drift: { key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]), pending: () => drift.pending(), figure: createFigure(() => drift.report() ?? (drift.error() === null ? undefined : null), driftFigure) },
+    evals: { key: () => history()?.state ?? '', pending: () => evalCases() === undefined, figure: createFigure(evalCases, evalsFigure) },
+    thinking: { key: () => JSON.stringify([{ ...scope(), efforts: null }, overviewRangeKey()]), pending: () => thinking.pending(), figure: createFigure(() => thinking.report(), thinkingFigure) },
+    plans: {
+      key: () => JSON.stringify([snapshot()?.credentials.length ?? 0, settings().activity.planPrices, settings().activity.planAccountAliases]),
+      pending: () => plans.report() === undefined || plans.remotePending(),
+      figure: createFigure(() => plans.report(), plansFigure),
+    },
+    requests: { key: () => JSON.stringify([scope(), filter()]), pending: () => !days.loaded() || !requestsSettled() },
+    totals: { key: () => JSON.stringify([scope(), period()]), pending: () => totals() === undefined },
+    overview: { key: () => JSON.stringify([scope(), overviewRangeKey()]), pending: () => compare.pending() },
+  });
+  let status: HTMLSpanElement | undefined;
+  createViewScroll(view, () => status?.closest('.page'));
+  const requestScope = createHeld(live('requests'), scope);
   // The stored and failed totals ride on the filter it switches between.
   const filterOptions = createMemo(() => [
     { value: 'all' as const, label: `All ${days.stored().requests.toLocaleString(appLocale())}` },
     { value: 'failed' as const, label: `Failed ${days.stored().failed.toLocaleString(appLocale())}` },
   ]);
 
-  // The page's time frame covers every figure but those of views with their own.
-  const overviewFigures = createMemo(() => bucketFigures(buckets(), scope(), overviewSpan()));
-  /** A tab's own report as its figure: undefined while loading, null on failure. */
-  const live = <R,>(report: R | null | undefined, read: (r: R) => Figure) => (report ? read(report) : report as null | undefined);
-  const loadedFigure = createViewFigures(view, {
-    waste: {
-      key: () => JSON.stringify([scope(), overviewRangeKey()]),
-      load: async () => wasteFigure(await window.api.activityWaste({ scope: scope(), from: range() === 'all' ? null : currentOverviewSpan().from, to: currentOverviewSpan().to })),
-      live: () => live(waste(), wasteFigure),
-    },
-    traces: {
-      key: () => JSON.stringify([source(), traceRange(), traceRange() === 'custom' ? traceCustom() : null, history()?.state]),
-      load: async () => tracesFigure(await window.api.traceQuery(traceViewQuery({ source: source() }, { range: traceRange(), custom: traceCustom() }))),
-    },
-    drift: {
-      key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]),
-      load: async () => driftFigure(await window.api.driftQuery({ from: driftFrom(), to: driftTo(), scope: scope() })),
-    },
-    evals: { key: () => history()?.state ?? '', load: async () => evalsFigure(await window.api.evalList()) },
-    thinking: {
-      key: () => JSON.stringify([{ ...scope(), efforts: null }, overviewRangeKey()]),
-      load: async () => thinkingFigure(await window.api.activityThinking({ scope: { ...scope(), efforts: null }, ...currentOverviewSpan() })),
-      live: () => live(thinking.report(), thinkingFigure),
-    },
-    plans: {
-      key: () => JSON.stringify([snapshot()?.credentials.length ?? 0, settings().activity.planPrices, settings().activity.planAccountAliases]),
-      load: async () => plansFigure(buildPlansReport(await window.api.activityPlanMeasurements('full'), await window.api.activityTotals())),
-      live: () => live(plans.report(), plansFigure),
-    },
-  });
   const figure = (v: View): ShownFigure | undefined => {
-    if (v !== 'overview' && v !== 'totals' && v !== 'requests') return loadedFigure(v);
+    if (v !== 'overview' && v !== 'totals' && v !== 'requests') return panes.figure(v);
     return activityBucketStatus() === 'loading' ? undefined : { figure: overviewFigures()[v], stale: false };
   };
   const figureDates = (v: View): string | undefined => {
@@ -209,6 +222,30 @@ export function Activity() {
     return undefined;
   };
 
+  const overview = {
+    buckets: createHeld(live('overview'), buckets), scope: createHeld(live('overview'), scope), span: createHeld(live('overview'), overviewSpan),
+  };
+  const totalsScope = createHeld(live('totals'), scope), totalsPeriod = createHeld(live('totals'), period);
+  const requestFilter = createHeld(live('requests'), filter);
+  const traceView = {
+    source: createHeld(live('traces'), source), filters: createHeld(live('traces'), traceFilters),
+    window: createHeld(live('traces'), traceWindow),
+  };
+  const driftView = { scope: createHeld(live('drift'), scope), from: createHeld(live('drift'), driftFrom), to: createHeld(live('drift'), driftTo) };
+  const thinkingQuery = createHeld(live('thinking'), () => thinking.query() || { scope: { ...scope(), efforts: null }, from: overviewSpan().from, to: overviewSpan().to });
+  const content: Record<View, () => JSX.Element> = {
+    overview: () => <ActivityOverview buckets={overview.buckets()} scope={overview.scope()} account={accountName} span={overview.span()} compare={compare.report()} placing={view() === 'overview' ? placing() : null} onPlacingEnd={() => setPlacing(null)} />,
+    plans: () => <PlansView report={plans.report()} remotePending={plans.remotePending()} onRetry={plans.retry} />,
+    waste: () => <WasteView report={waste.report()} retentionDays={settings().activity.retentionDays} />,
+    totals: () => <ActivityTotals totals={totals() ?? []} account={accountName} scope={totalsScope()} period={totalsPeriod()} />,
+    requests: () => <ActivityRequests active={panes.live('requests')} onSettled={setRequestsSettled} account={accountName} scope={requestScope()} filter={requestFilter()} days={days}
+      customizing={customizing() && view() === 'requests'} onCustomized={() => setCustomizing(false)} />,
+    traces: () => <SessionTraces active={panes.live('traces')} account={accountName} source={traceView.source()} filters={traceView.filters()} onFilters={filterTraces} onPage={setTracePage} onEval={startEval} window={traceView.window()} />,
+    drift: () => <DriftView active={panes.live('drift')} report={drift} scope={driftView.scope()} from={driftView.from()} to={driftView.to()} account={accountName} />,
+    thinking: () => <ThinkingView report={thinking.report()} query={thinkingQuery()} placing={view() === 'thinking' ? placingThinking() : null} onPlacingEnd={() => setPlacingThinking(null)} />,
+    evals: () => <EvalCases active={panes.live('evals')} traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} onList={setEvalCases} />,
+  };
+
   return (
     <>
       <PageHeader class="tabbed" below={
@@ -219,7 +256,7 @@ export function Activity() {
             efforts={efforts()} effort={effort()} onEffort={setEffort} noEffort={view() === 'thinking'}
             traces={view() === 'traces' ? { value: traceFilters(), onChange: filterTraces } : undefined} time={timeFrame()} />
           <div class="scope-row-end">
-            <Show when={view() === 'overview'}><AddComboSelect report={compare()} onPick={setPlacing} /><AddChartSelect onPick={setPlacing} /></Show>
+            <Show when={view() === 'overview'}><AddComboSelect report={compare.report()} onPick={setPlacing} /><AddChartSelect onPick={setPlacing} /></Show>
             <Show when={view() === 'thinking'}><ThinkingCoverage report={thinking.report()} /><AddThinkingSelect onPick={setPlacingThinking} /></Show>
             <Show when={view() === 'traces' && traceLimit()}>{(n) => <TraceLimitNote limit={n()} />}</Show>
             <Show when={view() === 'totals'}>
@@ -234,7 +271,7 @@ export function Activity() {
       }>
         <h1 class="dash-title">Activity</h1>
         <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} figure={figure} note={figureDates} />
-        <span class="header-status"><ActivityImport /></span>
+        <span class="header-status" ref={status}><ActivityImport /></span>
       </PageHeader>
 
       <Show when={history()?.state === 'unavailable' && view() !== 'plans'}>
@@ -244,23 +281,7 @@ export function Activity() {
         <Notice>Proxy activity appears while the proxy is running. Local usage syncs automatically.</Notice>
       </Show>
 
-      <Show when={view() === 'overview'}>
-        <ActivityOverview buckets={buckets()} scope={scope()} account={accountName} span={overviewSpan()} compare={compare()} placing={placing()} onPlacingEnd={() => setPlacing(null)} />
-      </Show>
-      <Show when={view() === 'waste'}>
-        <WasteView report={waste()} retentionDays={settings().activity.retentionDays} />
-      </Show>
-      <Show when={view() === 'plans'}><PlansView report={plans.report()} remotePending={plans.remotePending()} onRetry={plans.retry} /></Show>
-      <Show when={view() === 'traces'}><SessionTraces account={accountName} source={source()} filters={traceFilters()} onFilters={filterTraces} onLimit={setTraceLimit} onEval={startEval} window={{ range: traceRange(), custom: traceCustom() }} /></Show>
-      <Show when={view() === 'drift'}><DriftView scope={scope()} from={driftFrom()} to={driftTo()} account={accountName} /></Show>
-      <Show when={view() === 'totals'}>
-        <ActivityTotals account={accountName} scope={scope()} period={period()} />
-      </Show>
-      <Show when={view() === 'requests'}>
-        <ActivityRequests account={accountName} scope={scope()} filter={filter()} days={days} customizing={customizing()} onCustomized={() => setCustomizing(false)} />
-      </Show>
-      <Show when={view() === 'thinking'}><ThinkingView report={thinking.report()} query={thinking.query() || { scope: { ...scope(), efforts: null }, from: overviewSpan().from, to: overviewSpan().to }} placing={placingThinking()} onPlacingEnd={() => setPlacingThinking(null)} /></Show>
-      <Show when={view() === 'evals'}><EvalCases traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} /></Show>
+      <For each={VIEWS}>{(v) => <ViewPane mounted={panes.mounted(v)} state={panes.state(v)} fixed={v === 'requests'}>{content[v]()}</ViewPane>}</For>
     </>
   );
 }

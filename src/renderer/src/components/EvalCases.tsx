@@ -2,7 +2,7 @@ import Download from 'lucide-solid/icons/download';
 import Plus from 'lucide-solid/icons/plus';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import X from 'lucide-solid/icons/x';
-import { createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, Index, on, onCleanup, Show } from 'solid-js';
 import { EVAL_ASSERTION_LIMITS, type EvalAnnotation, type EvalAssertion, type EvalCase, type EvalCaseSummary, type EvalExportPreview, type EvalReplayPreview, type EvalReplayResult } from '@shared/evalCase';
 import { shownText } from '../store';
 import { InfoTip } from './ChartTip';
@@ -28,7 +28,7 @@ const EXPORT_NOTE = 'Exports are unencrypted. Known credential patterns and app 
 
 const blank = (): EvalAnnotation => ({ title: '', notes: '', expectedOutcome: '', assertions: [], context: { repository: '', revision: '', workspace: 'unknown', notes: '' } });
 /** Pinned eval cases. `traceId` is the exchange a new case starts from (New eval case in Traces); `onSourceUsed` drops it once created or canceled. */
-export function EvalCases(props: { traceId?: string; onSourceUsed: () => void }) {
+export function EvalCases(props: { active: boolean; traceId?: string; onSourceUsed: () => void; onList: (cases: EvalCaseSummary[] | null) => void }) {
   const [list, setList] = createSignal<EvalCaseSummary[]>([]);
   const [selected, setSelected] = createSignal<EvalCase>();
   const [draft, setDraft] = createSignal(blank());
@@ -43,14 +43,14 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
   /** The editor opens for a chosen case or after New. */
   const [editing, setEditing] = createSignal(false);
   let disposed = false, polling = false;
-  const refresh = async () => { const rows = await window.api.evalList(); if (!disposed) setList(rows); };
+  const refresh = async () => { const rows = await window.api.evalList(); if (!disposed) { setList(rows); props.onList(rows); } };
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError(undefined); setMessage(undefined);
     try { await fn(); } catch (e) { if (!disposed) setError(String(e)); } finally { if (!disposed) setBusy(false); }
   };
   const [remote, setRemote] = createSignal<EvalCaseSummary>();
-  onCleanup(window.api.onActivityReset(() => { void refresh().catch(() => setError('Could not refresh cases.')); }));
-  onMount(() => void run(async () => { await refresh(); if (props.traceId) setEditing(true); }));
+  // oxlint-disable-next-line solid/reactivity -- An IPC event handler reads current state.
+  onCleanup(window.api.onActivityReset(() => { if (props.active) void refresh().catch(() => setError('Could not refresh cases.')); }));
   const forget = async () => {
     const r = replay(); if (r) await window.api.evalReplayCancel(r.id);
     await window.api.evalExportDiscard(); setPreview(undefined); setReplay(undefined); setResult(undefined);
@@ -75,13 +75,24 @@ export function EvalCases(props: { traceId?: string; onSourceUsed: () => void })
     const p = await window.api.evalReplayPrepare(c.id, c.revision);
     if (disposed) await window.api.evalReplayCancel(p.id); else setReplay(p);
   };
-  const timer = setInterval(() => {
+  const poll = () => {
     const r = replay(); if (!r || polling || result()?.state !== 'running') return;
     polling = true;
     void window.api.evalReplayStatus(r.id).then((next) => { if (!disposed && replay()?.id === next.id) setResult(next); })
       .catch((e) => { if (!disposed) setError(String(e)); }).finally(() => { polling = false; });
-  }, REPLAY_POLL_MS);
-  onCleanup(() => { disposed = true; clearInterval(timer); void forget().catch((e) => console.error('Eval preview cleanup failed', e)); });
+  };
+  createEffect(() => {
+    if (!props.active || result()?.state !== 'running') return;
+    const timer = setInterval(poll, REPLAY_POLL_MS);
+    onCleanup(() => clearInterval(timer));
+  });
+  onCleanup(() => { disposed = true; void forget().catch((e) => console.error('Eval preview cleanup failed', e)); });
+  // Unencrypted previews and running replays never outlive a visit; the draft does.
+  createEffect(on(() => props.active, (active, before) => {
+    if (active) void run(refresh).then(() => { if (error()) props.onList(null); });
+    else if (before) void forget().then(refresh).catch((e) => console.error('Eval preview cleanup failed', e));
+  }));
+  createEffect(on(() => props.traceId, (traceId) => { if (traceId) void run(async () => { await reset(); setEditing(true); }); }));
   const field = (key: 'title' | 'notes' | 'expectedOutcome', value: string) => setDraft((d) => ({ ...d, [key]: value }));
   const context = (key: 'repository' | 'revision' | 'notes', value: string) => setDraft((d) => ({ ...d, context: { ...d.context, [key]: value } }));
   return <section class="card eval-cases">

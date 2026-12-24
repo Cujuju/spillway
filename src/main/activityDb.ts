@@ -220,8 +220,9 @@ export function openActivityDb(file: string, hexKey: string): Db {
       }
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(PROJECT_BACKFILL)) {
         // Not deleted: `refill` keeps history cleared since the first read from coming back.
-        db.prepare(`UPDATE client_log_checkpoints SET state = json_set(json_remove(state, '$.complete', '$.recheck'),
-          '$.offset', 0, '$.context', json('{}'), '$.anchor', ?, '$.refill', json_extract(state, '$.offset'))`).run(START_ANCHOR);
+        db.prepare(`UPDATE client_log_checkpoints SET state = json_set(json_remove(state, '$.complete', '$.recheck', '$.conversation'),
+          '$.offset', 0, '$.context', json('{}'), '$.anchor', ?, '$.refill',
+          json_object('offset', json_extract(state, '$.offset'), 'anchor', json_extract(state, '$.anchor'), 'conversation', json_extract(state, '$.conversation')))`).run(START_ANCHOR);
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(PROJECT_BACKFILL, '1');
       }
       if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(ANTIGRAVITY_CHECKPOINT_SESSIONS)) {

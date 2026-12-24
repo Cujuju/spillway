@@ -32,3 +32,9 @@ export async function* archiveChunks(file: string, offset: number, anchor?: stri
     if (anchor !== undefined) throw new PredecessorMismatch();
   } finally { input.destroy(); decoded.destroy(); }
 }
+
+/** Throws PredecessorMismatch unless the archive's bytes before `offset` hash to `anchor`. */
+export async function verifyArchivePrefix(file: string, offset: number, anchor: string): Promise<void> {
+  const chunks = archiveChunks(file, offset, anchor);
+  try { await chunks.next(); } finally { await chunks.return(undefined); }
+}

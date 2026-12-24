@@ -2,7 +2,7 @@ import { hash } from 'node:crypto';
 import { readdir, readFile, open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import { antigravityConversationDbPath, antigravityLogContext, antigravityOAuthTokenPath, antigravitySummaryDbPath, clientLogKey, isClientLogFile, shouldSkipClientLogPath, type ClientLogProvider } from './clientLogPaths';
+import { antigravityConversationDbPath, antigravityLogContext, antigravityOAuthTokenPath, antigravitySummaryDbPath, clientLogKey, codexMovedPath, isClientLogFile, shouldSkipClientLogPath, type ClientLogProvider } from './clientLogPaths';
 import { fileStamp, readAntigravityParents } from './antigravityParents';
 import { ARCHIVE_SUFFIX, archiveChunks, CHECKPOINT_ANCHOR_BYTES, PredecessorMismatch, verifyArchivePrefix } from './clientLogArchive';
 import { readAntigravityConversation } from './antigravityConversation';
@@ -78,11 +78,20 @@ export async function* clientLogFiles(dir: string, provider: ClientLogProvider, 
   }
 }
 
+function savedCheckpoint(file: string | null, sink: ImportSink): Checkpoint | undefined {
+  const saved = file && sink.checkpoint(clientLogKey(file));
+  return saved ? JSON.parse(saved) as Checkpoint : undefined;
+}
+
+/** The checkpoint of the most recent read; the first of equals. */
+const latest = (checkpoints: (Checkpoint | undefined)[]): Checkpoint | undefined =>
+  checkpoints.reduce((a, b) => b && (!a || b.mtime > a.mtime) ? b : a, undefined);
+
 /** Codex compresses a finished rollout in place; its archive resumes from the plain log's checkpoint. Like plain-log resumes, only the 256-byte anchor is verified. */
 function plainPredecessor(file: string, sink: ImportSink): Checkpoint | undefined {
-  const saved = sink.checkpoint(clientLogKey(file.slice(0, -ARCHIVE_SUFFIX.length)));
-  const cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
-  return cp?.version === CHECKPOINT_VERSION && cp.anchor ? cp : undefined;
+  const plain = file.slice(0, -ARCHIVE_SUFFIX.length);
+  return latest([savedCheckpoint(plain, sink), savedCheckpoint(codexMovedPath(plain), sink)]
+    .filter((cp) => cp?.version === CHECKPOINT_VERSION && cp.anchor));
 }
 
 interface FileCheckpoint {
@@ -98,20 +107,26 @@ async function readFileCheckpoint(file: string, sink: ImportSink): Promise<FileC
   const key = clientLogKey(file);
   const info = { size: Number(raw.size), mtimeMs: statMs(raw.mtimeNs), birthtimeMs: statMs(raw.birthtimeNs) };
   const identity = { dev: raw.dev.toString(), ino: raw.ino.toString() };
-  const saved = sink.checkpoint(key);
   const archived = file.endsWith(ARCHIVE_SUFFIX);
-  let cp: Checkpoint | undefined = saved ? JSON.parse(saved) : undefined;
-  if (cp && cp.version !== CHECKPOINT_VERSION) {
-    if (cp.size === info.size && cp.mtime === info.mtimeMs) {
-      cp = { ...cp, version: CHECKPOINT_VERSION, birthtime: info.birthtimeMs, ...identity };
-      sink.importBatch(key, JSON.stringify(cp), []);
-    } else cp = undefined;
-  }
+  const movedPath = codexMovedPath(file);
+  const adoptLegacy = (cp: Checkpoint | undefined): Checkpoint | undefined => {
+    if (!cp || cp.version === CHECKPOINT_VERSION) return cp;
+    return cp.size === info.size && cp.mtime === info.mtimeMs ? { ...cp, version: CHECKPOINT_VERSION, birthtime: info.birthtimeMs, ...identity } : undefined;
+  };
+  const saved = savedCheckpoint(file, sink);
+  const own = adoptLegacy(saved);
+  if (own && own !== saved) sink.importBatch(key, JSON.stringify(own), []);
   // Some network filesystems expose no stable identity. Metadata and anchors remain authoritative there.
   const hasIdentity = (dev: string, ino: string) => !!dev && !!ino && dev !== '0' && ino !== '0';
-  const replaced = cp && hasIdentity(cp.dev, cp.ino) && hasIdentity(identity.dev, identity.ino)
-    && (cp.dev !== identity.dev || cp.ino !== identity.ino);
-  if (cp && (replaced || info.size < cp.size || info.mtimeMs < cp.mtime || info.birthtimeMs !== cp.birthtime || (info.mtimeMs !== cp.mtime && (archived || info.size === cp.size)))) cp = undefined;
+  const valid = (cp: Checkpoint | undefined): boolean => {
+    if (!cp) return false;
+    const replaced = hasIdentity(cp.dev, cp.ino) && hasIdentity(identity.dev, identity.ino)
+      && (cp.dev !== identity.dev || cp.ino !== identity.ino);
+    // Codex touches a rollout it unarchives, so there a new mtime alone doesn't mean a rewrite.
+    const rewritten = info.mtimeMs !== cp.mtime && (info.size === cp.size ? !movedPath : archived);
+    return !(replaced || rewritten || info.size < cp.size || info.mtimeMs < cp.mtime || info.birthtimeMs !== cp.birthtime);
+  };
+  const cp = latest([own, adoptLegacy(savedCheckpoint(movedPath, sink))].filter(valid));
   return { key, archived, cp, info, identity };
 }
 

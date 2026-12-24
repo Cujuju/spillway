@@ -17,10 +17,12 @@ const IMPORT_PROGRESS_INTERVAL_MS = 100;
 
 export const clientLogRoots = (): { provider: ClientLogProvider; dir: string }[] => {
   const geminiHome = process.env.GEMINI_HOME || path.join(homedir(), '.gemini');
+  const codexHome = process.env.CODEX_HOME || path.join(homedir(), '.codex');
   const t3Userdata = t3UserdataDir();
   return [
     { provider: 'claude', dir: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude'), 'projects') },
-    { provider: 'codex', dir: path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'sessions') },
+    { provider: 'codex', dir: path.join(codexHome, 'sessions') },
+    { provider: 'codex', dir: path.join(codexHome, 'archived_sessions') },
     { provider: 'antigravity', dir: path.join(t3Userdata, 'providers', 'antigravity') },
     { provider: 'antigravity', dir: path.join(geminiHome, 'antigravity-cli', 'brain') },
     { provider: 'antigravity', dir: path.join(geminiHome, 'antigravity', 'brain') },

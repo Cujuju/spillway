@@ -4,8 +4,9 @@ import { APP_NAME } from '@shared/app';
 import { EVENTS } from '@shared/ipc';
 import { noticeDelivery, noticeView, spillwayNotice } from '@shared/notice';
 import { appIconPath } from './paths';
+import { showLocalAndSend } from './remoteService';
 import { getSettings, onSettingsChange } from './settingsStore';
-import { loadRendererPage, noticeOverlayEnvironment, noticeOverlaySupported, rendererPreferences, showMainWindow, showWindowAndSend } from './window';
+import { loadRendererPage, noticeOverlayEnvironment, noticeOverlaySupported, rendererPreferences, showMainWindow } from './window';
 
 export const noticeOverlay = createNoticeOverlay({
   createWindow() {
@@ -19,9 +20,9 @@ export const noticeOverlay = createNoticeOverlay({
   onOpen: (n) => openNoticeTarget(n.target),
 });
 export function openNoticeTarget(target: string | undefined): void {
-  if (target === 'proxy') showWindowAndSend(EVENTS.onOpenProxy);
-  else if (target === 'updates') showWindowAndSend(EVENTS.onOpenSettings, 'updates');
-  else if (target === 'capture') showWindowAndSend(EVENTS.onOpenSettings, 'capture');
+  if (target === 'proxy') showLocalAndSend(EVENTS.onOpenProxy);
+  else if (target === 'updates') showLocalAndSend(EVENTS.onOpenSettings, 'updates');
+  else if (target === 'capture') showLocalAndSend(EVENTS.onOpenSettings, 'capture');
   else showMainWindow();
 }
 const notifier = createNotifier({

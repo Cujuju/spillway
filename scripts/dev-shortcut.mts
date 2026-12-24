@@ -1,5 +1,5 @@
 // `pnpm dev:shortcut`: adds a "Spillway Dev" launcher that runs `pnpm dev` from this repo.
-// Windows: Start Menu shortcut with the dev app ID and tile logo. macOS: ~/Applications/Spillway Dev.app.
+// Windows Start Menu, macOS ~/Applications, or Linux applications menu.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -89,9 +89,32 @@ echo $! >"$pidfile"
 `;
 }
 
+// Path and Icon are desktop strings. Keep the checkout out of both Exec field expansion and shell parsing.
+function desktopString(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\r', '\\r').replaceAll('\t', '\\t');
+}
+
+export function linuxShortcut(repoRoot: string, dataHome: string | undefined, home: string): string {
+  const data = dataHome && path.isAbsolute(dataHome) ? dataHome : path.join(home, '.local', 'share');
+  const applications = path.join(data, 'applications');
+  const file = path.join(applications, `${id}.desktop`);
+  mkdirSync(applications, { recursive: true });
+  writeFileSync(file, `[Desktop Entry]
+Type=Application
+Name=${name}
+Exec=/bin/sh -lc "unset ELECTRON_RUN_AS_NODE && exec pnpm dev"
+Path=${desktopString(repoRoot)}
+Icon=${desktopString(path.posix.join(repoRoot, 'resources', 'icon.png'))}
+Terminal=false
+Categories=Development;
+`);
+  return file;
+}
+
 // Imported by its test: only a direct run writes a launcher.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.platform === 'win32') console.log(`dev-shortcut: wrote ${windowsShortcut()}`);
   else if (process.platform === 'darwin') console.log(`dev-shortcut: wrote ${macApp()}`);
-  else throw new Error('dev-shortcut supports Windows and macOS');
+  else if (process.platform === 'linux') console.log(`dev-shortcut: wrote ${linuxShortcut(root, process.env.XDG_DATA_HOME, homedir())}`);
+  else throw new Error('dev-shortcut supports Windows, macOS and Linux');
 }

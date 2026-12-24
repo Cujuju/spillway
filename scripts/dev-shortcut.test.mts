@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { DEV_SPLASH_FLAG } from '../src/main/devLaunch.ts';
-import { macLauncherScript, WINDOWS_TASK_NAME } from './dev-shortcut.mts';
+import { linuxShortcut, macLauncherScript, WINDOWS_TASK_NAME } from './dev-shortcut.mts';
 
 const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEV_LAUNCH_PS1 = path.join(SCRIPTS_DIR, 'dev-launch.ps1');
@@ -21,6 +22,28 @@ it.runIf(shell && existsSync(shell))('assigns repo paths with quotes, spaces, $ 
     const out = spawnSync(shell!, ['-c', `${assignment}\nprintf '%s' "$repo"`], { encoding: 'utf8' });
     expect({ root, status: out.status, stderr: out.stderr }).toEqual({ root, status: 0, stderr: '' });
     expect(out.stdout).toBe(root);
+  }
+});
+
+it('installs and refreshes a per-user Linux launcher without putting paths in Exec', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'spillway-shortcut-'));
+  try {
+    const data = path.join(home, 'custom data');
+    const relative = path.join('applications', 'dev.cujuju.spillway.dev.desktop');
+    for (const xdg of [undefined, '', 'relative', data]) {
+      const file = linuxShortcut('/old', xdg, home);
+      expect(file).toBe(path.join(xdg === data ? data : path.join(home, '.local', 'share'), relative));
+      const repo = "/tmp/jo's $HOME %f \"test\"\\dir\nnext";
+      expect(linuxShortcut(repo, xdg, home)).toBe(file);
+      const escaped = "/tmp/jo's $HOME %f \"test\"\\\\dir\\nnext";
+      expect(readFileSync(file, 'utf8').split('\n')).toEqual(expect.arrayContaining([
+        '[Desktop Entry]', 'Type=Application', 'Name=Spillway Dev', 'Terminal=false',
+        'Exec=/bin/sh -lc "unset ELECTRON_RUN_AS_NODE && exec pnpm dev"',
+        `Path=${escaped}`, `Icon=${escaped}/resources/icon.png`,
+      ]));
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

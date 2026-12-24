@@ -91,7 +91,7 @@ export function DriftView(props: { active: boolean; report: DriftReportState; sc
           </>
         )}
       </Show>
-      <CanaryPanel from={props.from} to={props.to} models={models()} />
+      <CanaryPanel active={props.active} from={props.from} to={props.to} models={models()} />
     </div>
   );
 }

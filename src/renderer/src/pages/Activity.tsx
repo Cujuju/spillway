@@ -137,8 +137,8 @@ export function Activity() {
   const traceLimit = () => { const c = tracePage()?.coverage; return c?.limited ? c.limit : undefined; };
   const traceWindow = createMemo(() => ({ range: traceRange(), custom: traceCustom() }));
   const tracesNarrowed = createMemo(() => { const f = traceFilters(); return !!(f.text || f.nodeId || f.parentSessionId); });
-  // The tab counts every session, so a narrowed list needs a count of its own.
-  const [unnarrowed] = createResource(() => tracesNarrowed() && { source: source(), window: traceWindow() },
+  // The tab counts every session, so a narrowed list needs a count of its own, read again with each list.
+  const [unnarrowed] = createResource(() => tracesNarrowed() && tracePage() !== undefined && { source: source(), window: traceWindow() },
     (q) => window.api.traceQuery(traceViewQuery({ source: q.source }, q.window)).catch((err: unknown) => { console.error('[activity] trace count failed:', err); return null; }));
   const everyTrace = createMemo<TracePage | null | undefined>((previous) => (tracesNarrowed() ? unnarrowed.latest : tracePage()) ?? (tracePage() === null ? null : previous));
   const [evalCases, setEvalCases] = createSignal<EvalCaseSummary[] | null>();

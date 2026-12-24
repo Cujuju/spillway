@@ -11,6 +11,7 @@ import { PortableExportDialog } from './PortableExport';
 import { RequestInspector } from './RequestInspector';
 import { TraceBranches } from './TraceBranches';
 import { TraceDetail } from './TraceDetail';
+import { useViewShown } from './ViewPane';
 import { sessionNode, type TraceFilters } from './TraceScopeParts';
 import '../styles/archive.css';
 import '../styles/sessionTraces.css';
@@ -77,14 +78,19 @@ export function SessionTraces(props: {
     const timer = setTimeout(() => void load(q, frame), QUERY_DEBOUNCE_MS);
     onCleanup(() => clearTimeout(timer));
   });
+  /** Loads the list again, then the open branch from the same time frame, so their counts agree. */
+  const reload = async () => {
+    await load(query(), props.window);
+    const id = selected()?.id;
+    const node = nodes().find((n) => n.id === id) ?? selected();
+    if (node) { setSelected(node); void loadAttempts(node, query()); }
+  };
   onCleanup(window.api.onActivityReset(() => untrack(() => {
     if (!props.active) return;
-    void load(query(), props.window);
-    const node = selected();
-    if (node) void loadAttempts(node, query());
+    void reload();
   })));
   createEffect(on(() => props.active, (active) => {
-    if (active && !busy() && loadedVersion !== liveActivityVersion()) void load(query(), props.window);
+    if (active && !busy() && loadedVersion !== liveActivityVersion()) void reload();
   }, { defer: true }));
   onCleanup(() => { listGeneration++; attemptGeneration++; });
   const choose = (n: TraceNode) => { setSelected(n); setAttempts([]); setAttemptNext(null); setInspected(undefined); void loadAttempts(n, query()); };
@@ -104,7 +110,7 @@ export function SessionTraces(props: {
   };
 
   // The open exchange steps through the attempts that have one.
-  const step = createExchangeSteps(createMemo(() => attempts().flatMap((a) => (a.traceId ? [a.traceId] : []))), inspected, setInspected, createMemo(() => props.active));
+  const step = createExchangeSteps(createMemo(() => attempts().flatMap((a) => (a.traceId ? [a.traceId] : []))), inspected, setInspected, useViewShown());
   const exchange = (traceId: string) => (
     <RequestInspector traceId={traceId} onConversation={navigate} onClose={() => setInspected(undefined)} step={step()} onEval={props.onEval} />
   );

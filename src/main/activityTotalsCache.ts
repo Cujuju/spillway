@@ -85,8 +85,18 @@ export class ActivityTotalsCache {
   }
 
   load(): Map<string, ActivityTotal> {
-    const version = this.db.pragma('data_version', { simple: true }) as number;
-    if (this.totals && this.totalsVersion !== version && !this.refresh(this.totals)) this.totals = null;
+    if (this.totals && this.totalsVersion === this.dataVersion()) return this.totals;
+    // One snapshot, so a commit between the reads can't mix old and new totals.
+    try { return this.db.transaction(() => this.reload())(); }
+    // The cursor may have passed changes that never reached the mirror.
+    catch (error) { this.totals = null; throw error; }
+  }
+
+  private dataVersion(): number { return this.db.pragma('data_version', { simple: true }) as number; }
+
+  private reload(): Map<string, ActivityTotal> {
+    const version = this.dataVersion();
+    if (this.totals && !this.refresh(this.totals)) this.totals = null;
     this.totalsVersion = version;
     if (this.totals) return this.totals;
     this.cursor.reset(this.db);

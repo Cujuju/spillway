@@ -49,6 +49,8 @@ export class RetainedRequests {
   private current(db: Db, from: string, to: string): HeldRequest[] {
     const cutoff = (statementsFor(db).cutoff.get() as { value: string } | undefined)?.value ?? null;
     if (this.held && (this.held.db !== db || this.held.cutoff !== cutoff || !this.refresh(db))) this.clear();
+    // Filling the gap to a separate range could decode months nobody asked for.
+    if (this.held && (from > this.held.to || to < this.held.from)) this.held = null;
     if (!this.held) {
       this.cursor.reset(db);
       this.held = { db, from, to, cutoff, days: new Map() };
@@ -79,6 +81,7 @@ export class RetainedRequests {
     if (used.from > held.from) held.from = used.from;
     if (used.to < held.to) held.to = used.to;
     for (const day of held.days.keys()) if (day < held.from || day > held.to) held.days.delete(day);
+    this.strings.clear();
   }
 
   /** `except` is a day already held. */

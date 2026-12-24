@@ -40,7 +40,7 @@ beforeEach(() => {
   reader = new ActivityLog({ ...config(), readonly: true });
   reports(reader);
 });
-afterEach(() => { reader.close(); writer.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); reader.close(); writer.close(); rmSync(dir, { recursive: true, force: true }); });
 
 it('follows another connection adding, changing, moving and deleting requests', () => {
   writer.append(event({ failed: true, statusCode: 429 }));
@@ -109,4 +109,37 @@ it('lets go of days no report reads any more, and reads them again when asked', 
     expect(again.find((r) => r.day === yesterday)).not.toBe(earlier);
     requests.clear();
   } finally { vi.useRealTimers(); }
+});
+
+/** Runs `then` once, between the reader learning which rows changed and reading them. */
+const afterNextTake = (then: () => void) => {
+  const take = ChangeCursor.prototype.take;
+  vi.spyOn(ChangeCursor.prototype, 'take').mockImplementationOnce(function (this: ChangeCursor<string>, db) { const keys = take.call(this, db); then(); return keys as string[]; });
+};
+
+it('never mixes totals from before and after a commit that lands during a refresh', () => {
+  writer.append(event());
+  const before = writer.totalsList();
+  afterNextTake(() => writer.db.transaction(() => { writer.append(event()); writer.append(event({ model: 'other' })); })());
+  expect(reader.totalsList()).toEqual(before);
+  expectCurrent();
+});
+
+it('reads totals again after a refresh fails part way', () => {
+  writer.append(event());
+  afterNextTake(() => { throw new Error('disk'); });
+  expect(() => reader.totalsList()).toThrow('disk');
+  expectCurrent();
+});
+
+it('does not read the days between two separate ranges', () => {
+  writer.append(event({ at: new Date(now - 5 * DAY_MS).toISOString(), model: 'between' }));
+  writer.append(event({ at: new Date(now - 9 * DAY_MS).toISOString() }));
+  const requests = new RetainedRequests();
+  const today = localDay(now), earlier = localDay(now - 9 * DAY_MS);
+  const parse = vi.spyOn(JSON, 'parse');
+  requests.read(reader.db, today, today);
+  expect(requests.read(reader.db, earlier, earlier)).toHaveLength(1);
+  expect(parse.mock.calls.some(([text]) => text.includes('between'))).toBe(false);
+  requests.clear();
 });

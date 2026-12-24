@@ -135,3 +135,31 @@ it('opens each view where it was left, and a new one at the top', async () => {
   expect(page.scrollTop).toBe(40);
   dispose();
 });
+
+it('leaves the open view alone while closed ones take their turns', async () => {
+  const t = setup();
+  const runs = vi.fn();
+  const unwatch = createRoot((dispose) => { createEffect(() => { if (t.panes.live('overview')) runs(); }); return dispose; });
+  t.setPending(false);
+  await settle(PANE_DELAY_MS + TURNS_MS);
+  expect(t.panes.mounted('evals')).toBe(true);
+  expect(runs).toHaveBeenCalledTimes(1);
+  unwatch();
+  t.dispose();
+});
+
+it('keeps a figure stale when its view closes before the new report lands', async () => {
+  const t = setup();
+  t.setFigure(fig('one')); t.setPending(false);
+  await settle(PANE_DELAY_MS + TURNS_MS);
+  // As a report does: it starts loading in an effect that follows the view going live.
+  const report = createRoot((dispose) => { createEffect(() => { if (t.panes.live('waste') && t.seen() === 'b') t.setPending(true); }); return dispose; });
+  t.setKey('b');
+  t.setView('waste');
+  await settle(FRAME_MS * 2);
+  t.setView('evals');
+  await settle(0);
+  expect(t.panes.figure('waste')).toEqual({ figure: fig('one'), stale: true });
+  report();
+  t.dispose();
+});

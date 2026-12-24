@@ -87,10 +87,10 @@ export function EvalCases(props: { active: boolean; traceId?: string; onSourceUs
     onCleanup(() => clearInterval(timer));
   });
   onCleanup(() => { disposed = true; void forget().catch((e) => console.error('Eval preview cleanup failed', e)); });
-  // Unencrypted previews and running replays never outlive a visit; the draft does.
+  // Unencrypted previews, body opt-ins and running replays never outlive a visit; the draft does.
   createEffect(on(() => props.active, (active, before) => {
     if (active) void run(refresh).then(() => { if (error()) props.onList(null); });
-    else if (before) void forget().then(refresh).catch((e) => console.error('Eval preview cleanup failed', e));
+    else if (before) { setBodies(false); setExportBodies(false); void forget().then(refresh).catch((e) => console.error('Eval preview cleanup failed', e)); }
   }));
   createEffect(on(() => props.traceId, (traceId) => { if (traceId) void run(async () => { await reset(); setEditing(true); }); }));
   const field = (key: 'title' | 'notes' | 'expectedOutcome', value: string) => setDraft((d) => ({ ...d, [key]: value }));

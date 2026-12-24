@@ -1,4 +1,4 @@
-import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
+import { batch, createComputed, createEffect, createMemo, createRoot, createSelector, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
 import { liveActivityVersion } from '../store';
 import type { Figure } from './viewFigures';
 
@@ -72,7 +72,10 @@ export function createViewPanes<V extends string>(view: Accessor<V>, sources: Re
 
   const mounted = (v: V) => built().has(v);
   const build = (v: V) => setBuilt((all) => (all.has(v) ? all : new Set([...all, v])));
-  const live = (v: V) => turn() === v || (view() === v && open() === v);
+  // Selectors, so another view's turn never reloads the open one.
+  const hasTurn = createSelector(turn);
+  const isOpen = createSelector(() => (view() === open() ? view() : null));
+  const live = (v: V) => hasTurn(v) || isOpen(v);
   const state = (v: V): PaneState => (view() === v ? 'shown' : turn() === v ? 'warming' : 'parked');
 
   // Kept content paints first; only then does the view catch up with what changed while it was closed.
@@ -85,7 +88,10 @@ export function createViewPanes<V extends string>(view: Accessor<V>, sources: Re
   for (const v of order) createEffect(() => {
     if (!live(v) || sources[v].pending() || document.hidden) return;
     const key = sources[v].key();
-    setSettled((all) => ({ ...all, [v]: { key, version: untrack(liveActivityVersion), at: Date.now() } }));
+    // A new key's report starts loading in this same update, which reruns this effect first.
+    let current = true;
+    onCleanup(() => { current = false; });
+    queueMicrotask(() => { if (current) setSettled((all) => ({ ...all, [v]: { key, version: untrack(liveActivityVersion), at: Date.now() } })); });
   });
 
   const isDue = (v: V): boolean => {

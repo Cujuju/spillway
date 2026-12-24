@@ -7,6 +7,7 @@ import { invalidateActivityPrices } from './activityReprice';
 import { addToTotals, storedTotalKey, toBucket, type ActivityTotal } from './activityTotals';
 import type { ActivityTotalsCache } from './activityTotalsCache';
 import { oldestKeptDay, preserveImportedCost } from './activityTransfer';
+import { mergeClaudeBlocks } from './usageMetadataMerge';
 import { antigravityLogContext, antigravityOAuthTokenPath, clientLogKey, type ClientLogProvider } from './clientLogPaths';
 import { readAntigravityOAuthEmail } from './clientLogSync';
 import type { ImportedEvent } from './clientLogImport';
@@ -14,7 +15,7 @@ import { connectionStatements } from './connectionStatements';
 import { matchLegacyUsage } from './legacyUsage';
 import { accountLinkKey, API_KEY_ACCOUNT, credentialIdHash, type PlanAccounts } from './planAccounts';
 import { markExpired, requestPrune } from './requestPrune';
-import { identityKey, reconcileUsage, rememberUsage, type AccountedActivityEvent } from './usageLedger';
+import { identityKey, isNewUsage, reconcileUsage, rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { relinkRequestParents, relinkAntigravityAccounts, unattributedAntigravityCheckpoints } from './activityRelink';
 
 const conversationKey = (e: ActivityEvent) => `${e.sessionId}|${e.model}`;
@@ -132,10 +133,22 @@ export class ActivityRequestWriter {
         const changes = () => (this.statements.changes.get() as { n: number }).n;
         const before = events.length ? changes() : 0;
         const batch: ImportBatch = { dirty: new Map(), mutations: 0 };
-        for (const { refill, ...e } of events) {
-          if (refill && !this.statements.identity.get(identityKey(e))) continue;
-          this.appendRequest(e, batch);
+        const store = ({ refill, ...e }: (typeof events)[number]) => {
+          if (!refill || this.statements.identity.get(identityKey(e))) this.appendRequest(e, batch);
+        };
+        // Claude logs a line per content block; storing each would delete and rewrite the same request.
+        let held: (typeof events)[number] | undefined;
+        for (const e of events) {
+          const merged = held && mergeClaudeBlocks(held, e);
+          if (held && merged && isNewUsage(this.db, held) && isNewUsage(this.db, e)) {
+            this.saveSettings(held);
+            held = merged;
+          } else {
+            if (held) store(held);
+            held = e;
+          }
         }
+        if (held) store(held);
         for (const [key, total] of batch.dirty) this.statements.saveTotal.run(key, JSON.stringify(total));
         if (batch.mutations) {
           const watermark = this.totalsCache.bumpBucketWatermark(batch.mutations);
@@ -187,8 +200,8 @@ export class ActivityRequestWriter {
       // Accounted events outlive their retained request rows; acknowledge without resurrecting details.
       if (this.statements.identity.get(identityKey(event))) return null;
     }
-    const { costUsd, uncachedCostUsd, requestSettings, ...details } = event;
-    if (event.settingsHash && requestSettings) this.statements.saveSettings.run(event.settingsHash, JSON.stringify(requestSettings), event.at);
+    const { costUsd, uncachedCostUsd, requestSettings: _, ...details } = event;
+    this.saveSettings(event);
     const knownParent = !event.parentSessionId && event.sessionId ? this.knownParents.get(event.sessionId) ?? null : null;
     const accountKey = event.accountKey ?? this.lookupAccountKey(event.provider, event.authIndex);
     const e = { ...details, ...(accountKey ? { accountKey } : {}), ...normalizeTransport(event), effectiveModel: event.effectiveModel ?? null, reasoningEffort: event.reasoningEffort ?? null,
@@ -255,6 +268,10 @@ export class ActivityRequestWriter {
     if (this.prunedOn !== localDay(Date.now())) this.pruneRequests();
     if (e.sessionId) this.conversationAccounts.set(conversationKey(e), e.authIndex);
     return { ...e, id };
+  }
+
+  private saveSettings({ settingsHash, requestSettings, at }: ActivityEvent): void {
+    if (settingsHash && requestSettings) this.statements.saveSettings.run(settingsHash, JSON.stringify(requestSettings), at);
   }
 
   private saveAppendTotal(key: string, total: ActivityTotal, batch?: ImportBatch): number {

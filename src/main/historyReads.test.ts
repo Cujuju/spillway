@@ -18,7 +18,8 @@ const event = (id: string) => ({ at, request_id: id, model: 'gpt-6.1-sol', provi
 /** Importing the worker module can take seconds on a busy machine. */
 const LOADED = { timeout: 20_000 };
 let local: ActivityLog;
-afterEach(() => { stopHistory(); local.close(); });
+const closings: Promise<void>[] = [];
+afterEach(async () => { stopHistory(); await Promise.all(closings.splice(0)); local.close(); });
 
 /** The real reader worker module on an in-process port. */
 async function start() {
@@ -30,8 +31,12 @@ async function start() {
   mocks.activityLog.call.mockImplementation(async (method: string) => method === 'clickhouseStatus' ? { config: { ...config, endpoint: fake.endpoint } }
     : method === 'activityOlderBoundaries' ? local.activityOlderBoundaries() : 'local');
   mocks.makeReaderRpc.mockImplementation((history: HistorySource) => new ActivityRpc(() => {
-    const worker = Object.assign(new EventEmitter(), { postMessage: (m: unknown) => queueMicrotask(() => outer.emit('message', m)), close() {} });
-    const outer: RpcPort = Object.assign(new EventEmitter(), { postMessage: (m: unknown) => void loaded.then(() => worker.emit('message', m)) });
+    let closed!: () => void;
+    const closing = new Promise<void>((resolve) => { closed = resolve; });
+    const worker = Object.assign(new EventEmitter(), { postMessage: (m: unknown) => queueMicrotask(() => outer.emit('message', m)), close: closed });
+    const postMessage = (m: unknown) => void loaded.then(() => worker.emit('message', m));
+    // Ending a real thread closes its database, and Windows can't delete an open one.
+    const outer: RpcPort = Object.assign(new EventEmitter(), { postMessage, terminate() { closings.push(closing); postMessage({ id: 0, method: 'close', args: [] }); } });
     Object.assign(mocks, { port: worker, workerData: { ...options, catalogPrices: {}, history } });
     vi.resetModules();
     const loaded = import('./activityReadWorker');

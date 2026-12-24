@@ -10,6 +10,7 @@ import { ArchiveStore } from './archiveStore';
 import { ActivityLog } from './activityStore';
 import { ArchiveExporter } from './archiveExport';
 import { EvalCaseStore } from './evalCaseStore';
+import { proxyProvenance } from '@shared/archiveExport';
 import { decodeCaseFile, encodeCaseFile, redactExport, sha256, validateCase } from './evalCaseCodec';
 import { annotation, captureRecord, evalFixture } from './test/evalFixtures';
 
@@ -81,6 +82,21 @@ it('imports eval case bytes atomically, detects conflicts and preserves unknown 
   const changed = { ...c, annotation: { ...c.annotation, title: 'conflicting revision' } };
   expect(() => store.import(Buffer.from(encodeCaseFile(changed)))).toThrow('conflicts'); expect(store.list()).toHaveLength(1);
   for (const invalid of [bytes.subarray(0, -1), Buffer.from(bytes.toString().replace('Synthetic', 'Tampered')), Buffer.from(bytes.toString().replaceAll('\n', '\r\n')), Buffer.concat([bytes, Buffer.from('{}\n')]), Buffer.from([0xff, 10]), Buffer.concat([Buffer.from('\uFEFF'), bytes])]) expect(() => decodeCaseFile(invalid)).toThrow();
+});
+it('stores imported attempts in their normalized form and still matches a case an older version stored as is', () => {
+  const { store, db } = setup(), c = evalFixture();
+  const attempt = { requestId: 'request-1', selectionId: null, at: c.capture.entry.at, provenance: { source: 'proxy', model: 'synthetic-model', stream: 'true', latencyMs: -5, extra: 'dropped' }, extra: 'dropped' };
+  c.capture.attempts = [attempt as unknown as typeof c.capture.attempts[number]];
+  const bytes = Buffer.from(encodeCaseFile(c)), normalized = { requestId: 'request-1', selectionId: null, at: attempt.at, provenance: proxyProvenance({ model: 'synthetic-model' }) };
+  store.import(bytes);
+  expect(store.get(c.id).capture.attempts).toEqual([normalized]);
+  db.prepare("UPDATE eval_cases SET snapshot=json_set(snapshot,'$.capture.attempts',json(?))").run(JSON.stringify([attempt]));
+  expect(store.get(c.id).capture.attempts).toEqual([normalized]);
+  store.import(bytes);
+  store.import(Buffer.from(encodeCaseFile({ ...c, revision: 2, parentRevision: 1 })));
+  expect(store.get(c.id).revision).toBe(2);
+  const { store: destination } = setup(); destination.import(Buffer.from(store.export(c.id, 1, true)));
+  expect(destination.get(c.id).capture).toEqual(store.get(c.id, 1).capture);
 });
 it('validates versions, counts, identity, assertions and payload digests even with a valid trailer', () => {
   const c = evalFixture();

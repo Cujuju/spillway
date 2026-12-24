@@ -75,12 +75,19 @@ it('keeps reading live cache data while a provider refresh is in progress', asyn
   expect(usage.latest()).toEqual(newer);
 });
 
-it('publishes partial results and exposes a refresh failure, then recovers', async () => {
+it('publishes partial results and rejects without polluting the background poll error unless requested', async () => {
   const error = new UsageRefreshError(newer, ['HTTP 429']);
-  vi.mocked(management.refreshUsage).mockRejectedValueOnce(error).mockResolvedValueOnce(snapshot);
+  const onError = vi.fn();
+  usage.on('error', onError);
+  vi.mocked(management.refreshUsage).mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValueOnce(snapshot);
   await expect(usage.refresh()).rejects.toBe(error);
   expect(usage.latest()).toEqual(newer);
+  expect(usage.lastError).toBeNull();
+  expect(onError).not.toHaveBeenCalled();
+  await expect(usage.refresh(undefined, { reportError: true })).rejects.toBe(error);
   expect(usage.lastError).toContain('HTTP 429');
+  expect(onError).toHaveBeenCalledWith(error.message);
+  usage.off('error', onError);
   await usage.refresh();
   expect(usage.latest()).toEqual(snapshot);
   expect(usage.lastError).toBeNull();

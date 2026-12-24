@@ -48,11 +48,30 @@ export class ManagementError extends Error {
   }
 }
 
+const RATE_LIMITED_REFRESH_PREFIX = 'Usage lookup rate-limited';
+const RATE_LIMIT_RE = /\b429\b|rate[- ]?limit/i;
+
+function formatRefreshFailures(snapshot: UsageSnapshot, entries: [string, string][]): string {
+  const matched = entries.map(([id]) => snapshot.credentials.find((c) => c.id === id) ?? null);
+  const labels = matched.map((c) => c?.label.trim() ?? '');
+  const subject = labels.every(Boolean)
+    ? labels.join(', ')
+    : `${entries.length} ${entries.length === 1 ? 'account' : 'accounts'}`;
+  if (entries.every(([, err]) => RATE_LIMIT_RE.test(err))) {
+    const hasCached = matched.every((c) => c !== null && c.windows.some((w) => w.usedPercent !== null));
+    return hasCached
+      ? `${RATE_LIMITED_REFRESH_PREFIX} for ${subject}. Showing cached quota; try again in a few minutes.`
+      : `${RATE_LIMITED_REFRESH_PREFIX} for ${subject}. Try again in a few minutes.`;
+  }
+  const reasons = [...new Set(entries.map(([, err]) => (RATE_LIMIT_RE.test(err) ? 'rate-limited by provider' : err)))];
+  return `Could not refresh ${subject}: ${reasons.join('; ')}`;
+}
+
 /** A refresh can update some accounts while others fail. Keep both results. */
 export class UsageRefreshError extends Error {
   /** `outcome` is set when a reset-credit spend got its answer before the refresh failed. */
   constructor(readonly snapshot: UsageSnapshot, failures: string[], message?: string, readonly outcome?: ResetCreditOutcome) {
-    super(message ?? `Could not refresh ${failures.length} account(s): ${[...new Set(failures)].join('; ')}`);
+    super(message ?? `Could not refresh ${failures.length} ${failures.length === 1 ? 'account' : 'accounts'}: ${[...new Set(failures)].join('; ')}`);
   }
 }
 
@@ -124,10 +143,10 @@ class ManagementClient {
     const raw = await this.request('POST', '/usage/refresh', authIndex ? { auth_index: authIndex } : {}, REFRESH_TIMEOUT_MS);
     const snapshot = parseUsageSnapshot(raw);
     const errors = (raw as { errors?: unknown } | null)?.errors;
-    const failures = errors && typeof errors === 'object' && !Array.isArray(errors)
-      ? Object.values(errors).filter((error): error is string => typeof error === 'string' && error.length > 0)
+    const entries = errors && typeof errors === 'object' && !Array.isArray(errors)
+      ? Object.entries(errors).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0)
       : [];
-    if (failures.length) throw new UsageRefreshError(snapshot, failures);
+    if (entries.length) throw new UsageRefreshError(snapshot, entries.map(([, err]) => err), formatRefreshFailures(snapshot, entries));
     return snapshot;
   }
 

@@ -126,15 +126,17 @@ class UsagePoller extends EventEmitter {
   }
 
   /** Asks the proxy to re-read usage from the providers, then publishes the result. */
-  async refresh(authIndex?: string): Promise<UsageSnapshot | null> {
+  async refresh(authIndex?: string, options?: { reportError?: boolean }): Promise<UsageSnapshot | null> {
     if (!proxy.isRunning()) return this.last;
     return this.enqueue(async () => {
       try {
         return this.acceptMutation(await management.refreshUsage(authIndex));
       } catch (err) {
         if (err instanceof UsageRefreshError) this.acceptMutation(err.snapshot);
-        this.lastError = err instanceof Error ? err.message : String(err);
-        this.emit('error', this.lastError);
+        if (options?.reportError) {
+          this.lastError = err instanceof Error ? err.message : String(err);
+          this.emit('error', this.lastError);
+        }
         throw err;
       }
     });

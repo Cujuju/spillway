@@ -9,6 +9,7 @@ import type { Credential } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
 import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
 import { AccountPanel } from '../components/AccountPanel';
+import { refreshFailureNotice } from '../components/BandRow';
 import { HoverTip } from '../components/ChartTip';
 import { KeyConsumptionPanel } from '../components/KeyConsumptionPanel';
 import { PoolPanel } from '../components/PoolPanel';
@@ -53,8 +54,8 @@ export function Dashboard() {
   // Picking an account swaps the pool chart for that account's; a gone account falls back to the pool.
   const [chosenAccount, setChosenAccount] = persistedSignal<string | null>('dashboard.account', null, isStringOrNull);
   const [refreshing, setRefreshing] = createSignal(false);
-  /** Last reset-credit outcome from a row, until dismissed or replaced. */
-  const [rowNotice, setRowNotice] = createSignal<{ tone: 'info' | 'error'; text: string } | null>(null);
+  /** Last refresh or reset-credit outcome, until dismissed or replaced. */
+  const [rowNotice, setRowNotice] = createSignal<{ tone: 'info' | 'warn' | 'error'; text: string } | null>(null);
   const [dismissedEarly, setDismissedEarly] = persistedSignal<string[]>('dashboard.dismissedEarlyResets', [], isStringArray);
 
   const allCreds = () => snapshot()?.credentials ?? [];
@@ -210,8 +211,9 @@ export function Dashboard() {
     setRefreshing(true);
     try {
       await window.api.usageRefresh();
+      setRowNotice(null);
     } catch (err) {
-      setRowNotice({ tone: 'error', text: err instanceof Error ? err.message : String(err) });
+      setRowNotice(refreshFailureNotice(err));
     } finally {
       setRefreshing(false);
     }

@@ -25,7 +25,13 @@ const RATE_DIGITS = 1;
 /** Controls inside a row keep their own clicks; the rest of the row picks the account. */
 const ROW_CONTROLS = 'button, a, input, select';
 
-export type Notify = (tone: 'info' | 'error', text: string) => void;
+export type Notify = (tone: 'info' | 'warn' | 'error', text: string) => void;
+
+/** Pure rate-limited usage lookups still leave cached data intact, so surface them as a warning rather than an error. */
+export function refreshFailureNotice(err: unknown): { tone: 'warn' | 'error'; text: string } {
+  const text = err instanceof Error ? err.message : String(err);
+  return { tone: text.startsWith('Usage lookup rate-limited') ? 'warn' : 'error', text };
+}
 
 export interface RowProps {
   credential: Credential;
@@ -64,7 +70,8 @@ export function RowActions(props: { credential: Credential; selected: boolean; o
     try {
       await window.api.usageRefresh(c().id);
     } catch (err) {
-      props.onNotice('error', err instanceof Error ? err.message : String(err));
+      const notice = refreshFailureNotice(err);
+      props.onNotice(notice.tone, notice.text);
     } finally {
       setBusy(false);
     }

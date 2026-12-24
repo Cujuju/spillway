@@ -3,7 +3,7 @@ import { addCounts, bucketKey } from '@shared/activityCounts';
 import { compareEfforts } from '@shared/effort';
 import { ActivityImport } from '../components/ActivityImport';
 import Columns3 from 'lucide-solid/icons/columns-3';
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js';
 import { isKeyScope, type AccountScope, type ActivityScope, type ClientScope } from '@shared/activityScope';
 import { ActivityScopeLine, ANY_EFFORT, DEFAULT_RANGE, DEFAULT_SOURCE, rangeLabel, type TimeFrame } from '../components/ActivityScopeLine';
 import { DEFAULT_TRACE_FILTERS, TraceLimitNote, type TraceFilters } from '../components/TraceScopeParts';
@@ -15,7 +15,7 @@ import { createThinkingReport } from '../lib/thinkingReport';
 import { createWasteReport } from '../lib/wasteReport';
 import type { PendingThinkingTile } from '../components/ThinkingView';
 import { createPlansReport } from '../lib/plansReport';
-import { traceViewQuery } from '../lib/traceViewQuery';
+import type { TraceResult } from '../lib/traceList';
 import { createDriftReport } from '../lib/driftReport';
 import { createTotalsReport } from '../lib/totalsReport';
 import { createHeld, createViewPanes, createViewScroll, type ShownFigure } from '../lib/viewPanes';
@@ -133,14 +133,11 @@ export function Activity() {
   const driftTo = createMemo(() => dayText(driftSpan().to));
   const [traceFilters, setTraceFilters] = createSignal<TraceFilters>(DEFAULT_TRACE_FILTERS);
   const filterTraces = (patch: Partial<TraceFilters>) => setTraceFilters((f) => ({ ...f, ...patch }));
-  const [tracePage, setTracePage] = createSignal<TracePage | null>();
-  const traceLimit = () => { const c = tracePage()?.coverage; return c?.limited ? c.limit : undefined; };
+  const [traceResult, setTraceResult] = createSignal<TraceResult | null>();
+  const traceLimit = () => { const c = traceResult()?.page.coverage; return c?.limited ? c.limit : undefined; };
   const traceWindow = createMemo(() => ({ range: traceRange(), custom: traceCustom() }));
-  const tracesNarrowed = createMemo(() => { const f = traceFilters(); return !!(f.text || f.nodeId || f.parentSessionId); });
-  // The tab counts every session, so a narrowed list needs a count of its own, read again with each list.
-  const [unnarrowed] = createResource(() => tracesNarrowed() && tracePage() !== undefined && { source: source(), window: traceWindow() },
-    (q) => window.api.traceQuery(traceViewQuery({ source: q.source }, q.window)).catch((err: unknown) => { console.error('[activity] trace count failed:', err); return null; }));
-  const everyTrace = createMemo<TracePage | null | undefined>((previous) => (tracesNarrowed() ? unnarrowed.latest : tracePage()) ?? (tracePage() === null ? null : previous));
+  /** The tab counts every session, whatever filters narrow the list; the last count stays while the next loads. */
+  const everyTrace = createMemo<TracePage | null | undefined>((previous) => { const r = traceResult(); return r === undefined ? previous : r && r.every; });
   const [evalCases, setEvalCases] = createSignal<EvalCaseSummary[] | null>();
   const [requestsSettled, setRequestsSettled] = createSignal(false);
   /** The exchange a new eval case starts from: New eval case in Traces sets it and opens Evals. */
@@ -178,7 +175,7 @@ export function Activity() {
     waste: { key: () => JSON.stringify([scope(), overviewRangeKey()]), pending: () => waste.pending(), figure: createFigure(() => waste.report(), wasteFigure) },
     traces: {
       key: () => JSON.stringify([source(), traceRange(), traceRange() === 'custom' ? traceCustom() : null, history()?.state]),
-      pending: () => tracePage() === undefined, figure: createFigure(everyTrace, tracesFigure),
+      pending: () => traceResult() === undefined, figure: createFigure(everyTrace, tracesFigure),
     },
     drift: { key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]), pending: () => drift.pending(), figure: createFigure(() => drift.report() ?? (drift.error() === null ? undefined : null), driftFigure) },
     evals: { key: () => history()?.state ?? '', pending: () => evalCases() === undefined, figure: createFigure(evalCases, evalsFigure) },
@@ -240,7 +237,7 @@ export function Activity() {
     totals: () => <ActivityTotals totals={totals() ?? []} account={accountName} scope={totalsScope()} period={totalsPeriod()} />,
     requests: () => <ActivityRequests active={panes.live('requests')} onSettled={setRequestsSettled} account={accountName} scope={requestScope()} filter={requestFilter()} days={days}
       customizing={customizing() && view() === 'requests'} onCustomized={() => setCustomizing(false)} />,
-    traces: () => <SessionTraces active={panes.live('traces')} account={accountName} source={traceView.source()} filters={traceView.filters()} onFilters={filterTraces} onPage={setTracePage} onEval={startEval} window={traceView.window()} />,
+    traces: () => <SessionTraces active={panes.live('traces')} account={accountName} source={traceView.source()} filters={traceView.filters()} onFilters={filterTraces} onResult={setTraceResult} onEval={startEval} window={traceView.window()} />,
     drift: () => <DriftView active={panes.live('drift')} report={drift} scope={driftView.scope()} from={driftView.from()} to={driftView.to()} account={accountName} />,
     thinking: () => <ThinkingView report={thinking.report()} query={thinkingQuery()} placing={view() === 'thinking' ? placingThinking() : null} onPlacingEnd={() => setPlacingThinking(null)} />,
     evals: () => <EvalCases active={panes.live('evals')} traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} onList={setEvalCases} />,

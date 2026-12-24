@@ -1,0 +1,113 @@
+import { createRoot, createSignal } from 'solid-js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { TraceAttemptPage, TraceNode, TracePage, TraceQuery } from '@shared/sessionTrace';
+import type { TraceResult } from './traceList';
+import type { TraceWindow } from './traceViewQuery';
+
+const [version, setVersion] = createSignal(0);
+vi.mock('../store', () => ({ liveActivityVersion: () => version() }));
+const { createTraceList, QUERY_DEBOUNCE_MS } = await import('./traceList');
+
+const node = (id: string, attempts = 1) => ({ id, metrics: { attempts } }) as TraceNode;
+interface Read { q: TraceQuery; answer: (nodes: TraceNode[]) => Promise<void>; fail: () => Promise<void> }
+let reads: Read[], attemptReads: string[], reset: () => void;
+const flush = async () => { await vi.advanceTimersByTimeAsync(0); };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  reads = []; attemptReads = [];
+  vi.stubGlobal('window', { api: {
+    traceQuery: (q: TraceQuery) => new Promise<TracePage>((resolve, reject) => {
+      const coverage = { from: q.from!, to: q.to!, source: q.source!, scanned: 1, limit: 5, limited: false, rejected: 0 };
+      reads.push({
+        q,
+        answer: (nodes) => { resolve({ nodes, total: nodes.length, more: false, next: null, coverage }); return flush(); },
+        fail: () => { reject(new Error('gone')); return flush(); },
+      });
+    }),
+    traceAttempts: async (q: { nodeId: string; from: string; to: string }): Promise<TraceAttemptPage> => {
+      attemptReads.push(q.nodeId);
+      return { attempts: [], more: false, next: null, from: q.from, to: q.to };
+    },
+    onActivityReset: (run: () => void) => { reset = run; return () => {}; },
+  } });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const frame = (range: TraceWindow['range']): TraceWindow => ({ range, custom: { from: '2026-01-01', to: '2026-01-02' } });
+function setup(first: TraceQuery) {
+  return createRoot((dispose) => {
+    const [active, setActive] = createSignal(true);
+    const [query, setQuery] = createSignal(first);
+    const [window, setWindow] = createSignal(frame('7d'));
+    const results: (TraceResult | null | undefined)[] = [];
+    const list = createTraceList({ active, query, window, onResult: (r) => results.push(r) });
+    return { list, results, setActive, setQuery, setWindow, dispose };
+  });
+}
+const span = (q: TraceQuery) => [q.from, q.to];
+
+it('closes an open branch that left the time frame while the tab was closed', async () => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a')]);
+  t.list.choose(node('session:a')); t.list.setInspected('trace-1');
+  await flush();
+  t.setActive(false); setVersion((v) => v + 1); t.setActive(true);
+  await reads[1]!.answer([]);
+  expect(reads[2]!.q).toMatchObject({ nodeId: 'session:a', from: reads[1]!.q.from, to: reads[1]!.q.to });
+  await reads[2]!.answer([]);
+  expect([t.list.selected(), t.list.inspected(), t.list.attempts()]).toEqual([undefined, undefined, []]);
+  t.dispose();
+});
+
+it('keeps an open branch that is only past the first page, with its new counts', async () => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a')]);
+  t.list.choose(node('session:a')); t.list.setInspected('trace-1');
+  await flush();
+  reset();
+  await reads[1]!.answer([node('session:b')]);
+  await reads[2]!.answer([node('session:a', 9)]);
+  expect([t.list.selected()?.metrics.attempts, t.list.inspected(), attemptReads]).toEqual([9, 'trace-1', ['session:a', 'session:a']]);
+  t.dispose();
+});
+
+it('leaves a branch chosen during a reload alone', async () => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a'), node('session:b')]);
+  t.list.choose(node('session:a'));
+  reset();
+  await reads[1]!.answer([node('session:b')]);
+  t.list.choose(node('session:b'));
+  await reads[2]!.answer([]);
+  expect(t.list.selected()?.id).toBe('session:b');
+  t.dispose();
+});
+
+it('stays pending until a narrowed list has one count of the same time frame', async () => {
+  const t = setup({ source: 'all', text: 'x' });
+  await reads[0]!.answer([node('session:a')]);
+  await reads[1]!.answer([node('session:a'), node('session:b')]);
+  expect(t.results.at(-1)?.every?.total).toBe(2);
+
+  t.setWindow(frame('30d'));
+  expect([t.results.at(-1), reads.length]).toEqual([undefined, 3]);
+  await reads[2]!.answer([node('session:a')]);
+  expect([t.results.at(-1), reads.length, reads[3]!.q.text]).toEqual([undefined, 4, undefined]);
+  expect(span(reads[3]!.q)).toEqual(span(reads[2]!.q));
+  await reads[3]!.fail();
+  expect(t.results.at(-1)).toMatchObject({ page: { total: 1 }, every: null });
+  t.dispose();
+});
+
+it('drops the count of a query that was replaced', async () => {
+  const t = setup({ source: 'all', text: 'x' });
+  await reads[0]!.answer([node('session:a')]);
+  t.setQuery({ source: 'all', text: undefined });
+  await reads[1]!.answer([node('session:a')]);
+  expect(t.results.at(-1)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(QUERY_DEBOUNCE_MS);
+  await reads[2]!.answer([node('session:a'), node('session:b')]);
+  expect([t.results.at(-1)?.every?.total, reads.length]).toEqual([2, 3]);
+  t.dispose();
+});

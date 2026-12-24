@@ -159,7 +159,8 @@ function slowdownAttribution(eligible: number, degraded: number): SlowdownAttrib
   return degraded === eligible ? 'fleet' : 'account';
 }
 
-export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttemptInput[], baselines: readonly HealthBaselineInput[]): RateLimitHealthReport {
+/** `baselinesHeldUntil`: when the caller next rereads `baselines`; no sample leaves them sooner. */
+export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttemptInput[], baselines: readonly HealthBaselineInput[], baselinesHeldUntil = 0): RateLimitHealthReport {
   let oldestEventAt: string | null = null;
   let baselineExpiryMs = Infinity;
   const groups = new Map<string, HealthGroup>();
@@ -290,7 +291,7 @@ export function buildRateLimitHealth(nowMs: number, recent: readonly HealthAttem
   models.sort((a, b) => statusOrder.indexOf(a.status) - statusOrder.indexOf(b.status)
     || b.recentAttempts - a.recentAttempts || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
   const recentExpiryMs = oldestEventAt ? Date.parse(oldestEventAt) + HEALTH_WINDOW_MS : NaN;
-  const nextExpiryMs = Math.min(Number.isFinite(recentExpiryMs) ? recentExpiryMs : Infinity, baselineExpiryMs);
+  const nextExpiryMs = Math.min(Number.isFinite(recentExpiryMs) ? recentExpiryMs : Infinity, Math.max(baselineExpiryMs, baselinesHeldUntil));
   const nextExpiryAt = Number.isFinite(nextExpiryMs) ? new Date(nextExpiryMs).toISOString() : null;
   return { computedAt: new Date(nowMs).toISOString(), nextExpiryAt, windowMinutes: HEALTH_WINDOW_MINUTES, baselineDays: HEALTH_BASELINE_DAYS, models };
 }

@@ -38,7 +38,29 @@ type BaselineRow = {
   atKey: string;
 };
 
-export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.now()): RateLimitHealthReport {
+/** Holding a seven-day baseline this long moves it by at most 0.05%. */
+export const HEALTH_BASELINE_HOLD_MS = 5 * 60_000;
+type HeldBaseline = { groups: HealthBaselineInput[]; at: number; oldestId: number | null; newestId: number };
+
+/** Baselines by scope, so live refreshes read only the recent window. Deleted or replaced requests drop them. */
+export class HealthBaselines {
+  private held = new Map<string, HeldBaseline>();
+
+  get(db: Db, scope: string, nowMs: number, load: () => HealthBaselineInput[]): HeldBaseline {
+    const { oldestId, newestId } = db.prepare(`SELECT (SELECT min(rowid) FROM main.requests) AS oldestId,
+      (SELECT coalesce(max(rowid), 0) FROM main.requests) AS newestId`).get() as Pick<HeldBaseline, 'oldestId' | 'newestId'>;
+    for (const [key, h] of this.held) {
+      if (h.oldestId !== oldestId || h.newestId > newestId || nowMs < h.at || nowMs >= h.at + HEALTH_BASELINE_HOLD_MS) this.held.delete(key);
+    }
+    let baseline = this.held.get(scope);
+    if (!baseline) this.held.set(scope, baseline = { groups: load(), at: nowMs, oldestId, newestId });
+    return baseline;
+  }
+
+  clear(): void { this.held.clear(); }
+}
+
+export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.now(), held?: HealthBaselines): RateLimitHealthReport {
   const recentFrom = nowMs - HEALTH_WINDOW_MS;
   const baselineFrom = recentFrom - HEALTH_BASELINE_MS;
   const baselineFromKey = timestampKey(baselineFrom);
@@ -50,7 +72,7 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
   const where = `day BETWEEN ? AND ? AND ${observed}${clause ? ` AND ${clause.sql}` : ''}`;
   const params = clause?.params ?? [];
 
-  const [rows, baselines] = db.transaction(() => {
+  const [rows, baselines, heldUntil] = db.transaction(() => {
     const recentFields = ['authIndex', 'statusCode', 'error'].map((name) => `${field(name)} AS ${name}`);
     const timings = ['outputTokens', 'latencyMs', 'ttftMs'].map((name) => `CASE WHEN ${positive(name)} THEN ${field(name)} END AS ${name}`);
     const recent = db.prepare(`SELECT ${at} AS at, ${dimensions}, ${[...recentFields, ...timings].join(', ')},
@@ -58,6 +80,12 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
       ${cohort} AS cohort, ${stream} AS stream, ${failed} AS failed
       FROM requests WHERE ${where} AND (${atKey}) BETWEEN ? AND ?`)
       .all(recentDays.from, recentDays.to, ...params, recentFromKey, nowKey) as AttemptRow[];
+    if (!held) return [recent, readBaselines(), 0] as const;
+    const baseline = held.get(db, JSON.stringify([clause?.sql, params]), nowMs, readBaselines);
+    return [recent, baseline.groups, baseline.at + HEALTH_BASELINE_HOLD_MS] as const;
+  })();
+
+  function readBaselines(): HealthBaselineInput[] {
     // Stream and group in JS: SQLite GROUP BY would sort every baseline row in a temp B-tree.
     const baselineRows = db.prepare(`SELECT ${dimensions}, ${field('authIndex')} AS authIndex, ${cohort} AS cohort,
       CASE WHEN ${decode} THEN ${field(sampleTokens)} END AS decodeTokens,
@@ -90,11 +118,12 @@ export function queryRateLimitHealth(db: Db, scope: ActivityScope, nowMs = Date.
         group.ttftCount += 1;
       }
     }
-    return [recent, [...groups.values()]] as const;
-  })();
+    return [...groups.values()];
+  }
+
   const attempts = rows.map(({ outputTiming, ...row }) => ({
     ...row, stream: row.stream === 1, failed: row.failed === null ? null : row.failed === 1,
     outputTiming: outputTiming === null ? null : normalizeOutputTiming(JSON.parse(outputTiming)),
   }));
-  return buildRateLimitHealth(nowMs, attempts, baselines);
+  return buildRateLimitHealth(nowMs, attempts, baselines, heldUntil);
 }

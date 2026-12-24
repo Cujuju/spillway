@@ -310,6 +310,7 @@ describe('proxy lifecycle', () => {
   });
 
   it('hard-kills a proxy that ignores the shutdown request and SIGTERM, and never waits forever', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' });
     await proxy.start();
     const child = children[0]!;
     shutdown.mockResolvedValueOnce(false);
@@ -332,6 +333,7 @@ describe('proxy lifecycle', () => {
   });
 
   it('ends a proxy that is not listening yet with SIGTERM instead of waiting out the grace period', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' });
     ping.mockResolvedValue(null);
     const starting = proxy.start();
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
@@ -462,6 +464,7 @@ describe('proxy handoff and adoption', () => {
   });
 
   it('sends SIGTERM to an adopted proxy that refuses the shutdown request', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' });
     const { killPid } = await import('./proxyProcess');
     await proxy.start();
     const pid = proxy.getStatus().pid!;

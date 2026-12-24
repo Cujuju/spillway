@@ -7,7 +7,8 @@
 
 ## Client logs, timing and drift
 
-- Project (`workspace` on a request) comes only from client logs: the folder the conversation started in, resolved by `src/main/projectFolder.ts` at import, while the worktree still exists. T3 Code's worktree records come first (they outlive deleted worktrees), then git, else the folder itself. A proxied request gains it when its log line is matched.
+- Project (`workspace` on a request) comes only from client logs: the folder the conversation started in, resolved by `src/main/projectFolder.ts` at import, while the worktree still exists. The nearest parent with a T3 Code worktree record (these outlive deleted worktrees) or a git repository wins, else the folder itself. A proxied request gains it when its log line is matched.
+- To re-read logs in a migration, rewind their checkpoints with `refill` as `client-log-project-backfilled-v1` does. Deleting checkpoints brings back history the user cleared.
 - Antigravity conversation databases (`src/main/antigravityConversation.ts`): `conversations/<id>.db` beside `brain/`, opened read-only. A step's thinking, timing, tool outcome and model code apply only when its type and input/output/cache-read counts match the transcript; else they stay null. Database-only steps (canceled, interrupted, failed) take the transcript's request identity. agy records no thinking level; effort stays the model-name suffix.
 - Timing aggregates (`aggregatesTiming`, `src/shared/activityCounts.ts`): latency and TTFT totals, trace metrics and drift measure the proxy's span only. Client-log timing (agy step timestamps, canceled steps included) stays on its request row.
 - Drift (Activity → Drift) reads local and shared requests. Canary probes (`src/main/canaryService.ts`) send `X-CPA-Purpose: canary`, which the fork marks `purpose: "canary"` so they stay out of Activity.

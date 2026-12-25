@@ -34,7 +34,7 @@ const tokenReasons: Record<string, string> = {
   ambiguous_usage: 'Token count unavailable: ambiguous usage',
 };
 
-export function requestSpeed(e: DecodeTimingInput): RequestSpeed {
+export function requestSpeed(e: DecodeTimingInput & { outputTiming?: OutputTiming | null }): RequestSpeed {
   const sample = decodeSample(e);
   const timing = e.outputTiming;
   if (sample) return {

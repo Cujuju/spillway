@@ -7,6 +7,7 @@ import { EVAL_ASSERTION_LIMITS, type EvalAnnotation, type EvalAssertion, type Ev
 import { shownText } from '../store';
 import { InfoTip } from './ChartTip';
 import { Seg, SettingRow, Toggle } from './ui';
+import { useViewShown } from './ViewPane';
 import '../styles/archive.css';
 import { appLocale } from '@shared/timeFormat';
 
@@ -28,7 +29,7 @@ const EXPORT_NOTE = 'Exports are unencrypted. Known credential patterns and app 
 
 const blank = (): EvalAnnotation => ({ title: '', notes: '', expectedOutcome: '', assertions: [], context: { repository: '', revision: '', workspace: 'unknown', notes: '' } });
 /** Pinned eval cases. `traceId` is the exchange a new case starts from (New eval case in Traces); `onSourceUsed` drops it once created or canceled. */
-export function EvalCases(props: { active: boolean; traceId?: string; onSourceUsed: () => void; onList: (cases: EvalCaseSummary[] | null) => void }) {
+export function EvalCases(props: { active: boolean; traceId?: string; onSourceUsed: () => void; onList: (cases: EvalCaseSummary[] | null) => void; onPending: (pending: boolean) => void }) {
   const [list, setList] = createSignal<EvalCaseSummary[]>([]);
   const [selected, setSelected] = createSignal<EvalCase>();
   const [draft, setDraft] = createSignal(blank());
@@ -42,8 +43,13 @@ export function EvalCases(props: { active: boolean; traceId?: string; onSourceUs
   const [message, setMessage] = createSignal<string>();
   /** The editor opens for a chosen case or after New. */
   const [editing, setEditing] = createSignal(false);
-  let disposed = false, polling = false;
-  const refresh = async () => { const rows = await window.api.evalList(); if (!disposed) { setList(rows); props.onList(rows); } };
+  let disposed = false, polling = false, reads = 0;
+  const refresh = async () => {
+    reads++; props.onPending(true);
+    try { const rows = await window.api.evalList(); if (!disposed) { setList(rows); props.onList(rows); } }
+    catch (e) { if (!disposed) props.onList(null); throw e; }
+    finally { reads--; if (!reads && !disposed) props.onPending(false); }
+  };
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError(undefined); setMessage(undefined);
     try { await fn(); } catch (e) { if (!disposed) setError(String(e)); } finally { if (!disposed) setBusy(false); }
@@ -87,10 +93,10 @@ export function EvalCases(props: { active: boolean; traceId?: string; onSourceUs
     onCleanup(() => clearInterval(timer));
   });
   onCleanup(() => { disposed = true; void forget().catch((e) => console.error('Eval preview cleanup failed', e)); });
+  createEffect(on(() => props.active, (active) => { if (active) void run(refresh); }));
   // Unencrypted previews, body opt-ins and running replays never outlive a visit; the draft does.
-  createEffect(on(() => props.active, (active, before) => {
-    if (active) void run(refresh).then(() => { if (error()) props.onList(null); });
-    else if (before) { setBodies(false); setExportBodies(false); void forget().then(refresh).catch((e) => console.error('Eval preview cleanup failed', e)); }
+  createEffect(on(useViewShown(), (shown, before) => {
+    if (before && !shown) { setBodies(false); setExportBodies(false); void forget().then(refresh).catch((e) => console.error('Eval preview cleanup failed', e)); }
   }));
   createEffect(on(() => props.traceId, (traceId) => { if (traceId) void run(async () => { await reset(); setEditing(true); }); }));
   const field = (key: 'title' | 'notes' | 'expectedOutcome', value: string) => setDraft((d) => ({ ...d, [key]: value }));

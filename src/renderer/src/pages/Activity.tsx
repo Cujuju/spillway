@@ -138,7 +138,7 @@ export function Activity() {
   const traceWindow = createMemo(() => ({ range: traceRange(), custom: traceCustom() }));
   /** The tab counts every session, whatever filters narrow the list; the last count stays while the next loads. */
   const everyTrace = createMemo<TracePage | null | undefined>((previous) => { const r = traceResult(); return r === undefined ? previous : r && r.every; });
-  const [evalCases, setEvalCases] = createSignal<EvalCaseSummary[] | null>();
+  const [evalCases, setEvalCases] = createSignal<EvalCaseSummary[] | null>(), [evalsPending, setEvalsPending] = createSignal(true);
   const [requestsSettled, setRequestsSettled] = createSignal(false);
   /** The exchange a new eval case starts from: New eval case in Traces sets it and opens Evals. */
   const [evalSource, setEvalSource] = createSignal<string>();
@@ -177,16 +177,16 @@ export function Activity() {
       key: () => JSON.stringify([source(), traceRange(), traceRange() === 'custom' ? traceCustom() : null, history()?.state]),
       pending: tracesPending, figure: createFigure(everyTrace, tracesFigure),
     },
-    drift: { key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]), pending: () => drift.pending(), figure: createFigure(() => drift.report() ?? (drift.error() === null ? undefined : null), driftFigure) },
-    evals: { key: () => history()?.state ?? '', pending: () => evalCases() === undefined, figure: createFigure(evalCases, evalsFigure) },
+    drift: { key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]), pending: () => drift.pending(), figure: createFigure(drift.outcome, driftFigure) },
+    evals: { key: () => history()?.state ?? '', pending: evalsPending, figure: createFigure(evalCases, evalsFigure) },
     thinking: { key: () => JSON.stringify([{ ...scope(), efforts: null }, overviewRangeKey()]), pending: () => thinking.pending(), figure: createFigure(() => thinking.report(), thinkingFigure) },
     plans: {
       key: () => JSON.stringify([snapshot()?.credentials.length ?? 0, settings().activity.planPrices, settings().activity.planAccountAliases]),
-      pending: () => plans.report() === undefined || plans.remotePending(),
+      pending: plans.pending,
       figure: createFigure(() => plans.report(), plansFigure),
     },
     requests: { key: () => JSON.stringify([scope(), filter()]), pending: () => !days.loaded() || !requestsSettled() },
-    totals: { key: () => JSON.stringify([scope(), period()]), pending: () => totals() === undefined },
+    totals: { key: () => JSON.stringify([scope(), period()]), pending: totals.pending },
     overview: { key: () => JSON.stringify([scope(), overviewRangeKey()]), pending: () => compare.pending() },
   });
   let status: HTMLSpanElement | undefined;
@@ -234,13 +234,13 @@ export function Activity() {
     overview: () => <ActivityOverview buckets={overview.buckets()} scope={overview.scope()} account={accountName} span={overview.span()} compare={compare.report()} placing={view() === 'overview' ? placing() : null} onPlacingEnd={() => setPlacing(null)} />,
     plans: () => <PlansView report={plans.report()} remotePending={plans.remotePending()} onRetry={plans.retry} />,
     waste: () => <WasteView report={waste.report()} retentionDays={settings().activity.retentionDays} />,
-    totals: () => <ActivityTotals totals={totals() ?? []} account={accountName} scope={totalsScope()} period={totalsPeriod()} />,
+    totals: () => <ActivityTotals totals={totals.report() ?? []} account={accountName} scope={totalsScope()} period={totalsPeriod()} />,
     requests: () => <ActivityRequests active={panes.live('requests')} onSettled={setRequestsSettled} account={accountName} scope={requestScope()} filter={requestFilter()} days={days}
       customizing={customizing() && view() === 'requests'} onCustomized={() => setCustomizing(false)} />,
     traces: () => <SessionTraces active={panes.live('traces')} account={accountName} source={traceView.source()} filters={traceView.filters()} onFilters={filterTraces} onResult={setTraceResult} onPending={setTracesPending} onEval={startEval} window={traceView.window()} />,
     drift: () => <DriftView active={panes.live('drift')} report={drift} scope={driftView.scope()} from={driftView.from()} to={driftView.to()} account={accountName} />,
     thinking: () => <ThinkingView report={thinking.report()} query={thinkingQuery()} placing={view() === 'thinking' ? placingThinking() : null} onPlacingEnd={() => setPlacingThinking(null)} />,
-    evals: () => <EvalCases active={panes.live('evals')} traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} onList={setEvalCases} />,
+    evals: () => <EvalCases active={panes.live('evals')} traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} onList={setEvalCases} onPending={setEvalsPending} />,
   };
 
   return (

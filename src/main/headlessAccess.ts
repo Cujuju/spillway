@@ -1,10 +1,39 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isEncryptedUrl } from '@shared/remoteInstances';
-import { LOGIN_CODE_TTL_MINUTES, webLoginUrl } from '@shared/webAccess';
+import { LOGIN_CODE_TTL_MINUTES, pairingCodeText, webLoginUrl, type PairingRequest } from '@shared/webAccess';
 import { appPaths } from './paths';
 import { writeFileAtomic } from './settingsStore';
 import { webAddresses, type WebEndpoint } from './webAddresses';
 import { issueLoginCode } from './webLoginCodes';
+
+const PRIVATE_FILE_MODE = 0o600;
+const LINK_CODE_WAIT_MS = 5 * 60_000;
+const LINK_CODE_POLL_MS = 500;
+
+/** Hands the code on show to `--link-code`, which runs beside the daemon. */
+export function savePairing(request: PairingRequest | null): void {
+  if (request) writeFileAtomic(appPaths.webPairingFile, JSON.stringify(request), { mode: PRIVATE_FILE_MODE });
+  else rmSync(appPaths.webPairingFile, { force: true });
+}
+
+function savedPairing(): PairingRequest | null {
+  try {
+    const request = JSON.parse(readFileSync(appPaths.webPairingFile, 'utf8')) as PairingRequest;
+    return request.expiresAt > Date.now() ? request : null;
+  } catch { return null; }
+}
+
+/** `--link-code`: waits for a computer to ask, then gives the code to type there. */
+export async function linkCodeText(waitMs = LINK_CODE_WAIT_MS): Promise<string> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const request = savedPairing();
+    if (request) return `Code for "${request.name}": ${pairingCodeText(request.code)}\nEnter it only on a computer you are using.`;
+    if (Date.now() >= until) throw new Error('No computer asked to link');
+    await delay(LINK_CODE_POLL_MS);
+  }
+}
 
 /** Records where the daemon listens, since its flags and port aren't visible to the CLI. */
 export function saveWebEndpoint(endpoint: WebEndpoint): void {

@@ -157,6 +157,14 @@ export interface DesktopApi {
   linkInstance(link: string): Promise<RemoteLinkResult>;
   /** Links the linked Spillways to each other: all of them, or only `id` with the rest. Returns what failed. */
   introduceInstances(id: string | null): Promise<string[]>;
+  /** Has a found Spillway (NearbySpillway.id) show a code to type here. */
+  askNearby(id: string): Promise<void>;
+  /** Links the Spillway asked last, once `code` is the one it shows, as linkInstance does. */
+  linkNearby(code: string): Promise<RemoteLinkResult>;
+  /** Takes the code off the other computer's screen again. */
+  cancelNearby(): Promise<void>;
+  /** Refuses the computer asking to link to this one (RemoteInstancesState.pairing). */
+  dismissPairing(): Promise<void>;
   /** Asks the local network for other Spillways right away. */
   searchNearby(): Promise<void>;
   /** Whether Windows Firewall lets other computers reach this one; null when there is nothing to check. */

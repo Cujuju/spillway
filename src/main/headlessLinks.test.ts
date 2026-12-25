@@ -7,6 +7,7 @@ import type { RemoteInstancesState } from '@shared/remoteInstances';
 import { webLoginUrl, type WebInvite } from '@shared/webAccess';
 import { createHeadlessLinks } from './headlessLinks';
 import type { Handlers } from './ipcHandlers';
+import { readPin } from './pinnedFetch';
 import type { StoredRemoteInstance } from './settingsStore';
 import type { StoredWebLink } from './webLinks';
 import { issueLoginCode, redeemLoginCode } from './webLoginCodes';
@@ -43,6 +44,7 @@ async function startHeadless(name: string, { linksOthers = true, id = `id-${name
       return fetch(target, init);
     }, machineName: () => name, instanceId: () => id,
     self: { name, invite: () => invite('link'), accept: null },
+    readPin, searchNearby: () => undefined, dismissPairing: () => undefined,
   });
   const unavailable = () => { throw new Error('not available'); };
   const handlers = {
@@ -51,7 +53,7 @@ async function startHeadless(name: string, { linksOthers = true, id = `id-${name
     webAccess: () => ({ addresses: [], token: `token-${name}`, links: [], error: null }),
     rotateWebToken: () => ({ addresses: [], token: `token-${name}`, links: [], error: null }),
     webInvite: (forLink?: boolean) => invite(forLink ? 'link' : 'any'),
-    remoteInstances: () => ({ activeId: null, instances: [], nearby: [], nearbyError: null }),
+    remoteInstances: () => ({ activeId: null, instances: [], nearby: [], nearbyError: null, pairing: null }),
     linkInstance: unavailable, selectRemoteInstance: unavailable, saveRemoteInstance: unavailable,
     acceptInvite: (received: WebInvite) => { invited.push(received); return links.accept(received, { introduced: true }).then(() => undefined); },
   } as unknown as Handlers;

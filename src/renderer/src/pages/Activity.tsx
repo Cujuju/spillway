@@ -133,7 +133,7 @@ export function Activity() {
   const driftTo = createMemo(() => dayText(driftSpan().to));
   const [traceFilters, setTraceFilters] = createSignal<TraceFilters>(DEFAULT_TRACE_FILTERS);
   const filterTraces = (patch: Partial<TraceFilters>) => setTraceFilters((f) => ({ ...f, ...patch }));
-  const [traceResult, setTraceResult] = createSignal<TraceResult | null>();
+  const [traceResult, setTraceResult] = createSignal<TraceResult | null>(), [tracesPending, setTracesPending] = createSignal(true);
   const traceLimit = () => { const c = traceResult()?.page.coverage; return c?.limited ? c.limit : undefined; };
   const traceWindow = createMemo(() => ({ range: traceRange(), custom: traceCustom() }));
   /** The tab counts every session, whatever filters narrow the list; the last count stays while the next loads. */
@@ -175,7 +175,7 @@ export function Activity() {
     waste: { key: () => JSON.stringify([scope(), overviewRangeKey()]), pending: () => waste.pending(), figure: createFigure(() => waste.report(), wasteFigure) },
     traces: {
       key: () => JSON.stringify([source(), traceRange(), traceRange() === 'custom' ? traceCustom() : null, history()?.state]),
-      pending: () => traceResult() === undefined, figure: createFigure(everyTrace, tracesFigure),
+      pending: tracesPending, figure: createFigure(everyTrace, tracesFigure),
     },
     drift: { key: () => JSON.stringify([scope(), driftFrom(), driftTo(), history()?.state]), pending: () => drift.pending(), figure: createFigure(() => drift.report() ?? (drift.error() === null ? undefined : null), driftFigure) },
     evals: { key: () => history()?.state ?? '', pending: () => evalCases() === undefined, figure: createFigure(evalCases, evalsFigure) },
@@ -237,7 +237,7 @@ export function Activity() {
     totals: () => <ActivityTotals totals={totals() ?? []} account={accountName} scope={totalsScope()} period={totalsPeriod()} />,
     requests: () => <ActivityRequests active={panes.live('requests')} onSettled={setRequestsSettled} account={accountName} scope={requestScope()} filter={requestFilter()} days={days}
       customizing={customizing() && view() === 'requests'} onCustomized={() => setCustomizing(false)} />,
-    traces: () => <SessionTraces active={panes.live('traces')} account={accountName} source={traceView.source()} filters={traceView.filters()} onFilters={filterTraces} onResult={setTraceResult} onEval={startEval} window={traceView.window()} />,
+    traces: () => <SessionTraces active={panes.live('traces')} account={accountName} source={traceView.source()} filters={traceView.filters()} onFilters={filterTraces} onResult={setTraceResult} onPending={setTracesPending} onEval={startEval} window={traceView.window()} />,
     drift: () => <DriftView active={panes.live('drift')} report={drift} scope={driftView.scope()} from={driftView.from()} to={driftView.to()} account={accountName} />,
     thinking: () => <ThinkingView report={thinking.report()} query={thinkingQuery()} placing={view() === 'thinking' ? placingThinking() : null} onPlacingEnd={() => setPlacingThinking(null)} />,
     evals: () => <EvalCases active={panes.live('evals')} traceId={evalSource()} onSourceUsed={() => setEvalSource(undefined)} onList={setEvalCases} />,

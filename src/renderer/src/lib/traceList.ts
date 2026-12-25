@@ -13,8 +13,10 @@ export interface TraceListInputs {
   active: Accessor<boolean>;
   query: Accessor<TraceQuery>;
   window: Accessor<TraceWindow>;
-  /** The first page of each query with its count: undefined while either loads, null on failure. */
+  /** The first page with its count, kept while it reloads: undefined until a new query's lands, null on failure. */
   onResult: (result: TraceResult | null | undefined) => void;
+  /** Whether a first page or its count is loading, reloads included. */
+  onPending: (pending: boolean) => void;
 }
 
 const narrowed = (q: TraceQuery) => !!(q.text || q.nodeId || q.parentSessionId);
@@ -31,17 +33,20 @@ export function createTraceList(inputs: TraceListInputs) {
   const [inspected, setInspected] = createSignal<string>();
   let listGeneration = 0, resultGeneration = 0, attemptGeneration = 0, reloadGeneration = 0, loadedVersion = 0;
 
+  const begin = () => { resultGeneration++; inputs.onPending(true); };
+  const finish = (result: TraceResult | null) => { inputs.onResult(result); inputs.onPending(false); };
   /** The count uses the page's own bounds, so both describe one time frame. */
   const report = async (q: TraceQuery, page: TracePage) => {
-    const gen = ++resultGeneration;
+    const gen = resultGeneration;
     const { source, from, to } = page.coverage;
     const every = narrowed(q)
       ? await window.api.traceQuery({ source, from, to }).catch((err: unknown) => { console.error('[activity] trace count failed:', err); return null; })
       : page;
-    if (gen === resultGeneration) inputs.onResult({ page, every });
+    if (gen === resultGeneration) finish({ page, every });
   };
   const load = async (q: TraceQuery, frame: TraceWindow, before?: string): Promise<TracePage | undefined> => {
-    const gen = ++listGeneration; setBusy(true); setError(null); loadedVersion = untrack(liveActivityVersion);
+    const gen = ++listGeneration; setBusy(true); setError(null);
+    if (!before) { loadedVersion = untrack(liveActivityVersion); begin(); }
     try {
       const page = await window.api.traceQuery({ ...traceViewQuery(q, frame, before ? coverage() : undefined), before });
       if (gen !== listGeneration) return undefined;
@@ -49,7 +54,7 @@ export function createTraceList(inputs: TraceListInputs) {
       if (!before) void report(q, page);
       return page;
     } catch (e) {
-      if (gen === listGeneration) { setError(String(e)); if (!before) { resultGeneration++; inputs.onResult(null); } }
+      if (gen === listGeneration) { setError(String(e)); if (!before) finish(null); }
       return undefined;
     } finally { if (gen === listGeneration) setBusy(false); }
   };
@@ -71,7 +76,7 @@ export function createTraceList(inputs: TraceListInputs) {
   createEffect(() => {
     const q = query(), frame = inputs.window();
     // Invalidate pending replies immediately, including during the search debounce.
-    listGeneration++; resultGeneration++; open(undefined);
+    listGeneration++; begin(); open(undefined);
     setNodes([]); setNext(null); setCoverage(undefined); setBusy(true); inputs.onResult(undefined);
     const typing = typedIn(q) !== typed;
     typed = typedIn(q);

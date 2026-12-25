@@ -28,13 +28,13 @@ export function SessionTraces(props: {
   account: (id: string | null) => string; source: TraceSource; window: TraceWindow;
   filters: TraceFilters; onFilters: (patch: Partial<TraceFilters>) => void;
   /** The first page of each query with its count; the page shows its row cap and count. */
-  onResult: TraceListInputs['onResult'];
+  onResult: TraceListInputs['onResult']; onPending: TraceListInputs['onPending'];
   /** Starts an eval case from an exchange. */
   onEval: (traceId: string) => void;
 }) {
   const query = createMemo<TraceQuery>(() => ({ ...props.filters, source: props.source }));
   const [layout, setLayout] = persistedSignal<ExchangeLayout>('activity.exchangeLayout', 'panel', EXCHANGE_LAYOUTS);
-  const list = createTraceList({ active: () => props.active, query, window: () => props.window, onResult: (r) => props.onResult(r) });
+  const list = createTraceList({ active: () => props.active, query, window: () => props.window, onResult: (r) => props.onResult(r), onPending: (p) => props.onPending(p) });
   const { selected, attempts, inspected, setInspected, coverage } = list;
   const [picked, setPicked] = createSignal<string[]>([]), [bundle, setBundle] = createSignal<string[]>();
   const [exporting, setExporting] = createSignal<{ selection: Pick<ArchiveExportOptions, 'query' | 'ids'>; subject: string }>();

@@ -9,7 +9,7 @@ vi.mock('../store', () => ({ liveActivityVersion: () => version() }));
 const { createTraceList, QUERY_DEBOUNCE_MS } = await import('./traceList');
 
 const node = (id: string, attempts = 1) => ({ id, metrics: { attempts } }) as TraceNode;
-interface Read { q: TraceQuery; answer: (nodes: TraceNode[]) => Promise<void>; fail: () => Promise<void> }
+interface Read { q: TraceQuery; answer: (nodes: TraceNode[], next?: string) => Promise<void>; fail: () => Promise<void> }
 let reads: Read[], attemptReads: string[], reset: () => void;
 const flush = async () => { await vi.advanceTimersByTimeAsync(0); };
 
@@ -21,7 +21,7 @@ beforeEach(() => {
       const coverage = { from: q.from!, to: q.to!, source: q.source!, scanned: 1, limit: 5, limited: false, rejected: 0 };
       reads.push({
         q,
-        answer: (nodes) => { resolve({ nodes, total: nodes.length, more: false, next: null, coverage }); return flush(); },
+        answer: (nodes, next) => { resolve({ nodes, total: nodes.length, more: !!next, next: next ?? null, coverage }); return flush(); },
         fail: () => { reject(new Error('gone')); return flush(); },
       });
     }),
@@ -40,9 +40,9 @@ function setup(first: TraceQuery) {
     const [active, setActive] = createSignal(true);
     const [query, setQuery] = createSignal(first);
     const [window, setWindow] = createSignal(frame('7d'));
-    const results: (TraceResult | null | undefined)[] = [];
-    const list = createTraceList({ active, query, window, onResult: (r) => results.push(r) });
-    return { list, results, setActive, setQuery, setWindow, dispose };
+    const results: (TraceResult | null | undefined)[] = [], pending: boolean[] = [];
+    const list = createTraceList({ active, query, window, onResult: (r) => results.push(r), onPending: (p) => pending.push(p) });
+    return { list, results, pending, setActive, setQuery, setWindow, dispose };
   });
 }
 const span = (q: TraceQuery) => [q.from, q.to];
@@ -97,6 +97,49 @@ it('stays pending until a narrowed list has one count of the same time frame', a
   expect(span(reads[3]!.q)).toEqual(span(reads[2]!.q));
   await reads[3]!.fail();
   expect(t.results.at(-1)).toMatchObject({ page: { total: 1 }, every: null });
+  t.dispose();
+});
+
+it('is pending through a reload and its count, keeping the last result meanwhile', async () => {
+  const t = setup({ source: 'all', text: 'x' });
+  await reads[0]!.answer([node('session:a')]);
+  await reads[1]!.answer([node('session:a')]);
+  expect(t.pending.at(-1)).toBe(false);
+  const before = t.results.length;
+  t.setActive(false); setVersion((v) => v + 1); t.setActive(true);
+  expect(t.pending.at(-1)).toBe(true);
+  await reads[2]!.answer([node('session:a')]);
+  expect([t.pending.at(-1), t.results.length]).toEqual([true, before]);
+  await reads[3]!.answer([node('session:a'), node('session:b')]);
+  expect([t.pending.at(-1), t.results.length, t.results.at(-1)?.every?.total]).toEqual([false, before + 1, 2]);
+
+  reset();
+  expect(t.pending.at(-1)).toBe(true);
+  await reads[4]!.fail();
+  expect([t.pending.at(-1), t.results.at(-1)]).toEqual([false, null]);
+  t.dispose();
+});
+
+it('still catches up on reopening after Load more, which reads the old time frame', async () => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a')], 'cursor');
+  setVersion((v) => v + 1);
+  t.list.loadMore();
+  await reads[1]!.answer([node('session:b')]);
+  t.setActive(false); t.setActive(true);
+  expect([reads.length, reads[2]?.q.before]).toEqual([3, undefined]);
+  t.dispose();
+});
+
+it('ignores a count that a reload overtook', async () => {
+  const t = setup({ source: 'all', text: 'x' });
+  await reads[0]!.answer([node('session:a')]);
+  reset();
+  await reads[1]!.answer([node('session:a')]);
+  expect([t.pending.at(-1), t.results.at(-1)]).toEqual([true, undefined]);
+  await reads[2]!.answer([node('session:a')]);
+  await reads[3]!.answer([node('session:a'), node('session:b')]);
+  expect([t.pending.at(-1), t.results.at(-1)?.every?.total]).toEqual([false, 2]);
   t.dispose();
 });
 

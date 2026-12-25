@@ -75,6 +75,8 @@ export function createTraceList(inputs: TraceListInputs) {
   };
 
   let typed = untrack(() => typedIn(query()));
+  /** A typed search is about to read the list. */
+  let settling = false;
   createEffect(() => {
     const q = query(), frame = inputs.window();
     // Invalidate pending replies immediately, including during the search debounce.
@@ -82,8 +84,9 @@ export function createTraceList(inputs: TraceListInputs) {
     setNodes([]); setNext(null); setCoverage(undefined); setBusy(true); inputs.onResult(undefined);
     const typing = typedIn(q) !== typed;
     typed = typedIn(q);
+    settling = typing;
     if (!typing) { void load(q, frame); return; }
-    const timer = setTimeout(() => void load(q, frame), QUERY_DEBOUNCE_MS);
+    const timer = setTimeout(() => { settling = false; void load(q, frame); }, QUERY_DEBOUNCE_MS);
     onCleanup(() => clearTimeout(timer));
   });
 
@@ -94,6 +97,7 @@ export function createTraceList(inputs: TraceListInputs) {
   };
   /** Loads the list again, then the open branch from the same time frame, so their counts agree. */
   const reload = async () => {
+    if (settling) return;
     const gen = ++reloadGeneration, q = query();
     const page = await load(q, inputs.window());
     const id = selected()?.id;

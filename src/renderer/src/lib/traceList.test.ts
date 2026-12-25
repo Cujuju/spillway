@@ -165,6 +165,22 @@ it('reads once when reopening finds a search still settling', async () => {
   t.dispose();
 });
 
+it.each(['reopening', 'a reset'])('leaves a settling search to read once after %s with new activity', async (cause) => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a')]);
+  t.setQuery({ source: 'all', text: 'x' });
+  setVersion((v) => v + 1);
+  if (cause === 'a reset') reset(); else { t.setActive(false); t.setActive(true); }
+  expect(reads.length).toBe(1);
+  await vi.advanceTimersByTimeAsync(QUERY_DEBOUNCE_MS);
+  await reads[1]!.answer([node('session:a')]);
+  await reads[2]!.answer([node('session:a')]);
+  expect([reads.length, t.pending.at(-1)]).toEqual([3, false]);
+  reset();
+  expect(reads.length).toBe(4);
+  t.dispose();
+});
+
 it('tries a failed list or count again on reopening', async () => {
   const t = setup({ source: 'all', text: 'x' });
   await reads[0]!.fail();

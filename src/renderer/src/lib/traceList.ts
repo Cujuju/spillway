@@ -31,10 +31,12 @@ export function createTraceList(inputs: TraceListInputs) {
   const [attempts, setAttempts] = createSignal<TraceAttempt[]>([]), [attemptNext, setAttemptNext] = createSignal<string | null>(null);
   const [attemptBusy, setAttemptBusy] = createSignal(false), [attemptError, setAttemptError] = createSignal<string | null>(null);
   const [inspected, setInspected] = createSignal<string>();
-  let listGeneration = 0, resultGeneration = 0, attemptGeneration = 0, reloadGeneration = 0, loadedVersion = 0;
+  let listGeneration = 0, resultGeneration = 0, attemptGeneration = 0, reloadGeneration = 0;
+  /** The activity version the first page was last read at; undefined after a failure, so reopening tries again. */
+  let loadedVersion: number | undefined;
 
-  const begin = () => { resultGeneration++; inputs.onPending(true); };
-  const finish = (result: TraceResult | null) => { inputs.onResult(result); inputs.onPending(false); };
+  const begin = () => { resultGeneration++; loadedVersion = untrack(liveActivityVersion); inputs.onPending(true); };
+  const finish = (result: TraceResult | null) => { if (!result?.every) loadedVersion = undefined; inputs.onResult(result); inputs.onPending(false); };
   /** The count uses the page's own bounds, so both describe one time frame. */
   const report = async (q: TraceQuery, page: TracePage) => {
     const gen = resultGeneration;
@@ -46,7 +48,7 @@ export function createTraceList(inputs: TraceListInputs) {
   };
   const load = async (q: TraceQuery, frame: TraceWindow, before?: string): Promise<TracePage | undefined> => {
     const gen = ++listGeneration; setBusy(true); setError(null);
-    if (!before) { loadedVersion = untrack(liveActivityVersion); begin(); }
+    if (!before) begin();
     try {
       const page = await window.api.traceQuery({ ...traceViewQuery(q, frame, before ? coverage() : undefined), before });
       if (gen !== listGeneration) return undefined;
@@ -105,7 +107,7 @@ export function createTraceList(inputs: TraceListInputs) {
   };
   onCleanup(window.api.onActivityReset(() => untrack(() => { if (active()) void reload(); })));
   createEffect(on(active, (now) => {
-    if (now && !busy() && loadedVersion !== liveActivityVersion()) void reload();
+    if (now && loadedVersion !== liveActivityVersion()) void reload();
   }, { defer: true }));
   onCleanup(() => { listGeneration++; resultGeneration++; attemptGeneration++; reloadGeneration++; });
 

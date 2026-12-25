@@ -131,6 +131,52 @@ it('still catches up on reopening after Load more, which reads the old time fram
   t.dispose();
 });
 
+it.each(['old page first', 'new page first'])('catches up on reopening while Load more runs: %s', async (order) => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a')], 'cursor');
+  t.list.loadMore();
+  t.setActive(false); setVersion((v) => v + 1); t.setActive(true);
+  expect([reads.length, reads[2]?.q.before]).toEqual([3, undefined]);
+  const old = () => reads[1]!.answer([node('session:old')]), fresh = () => reads[2]!.answer([node('session:new')]);
+  if (order === 'old page first') { await old(); await fresh(); } else { await fresh(); await old(); }
+  expect([t.list.nodes().map((n) => n.id), t.list.busy(), t.pending.at(-1)]).toEqual([['session:new'], false, false]);
+  t.dispose();
+});
+
+it('replaces a first page that started before the newest activity, and only that one', async () => {
+  const t = setup({ source: 'all' });
+  t.setActive(false); t.setActive(true);
+  expect(reads.length).toBe(1);
+  t.setActive(false); setVersion((v) => v + 1); t.setActive(true);
+  expect(reads.length).toBe(2);
+  await reads[1]!.answer([node('session:new')]);
+  await reads[0]!.answer([]);
+  expect(t.list.nodes().map((n) => n.id)).toEqual(['session:new']);
+  t.dispose();
+});
+
+it('reads once when reopening finds a search still settling', async () => {
+  const t = setup({ source: 'all' });
+  await reads[0]!.answer([node('session:a')]);
+  t.setActive(false); setVersion((v) => v + 1);
+  t.setQuery({ source: 'all', text: 'x' }); t.setActive(true);
+  await vi.advanceTimersByTimeAsync(QUERY_DEBOUNCE_MS);
+  expect(reads.slice(1).map((r) => r.q.text)).toEqual(['x']);
+  t.dispose();
+});
+
+it('tries a failed list or count again on reopening', async () => {
+  const t = setup({ source: 'all', text: 'x' });
+  await reads[0]!.fail();
+  t.setActive(false); t.setActive(true);
+  expect(reads.length).toBe(2);
+  await reads[1]!.answer([node('session:a')]);
+  await reads[2]!.fail();
+  t.setActive(false); t.setActive(true);
+  expect(reads.length).toBe(4);
+  t.dispose();
+});
+
 it('ignores a count that a reload overtook', async () => {
   const t = setup({ source: 'all', text: 'x' });
   await reads[0]!.answer([node('session:a')]);

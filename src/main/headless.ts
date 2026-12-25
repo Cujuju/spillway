@@ -207,7 +207,7 @@ async function main(): Promise<void> {
   core.startProxyIfConfigured();
   links.start();
   console.log(`[headless] listening on http://${bound.host}:${bound.port}`);
-  if (runtime.hasCliSwitch('discoverable') || process.env.SPILLWAY_DISCOVERABLE === '1') await openLan();
+  if (!runtime.hasCliSwitch('no-discoverable') && process.env.SPILLWAY_DISCOVERABLE?.trim() !== '0') await openLan();
 
   process.once('SIGINT', () => { void shutdown('SIGINT', true); });
   process.once('SIGTERM', () => { void shutdown('SIGTERM', true); });

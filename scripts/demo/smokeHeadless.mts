@@ -15,9 +15,8 @@ const HEADLESS_ENTRY = path.join(ROOT, 'out', 'headless', 'index.js');
 const STARTUP_TIMEOUT_MS = 20_000;
 const SCRATCH_RM_RETRIES = 10;
 const SCRATCH_RM_RETRY_DELAY_MS = 100;
-/** Linux is what headless ships for; elsewhere listening on every interface can raise a firewall prompt, so it takes the flag. */
-const LAN_FLAG = '--discoverable';
-const CHECK_LAN = process.platform === 'linux' || process.argv.includes(LAN_FLAG);
+/** The daemon's default. Outside Linux, listening on every interface can raise a firewall prompt, so checking it takes this flag. */
+const CHECK_LAN = process.platform === 'linux' || process.argv.includes('--discoverable');
 
 /** The local network listener speaks TLS 1.3 with the certificate the daemon announced, and asks for credentials. */
 function checkLan(port: number, pin: string): Promise<void> {
@@ -61,7 +60,7 @@ async function run(): Promise<void> {
       `--user-data-dir=${profile}`,
       `--proxy-endpoint=${proxy.endpoint}`,
       '--port=0',
-      ...(CHECK_LAN ? [LAN_FLAG] : []),
+      ...(CHECK_LAN ? [] : ['--no-discoverable']),
     ], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
 
     const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));

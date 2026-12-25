@@ -34,7 +34,7 @@ export async function loginUrlText(configured: WebEndpoint): Promise<string> {
   }
   if (addresses.some(({ url }) => !isEncryptedUrl(url))) {
     lines.push('', "Addresses starting with http:// on the local network aren't encrypted. They open in a browser, but another Spillway",
-      'won\'t link to them. To link over the local network, set SPILLWAY_DISCOVERABLE=1, restart, then print a new link.');
+      'won\'t link to them. To link over the local network, use an https:// link. If none is listed, remove SPILLWAY_DISCOVERABLE=0 and restart.');
   }
   return lines.join('\n');
 }

@@ -125,7 +125,7 @@ By default Spillway listens on `http://127.0.0.1:47331`.
 
 ### Local network
 
-Set `SPILLWAY_DISCOVERABLE=1` (or pass `--discoverable`) and restart the daemon to let Spillways on the local network find this machine and link to it. It is off by default.
+Spillways on the local network can find this machine and link to it. This is on by default. To turn it off, for example on a server with a public address, set `SPILLWAY_DISCOVERABLE=0` in `~/.config/spillway/headless.env` (or pass `--no-discoverable`) and restart the daemon.
 
 - It opens a second, encrypted listener on every interface, on the port after the web port (47332). The plain HTTP listener stays on `SPILLWAY_WEB_HOST`.
 - It announces the machine's host name on the local network over mDNS. [Security](security.md#exposure) covers what that reveals. Being found grants nothing.

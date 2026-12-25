@@ -108,9 +108,10 @@ dd { max-width: 52ch; color: var(--mist); }
 .many .plate { flex: none; width: min(1040px, 84vw); scroll-snap-align: start; }
 
 #viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: rgb(3 9 34 / .97); overflow: auto; }
-#viewer img { width: auto; max-width: none; min-height: 0; margin: 64px auto 24px; max-height: calc(100dvh - 88px); }
+/* Always larger than on the page: fills the width, or the height (at the screenshots' 1.6 shape) on a tall screen. The rest scrolls. */
+#viewer img { width: max(96vw, (100dvh - 100px) * 1.6); max-width: none; height: auto; margin: 64px auto 24px; }
+#viewer.phone img { width: min(96vw, 480px); }
 #viewer button { position: fixed; top: 12px; right: 16px; padding: 10px 16px; border: 0; background: var(--foam); color: var(--surface); font: 600 15px 'Hanken Grotesk', system-ui, sans-serif; cursor: pointer; }
-@media (max-width: 900px) { #viewer img { max-height: none; height: calc(100dvh - 100px); } }
 
 /* Exit */
 .start { max-width: 1560px; margin: var(--room-gap) auto 0; padding-inline: var(--gutter); }

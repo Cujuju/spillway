@@ -45,6 +45,7 @@ for (const button of all('.plate button')) {
     const { src, alt } = button.querySelector('img')!;
     enlarged.src = src;
     enlarged.alt = alt;
+    viewer.classList.toggle('phone', button.closest('.phone') !== null);
     viewer.showModal();
   });
 }

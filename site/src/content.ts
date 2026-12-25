@@ -80,7 +80,7 @@ export const ROOMS: Room[] = [
   {
     id: 'spend', nav: 'Spend', hang: 'wide',
     title: 'Know what your plans are worth',
-    lede: 'Subscriptions hide their price per token. Spillway measures it.',
+    lede: 'A subscription doesn’t say what its quota would cost at API prices. Spillway estimates it.',
     art: { name: 'strata', title: 'Cost anatomy', text: 'A sample week of spending, laid down in proportion.' },
     features: [
       { name: 'Plans', text: 'What each subscription is worth in API dollars, against what you pay for it.' },
@@ -103,7 +103,7 @@ export const ROOMS: Room[] = [
     features: [
       { name: 'Branches', text: 'Each has its own cost, tokens, latency and attempts, retries and account moves included.' },
       { name: 'Exchanges', text: 'Turn on Record bodies to read and search prompts and replies, step by step.' },
-      { name: 'Evals', text: 'Pin an exchange with the outcome you expect, then replay it through the proxy and check the reply.' },
+      { name: 'Evals', text: 'Pin an exchange with the outcome you expect. Plain-text Chat Completions and Messages calls can be replayed and checked for set phrases.' },
       { name: 'Diagnostic bundles', text: 'Package chosen requests and their logs in one file for a bug report.' },
       { name: 'Agent API', text: 'A read-only local API that tells agents what a set of sessions cost.' },
     ],
@@ -146,17 +146,19 @@ export const ROOMS: Room[] = [
       { name: 'Live Activity', text: 'Quota on the Lock Screen and in the Dynamic Island.' },
       { name: 'Apple Watch', text: 'An app and a watch face complication for each provider.' },
       { name: 'Linked Spillways', text: 'Control every computer’s Spillway from any of them, over Tailscale or your local network.' },
-      { name: 'Headless Linux', text: 'Run it on a server without a desktop and use the full app in a browser.' },
+      { name: 'Any browser', text: 'Turn on remote control on a desktop, then open its Spillway in a browser with a sign-in link.' },
+      { name: 'Headless Linux', text: 'Run it on a server without a desktop, and use it from a browser.' },
     ],
     plates: [{ name: 'phone', caption: 'iPhone: quota by provider' }],
   },
   {
     id: 'data', nav: 'Data', hang: 'right',
     title: 'Your history stays yours',
-    lede: 'Everything is stored on your computer. Prompts and replies are recorded only if you ask.',
+    lede: 'Everything is stored on your computer. Activity records prompts and replies only if you ask.',
     art: { name: 'cipher', title: 'At rest', text: 'A page of text, and the same page as it is stored.' },
     features: [
       { name: 'Encrypted history', text: 'The request database is encrypted on disk.' },
+      { name: 'Failed requests', text: 'The proxy logs these in full, prompts included, so you can see what went wrong. The files stay in its folder.' },
       { name: 'Masked emails', text: 'Hides account names in the window, tray and notifications.' },
       { name: 'Retention', text: 'Keep requests for 35 days by default, up to a year. Recorded text has its own limit and budget.' },
       { name: 'ClickHouse', text: 'Send history to a server you run, and read it back in Activity.' },
@@ -183,7 +185,7 @@ export const ROOMS: Room[] = [
 /** The order matters: each step needs the one before it. */
 export const STEPS: Feature[] = [
   { name: 'Add your accounts', text: 'Providers, then Add account. Sign in through the browser.' },
-  { name: 'Connect your tools', text: 'Proxy, then Apply for Claude Code and Codex. Restart them.' },
+  { name: 'Connect your tools', text: 'Proxy, then Apply for Claude Code and Codex. Restart them, and sign Codex in to an account you added.' },
   { name: 'Work as usual', text: 'Requests spread across your accounts. The Dashboard shows what is left.' },
 ];
 

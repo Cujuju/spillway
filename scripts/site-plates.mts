@@ -30,7 +30,8 @@ const wanted = (name: string) => names.length === 0 || names.includes(name);
 const pngDir = mkdtempSync(join(tmpdir(), 'spillway-plates-'));
 const port = await freePort();
 const app = await launchDemo({ debuggingPort: port, mobile: true });
-const cdp = await Cdp.mainWindow(port);
+const cleanUp = async () => { await app.close(); rmSync(pngDir, { recursive: true, force: true }); };
+const cdp = await Cdp.mainWindow(port).catch(async (error: unknown) => { await cleanUp(); throw error; });
 
 const resize = (size: typeof DESKTOP) => cdp.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: PIXEL_RATIO, mobile: false });
 /** Clicks the element an expression finds, once it exists. */
@@ -97,6 +98,5 @@ try {
   }
 } finally {
   cdp.close();
-  await app.close();
-  rmSync(pngDir, { recursive: true, force: true });
+  await cleanUp();
 }

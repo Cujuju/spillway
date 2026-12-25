@@ -65,6 +65,7 @@
     "@cujuju/solidjs-kv-tooltip": "link:../solidjs-toolkit/packages/kv-tooltip",
     "@cujuju/solidjs-select-flyout": "link:../solidjs-toolkit/packages/select-flyout",
     "@cujuju/solidjs-tiling-window-manager": "link:../solidjs-toolkit/packages/tiling-window-manager",
+    "@noble/curves": "^2.5.2",
     "better-sqlite3-multiple-ciphers": "^13.0.3",
     "yaml": "^2.9.1"
   },

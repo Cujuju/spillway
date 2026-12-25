@@ -19,15 +19,16 @@ async function main(): Promise<void> {
     { ensureWebAccessToken, getSecrets, getSettings, loadSecrets, onSettingsChange, readWebAccessToken, rotateWebAccessToken, saveWebLink, setRemoteInstances },
     { createCoreServices },
     { createRpcHandlers },
-    { loginUrlText, saveWebEndpoint },
+    { linkCodeText, loginUrlText, savePairing, saveWebEndpoint },
     { clearLoginCodes, redeemLoginCode },
     { remoteHandlers, webAccessHandlers, webInstance },
-    { webAddresses },
+    { fromPrivateNetwork, webAddresses },
     { unattendedUi },
     { openWebLan, runWebDiscovery },
     { desktopMachineName },
     { createHeadlessLinks },
-    { pinnedFetch },
+    { pinnedFetch, readPin },
+    { createPairingHost },
   ] = await Promise.all([
     import('@shared/timeFormat'),
     import('./hourCycle'),
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
     import('./mobilePairing'),
     import('./headlessLinks'),
     import('./pinnedFetch'),
+    import('./webPairing'),
   ]);
 
   const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
@@ -51,6 +53,12 @@ async function main(): Promise<void> {
   // Takes no lock: it runs beside the daemon, and must not block one that is starting.
   if (runtime.hasCliSwitch('login-url')) {
     process.stdout.write(`${await loginUrlText({ host, port })}\n`);
+    return;
+  }
+
+  if (runtime.hasCliSwitch('link-code')) {
+    process.stderr.write('On the other computer, open Settings → Instances and select Link beside this one. Waiting…\n');
+    process.stdout.write(`${await linkCodeText()}\n`);
     return;
   }
 
@@ -106,6 +114,7 @@ async function main(): Promise<void> {
         console.error('[headless] could not install update during shutdown:', err);
         return false;
       });
+      pairing.end();
       links.dispose();
       try {
         await Promise.all([server.close(), discovery?.close()]);
@@ -140,7 +149,17 @@ async function main(): Promise<void> {
     machineName: desktopMachineName,
     instanceId: () => getSecrets().webInstanceId,
     self: { name: desktopMachineName(), invite: async () => linkOnlyAccess.webInvite(), accept: null },
+    readPin,
+    searchNearby: () => discovery?.searchAgain(),
+    dismissPairing: () => pairing.end(),
   });
+  const pairing = createPairingHost({
+    pin: () => endpoint.lan?.pin ?? null,
+    invite: async () => linkOnlyAccess.webInvite(),
+    show(request) { links.setPairing(request); savePairing(request); },
+  });
+  // One left behind by a daemon that was killed.
+  savePairing(null);
 
   const handlers = createRpcHandlers({
     ...unattendedUi('in headless mode'),
@@ -163,6 +182,7 @@ async function main(): Promise<void> {
     getAccessToken: () => getSecrets().webAccessToken ?? initialToken,
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
     redeemLoginCode: (code, use) => redeemLoginCode(appPaths.webLoginCodesDir, code, use),
+    pairing: { ...pairing, accepts: fromPrivateNetwork },
     instance: () => webInstance(true, endpoint.lan),
     platform: process.platform,
     hourCycle,
@@ -191,7 +211,10 @@ async function main(): Promise<void> {
       saveWebEndpoint(endpoint);
       console.log(`[headless] listening on the local network, port ${lan.port}, certificate ${lan.pin}`);
       if (quitting) return;
-      discovery = runWebDiscovery({ browse: false, advertise: { ...lan, name: desktopMachineName() } }, (_found, problem) => { lanError = problem; });
+      discovery = runWebDiscovery({ browse: true, advertise: { ...lan, name: desktopMachineName() } }, (found, problem) => {
+        lanError = problem;
+        links.setNearby(found, problem);
+      });
     } catch (err) {
       lanError = err instanceof Error ? err.message : String(err);
       console.error('[headless] local network:', err);

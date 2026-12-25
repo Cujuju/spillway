@@ -211,6 +211,22 @@
 }
 
 
+.pairing-code {
+  font-size: 2.5rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: text;
+}
+
+.pairing-input {
+  width: 100%;
+  height: auto;
+  font-size: 1.5rem;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
 .dialog.qr-dialog {
   --qr-width: 320px;
   --dialog-max-width: calc(var(--qr-width) + 2 * (var(--page-pad) + var(--border-width)));

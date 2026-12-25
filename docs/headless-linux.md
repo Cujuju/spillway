@@ -98,6 +98,8 @@ Print a sign-in link here with `spillway-headless --login-url`, then paste it in
 
 A browser signed in to this machine can show and control every Spillway linked to it.
 
+On the same local network, select **Link** beside the other computer under **On the local network** in this machine's **Settings → Instances**, and type the code it shows. Otherwise:
+
 1. On the other computer, copy a sign-in link: **Settings → Instances** in the desktop app, or `spillway-headless --login-url`.
 2. In this machine's web page, open **Settings → Instances** and paste it into **Link another Spillway**. Every machine in the group is then linked to the others. If one was off, select **Link all** once it is back.
 3. Pick the Spillway to show at the top of the sidebar.
@@ -129,7 +131,7 @@ Spillways on the local network can find this machine and link to it. This is on 
 
 - It opens a second, encrypted listener on every interface, on the port after the web port (47332). The plain HTTP listener stays on `SPILLWAY_WEB_HOST`.
 - It announces the machine's host name on the local network over mDNS. [Security](security.md#exposure) covers what that reveals. Being found grants nothing.
-- To link it, select **Link** beside it in the desktop's **Settings → Instances**, and paste the `https` link that `spillway-headless --login-url` prints. The link carries the certificate's fingerprint.
+- To link it, select **Link** beside it in **Settings → Instances** on the other computer, and type the 8-digit code this machine shows. The code appears on this machine's web page, if you are signed in there, and in the terminal with `spillway-headless --link-code`. It works once, for 2 minutes and 3 tries.
 - A firewall on this machine must allow TCP 47332 and UDP 5353.
 - If it fails to start, the rest keeps running. If only being found stops, Spillway starts it again within a minute. **Settings → Instances** and the log say why.
 

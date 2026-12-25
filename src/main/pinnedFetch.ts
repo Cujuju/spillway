@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { request } from 'node:https';
 import { Readable } from 'node:stream';
 import { connect, type TLSSocket } from 'node:tls';
-import { WEB_PIN } from '@shared/webAccess';
+import { WEB_PIN, webLanId } from '@shared/webAccess';
 
 /** Connecting and the TLS handshake finish well within this on a local network. */
 const CONNECT_TIMEOUT_MS = 10_000;
@@ -10,8 +10,8 @@ const HTTPS_PORT = 443;
 const BODILESS_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 export const PIN_ERROR = 'A different Spillway answers at that address. Link again with a new sign-in link';
 
-/** Connects, and hands the socket over only once the certificate matches: until then nothing is sent, credentials included. */
-function connectPinned(url: URL, pin: string, signal: AbortSignal | null | undefined): Promise<TLSSocket> {
+/** Connects, and hands the socket over only once `accepts` takes the certificate's SHA-256: until then nothing is sent, credentials included. */
+function connectChecked(url: URL, accepts: (pin: string) => boolean, signal: AbortSignal | null | undefined): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     // The pin replaces the certificate authority check; TLS 1.3 still proves the other end holds the certificate's key.
@@ -34,11 +34,20 @@ function connectPinned(url: URL, pin: string, signal: AbortSignal | null | undef
     socket.on('error', fail);
     socket.once('secureConnect', () => {
       const { raw } = socket.getPeerCertificate();
-      if (!raw || createHash('sha256').update(raw).digest('hex') !== pin) return fail(new Error(PIN_ERROR));
+      if (!raw || !accepts(createHash('sha256').update(raw).digest('hex'))) return fail(new Error(PIN_ERROR));
       settle();
       resolve(socket);
     });
   });
+}
+
+/** The pin of whichever Spillway answers at `rawUrl`, if discovery named that certificate `id`. It proves nothing about who that is. */
+export async function readPin(rawUrl: string, id: string, signal?: AbortSignal): Promise<string> {
+  let pin = '';
+  const socket = await connectChecked(new URL(rawUrl), (found) => { pin = found; return webLanId(found) === id; }, signal);
+  socket.on('error', () => undefined);
+  socket.destroy();
+  return pin;
 }
 
 /** `fetch` for a Spillway on the local network, identified by its certificate's SHA-256 (`pin`). Follows no redirects. */
@@ -47,7 +56,7 @@ export async function pinnedFetch(rawUrl: string, init: RequestInit | undefined,
   if (url.protocol !== 'https:' || !WEB_PIN.test(pin)) throw new Error('Invalid local network address');
   if (init?.body != null && typeof init.body !== 'string') throw new TypeError('Only text can be sent');
   const signal = init?.signal;
-  const socket = await connectPinned(url, pin, signal);
+  const socket = await connectChecked(url, (found) => found === pin, signal);
   return new Promise((resolve, reject) => {
     const req = request(url, {
       method: init?.method ?? 'GET',

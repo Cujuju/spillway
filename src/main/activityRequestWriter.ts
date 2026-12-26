@@ -133,12 +133,12 @@ export class ActivityRequestWriter {
         const changes = () => (this.statements.changes.get() as { n: number }).n;
         const before = events.length ? changes() : 0;
         const batch: ImportBatch = { dirty: new Map(), mutations: 0 };
-        const store = ({ refill, ...e }: (typeof events)[number]) => {
-          if (!refill || this.statements.identity.get(identityKey(e))) this.appendRequest(e, batch);
-        };
+        const store = ({ refill: _, ...e }: (typeof events)[number]) => { this.appendRequest(e, batch); };
         // Claude logs a line per content block; storing each would delete and rewrite the same request.
         let held: (typeof events)[number] | undefined;
         for (const e of events) {
+          // A re-read fills in stored requests; it never brings back cleared ones.
+          if (e.refill && !this.statements.identity.get(identityKey(e))) continue;
           const merged = held && mergeClaudeBlocks(held, e);
           if (held && merged && isNewUsage(this.db, held) && isNewUsage(this.db, e)) {
             this.saveSettings(held);

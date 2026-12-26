@@ -96,3 +96,12 @@ it.each([1, 2, 3, 4, 5, 6])('leaves every table as storing each line alone does 
   expect(expected.request_settings).toHaveLength(1);
   expect(tables(merged)).toEqual(expected);
 });
+
+it('writes nothing for a cleared response read again', async () => {
+  const at = new Date().toISOString();
+  const events = await parse([{ type: 'api-request', params: { model: 'claude-opus-5-5', max_tokens: 1000 } }, ...[1, 5].map((output) => ({ type: 'assistant', timestamp: at, sessionId: 's', requestId: 'req',
+    message: { id: 'msg', model: 'claude-opus-5-5', content: [{ type: 'text' }], usage: { input_tokens: 10, output_tokens: output } } }))]);
+  const log = openLog('cleared');
+  expect(log.importBatch('log', 'done', events.map((e) => ({ ...e, refill: true })))).toBe(false);
+  expect(log.db.prepare('SELECT count(*) FROM request_settings').pluck().get()).toBe(0);
+});

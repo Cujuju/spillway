@@ -19,18 +19,21 @@ export async function fetchAuthStatus(): Promise<WebAuthStatus> {
   return res.json() as Promise<WebAuthStatus>;
 }
 
-let checkingSession = false;
-/** The server forgets its sessions when it restarts; loading the page again then asks to sign in. */
-async function reloadIfSignedOut(): Promise<void> {
-  if (checkingSession) return;
-  checkingSession = true;
-  try {
-    const { authenticated } = await fetchAuthStatus();
-    if (!authenticated) return location.reload();
-    checkingSession = false;
-  } catch {
-    setTimeout(() => { checkingSession = false; void reloadIfSignedOut(); }, SESSION_CHECK_MS);
-  }
+let checkingSession: Promise<void> | undefined;
+/** Resolves once the server confirms it knows this browser. It forgets its sessions when it restarts; loading the page again then asks to sign in. */
+function checkSession(): Promise<void> {
+  return checkingSession ??= (async () => {
+    for (;;) {
+      const status = await fetchAuthStatus().catch(() => null);
+      if (status && !status.authenticated) {
+        location.reload();
+        // The page is going away.
+        return new Promise<void>(() => {});
+      }
+      if (status) return;
+      await new Promise((resolve) => { setTimeout(resolve, SESSION_CHECK_MS); });
+    }
+  })().finally(() => { checkingSession = undefined; });
 }
 
 /** A one-time code comes from a `--login-url` link. */
@@ -80,7 +83,7 @@ async function rpcCall(method: string, args: unknown[], page: string | undefined
   if (!res.ok) {
     // Another tab of this browser switched instances, and this one missed the event.
     if (res.status === HTTP_CONFLICT) location.reload();
-    if (res.status === HTTP_UNAUTHORIZED) void reloadIfSignedOut();
+    if (res.status === HTTP_UNAUTHORIZED) void checkSession();
     throw new Error(body?.error?.message ?? `RPC ${method} failed (${res.status})`);
   }
   return body?.result;
@@ -90,21 +93,27 @@ async function rpcCall(method: string, args: unknown[], page: string | undefined
 export function createWebApi(status: { platform: string; hourCycle: HourCycle; view?: WebPageView }): DesktopApi {
   const { view } = status;
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const events = new EventSource(view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events', { withCredentials: true });
-  // It retries a dropped connection itself, but closes for good when refused.
-  events.onerror = () => { if (events.readyState === EventSource.CLOSED) void reloadIfSignedOut(); };
-  events.onmessage = (event) => {
-    try {
-      const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };
-      if (typeof parsed.channel !== 'string') return;
-      if (parsed.channel === PAGE_RELOAD) return location.reload();
-      const set = listeners.get(parsed.channel);
-      if (!set) return;
-      for (const cb of set) cb(parsed.payload);
-    } catch (err) {
-      console.error('[webApi] invalid SSE payload:', err);
-    }
-  };
+  const eventsUrl = view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events';
+  function connect(): void {
+    const events = new EventSource(eventsUrl, { withCredentials: true });
+    // It retries a dropped connection itself, but closes for good on an error reply, such as a proxy's while the server restarts.
+    events.onerror = () => {
+      if (events.readyState === EventSource.CLOSED) void checkSession().then(() => { setTimeout(connect, SESSION_CHECK_MS); });
+    };
+    events.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };
+        if (typeof parsed.channel !== 'string') return;
+        if (parsed.channel === PAGE_RELOAD) return location.reload();
+        const set = listeners.get(parsed.channel);
+        if (!set) return;
+        for (const cb of set) cb(parsed.payload);
+      } catch (err) {
+        console.error('[webApi] invalid SSE payload:', err);
+      }
+    };
+  }
+  connect();
 
   const api: Record<string, unknown> = {
     platform: status.platform,

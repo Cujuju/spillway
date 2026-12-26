@@ -28,14 +28,14 @@ it('trims omitted credentials and preserves explicit null credentials', async ()
 describe('a server that forgot this browser', () => {
   function openPage(answers: { rpc?: number; status: () => Response | Promise<Response> }) {
     vi.useFakeTimers();
-    let source!: { readyState: number; onerror(): void };
-    vi.stubGlobal('EventSource', class { static CLOSED = 2; readyState = 0; constructor() { source = this as never; } });
+    const sources: { readyState: number; onerror(): void; onmessage(event: { data: string }): void }[] = [];
+    vi.stubGlobal('EventSource', class { static CLOSED = 2; readyState = 0; constructor() { sources.push(this as never); } });
     const reload = vi.fn();
     vi.stubGlobal('location', { reload });
     const fetch = vi.fn(async (url: string) => (url === '/api/auth/status'
       ? answers.status() : Response.json({ error: { message: 'Unauthorized' } }, { status: answers.rpc ?? 401 })));
     vi.stubGlobal('fetch', fetch);
-    return { api: createWebApi({ platform: 'linux', hourCycle: 'h23' }), source, reload, checks: () => fetch.mock.calls.filter(([url]) => url === '/api/auth/status').length };
+    return { api: createWebApi({ platform: 'linux', hourCycle: 'h23' }), source: sources[0]!, sources, reload, checks: () => fetch.mock.calls.filter(([url]) => url === '/api/auth/status').length };
   }
   const signedOut = () => Response.json({ authenticated: false });
 
@@ -57,9 +57,11 @@ describe('a server that forgot this browser', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('waits for a server that is not answering, and stays when still signed in', async () => {
+  it('waits for a server that is not answering, and follows its events again when still signed in', async () => {
     let answer = (): Response | Promise<Response> => Promise.reject(new TypeError('Failed to fetch'));
-    const { source, reload, checks } = openPage({ status: () => answer() });
+    const { api, source, sources, reload, checks } = openPage({ status: () => answer() });
+    const status = vi.fn();
+    api.onProxyStatus(status);
     source.readyState = 2;
     source.onerror();
     await vi.advanceTimersByTimeAsync(0);
@@ -68,9 +70,12 @@ describe('a server that forgot this browser', () => {
     expect([checks(), reload.mock.calls.length]).toEqual([2, 0]);
     answer = () => Response.json({ authenticated: true });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect([checks(), reload.mock.calls.length]).toEqual([3, 0]);
+    expect([checks(), reload.mock.calls.length, sources.length]).toEqual([3, 0, 2]);
+    sources[1]!.onmessage({ data: JSON.stringify({ channel: 'proxy:status-changed', payload: 'running' }) });
+    expect(status).toHaveBeenCalledWith('running');
     answer = signedOut;
-    source.onerror();
+    sources[1]!.readyState = 2;
+    sources[1]!.onerror();
     await vi.advanceTimersByTimeAsync(0);
     expect(reload).toHaveBeenCalledOnce();
   });

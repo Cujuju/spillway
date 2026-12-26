@@ -37,8 +37,8 @@ async function pair() {
   local.clickhouseConfigure(target);
   const source = local.activityOlderBoundaries().sourceId;
   close.push(local);
-  const open = (tablePrefix = target.tablePrefix) => {
-    const history = new ActivityHistory(opts, { config: { ...target, tablePrefix }, local: source });
+  const open = (tablePrefix = target.tablePrefix, pageRows = CLICKHOUSE_BATCH_ROWS) => {
+    const history = new ActivityHistory(opts, { config: { ...target, tablePrefix }, local: source, pageRows });
     close.push(history);
     return history;
   };
@@ -75,6 +75,46 @@ it('resumes shared history across reader restarts and fetches only rows above th
   expect(third.day(day).map(e => e.requestId).sort()).toEqual(['first', 'next']);
 });
 
+it.each([
+  ['newer rows', 9], ['a late row its cursor already passed', 4],
+])('resumes an interrupted first load at its last stored page, with %s since', async (_, added) => {
+  const { fake, open } = await pair();
+  const page = 3, time = (seq: number) => at + seq;
+  const request = (seq: number) => ({ ...row('request', seq, event(String(seq), time(seq))), at: new Date(time(seq)).toISOString() });
+  fake.addRows([1, 2, 3, 5, 6, 7, 8].map(request));
+  // The third page never arrives.
+  const push = fake.requests.push.bind(fake.requests);
+  const cursors = () => fake.requests.filter(r => r.sql.includes('{after:UInt64}')).map(r => new URL(r.url, fake.endpoint).searchParams.get('param_cursor'));
+  fake.requests.push = (r) => { const n = push(r); fake.behavior.disconnect = cursors().length === 3; return n; };
+  const first = open(undefined, page);
+  await expect(first.sync({}, [])).rejects.toThrow('ClickHouse connection failed');
+  expect(cursors()).toEqual(['0', '3', '7']);
+  first.close();
+
+  fake.requests.length = 0;
+  fake.requests.push = push;
+  fake.behavior.disconnect = false;
+  fake.addRows([request(added)]);
+  const second = open(undefined, page);
+  await second.sync({}, []);
+  // Newer rows arrive as a delta. A row missed below the cursor fails the count check, which reloads the source.
+  expect(cursors()).toEqual(added > 8 ? ['7', '0'] : ['7', '0', '3', '6']);
+  expect(second.day(day).map(e => Number(e.requestId)).sort()).toEqual([1, 2, 3, 5, 6, 7, 8, added].sort());
+  expect(second.log.db.prepare('SELECT count(*) FROM history.fills').pluck().get()).toBe(0);
+});
+
+it('retries a large page that never arrives at the smaller size and stays there', async () => {
+  const { fake, open } = await pair();
+  fake.addRows(Array.from({ length: CLICKHOUSE_BATCH_ROWS + 1 }, (_, i) => row('coverage', i + 1, { source: 'proxy' })));
+  const limits = () => fake.requests.filter(r => r.sql.includes('{after:UInt64}')).map(r => Number(new URL(r.url, fake.endpoint).searchParams.get('param_limit')));
+  const push = fake.requests.push.bind(fake.requests);
+  fake.requests.push = (r) => { const n = push(r); fake.behavior.disconnect = limits().at(-1)! > CLICKHOUSE_BATCH_ROWS; return n; };
+  const history = open(undefined, 5 * CLICKHOUSE_BATCH_ROWS);
+  await history.sync({}, []);
+  expect(limits()).toEqual([5 * CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_BATCH_ROWS, CLICKHOUSE_BATCH_ROWS]);
+  expect(history.log.db.prepare('SELECT count(*) FROM facts').pluck().get()).toBe(CLICKHOUSE_BATCH_ROWS + 1);
+});
+
 it('drops a partially loaded source when the source vanishes before restart', async () => {
   const { history, open, fake } = await pair();
   fake.addRows(Array.from({ length: CLICKHOUSE_BATCH_ROWS }, (_, i) => row('request', i + 1, event(String(i)))));
@@ -87,6 +127,15 @@ it('drops a partially loaded source when the source vanishes before restart', as
   const next = open();
   await next.sync({}, []);
   expect(next.log.db.prepare('SELECT count(*) FROM facts').pluck().get()).toBe(0);
+});
+
+it('packs merged requests into full pages, whatever order they arrive in', async () => {
+  const { history, fake } = await pair();
+  fake.addRows(Array.from({ length: 1_000 }, (_, i) => row('request', i + 1, event(String(i)))));
+  await history.sync({}, []);
+  // Descending ids split every page in half.
+  const wasted = history.log.db.prepare("SELECT 1.0 * sum(unused) / sum(pgsize) FROM dbstat('temp') WHERE name='extra_requests'").pluck();
+  expect(wasted.get()).toBeLessThan(0.3);
 });
 
 it('clears cached facts and heads before reading a different table prefix', async () => {

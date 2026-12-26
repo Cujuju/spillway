@@ -6,6 +6,8 @@ export const HOUR_CYCLE_ARG = '--spillway-hour-cycle=';
 export const DEFAULT_TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: 'numeric', second: 'numeric' };
 /** Caps cached Intl formatter instances while easily holding the app's finite option sets. */
 const MAX_FORMATTER_CACHE = 64;
+/** Reading the time zone builds an Intl formatter, which costs far more than formatting a date. */
+const TIME_ZONE_CHECK_MS = 1_000;
 
 const DATE_TIME_OPTION_KEYS: readonly (keyof Intl.DateTimeFormatOptions)[] = [
   'calendar', 'dateStyle', 'day', 'dayPeriod', 'era', 'formatMatcher', 'fractionalSecondDigits',
@@ -24,6 +26,7 @@ let hourCycle: HourCycle = null;
 let baseLocale: string | undefined;
 let locale: string | undefined;
 let cachedTimeZone: string | undefined;
+let timeZoneCheckedAt = -Infinity;
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
@@ -69,8 +72,11 @@ function putCached<V>(cache: Map<string, V>, key: string, value: V): void {
 
 export const appTimeZone = (): string => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** Invalidates cached date formatters when the effective IANA time zone changes. */
+/** Invalidates cached date formatters within a second of the effective IANA time zone changing. */
 function invalidateIfTimeZoneChanged(): void {
+  const checkedAt = performance.now();
+  if (checkedAt - timeZoneCheckedAt < TIME_ZONE_CHECK_MS) return;
+  timeZoneCheckedAt = checkedAt;
   const timeZone = appTimeZone();
   if (cachedTimeZone === undefined) {
     cachedTimeZone = timeZone;

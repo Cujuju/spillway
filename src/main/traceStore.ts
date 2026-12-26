@@ -20,6 +20,8 @@ CREATE INDEX IF NOT EXISTS archive_attempt_session ON archive_attempts (json_ext
 type Raw = { id: string; at: string; origin: 'activity' | 'archive'; event: string; accounting: string | null;
   trace_id: string | null; capture_state: TraceAttempt['captureState'] | null; capture_reason: string | null; path: string | null; identity: string | null };
 const DAY = 86_400_000;
+/** A local-day range that crosses the end of daylight saving time is this much longer than its days. */
+const DST_SHIFT = 3_600_000;
 const TEXT_FIELDS = ['turnKey', 'source', 'sessionId', 'parentSessionId', 'sessionKind', 'model', 'effectiveModel', 'reasoningEffort', 'tier', 'provider', 'client', 'downstreamTransport', 'upstreamTransport', 'transportFallbackReason'];
 function metadata(column: string, origin: 'activity' | 'archive' | 'provenance'): string {
   const archive = origin === 'archive';
@@ -86,7 +88,7 @@ function range(q: TraceRange, now = Date.now()): Required<TraceRange> {
   if (q.from !== undefined && !date(q.from) || q.to !== undefined && !date(q.to)) throw new Error('Invalid trace date range');
   const to = new Date(q.to ?? now).toISOString();
   const from = new Date(q.from ?? Date.parse(to) - 7 * DAY).toISOString();
-  if (from > to || Date.parse(to) - Date.parse(from) > TRACE_MAX_DAYS * DAY) throw new Error(`Trace range must be at most ${TRACE_MAX_DAYS} days`);
+  if (from > to || Date.parse(to) - Date.parse(from) > TRACE_MAX_DAYS * DAY + DST_SHIFT) throw new Error(`Trace range must be at most ${TRACE_MAX_DAYS} days`);
   return { from, to, source: q.source === 'all' ? 'all' : 'proxy' };
 }
 function nodeFilter(nodeId: string | undefined, origin: 'activity' | 'archive'): { sql: string; args: string[] } | null {
@@ -121,7 +123,8 @@ export class TraceStore {
       const id = activity ? REQUEST_IDENTITY : ARCHIVE_IDENTITY;
       const clauses = [`json_extract(${col},'$.at')>=?`, `json_extract(${col},'$.at')<=?`];
       const args: (string | number)[] = [bounds.from, bounds.to];
-      if (activity && bounds.source === 'proxy') clauses.push("coalesce(json_extract(event,'$.source'),'proxy')='proxy'");
+      // Unary + keeps the planner on requests_trace_time: requests_by_source matches nearly every row and then sorts them all.
+      if (activity && bounds.source === 'proxy') clauses.push(`${q.nodeId ? '' : '+'}coalesce(json_extract(event,'$.source'),'proxy')='proxy'`);
       const node = nodeFilter(q.nodeId, origin);
       if (node) { clauses.push(node.sql); args.push(...node.args); }
       if (after) { clauses.push(`(json_extract(${col},'$.at'),${id})<(?,?)`); args.push(...after); }

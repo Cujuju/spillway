@@ -18,6 +18,7 @@ import { BreakdownTable } from './BreakdownTable';
 import { ComboCard } from './ComboCard';
 import { CompareTable } from './CompareTable';
 import { comboName, comboRow } from '../lib/comboSelection';
+import { createZipCoordinates } from '../lib/solarTimes';
 import { ProviderGlyph } from './ui';
 import { TREND_MIN_HEIGHT_PX, TrendChart } from './TrendChart';
 
@@ -140,10 +141,13 @@ export const PANELS: Record<ActivityPanelKind, PanelDef> = {
     note: () => 'Each hour of the day, summed',
     switchesMetric: true,
     minSize: { width: 380, height: 220 },
-    createBody: (spec, data) => (
-      <ActivityRhythm theme={activeTheme()} zipCode={settings().activity.zipCode} rows={data.rows()} span={data.span()} now={data.now()} metric={spec().metric}
-        format={(s) => formatMetric(spec().metric)(s)} tooltip={countRows} />
-    ),
+    createBody: (spec, data) => {
+      const coordinates = createZipCoordinates(() => settings().activity.zipCode);
+      return (
+        <ActivityRhythm theme={activeTheme()} coordinates={coordinates()} rows={data.rows()} span={data.span()} now={data.now()} metric={spec().metric}
+          format={(s) => formatMetric(spec().metric)(s)} tooltip={countRows} />
+      );
+    },
   },
   models: {
     title: () => 'Models',

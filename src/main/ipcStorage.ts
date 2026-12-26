@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { dialog } from 'electron';
-import { COMPACTION_REQUEST_SUFFIX, compactionSpaceWarning, formatGiB, requestCompaction } from './activityCompaction';
+import { COMPACTION_REQUEST_SUFFIX, compactionSpaceWarning, formatSize, requestCompaction } from './activityCompaction';
 import { activityCompactionState } from './activityService';
 import type { StorageDestination } from './activityStorage';
 import { activityStorage, appPaths } from './paths';
@@ -14,8 +14,11 @@ let storageBusy = false;
 let storageDestination: StorageDestination | undefined;
 export const requestedStorageDestination = () => storageDestination;
 
+/** The writer can't stop while it compacts, so a restart would miss its deadline. */
+const busy = () => storageBusy || !!storageDestination || isQuitting() || activityCompactionState().state === 'compacting';
+
 export async function moveActivityStorage(useDefault?: boolean): Promise<void> {
-  if (storageBusy || storageDestination || isQuitting()) return;
+  if (busy()) return;
   storageBusy = true;
   try {
     const storage = activityStorage();
@@ -45,7 +48,7 @@ export async function moveActivityStorage(useDefault?: boolean): Promise<void> {
 }
 
 export async function compactActivityStorage(): Promise<void> {
-  if (storageBusy || storageDestination || isQuitting() || activityCompactionState().state === 'compacting') return;
+  if (busy()) return;
   storageBusy = true;
   try {
     const { compactable, requiredFreeBytes, availableBytes, freeBytes, liveBytes } = await activityCompactionStatus();
@@ -55,7 +58,7 @@ export async function compactActivityStorage(): Promise<void> {
     const confirm: Electron.MessageBoxOptions = {
       type: 'question', buttons: ['Compact and restart', 'Cancel'], defaultId: CANCEL_BUTTON, cancelId: CANCEL_BUTTON,
       title: 'Compact activity data', message: 'Compact activity data and restart Spillway?',
-      detail: `Spillway will reclaim about ${formatGiB(freeBytes)} by copying ${formatGiB(liveBytes)} of activity data.\n\nThe proxy keeps running. Activity waits until the copy finishes, which can take several minutes.`,
+      detail: `Spillway will reclaim about ${formatSize(freeBytes)} by copying ${formatSize(liveBytes)} of activity data.\n\nThe proxy keeps running. Activity waits until the copy finishes, which can take several minutes.`,
     };
     const result = window ? await dialog.showMessageBox(window, confirm) : await dialog.showMessageBox(confirm);
     if (result.response !== CONFIRM_BUTTON || isQuitting()) return;

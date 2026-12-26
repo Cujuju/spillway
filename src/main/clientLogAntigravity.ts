@@ -74,6 +74,9 @@ export function awaitsConversation(r: Json, conversation: AgyConversation | null
     && (typeof r.input_tokens === 'number' || typeof r.output_tokens === 'number') && awaitsStep(conversation, index);
 }
 
+/** A transcript line that isn't a model response, such as user input or a tool result: a request may follow it. */
+export const expectsResponse = (r: Json): boolean => STEP_TYPES[r.type as string] === undefined;
+
 /** Reads one transcript record (or one synthesized from the database); null when it carries no usage. Updates `context`. */
 export function readAntigravityRecord(r: Json, context: AntigravityContext, conversation: AgyConversation | null, fallbackAt: string | null): AntigravityRecord | null {
   if (r.type === 'USER_INPUT') {

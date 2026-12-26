@@ -35,6 +35,7 @@ export function ActivityStorageSettings() {
   const [status, setStatus] = createSignal<StorageStatus>();
   const [busy, setBusy] = createSignal(false), [error, setError] = createSignal('');
   onMount(() => void window.api.activityStorageStatus().then(setStatus).catch((e) => setError(String(e))));
+  const compacting = () => activityCompaction().state === 'compacting';
   // Main resolves both paths; equal strings mean the default folder is in use.
   const custom = () => { const s = status(); return !!s && s.directory !== s.defaultDirectory; };
   // Main confirms and restarts on approval; resolving means the user canceled.
@@ -47,7 +48,7 @@ export function ActivityStorageSettings() {
   const open = () => void window.api.openPath('activityStorage').catch((e) => setError(String(e)));
   const [space, setSpace] = createSignal<ActivityCompactionStatus>();
   onMount(() => void window.api.activityCompactionStatus().then(setSpace).catch((e) => setError(String(e))));
-  const canCompact = () => { const s = space(); return !!s && s.compactable && s.availableBytes >= s.requiredFreeBytes && activityCompaction().state !== 'compacting'; };
+  const canCompact = () => { const s = space(); return !!s && s.compactable && s.availableBytes >= s.requiredFreeBytes && !compacting(); };
   // Main confirms and restarts on approval; resolving means the user canceled.
   const compact = async () => {
     setBusy(true); setError('');
@@ -60,12 +61,12 @@ export function ActivityStorageSettings() {
       <SettingsGroup title="Folders">
         <SettingRow stacked label="Database folder" help={custom() ? 'Custom location.' : 'Default location, inside the app data folder.'}>
           <input class="input wide tabular" readOnly aria-label="Activity database folder" value={status()?.directory ?? ''} placeholder="Loading…" />
-          <button class="btn" disabled={busy() || !status()} onClick={() => void move(false)}><FolderInput size={ICON_PX} /> Move…</button>
+          <button class="btn" disabled={busy() || compacting() || !status()} onClick={() => void move(false)}><FolderInput size={ICON_PX} /> Move…</button>
           <button class="btn" disabled={busy() || !status()} onClick={open}><FolderOpen size={ICON_PX} /> Open folder</button>
         </SettingRow>
         <Show when={custom()}>
           <SettingRow label="Use default folder" help={`Moves history and captures back to ${status()!.defaultDirectory}, then restarts Spillway.`}>
-            <button class="btn" disabled={busy()} onClick={() => void move(true)}><RotateCcw size={ICON_PX} /> Restore default</button>
+            <button class="btn" disabled={busy() || compacting()} onClick={() => void move(true)}><RotateCcw size={ICON_PX} /> Restore default</button>
           </SettingRow>
         </Show>
         <SettingRow label="Compact database" help={compactionHelp(space())}>

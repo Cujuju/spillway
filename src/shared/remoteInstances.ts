@@ -1,5 +1,5 @@
 /** Linked Spillway instances this app can control through their web server. */
-import { isTailscaleHost, WEB_PIN, type WebAddress } from './webAccess';
+import { isTailscaleHost, WEB_PIN, type PairingRequest, type WebAddress } from './webAccess';
 
 /** `unknown`: not checked yet. `connecting`: the active instance's event stream is (re)opening. */
 export type RemoteConnection = 'unknown' | 'connecting' | 'online' | 'offline' | 'unauthorized';
@@ -22,6 +22,8 @@ export interface NearbySpillway {
   address: string;
   /** Label of the instance it matches; null when it isn't linked. */
   linkedAs: string | null;
+  /** The address it was linked at, where a browser can tell it is really that computer; null when there is none. */
+  trustedUrl: string | null;
 }
 
 export interface RemoteInstancesState {
@@ -32,6 +34,8 @@ export interface RemoteInstancesState {
   nearby: NearbySpillway[];
   /** Why discovery doesn't fully work although it is on. */
   nearbyError: string | null;
+  /** A code to show, for a computer asking to link to this one. */
+  pairing: PairingRequest | null;
 }
 
 /** `id` null adds; an empty `token` on an existing instance keeps its saved token. */

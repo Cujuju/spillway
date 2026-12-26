@@ -2,6 +2,7 @@ import { globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import type { ActivityEvent } from '@shared/types';
 import { openKeyed, type Db } from './activityDb';
@@ -102,14 +103,29 @@ it('hides a partly deleted prune from day lists, retention boundaries, the Agent
     const expiredDay = (db.prepare('SELECT max(day) AS day FROM requests WHERE day < ?').get(cutoff) as { day: string }).day;
     expect(log.day(expiredDay)).toEqual([]);
     expect(oldestRetainedDay(db)).toBe(today);
-    expect(log.activityOlderBoundaries().requests).toBe(cutoff);
+    expect(log.activityOlderBoundaries().requests).toBe(today);
     expect(log.sessionUsage({ sessions: ['s21'] })).toMatchObject({ status: 'expired', total: null, retainedFrom: today });
     // Each request leaves once, as a retained row or as its aged-out identity.
     expect([...log.exportEvents()].length).toBe(exported);
     // Retention rising mid-prune keeps the cutoff, so the hidden days stay remote rather than falling between stores.
     void log.setRetention(30);
     expect(pruningBefore(db)).toBe(cutoff);
-    expect(log.activityOlderBoundaries().requests).toBe(cutoff);
+    expect(log.activityOlderBoundaries().requests).toBe(today);
+  } finally { log.close(); }
+});
+
+it('reads pruned days from the remote store after retention rises again', async () => {
+  const { log } = openLog();
+  try {
+    log.importBatch('log', 'state', [1, 5, 9, 15, 25].map((age) => event(age, 0)));
+    const oldestIn = (days: number) => log.days().at(-1) === localDay(Date.now() - days * MS_PER_DAY);
+    expect(oldestIn(25)).toBe(true);
+    await log.setRetention(10);
+    expect(oldestIn(9)).toBe(true);
+    await log.setRetention(30);
+    expect(log.activityOlderBoundaries().requests).toBe(log.days().at(-1));
+    log.clear();
+    expect(log.activityOlderBoundaries().requests).toBe(oldestKeptDay(Date.now(), 30));
   } finally { log.close(); }
 });
 

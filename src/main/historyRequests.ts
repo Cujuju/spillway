@@ -95,9 +95,11 @@ export function combineRequests(db: Db, local: string, account: Account) {
     ORDER BY coalesce(json_extract(record,'$.source'),'proxy')='client-log', origin!=?, seq DESC`);
   const seen = new Set<string>();
   const request = db.prepare("SELECT origin,record FROM facts WHERE rowid=?");
+  const stored = (rowid: number, record: string) => toStored({ id: rowid - Number.MAX_SAFE_INTEGER, event: record });
+  const accepted: { rowid: number; authIndex: string | null; key: string }[] = [];
   for (const rowid of ordered.pluck().all(local) as number[]) {
     const { origin, record } = request.get(rowid) as Fact;
-    const e = toStored({ id: rowid - Number.MAX_SAFE_INTEGER, event: record });
+    const e = stored(rowid, record);
     if (typeof e.requestId !== 'string' || !Number.isFinite(Date.parse(e.at)) || typeof e.model !== 'string'
       || typeof e.provider !== 'string' || typeof e.failed !== 'boolean') throw new Error('Invalid history request');
     const sourceKey = identityKey(e);
@@ -141,9 +143,15 @@ export function combineRequests(db: Db, local: string, account: Account) {
       }
     }
     if (recorded?.id != null) continue;
-    insert.run(e.id, localDay(Date.parse(e.at)), Number(e.failed), JSON.stringify(e), key);
+    accepted.push({ rowid, authIndex: e.authIndex, key });
     // Pruned local details still have a ledger entry and their costs remain in local totals.
     if (!recorded) totals.include(interval, e);
+  }
+
+  // SQLite fills table pages only when ids ascend. Newest first leaves them half empty, so TEMP reaches its cap twice as soon.
+  for (const { rowid, authIndex, key } of accepted.sort((a, b) => a.rowid - b.rowid)) {
+    const e = { ...stored(rowid, (request.get(rowid) as Fact).record), authIndex };
+    insert.run(e.id, localDay(Date.parse(e.at)), Number(e.failed), JSON.stringify(e), key);
   }
 
   const state = identityState(db);

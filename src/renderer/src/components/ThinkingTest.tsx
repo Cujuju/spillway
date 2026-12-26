@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, Show, untrack } from 'solid-js';
 import { settingKey, type KindStat, type SettingReport, type ThinkingQuery, type ThinkingSetting } from '@shared/thinking';
-import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type PromptSource, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
+import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type Assessment, type PromptSource, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
 import { dateTime, usd } from '../lib/format';
 import { defaultAlternatives } from '../lib/thinkingTests';
 import { KIND_TEXT, settingName, share } from '../lib/thinkingReport';
@@ -27,6 +27,7 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
   // Starts from the verdict's two alternatives; the user's ticks own it after that.
   const [picked, setPicked] = createSignal<string[]>(untrack(() => defaultAlternatives(props.s).map(settingKey)));
   const [turns, setTurns] = createSignal<number>(DEFAULT_TEST_TURNS);
+  const [assessment, setAssessment] = createSignal<Assessment>('completion');
   const [source, setSource] = createSignal<PromptSource>('captures');
   const [draw, setDraw] = createSignal(0);
   const [plan, setPlan] = createSignal<TestPlan | null>(null);
@@ -36,15 +37,16 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
   const toggle = (key: string) => setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key]));
   let request = 0;
   // A plan is only good for the choices it was made from.
-  createEffect(on([picked, turns, source, draw], () => {
+  createEffect(on([picked, turns, assessment, source, draw], () => {
     const id = ++request;
     setPlan(null); setError(null);
     if (!chosen().length) return;
-    window.api.thinkingTestPlan({ source: source(), query: props.query, setting: props.s.setting, alternatives: chosen(), turns: turns() })
+    window.api.thinkingTestPlan({ assessment: assessment(), source: source(), query: props.query, setting: props.s.setting, alternatives: chosen(), turns: turns() })
       .then((p) => {
         if (id !== request) return;
         if (!p) throw new Error('Sample canceled. Reshuffle to try again.');
         if (p.mode !== 'prompt' || (source() === 'claude-code' && p.source !== source())) throw new Error('Update the connected Spillway instance to compare standalone prompts.');
+        if (assessment() !== (p.assessment ?? 'reply')) throw new Error('Update the connected Spillway instance to check task completion or choose Reply quality.');
         setPlan(p);
       })
       .catch((err: unknown) => { if (id === request) setError(err instanceof Error ? err.message : 'Could not plan the test'); });
@@ -66,8 +68,14 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
         {plan() && sampledTotal() > 0 ? `Run test · about ${usd(plan()!.estimatedCostUsd)}` : 'Run test'}
       </button>
     </>}>
-      <p class="think-dialog-lede">Each setting, including {settingName(props.s.setting)}, answers the same user prompts through your accounts. No earlier messages or tools are included. The original model grades each reply. Asking for missing context can pass.</p>
-      <p class="think-dialog-lede">The estimate includes grading. Actual cost depends on reply length. Review prompts for private information before starting.</p>
+      <div class="think-dialog-group">
+        <Seg label="What to measure" value={assessment()} options={[{ value: 'completion', label: 'Task completion' }, { value: 'reply', label: 'Reply quality' }]} onChange={setAssessment} />
+      </div>
+      <p class="think-dialog-lede">Each setting, including {settingName(props.s.setting)}, gets only the user prompt through your accounts. The original model grades each reply.</p>
+      <p class="think-dialog-lede">{assessment() === 'completion'
+        ? 'One extra check per prompt sets the same requirements for every reply. Tasks needing files, tools or earlier messages are skipped. Asking for context alone fails.'
+        : 'A justified request for missing context can pass. No tools run.'}</p>
+      <p class="think-dialog-lede">The estimate includes all checks and assumes every prompt gets a reply. Review prompts for private information before starting.</p>
       <div class="think-dialog-group">
         <div class="think-alt-l">Compare against</div>
         <For each={choices()}>
@@ -151,12 +159,15 @@ export function TestStatus(props: { test: ThinkingTest | undefined; kinds: KindS
       <Show when={props.test} fallback={<><span>Estimates only, not tested yet.</span><span class="spacer" /><button class="btn" type="button" onClick={props.onTest}>Test on your turns…</button></>}>
         {(t) => (
           <Show when={t().state !== 'running'} fallback={<>
-            <span>Testing · {t().done} of {t().total} replies · {usd(t().costUsd)} reported so far</span><span class="spacer" />
+            <span>Testing · {t().done} of {t().total} {t().tasks ? 'checks' : 'replies'} · {usd(t().costUsd)} reported so far</span><span class="spacer" />
             <button class="btn" type="button" onClick={() => props.onCancel(t())}>Cancel</button>
           </>}>
             <span>
               <Show when={t().state === 'complete'} fallback={<>{t().state === 'canceled' ? 'Test canceled.' : `Test failed: ${t().error ?? 'unknown error'}`}</>}>
-                <For each={t().results}>{(r, i) => <>{i() ? ' · ' : ''}<b>{settingName(r.setting)}</b> {t().mode === 'prompt' ? 'passed' : 'matched on'} {r.matched} of {r.graded}{weighted(r)}{untested(r)}{r.errors ? ` · ${r.errors} ungraded` : ''}</>}</For>
+                <Show when={t().tasks}>{tasks => <>Standalone tasks · {Object.values(tasks()).filter(c => c.status === 'ready').length} of {Object.keys(tasks()).length} eligible · </>}</Show>
+                <Show when={!t().tasks || t().grades.length} fallback="No tasks graded.">
+                <For each={t().results}>{(r, i) => <>{i() ? ' · ' : ''}<b>{settingName(r.setting)}</b> {t().mode === 'prompt' ? 'passed' : 'matched on'} {r.matched} of {r.graded}{weighted(r)}{!t().tasks && untested(r)}{r.errors ? ` · ${r.errors} ungraded` : ''}</>}</For>
+                </Show>
               </Show>
             </span>
             <span class="spacer" />

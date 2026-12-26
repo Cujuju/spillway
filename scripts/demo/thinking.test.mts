@@ -9,7 +9,7 @@ import { parseActivityEvent } from '../../src/main/sse';
 import { ThinkingTestRunner } from '../../src/main/thinkingTestRunner';
 import type { CapturePage } from '../../src/shared/archive';
 
-it('runs a captured demo turn through replay, judge and persistence without real providers', async () => {
+it.each(['reply', 'completion'] as const)('runs a captured demo turn through %s grading and persistence without real providers', async assessment => {
   const data = generate(Date.now()), server = await startDemoProxy(data);
   const dir = mkdtempSync(path.join(tmpdir(), 'thinking-demo-'));
   const log = new ActivityLog({ activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
@@ -27,7 +27,7 @@ it('runs a captured demo turn through replay, judge and persistence without real
     for (const e of events) { log.append(e); log.archiveObserve(e); }
     log.archivePolicy({ captureBodies: true, retentionDays: 7, maxBytes: 1024 * 1024 }); for (const record of captures.records) log.archiveIngest({ ...captures, records: [record] });
     const first = events[0]!, setting = { provider: first.provider, model: first.effectiveModel ?? first.model, effort: first.reasoningEffort! };
-    const prepared = await log.thinkingTestPrepare({ query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }, { ...setting, model: 'claude-haiku-5-5' }], turns: 10 });
+    const prepared = await log.thinkingTestPrepare({ assessment, query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }, { ...setting, model: 'claude-haiku-5-5' }], turns: 10 });
     expect(prepared.samples.length).toBeGreaterThan(0);
     // The runner saves once, when the test ends: wait on that, not a poll.
     let saved!: () => void;
@@ -38,6 +38,11 @@ it('runs a captured demo turn through replay, judge and persistence without real
     const finished = runner.status(prepared.plan.id);
     expect(finished.state).toBe('complete'); expect(finished.results[0]!.errors).toBe(0); expect(finished.done).toBe(finished.total);
     expect(finished.results).toHaveLength(3);
+    if (assessment === 'completion') {
+      const [stored] = Object.values(log.thinkingTests());
+      expect(stored?.tasks?.[0]).toEqual({ category: 'Debugging', status: 'ready' });
+      expect(JSON.stringify(stored)).not.toContain('Report the inspection result.');
+    } else expect(finished.tasks).toBeUndefined();
     expect(finished.results[2]!.costUsd).toBeLessThan(finished.results[0]!.costUsd!);
     expect(finished.results.every(r => r.graded === prepared.samples.length && r.costUsd! > 0)).toBe(true);
     expect(Object.keys(runner.replies(finished.id, 0)!.replies)).toHaveLength(3);

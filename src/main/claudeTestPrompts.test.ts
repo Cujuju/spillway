@@ -45,6 +45,9 @@ it.each([false, true])('draws 40 unique retained prompts without captures and pr
   transcript(events.flatMap(e => pair(e.upstreamId!, 'Question ' + e.upstreamId)), compressed);
   const p = await prepared(events);
   expect(p.plan).toMatchObject({ source: req.source, eligibleTurns: events.length, replayableTurns: events.length, clickhouseTurns: 0 });
+  const completion = await prepareTest({} as Db, archive, { ...req, assessment: 'completion' }, { snapshot: (_, run) => run(() => group(events)) });
+  expect(completion.plan.assessment).toBe('completion');
+  expect(completion.plan.estimatedCostUsd).toBeGreaterThan(p.plan.estimatedCostUsd);
   expect(new Set(p.samples.map(s => s.prompt)).size).toBe(req.turns);
   expect(archive.detail).not.toHaveBeenCalled();
   const fetcher = vi.fn(), save = vi.fn();

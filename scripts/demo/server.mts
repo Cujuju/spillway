@@ -196,9 +196,11 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
       const body = await readBody(req), messages = body.messages as { role: string; content: string }[];
       if (req.headers['x-cpa-purpose'] === 'thinking-test') {
         const prompt = JSON.stringify(messages), instructions = body.system ?? messages.find((m) => m.role === 'system')?.content;
-        const judge = typeof instructions === 'string' && instructions.startsWith('Grade one standalone reply.');
+        const screen = typeof instructions === 'string' && instructions.startsWith('Assess one historical task');
+        const judge = typeof instructions === 'string' && instructions.startsWith('Grade one standalone reply');
         const differs = judge ? prompt.includes('Different outcome.') : (body.output_config as { effort?: string })?.effort === 'low' && Number(prompt.match(/synthetic turn (\d+)/)?.[1] ?? 1) % THINKING_DEMO_DIFFER_EVERY === 0;
-        const text = judge ? JSON.stringify({ verdict: differs ? 'fail' : 'pass', reason: differs ? 'The answer omitted the inspection.' : 'The reply addressed the prompt.' }) : differs ? 'Different outcome.' : 'Inspection complete.';
+        const text = screen ? JSON.stringify({ category: 'Debugging', status: 'ready', criteria: 'Report the inspection result.' })
+          : judge ? JSON.stringify({ verdict: differs ? 'fail' : 'pass', reason: differs ? 'The answer omitted the inspection.' : 'The reply addressed the prompt.' }) : differs ? 'Different outcome.' : 'Inspection complete.';
         return json(res, req.url === '/v1/messages' ? { type: 'message', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 20 } } : { choices: [{ finish_reason: 'stop', message: { content: text } }], usage: { prompt_tokens: 100, completion_tokens: 20 } });
       }
       const probe = CANARY_PROBES.find((p) => p.prompt === messages?.[0]?.content);

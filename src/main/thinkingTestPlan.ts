@@ -125,6 +125,7 @@ export interface SharedCaptures {
 export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanRequest, retained: Pick<RetainedTurns, 'snapshot'>, shared?: SharedCaptures): Promise<PreparedTest> {
   if (!req || !TEST_TURN_CHOICES.some((n) => n === req.turns) || !req.alternatives.length || !Number.isFinite(req.query.from) || !Number.isFinite(req.query.to) || req.query.from > req.query.to) throw new Error('Invalid thinking test request');
   if (req.alternatives.some((a) => a.provider !== req.setting.provider) || new Set([req.setting, ...req.alternatives].map(settingKey)).size !== req.alternatives.length + 1) throw new Error('Alternatives must be distinct settings from the same provider');
+  if (req.assessment !== undefined && req.assessment !== 'reply' && req.assessment !== 'completion') throw new Error('Invalid test assessment');
   const localLogs = req.source === 'claude-code';
   if (localLogs && (req.setting.provider !== 'claude' || shared)) throw new Error('Claude Code history requires local Claude turns');
   const scope = normalizeScope(req.query.scope);
@@ -234,8 +235,12 @@ function finishPlan(req: TestPlanRequest, turns: TestTurn[], samples: TestSample
   const estimatedCostUsd = samples.reduce((total, sample) => {
     const input = Math.ceil(sample.prompt.length / CHARS_PER_TOKEN);
     const output = Math.min(sample.outputTokens, REPLY_TOKENS);
-    const judge = coldCost(judgeSetting(req.setting), input + output + JUDGE_INSTRUCTION_TOKENS, ESTIMATED_JUDGE_TOKENS);
+    // Budget one shared screening call and its requirements in each grade. Exclusions cost only the screening call.
+    const completion = req.assessment === 'completion';
+    const judgeCost = (tokens: number) => coldCost(judgeSetting(req.setting), input + tokens + JUDGE_INSTRUCTION_TOKENS, ESTIMATED_JUDGE_TOKENS);
+    if (completion) total += judgeCost(0);
+    const judge = judgeCost(output + (completion ? ESTIMATED_JUDGE_TOKENS : 0));
     return total + settings.reduce((sum, target) => sum + coldCost(target, input, output) + judge, 0);
   }, 0);
-  return { samples, shares, plan: { mode: 'prompt', source: req.source ?? 'captures', id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, clickhouseTurns, skipped: [...skipped].map(([reason, { turns, cause }]) => (cause ? { reason, turns, cause } : { reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };
+  return { samples, shares, plan: { mode: 'prompt', assessment: req.assessment, source: req.source ?? 'captures', id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, clickhouseTurns, skipped: [...skipped].map(([reason, { turns, cause }]) => (cause ? { reason, turns, cause } : { reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };
 }

@@ -19,6 +19,8 @@ import { validateAnnotation } from './evalCaseCodec';
 // Leave space for the renderer, report working sets and the system on small machines.
 const TEMP_BUDGET_BYTES = Math.min(totalmem() / 8, 1024 ** 3);
 
+/** The newest local identity of an empty ledger. */
+const NO_IDENTITY = { id: 0, key: '', event: '' };
 /** Merge at least this often while local data changes, in case a change was not exported. */
 const MERGE_AT_LEAST_MS = 15 * 60_000;
 
@@ -64,7 +66,7 @@ export class ActivityHistory {
   private version = '';
   private fetched = emptyDelta();
   /** State of the last merge. */
-  private merged = { at: 0, watermark: null as unknown, identity: 0, consumed: new Set<string>() as ReadonlySet<string> };
+  private merged = { at: 0, watermark: null as unknown, last: NO_IDENTITY, consumed: new Map<string, unknown>() as ReadonlyMap<string, unknown> };
 
   constructor(config: ActivityConfig, private source: HistorySource) {
     this.log = new ActivityLog({ ...config, readonly: true });
@@ -98,16 +100,18 @@ export class ActivityHistory {
     const db = this.log.db;
     return db.transaction(() => {
       const watermark = db.prepare("SELECT value FROM main.meta WHERE key='bucket-watermark'").pluck().get();
-      const identity = db.prepare('SELECT coalesce(max(rowid),0) FROM main.usage_identities').pluck().get() as number;
+      const last = db.prepare('SELECT rowid AS id, key, event FROM main.usage_identities ORDER BY rowid DESC LIMIT 1').get() as typeof NO_IDENTITY | undefined ?? NO_IDENTITY;
       const oldest = db.prepare(`SELECT min(day) AS day FROM main.requests
         WHERE day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'')`).get();
       const version = JSON.stringify([oldest, accounts, credentials.map(c => c.id)]);
       const { changed } = this.fetched;
       if (version === this.version && !this.stale(watermark)) {
         this.fetched = emptyDelta();
-        this.merged.identity = identity;
+        this.merged.last = last;
         return { changed, buckets: this.buckets };
       }
+      // A merge that fails partway must run again.
+      this.version = '';
       this.samples.from = Date.now() - HISTORY_RETENTION_MS;
       const samples = db.prepare("SELECT origin,record FROM facts WHERE kind='usage-sample' AND origin!=? AND ms>=?");
       this.samples.samples = (samples.all(this.source.local, this.samples.from) as { origin: string; record: string }[])
@@ -126,16 +130,18 @@ export class ActivityHistory {
       this.buckets = totals.map(toBucket);
       this.version = version;
       this.fetched = emptyDelta();
-      this.merged = { at: Date.now(), watermark, identity, consumed };
+      this.merged = { at: Date.now(), watermark, last, consumed };
       return { changed: true, buckets: this.buckets };
     })();
   }
 
   /** Whether anything that arrived, or changed on this device, could alter the merged tables. */
   private stale(watermark: unknown): boolean {
-    const { at, identity, consumed } = this.merged, { merge, identities, totals } = this.fetched;
+    const { at, last, consumed } = this.merged, { merge, identities, totals } = this.fetched;
     if (merge || (watermark !== this.merged.watermark && Date.now() - at >= MERGE_AT_LEAST_MS)) return true;
-    const added = this.log.db.prepare('SELECT key FROM main.usage_identities WHERE rowid>? LIMIT ?').pluck().all(identity, OWN_CHECK_LIMIT + 1) as string[];
+    // Replacing the newest identity reuses its row id.
+    const added = this.log.db.prepare('SELECT key FROM main.usage_identities WHERE rowid>? OR (rowid=? AND (key IS NOT ? OR event IS NOT ?)) LIMIT ?')
+      .pluck().all(last.id, last.id, last.key, last.event, OWN_CHECK_LIMIT + 1) as string[];
     return added.length > OWN_CHECK_LIMIT || affectsMerge(this.log.db, new Set([...added, ...identities]), totals, consumed);
   }
 

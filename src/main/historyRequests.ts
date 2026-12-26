@@ -31,24 +31,30 @@ CREATE TEMP TABLE extra_coverage(key TEXT PRIMARY KEY, source TEXT, provider TEX
 type Fact = { origin: string; record: string };
 
 /** The stored request behind a local identity; a null id means its row is pruned or merged into its partner. */
-const ownRequest = (db: Db) => db.prepare(`SELECT i.matched, r.id FROM main.usage_identities i LEFT JOIN main.requests r
+const ownRequest = (db: Db) => db.prepare(`SELECT i.source, i.matched, r.id FROM main.usage_identities i LEFT JOIN main.requests r
     ON r.id=i.row_id AND r.day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'') AND json_extract(r.event,'$.requestId')=json_extract(i.event,'$.requestId')
       AND json_extract(r.event,'$.at')=i.at AND coalesce(json_extract(r.event,'$.source'),'proxy')=i.source
       AND json_extract(r.event,'$.authIndex') IS json_extract(i.event,'$.authIndex')
     WHERE i.key=?`);
 
+/** A local identity as a merge read it; other devices' requests were paired by it. */
+export const identityState = (db: Db) => db.prepare('SELECT json_array(key,matched,row_id,event) FROM main.usage_identities WHERE key=?').pluck();
+
 /** Whether new or changed local records could alter the last merge: another device holds the same request, or its counterpart. */
-export function affectsMerge(db: Db, identities: Iterable<string>, totals: Iterable<string>, consumed: ReadonlySet<string>): boolean {
+export function affectsMerge(db: Db, identities: Iterable<string>, totals: Iterable<string>, consumed: ReadonlyMap<string, unknown>): boolean {
+  const state = identityState(db);
+  for (const [key, merged] of consumed) if (state.get(key) !== merged) return true;
   const hasTotal = db.prepare('SELECT 1 FROM main.activity_totals WHERE key=?');
   for (const key of totals) if (!hasTotal.get(key)) return true;
   const own = ownRequest(db);
   const identity = db.prepare('SELECT * FROM main.usage_identities WHERE key=?');
   const extra = db.prepare('SELECT 1 FROM extra_requests WHERE key=?');
   const byUpstream = db.prepare("SELECT event FROM extra_requests WHERE json_extract(event,'$.upstreamId')=?").pluck();
-  const bySession = db.prepare("SELECT event FROM extra_requests WHERE json_extract(event,'$.sessionId')=? OR (json_extract(event,'$.sessionId')>? AND json_extract(event,'$.sessionId')<?)").pluck();
+  const bySession = db.prepare("SELECT event FROM extra_requests WHERE json_extract(event,'$.sessionId')=? OR (json_extract(event,'$.sessionId')>=? AND json_extract(event,'$.sessionId')<?)").pluck();
   for (const key of identities) {
-    const row = own.get(key) as { matched: number; id: number | null } | undefined;
-    if (!row || (row.id === null && !row.matched) || consumed.has(key) || extra.get(key)) return true;
+    const row = own.get(key) as { source: string; matched: number; id: number | null } | undefined;
+    // The merge fills in a pruned request's details, except for a transcript its proxy request replaced.
+    if (!row || (row.id === null && !(row.matched && row.source === 'client-log')) || consumed.has(key) || extra.get(key)) return true;
     if (row.matched) continue;
     const e = identityEvent(identity.get(key) as IdentityRow), session = normalizedSession(e.sessionId);
     const candidates = [...(e.upstreamId ? byUpstream.all(e.upstreamId) : []), ...(session ? bySession.all(session, `${session}:agent:`, `${session}:agent;`) : [])] as string[];
@@ -140,5 +146,6 @@ export function combineRequests(db: Db, local: string, account: Account) {
     if (!recorded) totals.include(interval, e);
   }
 
-  return { totals: totals.finish(adjustments), consumed };
+  const state = identityState(db);
+  return { totals: totals.finish(adjustments), consumed: new Map([...consumed].map((key) => [key, state.get(key)])) };
 }

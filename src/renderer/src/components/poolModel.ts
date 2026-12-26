@@ -4,6 +4,7 @@ import { poolSummary, poolWindowKey, project } from '../lib/forecast';
 import { sustainedForecastRate } from '../lib/forecastRate';
 import { poolShares, preparePoolEvidence, type AccountShare } from '../lib/poolCapacity';
 import { emptySpans, joinEvents, pastResets, type PoolEvents } from '../lib/poolEvents';
+import { alignPoolWindows, durationWindow, hasReading } from '../lib/poolAlignment';
 import { drainRatePerHour, drainSeries, pastSeries } from '../lib/poolHistory';
 import { appendLivePoint, keyForDuration, lengthLineId, nextResetAt, poolSegments, scopedChoices, scopedLineId, type WindowChoice } from '../lib/poolWindows';
 import { forecastBuckets, history, now, sessionValues, settings, windowSummaries } from '../store';
@@ -70,6 +71,19 @@ export const chartTo = () => now() + settings().dashboard.forecastHours * HOUR_M
 export const poolRemaining = (credentials: Credential[], key: string) =>
   poolSummary(credentials, key, sharedPoolShares(credentials, key)).remaining;
 
+/** A provider's accounts and history with one window key per length; see `alignPoolWindows`. */
+type PoolView = ReturnType<typeof alignPoolWindows>;
+
+function viewShares(credentials: Credential[], view: PoolView, key: string): Map<string, AccountShare> {
+  if (!view.mixed) return sharedPoolShares(credentials, key);
+  // Capacity evidence keeps each account's own keys.
+  const shares = poolShares(history(), credentials, (c) => ownKey(c, view, key) ?? undefined, sessionValues(), poolEvidence());
+  return new Map([...shares].map(([id, s]) => [id, { ...s, cost: view.renameValues(id, s.cost) }]));
+}
+
+const ownKey = (c: Credential, view: PoolView, key: string) =>
+  c.windows.find((w) => (!view.mixed || hasReading(w)) && view.rename(c.id, w.key) === key)?.key ?? null;
+
 /**
  * One provider's pool for window `key`: remaining, drain rate, history and projection.
  * Accounts weigh by plan size, so a Pro and a Max account add up by what they hold.
@@ -78,6 +92,7 @@ export function createPoolModel(
   pool: () => PoolInput,
   key: () => string | null,
   strategy: () => string,
+  view: () => PoolView,
   sharedRhythm?: () => RhythmProfile,
 ) {
   let rhythm: () => RhythmProfile;
@@ -89,38 +104,38 @@ export function createPoolModel(
   }
   const shares = createMemo(() => {
     const k = key();
-    return k ? sharedPoolShares(pool().credentials, k) : new Map<string, AccountShare>();
+    return k ? viewShares(pool().credentials, view(), k) : new Map<string, AccountShare>();
   });
-  const anchorKey = createMemo(() => poolWindowKey(pool().credentials));
+  const anchorKey = createMemo(() => poolWindowKey(view().group));
   const anchorShares = createMemo(() => {
     const k = key();
     if (!k) return null;
     const ak = anchorKey();
-    return ak && ak !== k ? sharedPoolShares(pool().credentials, ak) : null;
+    return ak && ak !== k ? viewShares(pool().credentials, view(), ak) : null;
   });
-  const summary = createMemo(() => (key() ? poolSummary(pool().credentials, key()!, shares()) : null));
-  const rate = createMemo(() => (key() ? drainRatePerHour(history(), shares(), key()!, now(), settings().dashboard.drainLookbackHours) : null));
+  const summary = createMemo(() => (key() ? poolSummary(view().group, key()!, shares()) : null));
+  const rate = createMemo(() => (key() ? drainRatePerHour(view().samples, shares(), key()!, now(), settings().dashboard.drainLookbackHours) : null));
   const past = createMemo(() => {
     const k = key();
     const s = summary();
     if (!k || !s) return [];
-    return appendLivePoint(pastSeries(history(), pool().credentials, k, WHOLE_HISTORY, shares()), now(), s.remaining);
+    return appendLivePoint(pastSeries(view().samples, view().group, k, WHOLE_HISTORY, shares()), now(), s.remaining);
   });
   const projection = createMemo(() =>
-    key() ? project(pool().credentials, key()!, sustainedForecastRate(history(), windowSummaries(), pool().credentials, key()!, shares(), anchorKey(), anchorShares(), now(), settings().dashboard.drainLookbackHours, rhythm()) ?? 0, now(), settings().dashboard.forecastHours, strategy(), shares(), rhythm()) : null,
+    key() ? project(view().group, key()!, sustainedForecastRate(view().samples, view().summaries, view().group, key()!, shares(), anchorKey(), anchorShares(), now(), settings().dashboard.drainLookbackHours, rhythm()) ?? 0, now(), settings().dashboard.forecastHours, strategy(), shares(), rhythm()) : null,
   );
   /** Resets and empty stretches, recorded then projected, for the chart's provider lane. */
   const events = createMemo((): PoolEvents => {
     const k = key();
     const p = projection();
     if (!k || !p) return { resets: [], empty: [] };
-    const recorded = { resets: pastResets(history(), shares(), k, WHOLE_HISTORY), empty: emptySpans(past()) };
+    const recorded = { resets: pastResets(view().samples, shares(), k, WHOLE_HISTORY), empty: emptySpans(past()) };
     return joinEvents(recorded, p, now());
   });
   /** Computed lazily only when the Drain rate tab reads it, avoiding eager history scans on the Remaining tab. */
-  const drain = () => (key() ? drainSeries(history(), shares(), key()!, WHOLE_HISTORY) : []);
-  const segments = createMemo(() => (key() ? poolSegments(pool().credentials, key()!, shares()) : []));
-  const resetAt = () => (key() ? nextResetAt(pool().credentials, key()!, now()) : null);
+  const drain = () => (key() ? drainSeries(view().samples, shares(), key()!, WHOLE_HISTORY) : []);
+  const segments = createMemo(() => (key() ? poolSegments(view().group, key()!, shares()) : []));
+  const resetAt = () => (key() ? nextResetAt(view().group, key()!, now()) : null);
   const plans = () => [...new Set(pool().credentials.filter((c) => !c.disabled && !c.apiKey).map((c) => c.plan?.label ?? 'Plan unknown'))].join(' + ');
   /** Account forecasts for this window; null without a key. */
   const forecast = () => {
@@ -128,8 +143,8 @@ export function createPoolModel(
     return p ? { accounts: p.accounts } : null;
   };
   return {
-    /** Window key this model projects. */
-    key,
+    /** This account's own key for the window this model projects. */
+    keyOf: (c: Credential) => (key() ? ownKey(c, view(), key()!) : null),
     forecast, provider: () => pool().provider, summary, rate, past, projection, events, drain, segments, resetAt, plans,
   };
 }
@@ -165,19 +180,22 @@ export function createProviderPools(ids: () => string[], credsOf: (id: string) =
     const rhythm = createMemo(() => rhythmProfile(forecastBuckets(), id, currentHour()));
     const scoped = createMemo(() => scopedChoices(credsOf(id)));
     const scopedKeys = createMemo(() => scoped().map((s) => s.value));
+    const view = createMemo(() => alignPoolWindows(credsOf(id), history(), windowSummaries(), false));
+    const scopedView = createMemo(() => alignPoolWindows(credsOf(id), history(), windowSummaries(), true));
+    const lengthKey = (ms: number) => durationWindow(view().group.flatMap((c) => c.windows), ms)?.key ?? keyForDuration(view().group, ms);
     const byLength = mapArray(values, (ms): PoolLine => ({
       id: lengthLineId(ms),
       scoped: false,
       lengthMs: Number(ms),
       label: () => lengths().find((l) => l.value === ms)?.label ?? '',
-      model: createPoolModel(pool, () => keyForDuration(credsOf(id), Number(ms)), strategy, rhythm),
+      model: createPoolModel(pool, () => lengthKey(Number(ms)), strategy, view, rhythm),
     }));
     const byKey = mapArray(scopedKeys, (key): PoolLine => ({
       id: scopedLineId(key),
       scoped: true,
       lengthMs: null,
       label: () => scoped().find((s) => s.value === key)?.label ?? key,
-      model: createPoolModel(pool, () => key, strategy, rhythm),
+      model: createPoolModel(pool, () => key, strategy, scopedView, rhythm),
     }));
     return { id, count: () => credsOf(id).length, keysOnly: () => credsOf(id).every((c) => c.apiKey), lines: () => [...byLength(), ...byKey()].filter((l) => l.model.summary()) };
   });

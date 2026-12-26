@@ -6,6 +6,7 @@ import { repeatedRead } from './repeatedRead';
 import { TraceStore } from './traceStore';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
 import type { Request, WorkerConfig, WorkerMessage } from './activityProtocol';
+import { createQuotaReceiver } from './quotaSamples';
 
 const port = parentPort!;
 installCatalogPrices((workerData as WorkerConfig).catalogPrices);
@@ -46,12 +47,14 @@ const methods = {
   close: () => (history ?? log).close(),
 } satisfies Record<import('./historyService').ReadMethod, unknown> & Record<string, unknown>;
 
+const receiveQuota = createQuotaReceiver();
 let queue = Promise.resolve();
 port.on('message', (request: Request) => {
   queue = queue.then(async () => {
     try {
       const fn = methods[request.method as keyof typeof methods] as ((...args: unknown[]) => unknown) | undefined;
       if (!fn) throw new Error(`Unsupported read worker method: ${request.method}`);
+      receiveQuota(request);
       const value = await fn(...request.args);
       port.postMessage({ id: request.id, value });
       if (request.method === 'close') port.close();

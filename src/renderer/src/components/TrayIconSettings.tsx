@@ -2,19 +2,23 @@ import ArrowDown from 'lucide-solid/icons/arrow-down';
 import ArrowUp from 'lucide-solid/icons/arrow-up';
 import Plus from 'lucide-solid/icons/plus';
 import Trash2 from 'lucide-solid/icons/trash';
-import { createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, Show } from 'solid-js';
 import { DEFAULT_TRAY_LOOK, type TrayIconLook, type TrayIconScope, type TrayIconSpec } from '@shared/settings';
 import { KNOWN_WINDOW_LABELS, providerLabel, readTray, shownPercent, thresholdInUnit, trayIconText, windowLabel } from '@shared/trayValues';
 import { moveById } from '../lib/moveById';
 import { isString, persistedSignal } from '../lib/persisted';
 import { TRAY_ICONS_HELP } from '../lib/platform';
-import { drawTrayIcon, paintFor, TRAY_PX_2X } from '../lib/trayRender';
+import { paintTrayIcon, paintFor, TRAY_PX_2X } from '../lib/trayRender';
 import { activeTheme, settings, snapshot, taskbarDark, updateSettings, updateTrayIconOptions } from '../store';
 import { poolRemaining } from './poolModel';
 import { TrayIconLookEditor } from './TrayIconLookEditor';
-import { NumberField, Seg, Select, SettingRow, SettingsGroup, Toggle } from './ui';
+import { fixedIcon, NumberField, Seg, Select, SettingRow, SettingsGroup, Toggle } from './ui';
 
 const ICON_PX = 14;
+const MoveUp = fixedIcon(ArrowUp, ICON_PX);
+const MoveDown = fixedIcon(ArrowDown, ICON_PX);
+const Remove = fixedIcon(Trash2, ICON_PX);
+const Add = fixedIcon(Plus, ICON_PX);
 /** Preview at 2x so the tile is legible in the settings list. */
 const PREVIEW_CSS_PX = 24;
 /** Offered before the proxy has reported any windows, so first-run setup still works. */
@@ -90,11 +94,6 @@ export function TrayIconSettings() {
       if (item) item.look = { ...item.look, ...change };
     });
 
-  const preview = (spec: TrayIconSpec) => {
-    const r = readTray(spec, snapshot(), poolRemaining);
-    const text = trayIconText(shownPercent(r.usedPercent, t().value));
-    return { src: drawTrayIcon(TRAY_PX_2X, text, paintFor(spec, taskbarDark(), r.usedPercent, t(), activeTheme().palette)), reading: r };
-  };
   const describe = (spec: TrayIconSpec) => {
     const scopeLabel = SCOPES.find((s) => s.value === spec.scope)?.label ?? spec.scope;
     const account = spec.scope === 'account' ? snapshot()?.credentials.find((c) => c.id === spec.credentialId)?.label ?? 'missing account' : null;
@@ -132,25 +131,35 @@ export function TrayIconSettings() {
       <SettingsGroup title="Limit icons">
         <div class="tray-list">
           <For each={t().items} fallback={<div class="muted">No limit icons. Add one below.</div>}>
-            {(spec, i) => (
-              <div class="tray-item">
-                <img class={taskbarDark() ? 'taskbar-dark' : 'taskbar-light'} src={preview(spec).src} width={PREVIEW_CSS_PX} height={PREVIEW_CSS_PX} alt="" />
-                <div class="spacer shrink">
-                  <div>{preview(spec).reading.title}</div>
-                  <div class="muted truncate">{describe(spec)} · {preview(spec).reading.source}</div>
+            {(spec, i) => {
+              const reading = createMemo(() => readTray(spec, snapshot(), poolRemaining));
+              let canvas!: HTMLCanvasElement;
+              createEffect(() => {
+                const text = trayIconText(shownPercent(reading().usedPercent, t().value));
+                const paint = paintFor(spec, taskbarDark(), reading().usedPercent, t(), activeTheme().palette);
+                paintTrayIcon(canvas.getContext('2d')!, TRAY_PX_2X, text, paint);
+              });
+              return (
+                <div class="tray-item">
+                  <canvas ref={canvas} class={taskbarDark() ? 'taskbar-dark' : 'taskbar-light'} width={TRAY_PX_2X} height={TRAY_PX_2X}
+                    style={{ width: `${PREVIEW_CSS_PX}px`, height: `${PREVIEW_CSS_PX}px` }} aria-hidden="true" />
+                  <div class="spacer shrink">
+                    <div>{reading().title}</div>
+                    <div class="muted truncate">{describe(spec)} · {reading().source}</div>
+                  </div>
+                  <button class="btn ghost icon-btn" title="Move up" disabled={i() === 0} onClick={() => move(spec.id, -1)}><MoveUp /></button>
+                  <button class="btn ghost icon-btn" title="Move down" disabled={i() === t().items.length - 1} onClick={() => move(spec.id, 1)}><MoveDown /></button>
+                  <button class="btn ghost icon-btn" title="Remove" onClick={() => remove(spec.id)}><Remove /></button>
+                  <TrayIconLookEditor
+                    look={spec.look}
+                    provider={spec.provider}
+                    savedColors={t().savedColors}
+                    onChange={(change) => setLook(spec.id, change)}
+                    onSavedColorsChange={(colors) => set((d) => void (d.savedColors = colors))}
+                  />
                 </div>
-                <button class="btn ghost icon-btn" title="Move up" disabled={i() === 0} onClick={() => move(spec.id, -1)}><ArrowUp size={ICON_PX} /></button>
-                <button class="btn ghost icon-btn" title="Move down" disabled={i() === t().items.length - 1} onClick={() => move(spec.id, 1)}><ArrowDown size={ICON_PX} /></button>
-                <button class="btn ghost icon-btn" title="Remove" onClick={() => remove(spec.id)}><Trash2 size={ICON_PX} /></button>
-                <TrayIconLookEditor
-                  look={spec.look}
-                  provider={spec.provider}
-                  savedColors={t().savedColors}
-                  onChange={(change) => setLook(spec.id, change)}
-                  onSavedColorsChange={(colors) => set((d) => void (d.savedColors = colors))}
-                />
-              </div>
-            )}
+              );
+            }}
           </For>
         </div>
 
@@ -164,7 +173,7 @@ export function TrayIconSettings() {
               options={accounts().map((c) => ({ value: c.id, label: c.label }))} onChange={setCredentialId} />
           </Show>
           <button class="btn primary" disabled={!canAdd()} title={duplicate() ? 'Already added' : undefined} onClick={add}>
-            <Plus size={ICON_PX} /> Add icon
+            <Add /> Add icon
           </button>
         </div>
       </SettingsGroup>

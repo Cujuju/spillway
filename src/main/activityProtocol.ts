@@ -40,7 +40,10 @@ export interface HistoryMethods {
   historyMerge: import('./activityHistory').ActivityHistory['merge'];
 }
 type WorkerMethods = ActivityMethods & EvalMethods & HistoryMethods;
-export type Request = { [K in keyof WorkerMethods]: { id: number; method: K; args: Parameters<WorkerMethods[K]> } }[keyof WorkerMethods];
+export type Request = { [K in keyof WorkerMethods]: {
+  id: number; method: K; args: Parameters<WorkerMethods[K]>;
+  quotaSamples?: 'replace' | 'reuse';
+} }[keyof WorkerMethods];
 export type Reply = { id: number; value?: unknown; error?: string };
 export type WorkerMessage = Reply
   | { event: 'progress'; value: ActivityImportState }

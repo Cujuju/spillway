@@ -50,7 +50,7 @@
   box-shadow: var(--glass-shadow);
   font-size: var(--text-sm);
 }
-.tray-item img {
+.tray-item canvas {
   flex-shrink: 0;
   box-sizing: content-box;
   padding: var(--spacing-1);
@@ -64,10 +64,10 @@
   align-items: center;
   gap: var(--spacing-2);
 }
-.tray-item img.taskbar-dark {
+.tray-item canvas.taskbar-dark {
   background: var(--color-taskbar-dark);
 }
-.tray-item img.taskbar-light {
+.tray-item canvas.taskbar-light {
   background: var(--color-taskbar-light);
 }
 .tray-add {

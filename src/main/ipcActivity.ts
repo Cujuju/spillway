@@ -9,6 +9,7 @@ import { getSettings } from './settingsStore';
 import { clearThinkingTests } from './thinkingTestService';
 import { usage } from './usagePoller';
 import type { QuotaContext } from './quotaValue';
+import { quotaSnapshot } from './quotaSamples';
 import type { Handlers } from './ipcHandlers';
 
 /** Longest preset (1 year); a longer renderer-supplied day count returns everything rather than building a huge day set. */
@@ -16,7 +17,7 @@ const MAX_BUCKET_DAYS = 365;
 
 /** Live accounts and quota history for implied plan values (quotaValue.ts). */
 export const quotaContext = (): QuotaContext => ({
-  samples: history.all(),
+  samples: quotaSnapshot(history.all()),
   credentials: (usage.latest()?.credentials ?? []).map((c) => ({
     id: c.id, authIndex: c.authIndex, provider: c.provider, planLabel: c.plan?.label ?? null,
     windows: c.windows.map((w) => ({ key: w.key, durationMs: w.durationMs, scoped: w.scoped })),

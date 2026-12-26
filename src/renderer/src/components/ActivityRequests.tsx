@@ -18,9 +18,12 @@ import { RateLimitHealthPanel } from './RateLimitHealthPanel';
 import { ActivityRequestTableHeader } from './ActivityRequestTableControls';
 import { RequestColumnCustomizer } from './RequestColumnCustomizer';
 import { RequestRow } from './RequestRow';
+import { fixedIcon } from './ui';
 
 export type RequestFilter = 'all' | 'failed';
 const CHEVRON_PX = 13;
+const ClosedDay = fixedIcon(ChevronRight, CHEVRON_PX);
+const OpenDay = fixedIcon(ChevronDown, CHEVRON_PX);
 /** Keep one more screen buffered for the first scroll. Subsequent reads use full pages. */
 const BUFFERED_SCREENS = 2;
 const initialPageSize = () => Math.min(ACTIVITY_PAGE_SIZE, viewportRows(window.innerHeight) * BUFFERED_SCREENS);
@@ -238,8 +241,8 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
                 <tr class="group-row day-row">
                   <td colSpan={columns().length}>
                     <button type="button" class="day-toggle" aria-expanded={isOpen(day)} onClick={() => toggle(day)}>
-                      <Show when={isOpen(day)} fallback={<ChevronRight size={CHEVRON_PX} />}>
-                        <ChevronDown size={CHEVRON_PX} />
+                      <Show when={isOpen(day)} fallback={<ClosedDay />}>
+                        <OpenDay />
                       </Show>
                       <span>{dayName(day)}</span>
                       <span class="muted">

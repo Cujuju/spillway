@@ -4,6 +4,7 @@ import { accountKey, clientKey } from '@shared/activityScope';
 import { promptTokens, uncachedInputTokens } from '@shared/modelPrices';
 import type { ActivityBucket, ActivityCounts } from '@shared/types';
 import { dateTimeFormat, formatDate } from '@shared/timeFormat';
+import { bucketStarts, type BucketUnit, type Span } from './activityRange';
 
 export type Metric = ActivityMetric;
 
@@ -64,6 +65,19 @@ export function series(rows: ActivityBucket[], starts: number[], now: number): S
     groups[seriesIndex(starts, r.start)]!.push(r);
   }
   return starts.map((start, i) => ({ start, end: starts[i + 1] ?? now, summary: summarize(groups[i]!) }));
+}
+
+/** Charts at the same resolution share one grouping for this set of scoped buckets and time range. */
+export function seriesByUnit(rows: ActivityBucket[], range: Span) {
+  const grouped = new Map<BucketUnit, SeriesPoint[]>();
+  return (unit: BucketUnit) => {
+    let points = grouped.get(unit);
+    if (!points) {
+      points = series(rows, bucketStarts(range, unit), range.to);
+      grouped.set(unit, points);
+    }
+    return points;
+  };
 }
 
 export interface ModelRow {

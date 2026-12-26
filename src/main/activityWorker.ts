@@ -9,6 +9,7 @@ import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
 import { startTitleExport } from './titleExport';
 import type { ActivityMethods, AppendBatchResult, EvalMethods, Request, WorkerConfig } from './activityProtocol';
+import { createQuotaReceiver } from './quotaSamples';
 const port = parentPort!;
 const errorText = (e: unknown): string => e instanceof Error ? e.message : String(e);
 const config = workerData as WorkerConfig;
@@ -187,12 +188,14 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
     log.close();
   },
 };
+const receiveQuota = createQuotaReceiver();
 let queue = Promise.resolve();
 port.on('message', (request: Request) => {
   queue = queue.then(async () => {
     try {
       const fn = methods[request.method as keyof typeof methods] as ((...args: unknown[]) => unknown) | undefined;
       if (!fn) throw new Error(`Unsupported worker method: ${request.method}`);
+      receiveQuota(request);
       const value = await fn(...request.args);
       port.postMessage({ id: request.id, value });
       if (request.method === 'close') port.close();

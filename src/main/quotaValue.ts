@@ -4,12 +4,30 @@ import type { Db } from './activityDb';
 import type { AccountSpend, SpendEvent } from './quotaSpend';
 import { loadSpendByAuth } from './retainedSpend';
 import type { RequestWindow } from './retainedTurns';
+import { isQuotaSnapshot } from './quotaSamples';
 import { oldestRetainedDay } from './requestPrune';
 import { estimateClaudeSevenDayNonFable, estimateWindow, FABLE_WEEKLY_KEY, type DatedSample } from './quotaWindowEstimate';
 
 export { planReachForCombo } from '@shared/quotaValue';
 
 const FABLE_FIVE_HOUR_KEY = 'five_hour_fable';
+
+interface WindowEstimates {
+  key: string;
+  accounts: Map<string, AccountSpend>;
+  results: QuotaWindowSummary[];
+}
+// Keep just the last local estimate for each calculation on the worker's current history snapshot.
+const estimates = new WeakMap<HistorySample[], Partial<Record<'matched' | 'adjusted', WindowEstimates>>>();
+
+function sameSpend(previous: Map<string, AccountSpend>, current: Map<string, AccountSpend>): boolean {
+  if (previous.size !== current.size) return false;
+  for (const [auth, account] of current) {
+    const last = previous.get(auth);
+    if (last?.events !== account.events || last.fromMs !== account.fromMs || last.toMs !== account.toMs) return false;
+  }
+  return true;
+}
 
 export interface QuotaCredentialContext {
   id: string; authIndex: string; provider: string; planLabel: string | null;
@@ -70,6 +88,11 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
   const authIndices = new Set(context.credentials.map((c) => c.authIndex));
   const localFrom = Math.max(fromMs, localStart ?? fromMs);
   const spendByAuth = retained === null ? new Map<string, AccountSpend>() : loadSpendByAuth(db, localFrom, toMs, authIndices, window);
+  // RetainedSpend replaces its event lists after a write, import or price change. Merged history has separate inputs.
+  const cacheable = isQuotaSnapshot(context.samples) && plans?.fromMs === undefined && !plans?.remote.size;
+  const key = cacheable ? JSON.stringify(context.credentials) : '';
+  const cached = cacheable && estimates.get(context.samples)?.[basis];
+  if (cached && cached.key === key && sameSpend(cached.accounts, spendByAuth)) return structuredClone(cached.results);
   // Retained spend lists back cached window indexes. Only sort fresh arrays.
   for (const [auth, remote] of plans?.remote ?? []) {
     const local = spendByAuth.get(auth);
@@ -103,6 +126,11 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
       }
       push(w.key, bucket, w.scoped, estimateWindow(sortedSamples, cred, w.key, account, 'all', basis));
     }
+  }
+  if (cacheable) {
+    const held = estimates.get(context.samples) ?? {};
+    held[basis] = { key, accounts: spendByAuth, results: structuredClone(results) };
+    estimates.set(context.samples, held);
   }
   return results;
 }

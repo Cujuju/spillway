@@ -48,13 +48,20 @@ const settles = (pending: Accessor<boolean>) => new Promise<void>((resolve) => {
 /** Each view keeps its own scroll position in the page they share. */
 export function createViewScroll<V extends string>(view: Accessor<V>, scroller: () => Element | null | undefined): void {
   const tops = new Map<V, number>();
+  let outgoing: number | undefined;
   // Runs before the views swap, while the page still has the closing view's height.
   createComputed(on(view, (_next, previous) => {
-    const top = scroller()?.scrollTop;
-    if (previous !== undefined && top !== undefined) tops.set(previous, top);
+    outgoing = scroller()?.scrollTop;
+    if (previous !== undefined && outgoing !== undefined) tops.set(previous, outgoing);
     return view();
   }));
-  createEffect(on(view, (next) => { const el = scroller(); if (el) el.scrollTop = tops.get(next) ?? 0; }, { defer: true }));
+  createEffect(on(view, (next) => {
+    const target = tops.get(next) ?? 0;
+    // Writing scrollTop forces layout of the newly revealed pane. At the top there is nothing to restore.
+    if (outgoing === 0 && target === 0) return;
+    const el = scroller();
+    if (el) el.scrollTop = target;
+  }, { defer: true }));
 }
 
 /** Follow inputs while live, then hold the last value. A cached module can mount before the live selector propagates. */

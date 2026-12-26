@@ -243,6 +243,8 @@ it('paginates overlapping local and remote days in time order', async () => {
   await history.sync({}, []);
   const events = history.day(day);
   expect(events.map(e => e.requestId)).toEqual(['later', 'local', 'earlier']);
+  expect(history.page({ day, before: null, failedOnly: false, scope, limit: 1 })).toEqual({ events: events.slice(0, 1), more: true });
+  expect(history.page({ day, before: events[0]!.id, failedOnly: false, scope, limit: 2 })).toEqual({ events: events.slice(1), more: false });
   expect(history.page({ day, before: events[0]!.id, failedOnly: false, scope }).events).toEqual(events.slice(1));
   expect(history.page({ day, before: events[1]!.id, failedOnly: false, scope }).events).toEqual(events.slice(2));
 });

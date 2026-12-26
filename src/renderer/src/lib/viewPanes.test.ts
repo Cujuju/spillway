@@ -133,6 +133,20 @@ it('moves on from a report that never answers', async () => {
   t.dispose();
 });
 
+it('avoids forcing a layout for views that stay at the top', () => {
+  const write = vi.fn();
+  const page = { get scrollTop() { return 0; }, set scrollTop(value: number) { write(value); } };
+  const { setView, dispose } = createRoot((end) => {
+    const [view, set] = createSignal<View>('overview');
+    createViewScroll(view, () => page as Element);
+    return { setView: set, dispose: end };
+  });
+  setView('waste');
+  setView('overview');
+  expect(write).not.toHaveBeenCalled();
+  dispose();
+});
+
 it('opens each view where it was left, and a new one at the top', async () => {
   const page = { scrollTop: 0 };
   const { setView, dispose } = createRoot((end) => {

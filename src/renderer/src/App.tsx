@@ -1,4 +1,5 @@
-import { createComputed, createEffect, Match, on, onCleanup, Show, Switch } from 'solid-js';
+import { createComputed, createEffect, on, onCleanup, Show } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { lazyRetry } from './lib/lazyRetry';
 import { persistedSignal } from './lib/persisted';
 import { PairingPrompt } from './components/PairingPrompt';
@@ -89,15 +90,7 @@ export function App() {
                 </Notice>
               )}
             </Show>
-            <Switch>
-              <Match when={page() === 'dashboard'}><Dashboard /></Match>
-              <Match when={page() === 'providers'}><Providers /></Match>
-              <Match when={page() === 'activity'}><Activity /></Match>
-              <Match when={page() === 'proxy'}><Proxy /></Match>
-              <Match when={page() === 'logs'}><Logs /></Match>
-              <Match when={page() === 'settings'}><Settings /></Match>
-              <Match when={page() === 'help'}><Help /></Match>
-            </Switch>
+            <Dynamic component={routes[page()]} />
           </div>
         </main>
       </div>

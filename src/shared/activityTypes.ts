@@ -102,6 +102,8 @@ export interface StoredActivityEvent extends ActivityEvent {
 }
 
 export interface ActivityPageQuery {
+  /** A smaller first read can fill the viewport. Defaults to and never exceeds ACTIVITY_PAGE_SIZE. */
+  limit?: number;
   /** Local day, YYYY-MM-DD; null for every stored day. */
   day: string | null;
   failedOnly: boolean;

@@ -55,6 +55,7 @@ class LoadedRequests {
   private statements;
   private rows = new Map<number, LoadedRow>();
   private ordered: LoadedRow[] = [];
+  private byDay?: WindowRequest[];
   private sessions = new Map<string, Session>();
   private pending = new Set<string>();
 
@@ -137,6 +138,7 @@ class LoadedRequests {
       }
     }
     if (!added && !previous.size) return false;
+    this.byDay = undefined;
     const detached = new Set<string>();
     for (const row of previous) {
       if (this.rows.get(row.id) === row) this.rows.delete(row.id);
@@ -181,7 +183,7 @@ class LoadedRequests {
   }
 
   windowRequests(): WindowRequest[] {
-    return [...this.rows.values()].filter((row) => row.inWindow)
+    return this.byDay ??= [...this.rows.values()].filter((row) => row.inWindow)
       .sort((a, b) => a.day === b.day ? a.id - b.id : a.day < b.day ? -1 : 1);
   }
 }

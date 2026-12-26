@@ -38,6 +38,20 @@ const sonnet = { model: 'claude-sonnet-5-5', effectiveModel: 'claude-sonnet-5-5'
 const report = (): CompareReport => log.compare({ scope: { accounts: null, clients: null }, from: now - 2 * HOUR_MS, to: now })!;
 
 describe('compareActivity', () => {
+  it('reuses retained details only until another task or turn enters the range', () => {
+    log.append(event(90, { sessionId: 'first', turnKey: 'a' }));
+    log.append(event(30, { sessionId: 'second', turnKey: 'b' }));
+    const until = (minutesAgo: number) => log.compare({
+      scope: { accounts: null, clients: null }, from: now - 2 * HOUR_MS, to: now - minutesAgo * 60_000,
+    })!.combos[0]!;
+    const first = until(75);
+    expect(first.tasks?.tasks).toBe(1);
+    first.tasks = null;
+    expect(until(61).tasks?.tasks).toBe(1);
+    expect(until(60).tasks?.tasks).toBe(2);
+    expect(until(75).tasks?.tasks).toBe(1);
+  });
+
   it('applies an append to retained comparison results without reloading the window', () => {
     const prepare = vi.spyOn(Database.prototype, 'prepare');
     const session = { sessionId: 'claude:s1' };

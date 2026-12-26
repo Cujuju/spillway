@@ -100,12 +100,28 @@ describe('activityLog', () => {
     for (let i = 0; i < total; i++) activityLog.append(event(daysAgo(i % 3, 1 + (i % 20)), { requestId: `r${i}` }));
     const first = activityLog.page({ day: null, failedOnly: false, scope: EVERY_REQUEST, before: null });
     expect(first.events).toHaveLength(ACTIVITY_PAGE_SIZE);
+    const query = { day: null, failedOnly: false, scope: EVERY_REQUEST, before: null };
+    expect(activityLog.page({ ...query, limit: total })).toEqual(first);
+    expect(activityLog.page({ ...query, limit: -1 })).toEqual({ events: [], more: false });
     expect(first.more).toBe(true);
     const second = activityLog.page({ day: null, failedOnly: false, scope: EVERY_REQUEST, before: first.events.at(-1)!.id });
     expect(second.more).toBe(false);
     const ids = [...first.events, ...second.events].map((e) => e.requestId);
     expect(ids).toEqual(Array.from({ length: total }, (_, i) => `r${total - 1 - i}`));
     expect(storedCount()).toBe(total);
+  });
+
+  it('continues a short page with the default page size for day and scoped reads', () => {
+    for (const requestId of ['one', 'two', 'three']) activityLog.append(event(daysAgo(0), { requestId, authIndex: 'a1' }));
+    for (const day of [localDay(Date.now()), null]) {
+      const query = { day, failedOnly: false, scope: { accounts: ['a1'], clients: null } };
+      const first = activityLog.page({ ...query, before: null, limit: 1 });
+      expect(first.more).toBe(true);
+      expect(first.events.map(e => e.requestId)).toEqual(['three']);
+      const rest = activityLog.page({ ...query, before: first.events[0]!.id });
+      expect(rest.more).toBe(false);
+      expect(rest.events.map(e => e.requestId)).toEqual(['two', 'one']);
+    }
   });
 
   it('filters by day and failure in the query, and summarizes each day', () => {

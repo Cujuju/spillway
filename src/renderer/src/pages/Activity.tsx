@@ -79,6 +79,9 @@ const lastDays = (days: number): CustomRange => ({ from: dayText(Date.now() - (d
 // Match the live report cadence. The worker only requests new sequences after the first read.
 const HISTORY_REFRESH_MS = 60_000;
 
+/** Only a change in the available choices should rebuild a filter, even when every bucket is replaced. */
+const sameChoices = (previous: unknown, next: unknown) => JSON.stringify(previous) === JSON.stringify(next);
+
 export function Activity() {
   const [history, setHistory] = createSignal<Awaited<ReturnType<typeof window.api.activityHistory>>>();
   const buckets = createMemo(() => {
@@ -159,7 +162,7 @@ export function Activity() {
   // Until shared history answers we already query local data. An "off" answer leaves that source unchanged.
   const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state ?? 'off']));
   const overviewRangeKey = createMemo(() => (range() === 'all' ? `all:${earliest() ?? ''}` : baseRangeKey()));
-  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts));
+  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts), undefined, { equals: sameChoices });
   // The page's time frame covers every figure but those of views with their own.
   const overviewFigures = createMemo(() => bucketFigures(buckets(), scope(), overviewSpan()));
   // Reports load only in effects, which run once `panes` below exists.
@@ -215,8 +218,8 @@ export function Activity() {
   // snapshot() is already masked when "Show emails" is off.
   const accountNames = createMemo(() => new Map((snapshot()?.credentials ?? []).map((c) => [c.authIndex, c.label])));
   const accountName = (authIndex: string | null) => (authIndex ? (accountNames().get(authIndex) ?? authIndex) : 'Unknown account');
-  const groups = createMemo(() => accountGroups(snapshot()?.credentials ?? [], buckets(), accounts()));
-  const clientChoices = createMemo(() => clientOptions(buckets(), clients()));
+  const groups = createMemo(() => accountGroups(snapshot()?.credentials ?? [], buckets(), accounts()), undefined, { equals: sameChoices });
+  const clientChoices = createMemo(() => clientOptions(buckets(), clients()), undefined, { equals: sameChoices });
   const timeFrame = (): TimeFrame | undefined => {
     if (view() === 'overview' || view() === 'waste' || view() === 'thinking') return { range: range(), custom: custom(), today: dayText(now()), onRange: setRange, onCustom: setCustom };
     if (view() === 'traces') return { range: traceRange(), custom: traceCustom(), today: dayText(now()), onRange: setTraceRange, onCustom: setTraceCustom, ranges: TRACE_RANGES, maxDays: TRACE_MAX_DAYS };

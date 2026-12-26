@@ -1,5 +1,5 @@
 import { Dynamic } from 'solid-js/web';
-import { For, Show, type Component, type JSX } from 'solid-js';
+import { createMemo, createSelector, For, Show, type Component, type JSX } from 'solid-js';
 import { PageHeader } from './PageHeader';
 
 /** A nav entry. `title` heads the body when the short nav `label` is not enough. */
@@ -21,7 +21,9 @@ const SECTION_ICON_PX = 15;
 
 /** Grouped section list on the left; the selected section's title and body on the right. */
 export function SectionedPage<T extends string>(props: { nav: readonly NavGroup<T>[]; section: T; onSelect: (id: T) => void; children: JSX.Element }) {
-  const current = () => props.nav.flatMap((g) => g.items).find((i) => i.id === props.section);
+  const selected = createSelector(() => props.section);
+  const items = createMemo(() => new Map(props.nav.flatMap((g) => g.items.map((item) => [item.id, item] as const))));
+  const current = () => items().get(props.section);
   return (
     <div class="sectioned">
       <nav class="sectioned-nav">
@@ -35,7 +37,7 @@ export function SectionedPage<T extends string>(props: { nav: readonly NavGroup<
                     <Show when={i.gapBefore}>
                       <div class="sectioned-nav-gap" />
                     </Show>
-                    <button class="nav-btn" classList={{ active: props.section === i.id }} aria-current={props.section === i.id ? 'page' : undefined}
+                    <button class="nav-btn" classList={{ active: selected(i.id) }} aria-current={selected(i.id) ? 'page' : undefined}
                       onClick={() => props.onSelect(i.id)}>
                       <Dynamic component={i.icon} size={SECTION_ICON_PX} aria-hidden="true" />
                       {i.label}

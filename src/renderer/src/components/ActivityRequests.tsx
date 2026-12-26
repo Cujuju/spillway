@@ -6,7 +6,7 @@ import { inScope, type ActivityScope } from '@shared/activityScope';
 import { ACTIVITY_PAGE_SIZE, type StoredActivityEvent } from '@shared/types';
 import type { DaySummaries } from '../lib/daySummaries';
 import { conversationLabel } from '../lib/conversationNames';
-import { dayLabel } from '../lib/format';
+import { dayLabel, exactCount } from '../lib/format';
 import { currentLayout, DEFAULT_LAYOUT, isColumnLayout, LOCKED_COLUMN, shownColumns, type ColumnLayout } from '../lib/requestColumns';
 import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
@@ -18,10 +18,12 @@ import { RateLimitHealthPanel } from './RateLimitHealthPanel';
 import { ActivityRequestTableHeader } from './ActivityRequestTableControls';
 import { RequestColumnCustomizer } from './RequestColumnCustomizer';
 import { RequestRow } from './RequestRow';
-import { appLocale } from '@shared/timeFormat';
 
 export type RequestFilter = 'all' | 'failed';
 const CHEVRON_PX = 13;
+/** Keep one more screen buffered for the first scroll. Subsequent reads use full pages. */
+const BUFFERED_SCREENS = 2;
+const initialPageSize = () => Math.min(ACTIVITY_PAGE_SIZE, viewportRows(window.innerHeight) * BUFFERED_SCREENS);
 
 /** One day's rows loaded so far. */
 interface Section {
@@ -130,7 +132,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
     const failed = failedOnly();
     const scope = props.scope;
     const existing = section(day).rows;
-    const target = Math.max(existing.length, ACTIVITY_PAGE_SIZE);
+    const target = Math.max(existing.length, initialPageSize());
     const oldest = existing.at(-1);
     const gen = generation;
     if (isRecordedOrder(sort())) {
@@ -146,7 +148,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
           return Date.parse(last.at) > Date.parse(oldest.at) || (last.at === oldest.at && last.id > oldest.id);
         };
         while (more && needsMore() && gen === generation) {
-          const page = await window.api.activityPage({ day, failedOnly: failed, scope, before });
+          const page = await window.api.activityPage({ day, failedOnly: failed, scope, before, limit: before === null ? Math.min(target, ACTIVITY_PAGE_SIZE) : ACTIVITY_PAGE_SIZE });
           events.push(...page.events);
           more = page.more;
           before = page.events.at(-1)?.id ?? null;
@@ -170,7 +172,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
     const failed = failedOnly();
     const scope = props.scope;
     if (isRecordedOrder(sort())) {
-      const query = { day, failedOnly: failed, scope, before: s.rows.at(-1)?.id ?? null };
+      const query = { day, failedOnly: failed, scope, before: s.rows.at(-1)?.id ?? null, limit: s.loaded ? ACTIVITY_PAGE_SIZE : initialPageSize() };
       if (!s.loaded || s.more) fetchInto(day, () => window.api.activityPage(query));
     } else if (!s.loaded) {
       fetchInto(day, () => window.api.activityDay(day, failed, scope).then((events) => ({ events, more: false })));
@@ -220,7 +222,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
         <ActivityRequestTableHeader columns={columns()} spotlight={spotlight()} sort={sort()} onSort={setSort} />
         <For each={shownDays()} fallback={<tbody><tr><td colSpan={columns().length} class="muted">No requests.</td></tr></tbody>}>
           {(day) => {
-            const summary = () => props.days.byDay().get(day);
+            const summary = createMemo(() => props.days.byDay().get(day));
             // Same object until this day's section changes, so other days' updates don't re-sort it.
             const own = createMemo(() => section(day));
             const ordered = createRequestOrder(() => own().rows, sort, { account: (id) => props.account(id), conversation: conversationLabel });
@@ -236,7 +238,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
                       </Show>
                       <span>{dayName(day)}</span>
                       <span class="muted">
-                        {(summary()?.requests ?? 0).toLocaleString(appLocale())} requests · {(summary()?.failed ?? 0).toLocaleString(appLocale())} failed
+                        {exactCount(summary()?.requests ?? 0)} requests · {exactCount(summary()?.failed ?? 0)} failed
                          · {summary() ? costText(summary()!) : '—'}
                       </span>
                     </button>

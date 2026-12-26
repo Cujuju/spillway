@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js';
+import { For, Index, Show } from 'solid-js';
 import { metricValue, UNCACHED_INPUT_LABEL, type Metric, type Summary } from '../lib/activityStats';
 import { exactCount, pct } from '../lib/format';
 import { costText, formatMetric, hitRate, metricLabel } from './activityFormat';
@@ -33,29 +33,29 @@ export function BreakdownTable(props: { heading: string; rows: BreakdownRow[]; t
         </tr>
       </thead>
       <tbody>
-        <For each={props.rows} fallback={<tr><td colSpan={COLUMN_COUNT} class="muted">No requests in this range.</td></tr>}>
+        <Index each={props.rows} fallback={<tr><td colSpan={COLUMN_COUNT} class="muted">No requests in this range.</td></tr>}>
           {(r) => (
             <tr>
-              <td><div class="cell-name"><Show when={r.provider}>{(p) => <ProviderGlyph provider={p()} size="sm" />}</Show><span class="tabular">{r.name || '—'}</span></div></td>
-              <td class="tabular num">{exactCount(r.summary.requests)}</td>
-              <TokenCell v={r.summary.uncachedInputTokens} />
-              <TokenCell v={r.summary.outputTokens} />
-              <TokenCell v={r.summary.cachedTokens} />
-              <TokenCell v={r.summary.cacheWriteTokens} provider={r.provider} />
-              <td class="tabular num">{hitRate(r.summary)}</td>
-              <td class="tabular num">{costText(r.summary)}</td>
+              <td><div class="cell-name"><Show when={r().provider}>{(p) => <ProviderGlyph provider={p()} size="sm" />}</Show><span class="tabular">{r().name || '—'}</span></div></td>
+              <td class="tabular num">{exactCount(r().summary.requests)}</td>
+              <TokenCell v={r().summary.uncachedInputTokens} />
+              <TokenCell v={r().summary.outputTokens} />
+              <TokenCell v={r().summary.cachedTokens} />
+              <TokenCell v={r().summary.cacheWriteTokens} provider={r().provider} />
+              <td class="tabular num">{hitRate(r().summary)}</td>
+              <td class="tabular num">{costText(r().summary)}</td>
               <td class="share-cell">
-                <HoverTip title={r.name || 'Share'} rows={[
-                  { label: 'Share', value: pct(share(r.summary) * 100, 1) },
-                  { label: metricLabel(props.metric), value: formatMetric(props.metric)(r.summary) },
+                <HoverTip title={r().name || 'Share'} rows={[
+                  { label: 'Share', value: pct(share(r().summary) * 100, 1) },
+                  { label: metricLabel(props.metric), value: formatMetric(props.metric)(r().summary) },
                   { label: 'Total', value: formatMetric(props.metric)(props.total) },
                 ]} layout="block">
-                  <div class="share-bar"><span style={{ width: `${share(r.summary) * 100}%` }} /></div>
+                  <div class="share-bar"><span style={{ width: `${share(r().summary) * 100}%` }} /></div>
                 </HoverTip>
               </td>
             </tr>
           )}
-        </For>
+        </Index>
       </tbody>
     </table>
   );

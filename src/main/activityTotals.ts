@@ -64,11 +64,15 @@ export const readTotals = (db: Db): Map<string, ActivityTotal> => mergeTotals(re
 /** Daily consumers sum disjoint legacy baselines and newly recorded hours. */
 export function dailyTotals(totals: Iterable<ActivityTotal>): ActivityDayTotal[] {
   const days = new Map<string, ActivityDayTotal>();
-  for (const { start: _, ...t } of totals) {
+  for (const t of totals) {
     const key = totalKey(t);
-    const row = days.get(key) ?? { ...t, ...emptyCounts() };
+    let row = days.get(key);
+    if (!row) {
+      const { start: _, ...day } = t;
+      row = Object.assign(day, emptyCounts());
+      days.set(key, row);
+    }
     addCounts(row, t);
-    days.set(key, row);
   }
   return [...days.values()];
 }

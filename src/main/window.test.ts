@@ -257,6 +257,8 @@ describe('main window renderer recovery', () => {
       remoteSession.select('other');
       openNoticeTarget('window');
       expect(remoteSession.activeId()).toBe('other');
+      openNoticeTarget('usage');
+      expect(remoteSession.activeId()).toBeNull();
     } finally {
       remoteSession.dispose();
       setHostRuntime(null);

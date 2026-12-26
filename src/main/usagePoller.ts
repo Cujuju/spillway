@@ -24,15 +24,15 @@ export function usageNotice(event: UsageEvent): NoticeInput | null {
   // Notifications show on screen, so they honour "Show emails" like the window does.
   const name = (c: { label: string }) => (dashboard.showEmails ? c.label : maskEmails(c.label));
   if (event.kind === 'limitHit' && n.limitHit) {
-    return spillwayNotice('limitHit', { target: 'window', title: `${name(event.credential)}: ${event.windowLabel} limit reached`,
+    return spillwayNotice('limitHit', { target: 'usage', title: `${name(event.credential)}: ${event.windowLabel} limit reached`,
       body: event.resetsAt ? resetText(event.resetsAt, Date.now()) : limitHitBody(event.scoped), short: `${event.windowLabel} limit reached` });
   }
   if (event.kind === 'limitReset' && n.limitReset) {
-    return spillwayNotice('limitReset', { target: 'window', title: `${name(event.credential)}: ${event.windowLabel} limit reset`,
+    return spillwayNotice('limitReset', { target: 'usage', title: `${name(event.credential)}: ${event.windowLabel} limit reset`,
       body: limitResetBody(event.scoped), short: `${event.windowLabel} limit reset` });
   }
   if (event.kind === 'accountSwitched' && n.accountSwitched) {
-    return spillwayNotice('accountSwitched', { target: 'window', title: `${event.provider}: now using ${name(event.to)}`,
+    return spillwayNotice('accountSwitched', { target: 'usage', title: `${event.provider}: now using ${name(event.to)}`,
       body: event.from ? `Previously ${name(event.from)}.` : '', short: `${event.provider} → ${name(event.to)}` });
   }
   return null;

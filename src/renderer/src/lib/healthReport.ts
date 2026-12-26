@@ -44,7 +44,7 @@ export function createHealthReport(active: Accessor<boolean>, scope: Accessor<Ac
       if (paused()) cancel();
       else refresh();
     };
-    onCleanup(window.api.onActivity(refresh));
+    onCleanup(window.api.onActivity(refresh, 'notify'));
     onCleanup(window.api.onActivityReset(refresh));
     document.addEventListener('visibilitychange', visibilityChanged);
     onCleanup(() => {

@@ -308,7 +308,10 @@ export interface DesktopApi {
   /** The event stream reopened after a drop, so events may have been missed. */
   onResync(cb: () => void): () => void;
   onPriceCatalog(cb: (state: PriceCatalogState) => void): () => void;
+  /** Notification listeners skip copying the payload across Electron's context bridge. */
+  onActivity(cb: () => void, delivery: 'notify'): () => void;
   onActivity(cb: (e: StoredActivityEvent) => void): () => void;
+  onActivityBuckets(cb: () => void, delivery: 'notify'): () => void;
   onActivityBuckets(cb: (delta: ActivityBucketDelta) => void): () => void;
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
   onTaskbarDark(cb: (dark: boolean) => void): () => void;

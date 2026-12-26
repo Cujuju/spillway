@@ -19,7 +19,7 @@ export function createTotalsReport(active: Accessor<boolean>): { report: Accesso
     else if (outdated) reload.refresh();
   }));
   onCleanup(window.api.onActivityReset(() => { outdated = true; if (active()) reload.refresh(); }));
-  onCleanup(window.api.onActivity(() => { outdated = true; if (active()) reload.schedule(); }));
+  onCleanup(window.api.onActivity(() => { outdated = true; if (active()) reload.schedule(); }, 'notify'));
   onCleanup(reload.cancel);
   return { report: totals, pending: () => reads() > 0 };
 }

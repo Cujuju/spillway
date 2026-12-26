@@ -17,8 +17,8 @@ for (const [method, channel] of Object.entries(SEND)) {
   api[method] = (() => ipcRenderer.send(channel)) satisfies Fn;
 }
 for (const [method, channel] of Object.entries(EVENTS)) {
-  api[method] = (cb: (payload: unknown) => void) => {
-    const listener = (_e: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
+  api[method] = (cb: (payload?: unknown) => void, delivery?: 'notify') => {
+    const listener = delivery === 'notify' ? () => cb() : (_e: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
     ipcRenderer.on(channel, listener);
     return () => ipcRenderer.removeListener(channel, listener);
   };

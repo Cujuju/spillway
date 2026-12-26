@@ -47,12 +47,13 @@ describe('forecast activity evidence', () => {
   it('merges live deltas for subscribers, defers resets with zero subscribers, and resyncs once on subscribe or reveal', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(MID_HOUR);
-    const { live, delta, reset, show } = mockActivityEvents();
+    const { live, delta, reset, show, onActivityBuckets } = mockActivityEvents();
     const forecast = [liveBucket(1)];
     api.activityBucketSnapshot.mockResolvedValueOnce({ watermark: 1, held: [], forecast });
     try {
       await initStore();
       expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false);
+      expect(onActivityBuckets).toHaveBeenLastCalledWith(expect.any(Function), 'notify');
       api.activityBucketSnapshot.mockClear();
       const version = liveActivityVersion();
       live();
@@ -75,6 +76,7 @@ describe('forecast activity evidence', () => {
       api.activityBucketSnapshot.mockResolvedValueOnce({ watermark: 2, held: [liveBucket(2)], forecast: [] });
       const stopFirst = subscribeActivityBuckets(), stopSecond = subscribeActivityBuckets();
       try {
+        expect(onActivityBuckets).toHaveBeenLastCalledWith(expect.any(Function));
         await Promise.resolve();
         await Promise.resolve();
         expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(2);
@@ -94,6 +96,7 @@ describe('forecast activity evidence', () => {
         expect(activityBuckets()).toEqual([liveBucket(4)]);
         expect(forecastBuckets()).toBe(forecast);
       } finally { stopSecond(); }
+      expect(onActivityBuckets).toHaveBeenLastCalledWith(expect.any(Function), 'notify');
       delta({ watermark: 5, buckets: [liveBucket(5)] });
       expect(activityBuckets()).toEqual([liveBucket(4)]);
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(3);

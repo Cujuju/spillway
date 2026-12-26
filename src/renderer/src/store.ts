@@ -353,7 +353,7 @@ async function runStartup(): Promise<void> {
     visibilityDocument = document;
   }
 
-  api.onActivity(() => { setLiveActivityVersion((version) => version + 1); });
+  api.onActivity(() => { setLiveActivityVersion((version) => version + 1); }, 'notify');
 
   tickEachMinute();
   setInterval(() => {

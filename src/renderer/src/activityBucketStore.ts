@@ -154,9 +154,13 @@ export function createActivityBucketStore(
     });
   };
 
+  function markBucketsDirty(): void {
+    activityDirty = dirtiedDuringLoad = true;
+  }
+
   function receiveBucketDelta(delta: ActivityBucketDelta): void {
     if (!canMergeLiveBuckets()) {
-      activityDirty = dirtiedDuringLoad = true;
+      markBucketsDirty();
       return;
     }
     if (activityLoading) {
@@ -175,8 +179,18 @@ export function createActivityBucketStore(
     setActivityBuckets((held) => mergeBucketDeltas(held, [delta]));
   }
 
+  let stopBuckets: (() => void) | undefined;
+  function listenForBuckets(): void {
+    if (!started) return;
+    stopBuckets?.();
+    stopBuckets = bucketSubscribers > 0
+      ? api.onActivityBuckets(receiveBucketDelta)
+      : api.onActivityBuckets(markBucketsDirty, 'notify');
+  }
+
   function subscribeActivityBuckets(): () => void {
     if (++bucketSubscribers === 1) {
+      listenForBuckets();
       if (activityDirty || activityLoading) setActivityBucketStatus('loading');
       queueMicrotask(() => {
         if (bucketSubscribers > 0 && !isDocumentHidden() && activityDirty && !activityLoading) {
@@ -186,7 +200,10 @@ export function createActivityBucketStore(
     }
     return () => {
       bucketSubscribers--;
-      if (bucketSubscribers === 0 && !forecastDirty) clearBucketRetry();
+      if (bucketSubscribers === 0) {
+        listenForBuckets();
+        if (!forecastDirty) clearBucketRetry();
+      }
     };
   }
 
@@ -221,7 +238,7 @@ export function createActivityBucketStore(
     started = true;
     reload();
     api.onActivityReset(reset);
-    api.onActivityBuckets(receiveBucketDelta);
+    listenForBuckets();
   }
 
   function reveal(): void {

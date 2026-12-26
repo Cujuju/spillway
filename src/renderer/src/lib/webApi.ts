@@ -150,14 +150,15 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle; v
   }
 
   for (const [method, channel] of Object.entries(EVENTS)) {
-    api[method] = (cb: (payload: unknown) => void) => {
+    api[method] = (cb: (payload?: unknown) => void, delivery?: 'notify') => {
+      const listener = delivery === 'notify' ? () => cb() : cb;
       let set = listeners.get(channel);
       if (!set) {
         set = new Set();
         listeners.set(channel, set);
       }
-      set.add(cb);
-      return () => { set.delete(cb); };
+      set.add(listener);
+      return () => { set.delete(listener); };
     };
   }
 

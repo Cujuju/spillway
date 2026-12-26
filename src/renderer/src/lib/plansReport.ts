@@ -169,7 +169,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     const doc = typeof document === 'undefined' ? undefined : document;
     doc?.addEventListener('visibilitychange', onVisibility);
     onCleanup(() => doc?.removeEventListener('visibilitychange', onVisibility));
-    onCleanup(window.api.onActivity(reloadTotals.schedule));
+    onCleanup(window.api.onActivity(reloadTotals.schedule, 'notify'));
     onCleanup(window.api.onActivityReset(() => {
       reloadTotals.cancel();
       void loadMeasurements(false);

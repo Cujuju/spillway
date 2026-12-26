@@ -27,6 +27,10 @@ const snap = (...credentials: Credential[]): UsageSnapshot => ({ fetchedAt: '', 
 function mockActivityEvents() {
   let live = () => {};
   let delta = (_value: ActivityBucketDelta) => {};
+  const onActivityBuckets = vi.fn((cb: (value: ActivityBucketDelta) => void, _delivery?: 'notify') => {
+    delta = cb;
+    return () => { delta = () => {}; };
+  });
   let reset = () => {};
   let price = (_state: PriceCatalogState) => {};
   const logListeners = new Set<(line: LogLine) => void>();
@@ -55,12 +59,12 @@ function mockActivityEvents() {
     },
     onMaximized: subscribe, onTaskbarDark: subscribe, onSettings: subscribe, onResync: subscribe,
     onActivity: (cb: () => void) => { live = cb; return () => {}; },
-    onActivityBuckets: (cb: (value: ActivityBucketDelta) => void) => { delta = cb; return () => {}; },
+    onActivityBuckets,
     onActivityReset: (cb: () => void) => { reset = cb; return () => {}; },
     onPriceCatalog: (cb: (state: PriceCatalogState) => void) => { price = cb; return () => {}; },
   });
   const show = (visible: boolean) => { doc.hidden = !visible; doc.dispatchEvent(new Event('visibilitychange')); };
-  return { doc, live: () => live(), delta: (value: ActivityBucketDelta) => delta(value), reset: () => reset(), price: () => price(catalog), show, log: (line: LogLine) => logListeners.forEach((cb) => cb(line)) };
+  return { doc, onActivityBuckets, live: () => live(), delta: (value: ActivityBucketDelta) => delta(value), reset: () => reset(), price: () => price(catalog), show, log: (line: LogLine) => logListeners.forEach((cb) => cb(line)) };
 }
 
 export { api, cred, mockActivityEvents, snap, store, stubWindow };

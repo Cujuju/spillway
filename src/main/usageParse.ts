@@ -127,6 +127,12 @@ export function errorText(raw: unknown): string | null {
   return s(error.message) ?? s(body.error) ?? s(body.message) ?? s(body.detail) ?? text;
 }
 
+/** Codex emits an unused slot with zero minutes and zero seconds until reset. */
+function isEmptyCodexSlot(w: LimitWindow): boolean {
+  return !w.scoped && (w.key === 'primary' || w.key === 'secondary') && w.durationMs === null
+    && w.usedPercent === 0 && w.status === null && !!w.observedAt && w.resetsAt === w.observedAt;
+}
+
 function parseCredential(raw: unknown): Credential | null {
   const c = obj(raw);
   const id = s(c.id);
@@ -134,7 +140,8 @@ function parseCredential(raw: unknown): Credential | null {
   if (!id || !provider) return null;
   const windows = (Array.isArray(c.windows) ? c.windows : []).flatMap((raw: unknown) => {
     const w = parseWindow(raw);
-    return w && !isDisabledOverage(provider, w, s(obj(raw).disabled_reason)) ? [w] : [];
+    if (!w || (provider === 'codex' && isEmptyCodexSlot(w))) return [];
+    return !isDisabledOverage(provider, w, s(obj(raw).disabled_reason)) ? [w] : [];
   });
   const note = s(c.note);
   const email = s(c.email);

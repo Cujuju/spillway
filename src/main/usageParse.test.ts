@@ -166,3 +166,16 @@ describe('windows and weight', () => {
     expect(parseOne({ reset_credits: { available: 1, checked_at: 'x', grants: null } }).resetCredits?.grants).toEqual([]);
   });
 });
+
+it('drops the empty Codex slot while weekly usage starts at zero and increases', () => {
+  const at = '2026-12-26T22:55:19Z';
+  const empty = { key: 'secondary', duration_seconds: null, used_percent: 0, observed_at: at, resets_at: at };
+  for (const used of [0, 2]) {
+    const weekly = { key: 'primary', duration_seconds: 604800, used_percent: used, observed_at: at, resets_at: '2027-01-02T22:45:54Z' };
+    expect(parseOne({ provider: 'codex', windows: [empty, weekly] }).windows)
+      .toMatchObject([{ key: 'primary', usedPercent: used, durationMs: 604800000 }]);
+  }
+  for (const patch of [{ status: 'rejected' }, { used_percent: 1 }, { resets_at: '2026-12-27T00:00:00Z' }]) {
+    expect(parseOne({ provider: 'codex', windows: [{ ...empty, ...patch }] }).windows).toHaveLength(1);
+  }
+});

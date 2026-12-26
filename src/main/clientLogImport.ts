@@ -83,9 +83,9 @@ function savedCheckpoint(file: string | null, sink: ImportSink): Checkpoint | un
   return saved ? JSON.parse(saved) as Checkpoint : undefined;
 }
 
-/** The checkpoint of the most recent read; the first of equals. */
+/** The checkpoint of the most recent read, or of two at one time the one further along; the first of equals. */
 const latest = (checkpoints: (Checkpoint | undefined)[]): Checkpoint | undefined =>
-  checkpoints.reduce((a, b) => b && (!a || b.mtime > a.mtime) ? b : a, undefined);
+  checkpoints.reduce((a, b) => b && (!a || b.mtime > a.mtime || (b.mtime === a.mtime && b.offset > a.offset)) ? b : a, undefined);
 
 /** Codex compresses a finished rollout in place; its archive resumes from the plain log's checkpoint. Like plain-log resumes, only the 256-byte anchor is verified. */
 function plainPredecessor(file: string, sink: ImportSink): Checkpoint | undefined {

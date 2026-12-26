@@ -60,6 +60,13 @@ it('lists encrypted local network addresses in place of plain ones, best first',
   expect(listenAddresses({ host: '127.0.0.1', port: 1, lan }, interfaces)).toEqual([pinned, { kind: 'local', url: 'http://127.0.0.1:1', interface: null }]);
 });
 
+it('lists virtual networks after real ones', () => {
+  const listed = listenAddresses({ host: '0.0.0.0', port: 1, lan: { port: 2, pin: 'ab' } }, {
+    'vEthernet (WSL)': [entry('172.25.16.1', 'IPv4')], ProtonVPN: [entry('10.2.0.2', 'IPv4')], ...interfaces,
+  });
+  expect(listed.map((address) => address.interface)).toEqual(['tailscale0', 'eth0', 'vEthernet (WSL)', 'ProtonVPN']);
+});
+
 it.each([
   ['127.0.0.1', '127.0.0.1', true],
   ['::ffff:127.0.0.1', '::ffff:127.0.0.1', true],

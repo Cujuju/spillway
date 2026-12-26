@@ -69,7 +69,7 @@ Print the current token (safe while the daemon is running):
 spillway-headless --print-token
 ```
 
-**Settings → Instances** in the web UI also shows the token and the addresses other machines can use, and can rotate the token while the daemon runs. Rotating signs out other browsers.
+**Settings → Instances → Advanced** in the web UI also shows the token and the addresses other machines can use, and can rotate the token while the daemon runs. Rotating signs out other browsers.
 
 To rotate it from a shell, stop the daemon first, then restart it:
 
@@ -88,20 +88,20 @@ SPILLWAY_DATA_DIR=/var/lib/spillway spillway-headless --rotate-token
 
 ## Linking from Another Spillway
 
-Print a sign-in link here with `spillway-headless --login-url`, then paste it into **Settings → Instances → Link another Spillway** in the desktop app. This machine is also linked to the desktop's other instances. To link by address and access token instead, use **Add**. Either way the desktop gets a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too, but doesn't show it or a sign-in link.
+Print a sign-in link here with `spillway-headless --login-url`, then select **Paste link…** in **Settings → Instances** in the desktop app and paste it. This machine is also linked to the desktop's other instances. To link by address and access token instead, use **Add…** under **Advanced**. Either way the desktop gets a credential of its own, so rotating the token doesn't unlink it. While the desktop shows this instance, its Instances page can rotate the token here too, but doesn't show it or a sign-in link.
 
-- Linked Spillways are listed under **Settings → Instances** here. Remove one there to cut it off.
+- The Spillways that can control this machine are listed under **Settings → Instances → Advanced** here. Select **Remove access** to cut one off.
 - A desktop that isn't listed is too old to have its own credential, and needs the new token after a rotation.
-- A credential is only sent to the address it was saved for. If this machine's address changes, enter the new address and the access token. A Tailscale name avoids that, and so does linking over the [local network](#local-network) while the desktop has **Find other Spillways** on.
+- A credential is only sent to the address it was saved for. If this machine's address changes, enter the new address and the access token. A Tailscale name avoids that, and so does linking over the [local network](#local-network) while the desktop has **Link this computer with others** on.
 
 ## Controlling Other Spillways
 
 A browser signed in to this machine can show and control every Spillway linked to it.
 
-On the same local network, select **Link** beside the other computer under **On the local network** in this machine's **Settings → Instances**, and type the code it shows. Otherwise:
+On the same local network, select **Link** beside the other computer in this machine's **Settings → Instances**, and type the code it shows. Otherwise:
 
-1. On the other computer, copy a sign-in link: **Settings → Instances** in the desktop app, or `spillway-headless --login-url`.
-2. In this machine's web page, open **Settings → Instances** and paste it into **Link another Spillway**. Every machine in the group is then linked to the others. If one was off, select **Link all** once it is back.
+1. On the other computer, copy a sign-in link: **Settings → Instances → Show link…** in the desktop app, or `spillway-headless --login-url`.
+2. In this machine's web page, open **Settings → Instances**, select **Paste link…** and paste it. Every machine in the group is then linked to the others. If one was off, select **Link all** under **Advanced** once it is back.
 3. Pick the Spillway to show at the top of the sidebar.
 
 - Linking from a desktop app adds this machine to the group too, with the same result.

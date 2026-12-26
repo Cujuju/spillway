@@ -26,7 +26,7 @@ export const IPHONES: FirewallAudience = {
 export const COMPUTERS: FirewallAudience = {
   who: 'other computers',
   blocked: 'Windows Firewall blocks other computers on this network.',
-  undiscoverable: 'Windows Firewall hides this computer from “Find other Spillways” on other computers. A sign-in link still works.',
+  undiscoverable: 'Windows Firewall hides this computer from the others looking for it. A sign-in link still works.',
   unknown: 'Other computers on this network may not reach this one.',
 };
 
@@ -60,3 +60,6 @@ export function lanFirewallSummary(firewall: MobileLanFirewall | null, error: st
   }
   return { state: 'on', help: parts.length ? parts.join(' ') : null, canAllow };
 }
+
+/** Whether the summary is worth showing before anyone looks for it. */
+export const firewallNeedsAction = ({ state, help, canAllow }: LanFirewallSummary) => help !== null && (state === 'blocked' || canAllow);

@@ -20,6 +20,9 @@ const TAILSCALE_INTERFACE = /^tailscale/i;
 /** Any macOS VPN is a `utun`; Tailscale's also has an address in its own IPv6 range. */
 const MACOS_TUNNEL = /^utun/;
 const IPV4_MAPPED = /^::ffff:/;
+/** Networks that virtual machines, containers and other VPNs make, which other computers rarely reach. */
+const VIRTUAL_INTERFACE = /^(vEthernet|VirtualBox|VMware|vmnet|virbr|docker|veth|br-[0-9a-f]{12}|bridge\d|utun|ProtonVPN|WireGuard|wg\d|tun\d)/i;
+const isVirtual = (address: WebAddress) => address.interface !== null && VIRTUAL_INTERFACE.test(address.interface);
 
 /** Whether WireGuard encrypts what reaches `address`: internet providers use Tailscale's range too, so the interface must match as well. */
 function addressKind(address: string, interfaces: Interfaces): 'tailnet' | 'network' {
@@ -69,7 +72,7 @@ export function listenAddresses({ host, port, lan }: WebEndpoint, interfaces = n
   const replaced = (address: WebAddress) => address.kind === 'network' && pinned.some((other) => !address.interface || other.interface === address.interface);
   const addresses = [...plain().filter((address) => !replaced(address)), ...pinned];
   if (addresses.length === 0) return [{ kind: 'local', url: httpUrl(host === EVERY_INTERFACE_IPV6 ? '::1' : '127.0.0.1', port), interface: null }];
-  return addresses.sort((a, b) => ADDRESS_ORDER.indexOf(a.kind) - ADDRESS_ORDER.indexOf(b.kind));
+  return addresses.sort((a, b) => ADDRESS_ORDER.indexOf(a.kind) - ADDRESS_ORDER.indexOf(b.kind) || Number(isVirtual(a)) - Number(isVirtual(b)));
 }
 
 /** Every address that reaches the server, best first. The loopback one is listed only when nothing else is. */

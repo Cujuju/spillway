@@ -145,13 +145,12 @@ export interface AppSettings {
     /** HTTPS relay endpoint that signs Apple Push updates for iPhone Live Activities. */
     activityRelayUrl: string;
   };
-  /** The desktop app's web API, which linked Spillways control it through; headless always serves it. */
+  /**
+   * `enabled` serves the desktop app's web API, which linked Spillways control it through, over Tailscale and the
+   * local network, and finds others there. Headless ignores it.
+   */
   webAccess: {
     enabled: boolean;
-    /** Also listens on the local network, encrypted; otherwise only this machine and Tailscale can connect. */
-    lan: boolean;
-    /** Looks for other Spillways on the local network, and lets them find this one while `enabled` and `lan` are on. */
-    discover: boolean;
   };
 }
 
@@ -250,7 +249,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   webAccess: {
     enabled: false,
-    lan: false,
-    discover: false,
   },
 };

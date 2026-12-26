@@ -107,7 +107,9 @@ async function navigate(cdp: Cdp, app: DemoApp) {
       const ready = () => {
         const root = ${page === 'Activity' ? "document.querySelector('.view-pane.shown')" : 'document'};
         if (!root?.querySelector('${selector}')) return false;
-        return !root.querySelector('.day-toggle[aria-expanded=true]') || !!root.querySelector('tbody td:nth-child(2)');
+        // The health table can finish before the open day's first request. Only its locked time column opens an inspector.
+        return !root.querySelector('.day-toggle[aria-expanded=true]') ||
+          !!root.querySelector('.requests-card tbody button[title="Inspect request and response"]');
       };
       while (!ready()) {
         if (performance.now() - start > ${CONTENT_TIMEOUT_MS}) return null;

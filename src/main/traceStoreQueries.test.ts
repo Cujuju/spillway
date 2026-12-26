@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { TRACE_ATTEMPT_PAGE_SIZE, TRACE_PAGE_SIZE, TRACE_SCAN_LIMIT } from '@shared/sessionTrace';
 import type { CaptureRecord } from '@shared/archive';
-import { traceActivitySql } from './activitySql.fixture';
+import { queryPlan, traceActivitySql } from './activitySql.fixture';
 import { TraceStore } from './traceStore';
 import { at, event, setup, query } from './traceStore.fixture';
 
@@ -72,6 +72,10 @@ it('bounds large reads and returns explicit partial coverage while exact node qu
       expect(new TraceStore(traced).query(query)).toMatchObject({ nodes: [{ sessionId: 'codex:recent' }], more: false, coverage: { limited: true, scanned: TRACE_SCAN_LIMIT } });
     });
     expect(reads).toHaveLength(2);
+    // The proxy filter must not pull the read off its time order, which costs a sort of every proxy row.
+    const plan = queryPlan(db, reads.find((statement) => statement.includes("'activity' AS origin"))!).join('\n');
+    expect(plan).toContain('SEARCH requests USING INDEX requests_trace_time');
+    expect(plan).not.toContain('TEMP B-TREE');
     for (const origin of ['activity', 'archive']) {
       const sql = reads.find((statement) => statement.includes(`'${origin}' AS origin`));
       expect.soft(Number(sql?.match(/\bLIMIT\s+(\S+)\s*$/i)?.[1]), origin).toBe(TRACE_SCAN_LIMIT + 1);

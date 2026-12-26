@@ -121,7 +121,8 @@ export class TraceStore {
       const id = activity ? REQUEST_IDENTITY : ARCHIVE_IDENTITY;
       const clauses = [`json_extract(${col},'$.at')>=?`, `json_extract(${col},'$.at')<=?`];
       const args: (string | number)[] = [bounds.from, bounds.to];
-      if (activity && bounds.source === 'proxy') clauses.push("coalesce(json_extract(event,'$.source'),'proxy')='proxy'");
+      // Unary + keeps the planner on requests_trace_time: requests_by_source matches nearly every row and then sorts them all.
+      if (activity && bounds.source === 'proxy') clauses.push(`${q.nodeId ? '' : '+'}coalesce(json_extract(event,'$.source'),'proxy')='proxy'`);
       const node = nodeFilter(q.nodeId, origin);
       if (node) { clauses.push(node.sql); args.push(...node.args); }
       if (after) { clauses.push(`(json_extract(${col},'$.at'),${id})<(?,?)`); args.push(...after); }

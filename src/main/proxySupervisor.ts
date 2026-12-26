@@ -528,7 +528,7 @@ class ProxySupervisor extends EventEmitter {
     this.setStatus({ state: 'stopping' });
     const accepted = await management.shutdown();
     this.log('app', `stopping proxy (graceful request ${accepted ? 'accepted' : 'unavailable'})`);
-    if (!accepted) {
+    if (!accepted && this.live === live) {
       // The proxy shuts down cleanly on SIGTERM; Windows would kill it outright, so ask again until it listens.
       if (process.platform === 'win32') void this.retryShutdown(live);
       else live.kill('SIGTERM');

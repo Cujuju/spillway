@@ -213,7 +213,8 @@ export interface DesktopApi {
   /** Each local day with stored requests from `accounts`, newest first. */
   activityDaySummaries(scope: ActivityScope): Promise<ActivityDaySummary[]>;
   activityTotals(): Promise<ActivityDayTotal[]>;
-  activityPlanSpend(): Promise<PlanSpend[]>;
+  /** Older linked instances ignore the projection and return full daily rows. */
+  activityTotals(projection?: 'planSpend'): Promise<PlanSpend[]>;
   activityThinking(query: ThinkingQuery): Promise<ThinkingReport | null>;
   /** Combination cards and Compare table (Overview); null for a malformed query. */
   activityCompare(query: CompareQuery): Promise<CompareReport | null>;

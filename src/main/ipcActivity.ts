@@ -33,8 +33,7 @@ export const activityHandlers = {
   activityHistory: () => syncHistory(planAccounts(usage.latest()?.credentials ?? []), quotaContext().credentials),
   activityDay: (day, failedOnly, scope) => activityRead('day', day, failedOnly, scope),
   activityDaySummaries: (scope) => activityRead('daySummaries', scope),
-  activityTotals: () => activityRead('totalsList'),
-  activityPlanSpend: () => activityRead('planSpend'),
+  activityTotals: (projection) => projection === 'planSpend' ? activityRead('planSpend') : activityRead('totalsList'),
   activityThinking: async (q) => {
     const credentials = usage.latest()?.credentials ?? [];
     const lists = await Promise.all(credentials.map(async (c) => {

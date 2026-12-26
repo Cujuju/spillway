@@ -64,7 +64,6 @@ export const INVOKE = {
   activityDay: 'activity:day',
   activityDaySummaries: 'activity:day-summaries',
   activityTotals: 'activity:totals',
-  activityPlanSpend: 'activity:plan-spend',
   activityThinking: 'activity:thinking',
   activityCompare: 'activity:compare',
   activityPlanMeasurements: 'activity:plan-measurements',

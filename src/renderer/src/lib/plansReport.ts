@@ -136,7 +136,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     setTotalling(true);
     totalsDirty = false;
     try {
-      const result = await window.api.activityPlanSpend();
+      const result = await window.api.activityTotals('planSpend');
       if (disposed || gen !== totalsGen) return;
       setTotals(result);
     } catch (err) {

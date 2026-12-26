@@ -109,13 +109,13 @@ function readDbTitles(file: string, sql: string, client: string): Map<string, st
   return titles;
 }
 
-/** Paths of the files in Claude Code's project folders, by name; the first folder holding a name wins. */
+/** Paths of the transcripts in Claude Code's project folders, by name; the first folder holding a name wins. */
 async function readClaudeFiles(): Promise<Map<string, string>> {
   const projects = path.join(clientHomes().claude, 'projects');
   const files = new Map<string, string>();
   for (const dir of await readdir(projects).catch(() => [])) {
     for (const name of await readdir(path.join(projects, dir)).catch(() => [])) {
-      if (!files.has(name)) files.set(name, path.join(projects, dir, name));
+      if (name.endsWith('.jsonl') && !files.has(name)) files.set(name, path.join(projects, dir, name));
     }
   }
   return files;

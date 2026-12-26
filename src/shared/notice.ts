@@ -3,7 +3,8 @@ import type { AppSettings } from './settings';
 import { darkTheme, resolveTheme, type Palette } from './themes';
 
 export type SpillwayNoticeKind = 'limitHit' | 'limitReset' | 'accountSwitched' | 'proxyStopped' | 'updateFound' | 'clientDrift' | 'captureIssue' | 'windowCrashed';
-export type SpillwayNoticeTarget = 'window' | 'proxy' | 'updates' | 'capture';
+/** `window` shows the window as it is; `usage` shows this computer's own. */
+export type SpillwayNoticeTarget = 'window' | 'usage' | 'proxy' | 'updates' | 'capture';
 export const NOTICE_KINDS: Record<SpillwayNoticeKind, { tone: keyof typeof BASIC_TONES; tag: string }> = {
   limitHit: { tone: 'warn', tag: 'LIMIT' },
   limitReset: { tone: 'ok', tag: 'RESET' },

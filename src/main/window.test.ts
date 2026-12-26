@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { NOTICE_OVERLAY_ARG, SEND } from '@shared/ipc';
+import { EVENTS, NOTICE_OVERLAY_ARG, SEND } from '@shared/ipc';
 import { normalizeSettings } from '@shared/settings';
 import { HOUR_CYCLE_ARG } from '@shared/timeFormat';
 import { RENDERER_MOUNT_TIMEOUT_MS } from './rendererRecovery';
@@ -72,6 +72,9 @@ vi.mock('node:child_process', () => ({ spawnSync: () => ({ status: 1, stdout: ''
 vi.mock('./paths', () => ({ appPaths: { get windowStateFile() { return electron.windowStateFile; } }, appIconPath: () => '', shellIconPath: () => '' }));
 vi.mock('./settingsStore', async () => ({
   getSettings: () => normalizeSettings({}),
+  getSecrets: () => ({ remoteInstances: [{ id: 'other', label: 'Other', url: 'https://other.invalid', token: 't', linked: true }] }),
+  setRemoteInstances: vi.fn(),
+  onSettingsChange: vi.fn(),
   writeFileAtomic: (await import('node:fs')).writeFileSync,
 }));
 
@@ -225,6 +228,43 @@ describe('main window renderer recovery', () => {
     vi.spyOn(mainWindow.webContents, 'isLoading').mockReturnValue(true);
     windowModule.showWindowAndSend('channel', 'second');
     expect(mainWindow.webContents.send).toHaveBeenCalledWith('channel', 'second');
+  });
+
+  it('opens a notice about this computer on its own page, after leaving the linked instance shown', async () => {
+    const { setHostRuntime } = await import('./runtime');
+    const { createNodeRuntime } = await import('./nodeRuntime');
+    setHostRuntime({ ...createNodeRuntime(), fetch: () => new Promise(() => {}) });
+    const { remoteSession } = await import('./remoteService');
+    const { openNoticeTarget } = await import('./notifier');
+    try {
+      emitMounted();
+      for (const [target, ...event] of [['proxy', EVENTS.onOpenProxy, undefined], ['updates', EVENTS.onOpenSettings, 'updates'], ['capture', EVENTS.onOpenSettings, 'capture']] as const) {
+        remoteSession.select('other');
+        emitMounted();
+        vi.mocked(mainWindow.webContents.send).mockClear();
+        vi.mocked(mainWindow.loadFile).mockClear();
+
+        openNoticeTarget(target);
+        expect(remoteSession.activeId()).toBeNull();
+        expect(mainWindow.loadFile).toHaveBeenCalledOnce();
+        expect(mainWindow.webContents.send).not.toHaveBeenCalledWith(...event);
+        emitMounted();
+        expect(mainWindow.webContents.send).toHaveBeenCalledWith(...event);
+      }
+
+      // Already on this computer: no reload.
+      openNoticeTarget('proxy');
+      expect(mainWindow.loadFile).toHaveBeenCalledOnce();
+      // A notice that only shows the window leaves the instance alone.
+      remoteSession.select('other');
+      openNoticeTarget('window');
+      expect(remoteSession.activeId()).toBe('other');
+      openNoticeTarget('usage');
+      expect(remoteSession.activeId()).toBeNull();
+    } finally {
+      remoteSession.dispose();
+      setHostRuntime(null);
+    }
   });
 
   it('only recovers from a main-frame navigation failure that was not aborted', () => {

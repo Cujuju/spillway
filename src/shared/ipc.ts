@@ -305,6 +305,8 @@ export interface DesktopApi {
   onArchiveMigration(cb: (state: ArchiveMigrationState) => void): () => void;
   onActivityCompaction(cb: (state: ActivityCompactionState) => void): () => void;
   onActivityReset(cb: () => void): () => void;
+  /** The event stream reopened after a drop, so events may have been missed. */
+  onResync(cb: () => void): () => void;
   onPriceCatalog(cb: (state: PriceCatalogState) => void): () => void;
   onActivity(cb: (e: StoredActivityEvent) => void): () => void;
   onActivityBuckets(cb: (delta: ActivityBucketDelta) => void): () => void;

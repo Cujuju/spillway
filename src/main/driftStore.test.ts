@@ -5,12 +5,31 @@ import { normalizeOutputTiming, OUTPUT_TIMING_VERSION } from '@shared/outputTimi
 import { ACTIVITY_CHANGES_SCHEMA } from './activityChanges';
 import { queryDrift } from './driftStore';
 
+function setupRequests(db: Database.Database) {
+  db.exec(`CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE activity_totals (key TEXT);
+    CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); ${ACTIVITY_CHANGES_SCHEMA}`);
+  return db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+}
+
+it('distinguishes all series dimensions and keeps the public key when a series repeats', () => {
+  const db = new Database(':memory:');
+  try {
+    const insert = setupRequests(db);
+    const day = '2026-11-02';
+    const dimensions = [['a', 'b|c', null], ['a|b', 'c', null], ['a', 'b|c', 'high'], ['a', 'c', null]] as const;
+    for (const [provider, effectiveModel, reasoningEffort] of [...dimensions, dimensions[0]]) {
+      insert.run(day, JSON.stringify({ provider, model: 'alias', effectiveModel, reasoningEffort, failed: false }));
+    }
+    const { series } = queryDrift(db, { from: day, to: day, scope: EVERY_REQUEST });
+    expect(series.map(s => s.key).sort()).toEqual(dimensions.map(d => JSON.stringify(d)).sort());
+    expect(series[0]).toMatchObject({ key: JSON.stringify(dimensions[0]), replies: 2 });
+  } finally { db.close(); }
+});
+
 it('keeps estimates and measurements from successful proxy streams in separate totals', () => {
   const db = new Database(':memory:');
   try {
-    db.exec(`CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE activity_totals (key TEXT);
-      CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); ${ACTIVITY_CHANGES_SCHEMA}`);
-    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const insert = setupRequests(db);
     const day = '2026-11-02';
     const sample = { provider: 'claude', model: 'opus', stream: true, outputTokens: 12, ttftMs: 100, latencyMs: 180 };
     const outputTiming = normalizeOutputTiming({ version: OUTPUT_TIMING_VERSION, status: 'measured', firstOutputMs: 100,
@@ -28,9 +47,7 @@ it('keeps estimates and measurements from successful proxy streams in separate t
 it('tracks each metadata field and client separately, with versions first at equal times', () => {
   const db = new Database(':memory:');
   try {
-    db.exec(`CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE activity_totals (key TEXT);
-      CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); ${ACTIVITY_CHANGES_SCHEMA}`);
-    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const insert = setupRequests(db);
     const prior = '2026-11-01', day = '2026-11-02';
     const add = (day: string, clientVersion: string, settingsHash: string | null, client = 'cli') => {
       insert.run(day, JSON.stringify({ at: `${day}T12:00:00Z`, provider: 'claude', model: 'opus', client, clientVersion, settingsHash }));
@@ -54,9 +71,7 @@ it('tracks each metadata field and client separately, with versions first at equ
 it('counts TTFT only for explicitly streaming proxy replies', () => {
   const db = new Database(':memory:');
   try {
-    db.exec(`CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE activity_totals (key TEXT);
-      CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); ${ACTIVITY_CHANGES_SCHEMA}`);
-    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const insert = setupRequests(db);
     const day = '2026-11-02';
     for (const timing of [{ stream: true, ttftMs: 10 }, { stream: false, ttftMs: 20 }, { ttftMs: 30 }, { stream: 1, ttftMs: 40 }]) {
       insert.run(day, JSON.stringify({ provider: 'claude', model: 'opus', source: 'proxy', ...timing }));
@@ -69,9 +84,7 @@ it('counts TTFT only for explicitly streaming proxy replies', () => {
 it('preserves SQLite sums and series order for fractional measurements and tied reply counts', () => {
   const db = new Database(':memory:');
   try {
-    db.exec(`CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE activity_totals (key TEXT);
-      CREATE TABLE request_settings (hash TEXT, settings TEXT); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); ${ACTIVITY_CHANGES_SCHEMA}`);
-    const insert = db.prepare('INSERT INTO requests(day, event) VALUES (?, ?)');
+    const insert = setupRequests(db);
     const day = '2026-11-02';
     for (const ttftMs of [0.1, 0.2, 0.3]) {
       for (const model of ['sonnet', 'opus']) insert.run(day, JSON.stringify({ provider: 'claude', model, stream: true, ttftMs }));

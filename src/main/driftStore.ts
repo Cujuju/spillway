@@ -16,7 +16,6 @@ const CHANGE_FIELDS = [['client-version', 'clientVersion'], ['settings', 'settin
 type ChangeField = typeof CHANGE_FIELDS[number][1];
 type SumField = 'outputTokens' | 'thinkingTokens' | 'ttftSumMs' | 'latencySumMs' | 'decodeTokens' | 'decodeMs'
   | 'measuredDecodeTokens' | 'measuredDecodeMs';
-interface Dimensions { provider: string; model: string; effort: string | null }
 interface MetadataRow {
   id: number;
   key: string;
@@ -27,7 +26,19 @@ interface MetadataRow {
   settingsHash: string | null;
 }
 interface Sightings { previous: string | null; seen: Set<string> }
-const seriesKey = ({ provider, model, effort }: Dimensions) => JSON.stringify([provider, model, effort]);
+/** Serialize the public key once per distinct series, including lookback-only observations. */
+function createSeriesKey() {
+  const providers = new Map<string, Map<string, Map<string | null, string>>>();
+  return (provider: string, model: string, effort: string | null) => {
+    let models = providers.get(provider);
+    if (!models) { models = new Map(); providers.set(provider, models); }
+    let efforts = models.get(model);
+    if (!efforts) { efforts = new Map(); models.set(model, efforts); }
+    let key = efforts.get(effort);
+    if (!key) { key = JSON.stringify([provider, model, effort]); efforts.set(effort, key); }
+    return key;
+  };
+}
 const emptyDay = (day: string): DriftDay => ({
   day, replies: 0, failed: 0, observedAttempts: 0, outputTokens: 0, thinkingTokens: 0,
   thinkingKnown: 0, noThinking: 0, ttftSumMs: 0, ttftCount: 0, latencySumMs: 0, latencyCount: 0,
@@ -48,6 +59,7 @@ export function queryDrift(db: Db, q: DriftQuery, requests = new RetainedRequest
   const cutoff = new Date(`${q.from}T12:00:00`);
   cutoff.setDate(cutoff.getDate() - DRIFT_CHANGE_LOOKBACK_DAYS);
   const dayIndices = new Map(days.map((day, index) => [day, index]));
+  const seriesKey = createSeriesKey();
   const groups = new Map<string, { series: DriftSeries; firstDay: string }>();
   const metadata: MetadataRow[] = [];
   const corrections = new Map<DriftDay, Partial<Record<SumField, number>>>();
@@ -67,15 +79,15 @@ export function queryDrift(db: Db, q: DriftQuery, requests = new RetainedRequest
     if (!inScope(scope, e)) continue;
     const index = dayIndices.get(day);
     if (index === undefined && e.clientVersion == null && e.settingsHash == null) continue;
-    const dimensions = { provider: e.provider, model: e.effectiveModel ?? e.model, effort: e.reasoningEffort ?? null };
-    const key = seriesKey(dimensions);
+    const provider = e.provider, model = e.effectiveModel ?? e.model, effort = e.reasoningEffort ?? null;
+    const key = seriesKey(provider, model, effort);
     if (e.clientVersion != null || e.settingsHash != null) metadata.push({
       id, day, key, at: e.at, client: e.client ?? null, clientVersion: e.clientVersion ?? null, settingsHash: e.settingsHash ?? null,
     });
     if (index === undefined) continue;
     let group = groups.get(key);
     if (!group) {
-      group = { series: { key, ...dimensions, replies: 0, days: days.map(emptyDay), changes: [] }, firstDay: day };
+      group = { series: { key, provider, model, effort, replies: 0, days: days.map(emptyDay), changes: [] }, firstDay: day };
       groups.set(key, group);
     }
     if (day < group.firstDay) group.firstDay = day;

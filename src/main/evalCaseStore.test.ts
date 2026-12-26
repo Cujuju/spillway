@@ -170,6 +170,72 @@ it('exports omit bodies by default, redact credential patterns and rehash change
   const raw = store.export(c.id, 1, true); expect(raw).not.toContain('secretValue123'); expect(raw).not.toContain('should-not-export'); expect(raw).not.toContain('abcdef123456'); expect(raw).not.toContain('sk-exampleSecret123456');
   expect(decodeCaseFile(Buffer.from(raw)).cases[0]!.capture.payload.state).toBe('included');
 });
+it.each([1, 2, 3])('redacts credentials in JSON nested %i strings deep and keeps every level parseable', (depth) => {
+  const c = evalFixture();
+  let request = JSON.stringify({ api_key: 'abcd1234hunter2', password: 'correct-horse', database: { secret: 's3cr3tvalue', name: 'kept' } }, null, 1);
+  for (let i = 0; i < depth; i++) request = JSON.stringify({ nested: request });
+  c.capture.payload.data!.request = request;
+  let value = JSON.parse(redactExport(c, true).capture.payload.data!.request);
+  for (let i = 0; i < depth; i++) value = JSON.parse(value.nested);
+  expect(value).toEqual({ api_key: '[REDACTED]', password: '[REDACTED]', database: { secret: '[REDACTED]', name: 'kept' } });
+});
+it('redacts whole credentials, not parts of them, in JSON, event streams and plain text', () => {
+  const body = { Authorization: 'Basic dXNlcjpwYXNz', password: '"quoted" pass, word', client_secret: { value: 's3cr3t' }, api_key: null, has_password: false, max_tokens: 5 };
+  const clean = { Authorization: '[REDACTED]', password: '[REDACTED]', client_secret: '[REDACTED]', has_password: false, max_tokens: 5 };
+  const redacted = (request: string) => {
+    const c = evalFixture();
+    c.capture.payload.data!.request = request;
+    return redactExport(c, true).capture.payload.data!.request;
+  };
+  expect(JSON.parse(redacted(JSON.stringify(body)))).toMatchObject(clean);
+  const stream = redacted(`event: x\ndata: ${JSON.stringify({ arguments: JSON.stringify(body) })}\n\ndata: [DONE]\n`);
+  expect(JSON.parse(JSON.parse(stream.split('\n')[1]!.slice(6)).arguments)).toMatchObject(clean);
+  expect(stream).toMatch(/^event: x\ndata: .*\n\ndata: \[DONE\]\n$/);
+  expect(redacted('Authorization: Basic dXNlcjpwYXNz\npassword = "a, b" kept')).toBe('Authorization: [REDACTED]\npassword = "[REDACTED]" kept');
+  // Cut-off JSON, plain and as a string inside other JSON.
+  expect(redacted('{"password":"a, b","n":1,"secret":"two wor')).toBe('{"password":"[REDACTED]","n":1,"secret":"[REDACTED]');
+  expect(redacted('{"x":"{\\"password\\":\\"a, b\\",\\"n\\":1')).toBe('{"x":"{\\"password\\":\\"[REDACTED]\\",\\"n\\":1');
+  expect(redacted(String.raw`{"x":"{\"password\":\"correct \\\"horse\\\"\",\"next\":\"ok`)).toBe(String.raw`{"x":"{\"password\":\"[REDACTED]\",\"next\":\"ok`);
+  expect(redacted(String.raw`{"x":"{\"password\":\"ends in \\\\\",\"next\":\"ok`)).not.toContain('ends in');
+  // Text that only mentions a credential leaves the event around it intact.
+  const event = 'data: {"text":"enter password:","next":"important"}\n\n';
+  expect(redacted(event)).toBe(event);
+  const plain = JSON.stringify({ text: 'nothing private', big: 1 }, null, 2);
+  expect(redacted(plain)).toBe(plain);
+});
+it.each([
+  'The prompt says "enter password:" and waits for "user" input.',
+  "Error: missing 'password:' in config file at line 42, it's required",
+  'const label = "Cookie:";\nprocess(label, "x");',
+  String.raw`{"a":"say \"password:\", then \"go\"","n":1`,
+  String.raw`{"msg":"password=\\"} trailing "log" text`,
+])('leaves text that only names a credential alone: %s', (text) => {
+  const c = evalFixture();
+  c.capture.payload.data!.request = text;
+  c.capture.payload.data!.response = JSON.stringify({ result: text });
+  const data = redactExport(c, true).capture.payload.data!;
+  expect(data.request).toBe(text);
+  expect(JSON.parse(data.response)).toEqual({ result: text });
+});
+it('keeps JSON valid when a known secret is part of a number', () => {
+  const c = evalFixture();
+  c.capture.payload.data!.request = JSON.stringify({ at: 1700, pin: 12345678, 'key 12345678': 'uses 12345678' });
+  expect(JSON.parse(redactExport(c, true, ['12345678']).capture.payload.data!.request)).toEqual({ at: 1700, pin: '[REDACTED]', 'key [REDACTED]': 'uses [REDACTED]' });
+});
+it('redacts what only the text of embedded JSON holds: repeated keys, long digits and keys with a credential in them', () => {
+  const c = evalFixture();
+  c.capture.payload.data!.request = '{"client_secret":"s3cr3t","client_secret":null,"pin":12345678901234567890,"note password=s3cr3t":1}';
+  expect(redactExport(c, true, ['12345678901234567890']).capture.payload.data!.request).not.toMatch(/s3cr3t|1234567890/);
+});
+it('redacts OAuth tokens, cookies and GitHub tokens in every form', () => {
+  const fields = { refresh_token: 'rt_1', id_token: 'id_1', oauthToken: 'oa_1', cookie: 'sid=ck_1; b=ck_2', 'set-cookie': 'sid=ck_3' };
+  const c = evalFixture();
+  c.capture.payload.data!.request = JSON.stringify(fields);
+  c.capture.payload.data!.response = `data: ${JSON.stringify(fields)}\n\nCookie: a=ck_4; session=ck_5\nrefresh_token=rt_2 pushed with ghp_abcdefghijklmnop1234`;
+  const { request, response } = redactExport(c, true).capture.payload.data!;
+  expect(Object.values(JSON.parse(request))).toEqual(Array(5).fill('[REDACTED]'));
+  expect(response).not.toMatch(/(?:rt|id|oa|ck)_\d|ghp_/);
+});
 it('native file reader rejects directories and malformed files without committing', async () => {
   const { store, dir } = setup();
   await expect(store.importFile(dir)).rejects.toThrow();

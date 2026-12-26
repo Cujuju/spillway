@@ -65,6 +65,23 @@ it('keeps the initial deadline across switches but waits for the new foreground 
   t.dispose();
 });
 
+it('keeps a warming report subscribed when it becomes the open view', async () => {
+  const t = setup();
+  const loads = vi.fn();
+  const stop = createRoot(dispose => {
+    createEffect(() => { if (t.panes.live('waste')) loads(); });
+    return dispose;
+  });
+  await settle(PANE_DELAY_MS);
+  expect(loads).toHaveBeenCalledTimes(1);
+  t.setView('waste');
+  expect(t.panes.live('waste')).toBe(true);
+  await settle(FRAME_MS + 1);
+  expect(loads).toHaveBeenCalledTimes(1);
+  stop();
+  t.dispose();
+});
+
 it('shows a kept view at once and lets it catch up only after that paint', async () => {
   const t = setup();
   t.setPending(false);

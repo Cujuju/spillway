@@ -34,6 +34,7 @@ export const activityHandlers = {
   activityDay: (day, failedOnly, scope) => activityRead('day', day, failedOnly, scope),
   activityDaySummaries: (scope) => activityRead('daySummaries', scope),
   activityTotals: () => activityRead('totalsList'),
+  activityPlanSpend: () => activityRead('planSpend'),
   activityThinking: async (q) => {
     const credentials = usage.latest()?.credentials ?? [];
     const lists = await Promise.all(credentials.map(async (c) => {
@@ -64,9 +65,9 @@ export const activityHandlers = {
   activityCoverage: () => activityRead('coverage'),
   traceQuery: (q) => activityRead('traceQuery', q ?? {}),
   traceAttempts: (q) => activityRead('traceAttempts', q),
-  activityBucketSnapshot: (days, includeHeld = true) => {
+  activityBucketSnapshot: (days, includeHeld = true, includeForecast = true) => {
     const n = Math.max(1, Math.floor(Number(days) || 1));
-    return activityLog.call('bucketSnapshot', days === null || n > MAX_BUCKET_DAYS ? null : n, includeHeld !== false);
+    return activityLog.call('bucketSnapshot', days === null || n > MAX_BUCKET_DAYS ? null : n, includeHeld !== false, includeForecast !== false);
   },
   clearActivity: () => withEvalDeletion(() => clearThinkingTests(() => withClickHousePaused(() => { stopHistory(); return activityLog.call('clear'); }))),
   conversationNames: historyNames,

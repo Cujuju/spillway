@@ -105,10 +105,12 @@ export interface UnmatchedPlanAccount {
   allowedAccountIds?: string[];
 }
 
+export interface PlanSpend { day: string; authIndex: string; costUsd: number }
+
 export interface PlanMeasurements {
   summaries: QuotaWindowSummary[];
   source: 'off' | 'ok' | 'unavailable' | 'partial';
-  remoteSpend: { day: string; authIndex: string; costUsd: number }[];
+  remoteSpend: PlanSpend[];
   /** ClickHouse request groups that could not be matched to a local subscription account. */
   unmatched?: UnmatchedPlanAccount[];
   /** Human-readable source labels observed in ClickHouse, keyed by sourceId. */

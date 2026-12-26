@@ -52,7 +52,7 @@ describe('forecast activity evidence', () => {
     api.activityBucketSnapshot.mockResolvedValueOnce({ watermark: 1, held: [], forecast });
     try {
       await initStore();
-      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false);
+      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false, true);
       expect(onActivityBuckets).not.toHaveBeenCalled();
       api.activityBucketSnapshot.mockClear();
       const version = liveActivityVersion();
@@ -75,7 +75,7 @@ describe('forecast activity evidence', () => {
       setPage('dashboard');
       await Promise.resolve();
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(1);
-      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false);
+      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false, true);
 
       // Subscribing fetches held buckets once; ref-counting holds across multiple subscribers.
       api.activityBucketSnapshot.mockResolvedValueOnce({ watermark: 2, held: [liveBucket(2)], forecast: [] });
@@ -85,7 +85,7 @@ describe('forecast activity evidence', () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(2);
-        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, true);
+        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, true, false);
         stopFirst();
         delta({ watermark: 3, buckets: [liveBucket(3)] });
         expect(activityBuckets()).toEqual([liveBucket(3)]);
@@ -113,14 +113,14 @@ describe('forecast activity evidence', () => {
       reset();
       setPage('settings');
       setPage('dashboard');
-      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false);
+      expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false, true);
       const resume = subscribeActivityBuckets();
       try {
         expect(activityBucketStatus()).toBe('loading');
         finishForecast({ watermark: 5, held: [], forecast });
         await Promise.resolve();
         await Promise.resolve();
-        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, true);
+        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, true, false);
         expect(activityBuckets()).toEqual([liveBucket(5)]);
         expect(activityBucketStatus()).toBe('ready');
       } finally { resume(); }

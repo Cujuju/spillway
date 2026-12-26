@@ -8,7 +8,7 @@ import type { ActivityBucketDelta, ActivityBucketSnapshot, Credential, LogLine, 
 // IPC clones the request before main normalizes it.
 const api = {
   setSettings: async (s: AppSettings) => normalizeSettings(structuredClone(s)),
-  activityBucketSnapshot: vi.fn<(days: number | null, includeHeld?: boolean) => Promise<ActivityBucketSnapshot>>().mockResolvedValue({ held: [], forecast: [], watermark: 0 }),
+  activityBucketSnapshot: vi.fn<(days: number | null, includeHeld?: boolean, includeForecast?: boolean) => Promise<ActivityBucketSnapshot>>().mockResolvedValue({ held: [], forecast: [], watermark: 0 }),
   activityPlanWindows: vi.fn<() => Promise<QuotaWindowSummary[]>>().mockResolvedValue([]),
 };
 const stubWindow = () => vi.stubGlobal('window', { api, matchMedia: () => ({ matches: true, addEventListener: () => {} }) });

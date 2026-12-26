@@ -2,8 +2,8 @@ import { createRoot, createSignal } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HISTORY_SAMPLE_SPACING_MS } from '@shared/usageWindows';
 import { DEFAULT_SETTINGS } from '@shared/settings';
-import type { PlanMeasurements, PlanMeasurementsMode } from '@shared/planValue';
-import type { ActivityDayTotal, Credential, UsageSnapshot } from '@shared/types';
+import type { PlanMeasurements, PlanMeasurementsMode, PlanSpend } from '@shared/planValue';
+import type { Credential, UsageSnapshot } from '@shared/types';
 
 const cred = (id = 'claude-1'): Credential => ({
   id, name: id, authIndex: 'auth-1', provider: 'claude', label: 'one@example.org',
@@ -40,7 +40,7 @@ let onResetCb: (() => void) | undefined;
 
 const api = {
   activityPlanMeasurements: vi.fn<(mode?: PlanMeasurementsMode) => Promise<PlanMeasurements>>(),
-  activityTotals: vi.fn<() => Promise<ActivityDayTotal[]>>(),
+  activityPlanSpend: vi.fn<() => Promise<PlanSpend[]>>(),
   onActivity: vi.fn((cb: () => void) => { onActivityCb = cb; return () => { onActivityCb = undefined; }; }),
   onActivityReset: vi.fn((cb: () => void) => { onResetCb = cb; return () => { onResetCb = undefined; }; }),
 };
@@ -55,16 +55,11 @@ function setupEnv() {
 }
 
 const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-const dayTotal = (costUsd: number): ActivityDayTotal => ({
-  day: '2026-12-14', provider: 'claude', authIndex: 'auth-1', model: 'claude-opus-4-5',
-  requests: 1, failed: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0,
-  costUsd, uncachedCostUsd: costUsd, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0,
-  decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0,
-} as ActivityDayTotal);
+const dayTotal = (costUsd: number): PlanSpend => ({ day: '2026-12-14', authIndex: 'auth-1', costUsd });
 
 afterEach(() => {
   api.activityPlanMeasurements.mockReset();
-  api.activityTotals.mockReset();
+  api.activityPlanSpend.mockReset();
   api.onActivity.mockClear();
   api.onActivityReset.mockClear();
   onActivityCb = undefined;
@@ -80,7 +75,7 @@ it('shows local measurements immediately while ClickHouse loads in the backgroun
   api.activityPlanMeasurements
     .mockResolvedValueOnce({ summaries: [], source: 'off', remoteSpend: [], remotePending: true })
     .mockReturnValueOnce(new Promise((resolve) => { resolveFull = resolve; }));
-  api.activityTotals.mockResolvedValue([dayTotal(12)]);
+  api.activityPlanSpend.mockResolvedValue([dayTotal(12)]);
 
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
@@ -107,7 +102,7 @@ it('shows local measurements immediately while ClickHouse loads in the backgroun
 it('ignores poll and merged credential timestamps but refreshes on window observations and resets', async () => {
   setupEnv();
   api.activityPlanMeasurements.mockResolvedValue({ summaries: [], source: 'off', remoteSpend: [], remotePending: false });
-  api.activityTotals.mockResolvedValue([]);
+  api.activityPlanSpend.mockResolvedValue([]);
   const dispose = createRoot((stop) => {
     createPlansReport(() => true);
     return stop;
@@ -138,7 +133,7 @@ it('does not discard an in-flight load when quota changes before it finishes', a
   api.activityPlanMeasurements
     .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
     .mockResolvedValueOnce({ summaries: [], source: 'ok', remoteSpend: [{ day: '2026-12-14', authIndex: 'auth-1', costUsd: 5 }], remotePending: false });
-  api.activityTotals.mockResolvedValue([dayTotal(10)]);
+  api.activityPlanSpend.mockResolvedValue([dayTotal(10)]);
 
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
@@ -168,7 +163,7 @@ it('defers refreshes while hidden, flushes on reveal, and recovers on retry', as
     .mockResolvedValueOnce({ summaries: [], source: 'unavailable', remoteSpend: [], remotePending: false })
     .mockResolvedValueOnce({ summaries: [], source: 'ok', remoteSpend: [], remotePending: false })
     .mockResolvedValueOnce({ summaries: [], source: 'ok', remoteSpend: [{ day: '2026-12-14', authIndex: 'auth-1', costUsd: 3 }], remotePending: false });
-  api.activityTotals.mockResolvedValue([dayTotal(7)]);
+  api.activityPlanSpend.mockResolvedValue([dayTotal(7)]);
 
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
@@ -209,7 +204,7 @@ it('does not start full after hiding during fast, and does not start queued work
   api.activityPlanMeasurements
     .mockReturnValueOnce(new Promise((resolve) => { resolveFast = resolve; }))
     .mockResolvedValue({ summaries: [], source: 'ok', remoteSpend: [], remotePending: false });
-  api.activityTotals.mockResolvedValue([dayTotal(4)]);
+  api.activityPlanSpend.mockResolvedValue([dayTotal(4)]);
 
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
@@ -253,7 +248,7 @@ it('propagates unmatched summaries and refreshes measurements when manual accoun
   api.activityPlanMeasurements
     .mockResolvedValueOnce({ summaries: [], source: 'partial', remoteSpend: [], unmatched, sourceLabels: { 'remote-1': 'Laptop' }, remotePending: false })
     .mockResolvedValueOnce({ summaries: [], source: 'ok', remoteSpend: [{ day: '2026-12-14', authIndex: 'auth-1', costUsd: 12 }], unmatched: [], sourceLabels: { 'remote-1': 'Laptop' }, remotePending: false });
-  api.activityTotals.mockResolvedValue([dayTotal(4)]);
+  api.activityPlanSpend.mockResolvedValue([dayTotal(4)]);
 
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
@@ -289,7 +284,7 @@ it('refreshes remote data at cache expiry and recovers failed reads on an unchan
     .mockRejectedValueOnce(new Error('worker unavailable'))
     .mockResolvedValueOnce({ summaries: [], source: 'unavailable', remoteSpend: [], remotePending: false })
     .mockResolvedValue({ summaries: [], source: 'off', remoteSpend: [], remotePending: false });
-  api.activityTotals.mockResolvedValue([]);
+  api.activityPlanSpend.mockResolvedValue([]);
   const dispose = createRoot((stop) => {
     createPlansReport(() => true);
     return stop;
@@ -319,7 +314,7 @@ it('is pending while either read of a refresh is under way', async () => {
   setupEnv();
   const measured: PlanMeasurements = { summaries: [], source: 'off', remoteSpend: [], remotePending: false };
   api.activityPlanMeasurements.mockResolvedValue(measured);
-  api.activityTotals.mockResolvedValue([]);
+  api.activityPlanSpend.mockResolvedValue([]);
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
   createRoot((stop) => {

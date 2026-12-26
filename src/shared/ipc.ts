@@ -31,7 +31,7 @@ import type { ActivityScope } from './activityScope';
 import type { OlderBuckets, OlderRead } from './activityOlder';
 import type { ThinkingQuery, ThinkingReport } from './thinking';
 import type { CompareQuery, CompareReport } from './activityCompare';
-import type { PlanMeasurements, PlanMeasurementsMode } from './planValue';
+import type { PlanMeasurements, PlanMeasurementsMode, PlanSpend } from './planValue';
 import type { QuotaWindowSummary } from './quotaValue';
 import type { WasteQuery, WasteReport } from './activityWaste';
 import type { BuildInfo } from './buildInfo';
@@ -213,6 +213,7 @@ export interface DesktopApi {
   /** Each local day with stored requests from `accounts`, newest first. */
   activityDaySummaries(scope: ActivityScope): Promise<ActivityDaySummary[]>;
   activityTotals(): Promise<ActivityDayTotal[]>;
+  activityPlanSpend(): Promise<PlanSpend[]>;
   activityThinking(query: ThinkingQuery): Promise<ThinkingReport | null>;
   /** Combination cards and Compare table (Overview); null for a malformed query. */
   activityCompare(query: CompareQuery): Promise<CompareReport | null>;
@@ -228,7 +229,7 @@ export interface DesktopApi {
   archiveMigrationState(): Promise<ArchiveMigrationState>;
   activityCoverage(): Promise<ProxyCoverage>;
   /** Activity and fixed forecast ranges from the same totals and local-day boundary; null holds all activity. */
-  activityBucketSnapshot(days: number | null, includeHeld?: boolean): Promise<ActivityBucketSnapshot>;
+  activityBucketSnapshot(days: number | null, includeHeld?: boolean, includeForecast?: boolean): Promise<ActivityBucketSnapshot>;
   /** Deletes recent, stored and total activity. */
   clearActivity(): Promise<void>;
   /** Titles the clients gave these conversations (proxy session IDs); IDs without one are left out. */

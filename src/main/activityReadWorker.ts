@@ -32,6 +32,7 @@ const methods = {
   days: () => log.days(),
   daySummaries: localRead(log.daySummaries.bind(log)),
   totalsList: localRead(log.totalsList.bind(log)),
+  planSpend: localRead(log.planSpend.bind(log)),
   clickhouseStatus: () => log.db.transaction(() => log.clickhouseStatus())(),
   planMeasurements: log.planMeasurements.bind(log),
   buckets: (days: Parameters<ActivityLog['buckets']>[0]) => log.buckets(days),

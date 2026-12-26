@@ -7,7 +7,7 @@ import type { ActivityBucketDelta, StoredActivityEvent } from '@shared/types';
 import type { AccountedActivityEvent } from './usageLedger';
 /** Stored results for the batch's leading appends, in order; `error` is the first append that failed, which ends the batch. */
 export type AppendBatchResult = { stored: (StoredActivityEvent | null)[]; error?: string };
-export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'canaryAnchor' | 'setCanaryAnchor' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'thinking' | 'compare' | 'planMeasurements' | 'planWindows' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archiveSyncState' | 'archiveStorage' | 'databaseSpace' | 'archiveExportWarning' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
+export type ActivityMethods = Pick<ActivityLog, 'thinkingTestPrepare' | 'thinkingTestSave' | 'thinkingTests' | 'priceSnapshot' | 'pricesChanged' | 'setPrices' | 'canaryLastRunAt' | 'canaryAnchor' | 'setCanaryAnchor' | 'driftQuery' | 'health' | 'canarySave' | 'canaryResults' | 'append' | 'page' | 'day' | 'days' | 'daySummaries' | 'totalsList' | 'planSpend' | 'thinking' | 'compare' | 'planMeasurements' | 'planWindows' | 'sessionUsage' | 'waste' | 'buckets' | 'bucketSnapshot' | 'coverage' | 'clear' | 'setAccountMap' | 'archiveObserve' | 'archiveIngestBatch' | 'archiveDetail' | 'archiveStatus' | 'archiveSyncState' | 'archiveStorage' | 'databaseSpace' | 'archiveExportWarning' | 'archivePolicy' | 'archiveClear' | 'archiveClearAcknowledged' | 'archiveExportPrepare' | 'archiveExportStatus' | 'archiveExportStart' | 'archiveExportCancel' | 'clickhouseStatus' | 'clickhouseConfigure' | 'clickhousePrepare' | 'clickhouseAcknowledge' | 'clickhouseFail' | 'clickhouseRetry' | 'clickhouseClear' | 'clickhouseMirrorUsage' | 'diagnosticSnapshot' | 'traceQuery' | 'traceAttempts'> & {
   /** No abort signal: it cannot cross the worker boundary. */
   names(sessionIds: unknown): ReturnType<typeof conversationNames.names>;
   /** Replies once expired requests are hidden; bounded steps delete them after the reply. */
@@ -22,7 +22,7 @@ export type EvalMethods = Pick<ActivityLog, 'evalList' | 'saveReplay' | 'evalGet
 export type Method = keyof (ActivityMethods & EvalMethods);
 /** Pure SELECT-only SQLite methods safe to run concurrently in the WAL reader worker. */
 export const READ_ONLY_ACTIVITY_METHODS: ReadonlySet<Method> = new Set<Method>([
-  'page', 'day', 'days', 'daySummaries', 'totalsList', 'buckets', 'bucketSnapshot',
+  'page', 'day', 'days', 'daySummaries', 'totalsList', 'planSpend', 'buckets', 'bucketSnapshot',
   'waste', 'driftQuery', 'health', 'coverage', 'thinkingTests',
   // Runs on the WAL reader; may briefly lag writes still queued on the writer worker.
   'traceQuery', 'traceAttempts', 'archiveStorage', 'databaseSpace',

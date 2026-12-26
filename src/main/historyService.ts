@@ -7,7 +7,7 @@ import { credentialsFor } from './clickhouseService';
 import type { PlanAccounts } from './planAccounts';
 import type { QuotaContext } from './quotaValue';
 
-export type ReadMethod = 'driftQuery' | 'canaryResults' | 'page' | 'day' | 'daySummaries' | 'totalsList' | 'thinking'
+export type ReadMethod = 'driftQuery' | 'canaryResults' | 'page' | 'day' | 'daySummaries' | 'totalsList' | 'planSpend' | 'thinking'
   | 'compare' | 'waste' | 'health' | 'coverage' | 'traceQuery' | 'traceAttempts' | 'evalList' | 'thinkingTests';
 let reader: ActivityRpc | undefined;
 let active: ActivityRpc | undefined;

@@ -109,12 +109,13 @@ export function createActivityBucketStore(
     forecastDirtiedDuringLoad = false;
     pendingDeltas = [];
     forecastDirty ||= wantsForecast;
-    if (forecastDirty) {
+    const includeForecast = forecastDirty;
+    if (includeForecast) {
       pendingForecastHour = requestHour;
       loadSessionValues();
     }
     if (includeHeld) setActivityBucketStatus('loading');
-    void api.activityBucketSnapshot(untrack(activityDays), includeHeld).then(({ held, forecast, watermark }) => {
+    void api.activityBucketSnapshot(untrack(activityDays), includeHeld, includeForecast).then(({ held, forecast, watermark }) => {
       if (request !== activityRequest) return;
       bucketRetryDelay = 0;
       let nextHeld: ActivityBucket[] | undefined;
@@ -136,7 +137,7 @@ export function createActivityBucketStore(
           setActivityBuckets(nextHeld);
           setActivityBucketStatus('ready');
         }
-        if (forecastDirty) {
+        if (includeForecast) {
           forecastDirty = forecastDirtiedDuringLoad;
           if (!forecastDirty) lastForecastHour = requestHour;
           pendingForecastHour = undefined;

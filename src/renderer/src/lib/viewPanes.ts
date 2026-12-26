@@ -86,14 +86,19 @@ export function createViewPanes<V extends string>(view: Accessor<V>, sources: Re
 
   const mounted = (v: V) => built().has(v);
   const build = (v: V) => setBuilt((all) => (all.has(v) ? all : new Set([...all, v])));
-  // Selectors, so another view's turn never reloads the open one.
-  const hasTurn = createSelector(turn);
-  const isOpen = createSelector(() => (view() === open() ? view() : null));
-  const live = (v: V) => hasTurn(v) || isOpen(v);
+  // A warming view stays live across the handoff, so its in-flight read and subscriptions survive.
+  const live = createSelector(
+    () => ({ warming: turn(), shown: view() === open() ? view() : null }),
+    (v: V, panes) => panes.warming === v || panes.shown === v,
+  );
   const state = (v: V): PaneState => (view() === v ? 'shown' : turn() === v ? 'warming' : 'parked');
 
   // Kept content paints first; only then does the view catch up with what changed while it was closed.
   createEffect(on(view, (next) => {
+    if (turn() === next) {
+      batch(() => { setOpen(() => next); setTurn(null); });
+      return;
+    }
     setTurn(null);
     if (untrack(() => mounted(next))) void painted().then(() => { if (!disposed && view() === next) setOpen(() => next); });
     else batch(() => { build(next); setOpen(() => next); });

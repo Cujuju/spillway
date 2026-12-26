@@ -36,7 +36,7 @@ describe('forecast activity evidence', () => {
         holdActivityDays(days);
         await Promise.resolve();
         await Promise.resolve();
-        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(days, true);
+        expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(days, true, true);
         expect(activityBuckets()).toEqual(pageBuckets);
         expect(forecastBuckets()).toEqual(forecast);
         createRoot((dispose) => {

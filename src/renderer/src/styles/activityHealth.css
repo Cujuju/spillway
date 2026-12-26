@@ -5,6 +5,7 @@
 }
 .health-card .table-wrap { overflow-x: auto; }
 .health-card.health-compact .table-wrap {
+  position: relative;
   max-height: 220px;
   overflow: auto;
 }
@@ -15,13 +16,6 @@
 }
 .health-card.health-alert {
   border-color: var(--color-amber-border);
-}
-.health-head {
-  gap: var(--spacing-2);
-  margin-bottom: var(--spacing-2);
-}
-.health-head .section-label {
-  margin: 0;
 }
 .health-summary-badge {
   margin-left: auto;

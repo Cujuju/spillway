@@ -16,6 +16,7 @@ import type { Db } from './activityDb';
 import { clipDaySpan, daySpan } from './activityDaySpan';
 import { partialSessions, readWasteRows, sessionPredecessors, type SessionPredecessor } from './activityWasteRequests';
 import { oldestRetainedDay } from './requestPrune';
+import { RetainedRequests } from './retainedRequests';
 
 const P90 = 0.9;
 const PROMPT_100K = 100_000;
@@ -76,7 +77,7 @@ interface SessionAcc {
   modelSwitches: number;
   firstAt: string;
   lastAt: string;
-  modelCost: Map<string, ModelCombo>;
+  modelCost: ModelCombo[];
   previous?: SessionPredecessor;
 }
 
@@ -93,15 +94,15 @@ function sessionDrivers(s: SessionAcc, cacheHitRate: number): WasteDriverTag[] {
 }
 
 /** Summarizes prompt bloat, cost anatomy, cold cache misses, and top burn sessions from retained requests. */
-export function wasteActivity(db: Db, raw: Partial<WasteQuery> | undefined, now: number): WasteReport | null {
+export function wasteActivity(db: Db, raw: Partial<WasteQuery> | undefined, now: number, requests = new RetainedRequests()): WasteReport | null {
   const q = normalizeQuery(raw);
   if (!q) return null;
-  const report = () => readWasteActivity(db, q, now);
+  const report = () => readWasteActivity(db, q, now, requests);
   return db.inTransaction ? report() : db.transaction(report)();
 }
 
 /** Count session rows in the same snapshot used to read the report range. */
-function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
+function readWasteActivity(db: Db, q: WasteQuery, now: number, held: RetainedRequests): WasteReport {
   const to = Math.min(q.to, now);
   const toDay = localDay(to);
   const oldest = oldestRetainedDay(db);
@@ -126,7 +127,7 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
   let earliestEligibleDay: string | null = null;
 
   if (oldest !== null) {
-    const rows = readWasteRows(db, q, to);
+    const rows = readWasteRows(db, q, to, held);
     if (rows.length > 0) earliestEligibleDay = localDay(rows[0]!.atMs);
     const partial = partialSessions(db, rows);
     const predecessors = sessionPredecessors(db, [...partial], to);
@@ -135,9 +136,10 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
       requests += 1;
       if (e.failed) failedRequests += 1;
       const model = e.effectiveModel ?? e.model;
-      const prompt = promptTokens(e.provider, { ...e, cacheWriteTokens: e.cacheWriteTokens ?? 0 });
+      const usage = e.cacheWriteTokens == null ? { ...e, cacheWriteTokens: 0 } : e;
+      const prompt = promptTokens(e.provider, usage);
       const cached = Math.min(prompt, Math.max(0, e.cachedTokens ?? 0));
-      const parts = tokenCostBreakdown(e.provider, model, e.at, { ...e, cacheWriteTokens: e.cacheWriteTokens ?? 0 });
+      const parts = tokenCostBreakdown(e.provider, model, e.at, usage);
       const usd = parts?.usd ?? 0;
       if (parts) {
         pricedRequests += 1;
@@ -162,7 +164,7 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
           sess = {
             sessionId: e.sessionId, requests: 0, costUsd: 0, promptSum: 0, cachedSum: 0, maxPromptTokens: 0,
             coldMissUsd: 0, idleWakes: 0, midTurnMisses: 0, effortSwitches: 0, modelSwitches: 0,
-            firstAt: e.at, lastAt: e.at, modelCost: new Map(),
+            firstAt: e.at, lastAt: e.at, modelCost: [],
           };
           sessions.set(e.sessionId, sess);
         } else {
@@ -214,16 +216,16 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
         sess.cachedSum += cached;
         if (prompt > sess.maxPromptTokens) sess.maxPromptTokens = prompt;
         const effort = e.reasoningEffort ?? null;
-        const comboKey = `${e.provider}\0${model}\0${effort ?? ''}`;
-        const mc = sess.modelCost.get(comboKey) ?? { provider: e.provider, model, effort, cost: 0, requests: 0 };
+        // A session has a combination or two, so comparing them beats building a key per request.
+        let mc = sess.modelCost.find((c) => c.model === model && (c.effort ?? '') === (effort ?? '') && c.provider === e.provider);
+        if (!mc) { mc = { provider: e.provider, model, effort, cost: 0, requests: 0 }; sess.modelCost.push(mc); }
         mc.cost += usd;
         mc.requests += 1;
-        sess.modelCost.set(comboKey, mc);
       }
     }
   }
 
-  prompts.sort((a, b) => a - b);
+  const sortedPrompts = Float64Array.from(prompts).sort();
   const promptBuckets: PromptBucketStat[] = BUCKET_DEFS.map(({ id, label }) => {
     const b = buckets.get(id)!;
     return { id, label, requests: b.requests, costUsd: b.costUsd, share: totalCostUsd > 0 ? b.costUsd / totalCostUsd : 0 };
@@ -234,7 +236,7 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
     .sort((a, b) => b.costUsd - a.costUsd || b.requests - a.requests)
     .slice(0, TOP_SESSIONS_LIMIT)
     .map((s) => {
-      const primary = [...s.modelCost.values()].sort((a, b) => b.cost - a.cost || b.requests - a.requests)[0]!;
+      const primary = s.modelCost.sort((a, b) => b.cost - a.cost || b.requests - a.requests)[0]!;
       const cacheHitRate = s.promptSum > 0 ? s.cachedSum / s.promptSum : 0;
       return {
         sessionId: s.sessionId,
@@ -273,7 +275,7 @@ function readWasteActivity(db: Db, q: WasteQuery, now: number): WasteReport {
     failedRequests,
     totalCostUsd,
     avgPromptTokens: requests > 0 ? Math.round(promptSum / requests) : 0,
-    p90PromptTokens: prompts.length > 0 ? Math.round(quantile(prompts, P90)) : 0,
+    p90PromptTokens: sortedPrompts.length > 0 ? Math.round(quantile(sortedPrompts, P90)) : 0,
     over200kCostUsd,
     over200kShare: totalCostUsd > 0 ? over200kCostUsd / totalCostUsd : 0,
     anatomy,

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseWebLoginUrl, webLanId, webLoginUrl, type WebInvite } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
-import { PIN_ERROR, pinnedFetch } from './pinnedFetch';
+import { PIN_ERROR, pinnedFetch, readPin } from './pinnedFetch';
 import type { RemoteFetch } from './remoteClient';
 import { createRemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
@@ -32,7 +32,7 @@ async function startSpillway(name: string, options: { desktop?: boolean; port?: 
   let serving = true;
   const session = createRemoteSession({
     store: { list: () => remotes, save: async (next) => { remotes = next; } },
-    fetch: options.fetch ?? eitherFetch, machineName: () => name, instanceId: () => id, emit: () => undefined, reload: () => { reloads++; },
+    fetch: options.fetch ?? eitherFetch, machineName: () => name, instanceId: () => id, readPin, emit: () => undefined, reload: () => { reloads++; },
   });
   const invite = async (): Promise<WebInvite | null> => (serving ? { code: issueLoginCode(dir), urls, pinned, instance: id } : null);
   const handlers = {

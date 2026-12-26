@@ -12,6 +12,7 @@ Electron 45 + SolidJS tray app supervising the CLIProxyAPI fork (Cujuju/CLIProxy
 - `src/main/`: proxy supervisor, management client, usage poller, tray, IPC.
 - `src/preload/`: generic `window.api` built from `src/shared/ipc.ts`.
 - `src/renderer/`: Solid UI (pages, components, lib).
+- `site/`: the website (`pnpm site`).
 - `src/shared/`: types, settings schema and normalizer, tray readings.
 
 ## Required task guides

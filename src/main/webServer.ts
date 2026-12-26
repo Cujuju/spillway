@@ -5,14 +5,16 @@ import { createServer as createSecureServer } from 'node:https';
 import type { Socket } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
+import { TLSSocket } from 'node:tls';
 import { constants, createGzip, gzip } from 'node:zlib';
 import { INVOKE, PAGE_HEADER, PAGE_PARAMETER, PAGE_RELOAD, SEND } from '@shared/ipcChannels';
 import type { HourCycle } from '@shared/timeFormat';
-import { WEB_LINK_PATH, type WebInstance } from '@shared/webAccess';
+import { WEB_LINK_PATH, WEB_PAIR_PATH, type WebInstance } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
 import { acceptsGzip } from './mobileServer';
 import { linkForToken, parseLinkRequest, storedLink, type WebLinkStore } from './webLinks';
 import type { LoginCodeUse } from './webLoginCodes';
+import type { PairingHost } from './webPairing';
 
 export const DEFAULT_WEB_HOST = '127.0.0.1';
 export const EVERY_INTERFACE = '0.0.0.0';
@@ -87,6 +89,8 @@ export interface WebServerOptions {
   links?: WebLinkStore;
   /** Spends a one-time sign-in code; false when unknown, used or expired. */
   redeemLoginCode?: (code: string, use: LoginCodeUse) => boolean;
+  /** Shows a code to a Spillway on the local network that asks to link. */
+  pairing?: PairingHost & { accepts(socket: Socket): boolean };
   /** Identifies this Spillway to the ones linking to it. */
   instance?: () => WebInstance;
   /** Drops connections it rejects before reading them; without it all are served. */
@@ -416,6 +420,16 @@ export function createWebServer(options: WebServerOptions): WebServer {
 
     if (rawPath === WEB_LINK_PATH && method === 'POST') {
       return handleLink(req, res);
+    }
+
+    // The exchange is bound to the certificate, which only the local network listener has.
+    if (rawPath.startsWith(WEB_PAIR_PATH) && method === 'POST' && options.pairing?.accepts(req.socket) && req.socket instanceof TLSSocket) {
+      let body: unknown;
+      try { body = await readJsonBody(req); } catch (err) {
+        return sendJson(res, err instanceof PayloadTooLargeError ? 413 : 400, { error: { message: (err as Error).message } });
+      }
+      const reply = await options.pairing.answer(rawPath.slice(WEB_PAIR_PATH.length), body);
+      return sendJson(res, reply.status, reply.body);
     }
 
     const rpc = rawPath.startsWith('/api/rpc/');

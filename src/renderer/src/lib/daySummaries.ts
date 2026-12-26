@@ -19,7 +19,7 @@ export interface DaySummaries {
   /** Totals across every stored day, for the requests shown. */
   stored: () => { requests: number; failed: number };
   loaded: () => boolean;
-  /** Bumps on visible activity resets (or once on reveal after hidden resets) so open day sections refresh in place. */
+  /** Bumps on visible activity resets (or once on reveal after hidden or inactive ones) so open day sections refresh in place. */
   resetCount: () => number;
 }
 
@@ -47,20 +47,23 @@ export function createDaySummaries(active: () => boolean, scope: () => ActivityS
   const [resetTick, setResetTick] = createSignal(0);
   let pendingReload = false;
   let pendingReset = false;
+  /** Requests or resets passed while inactive. Activation reloads the summaries itself, so this only refreshes open days. */
+  const [missedTick, setMissedTick] = createSignal(0);
+  let missed = false;
   const isHidden = () => typeof document !== 'undefined' && document.hidden;
 
   onMount(() => {
     // An IPC event handler: it reads current state on each event, untracked by design.
     // oxlint-disable-next-line solid/reactivity
     onCleanup(window.api.onActivity((e) => {
-      if (!active()) return;
+      if (!active()) { missed = true; return; }
       if (isHidden()) { pendingReload = true; return; }
       if (liveDuringLoad) liveDuringLoad.push(e);
       else count(e);
     }));
     // oxlint-disable-next-line solid/reactivity
     onCleanup(window.api.onActivityReset(() => {
-      if (!active()) return;
+      if (!active()) { missed = true; return; }
       if (isHidden()) { pendingReload = true; pendingReset = true; return; }
       setResetTick((n) => n + 1);
     }));
@@ -96,6 +99,7 @@ export function createDaySummaries(active: () => boolean, scope: () => ActivityS
     }
     pendingReload = false;
     pendingReset = false;
+    if (missed) { missed = false; setMissedTick((n) => n + 1); }
     const gen = ++generation;
     liveDuringLoad ??= [];
     setLoaded(false);
@@ -117,5 +121,5 @@ export function createDaySummaries(active: () => boolean, scope: () => ActivityS
       });
   }));
 
-  return { list, byDay, stored, loaded, resetCount: resetTick };
+  return { list, byDay, stored, loaded, resetCount: () => resetTick() + missedTick() };
 }

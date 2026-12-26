@@ -26,6 +26,8 @@ import type { EvalAnnotation } from '@shared/evalCase';
 import { exportActivityEvents } from './activityTransfer';
 import { thinkingActivity, type OfferedModel } from './activityThinking';
 import { RetainedTurns } from './retainedTurns';
+import { RetainedRequests } from './retainedRequests';
+import { unloggedDelete } from './activityChanges';
 import type { ThinkingQuery } from '@shared/thinking';
 import { compareActivity } from './activityCompare';
 import { sessionSetReport } from './sessionUsage';
@@ -85,8 +87,9 @@ export class ActivityLog {
     ) WHERE rank = 1`).all() as { setting_key: string; test: string }[];
     return Object.fromEntries(rows.map((r) => [r.setting_key, JSON.parse(r.test)]));
   }
-  driftQuery(q: DriftQuery) { return queryDrift(this.db, q); }
-  health(scope: ActivityScope): RateLimitHealthReport { return queryRateLimitHealth(this.db, scope); }
+  private requests = new RetainedRequests();
+  driftQuery(q: DriftQuery) { return this.db.transaction(() => queryDrift(this.db, q, this.requests))(); }
+  health(scope: ActivityScope): RateLimitHealthReport { return queryRateLimitHealth(this.db, scope, Date.now(), this.requests); }
   canaryLastRunAt(): string | null {
     return (this.db.prepare("SELECT max(json_extract(result, '$.at')) AS at FROM canary_results").get() as { at: string | null }).at;
   }
@@ -162,7 +165,7 @@ export class ActivityLog {
   constructor(private config: ActivityConfig, private migrationProgress?: (state: ArchiveMigrationState) => void) {}
   setRetention(days: number): Promise<void> { this.config.retentionDays = days; return this.prune(); }
   priceSnapshot(): string | null { return activityPriceSnapshot(this.db); }
-  pricesChanged(): void { this.retainedTurns.clear(); this.totalsCache.invalidate(); this.revision += 1; }
+  pricesChanged(): void { this.retainedTurns.clear(); this.requests.clear(); this.totalsCache.invalidate(); this.revision += 1; }
   setPrices(prices: CatalogPrices): void { installCatalogPrices(prices); this.pricesChanged(); }
   revision = 0;
   private conn: Db | null = null;
@@ -253,7 +256,7 @@ export class ActivityLog {
   /** Usage of a session set and its descendants (#293); null for a malformed query. */
   sessionUsage(q: unknown, quota?: QuotaContext) { return this.db.transaction(() => sessionSetReport(this.db, q, Date.now(), quota))(); }
   /** Prompt bloat, cost anatomy, cold cache misses and top burn sessions for Activity → Waste. */
-  waste(q: WasteQuery) { return this.db.transaction(() => wasteActivity(this.db, q, Date.now()))(); }
+  waste(q: WasteQuery) { return this.db.transaction(() => wasteActivity(this.db, q, Date.now(), this.requests))(); }
 
   totalsList(): ActivityDayTotal[] { return this.totalsCache.totalsList(); }
 
@@ -276,7 +279,7 @@ export class ActivityLog {
     this.exporter?.cancelCurrent();
     this.retainedTurns.clear();
     durableTransaction(this.db, () => {
-      this.db.exec(`DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`);
+      unloggedDelete(this.db, () => this.db.exec(`DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`));
       this.db.exec(ARCHIVE_CLEAR_SQL);
       this.db.exec('DELETE FROM eval_cases; DELETE FROM eval_replays; DELETE FROM archive_pins; DELETE FROM archive_pieces WHERE thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)');
       this.totalsCache.bumpBucketWatermark();
@@ -290,7 +293,7 @@ export class ActivityLog {
   close(): void {
     this.exporter?.cancelCurrent(); this.exporter = null;
     this.exportStartupWarning = null;
-    this.retainedTurns.clear();
+    this.retainedTurns.clear(); this.requests.clear();
     this.conn?.close();
     this.conn = null;
     this.archiveStore = null;

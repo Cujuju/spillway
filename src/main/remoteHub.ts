@@ -85,13 +85,10 @@ export function createRemoteHub(given: RemoteHubOptions) {
   });
   const { find, claim } = links;
 
-  const linkedEntry = (found: FoundSpillway) => options.store.list().find(({ id, pin = reportedPins.get(id) }) => pin && webLanId(pin) === found.id);
+  const isLinked = (found: FoundSpillway) => options.store.list().some(({ id, pin = reportedPins.get(id) }) => pin && webLanId(pin) === found.id);
   const state = (): Omit<RemoteInstancesState, 'activeId'> => ({
-    instances: options.store.list().map(({ id, label, url, linked }) => ({ id, label, url, linked: linked === true, ...(status.get(id) ?? { connection: 'unknown', error: null }) })),
-    nearby: nearby.map((found) => {
-      const entry = linkedEntry(found);
-      return { id: found.id, name: found.name, address: `${found.hosts[0]}:${found.port}`, linkedAs: entry?.label ?? null, trustedUrl: entry && !entry.pin ? entry.url : null };
-    }),
+    instances: options.store.list().map(({ id, label, url, linked, pin }) => ({ id, label, url, linked: linked === true, pinned: pin !== undefined, ...(status.get(id) ?? { connection: 'unknown', error: null }) })),
+    nearby: nearby.filter((found) => !isLinked(found)).map(({ id, name, hosts, port }) => ({ id, name, address: `${hosts[0]}:${port}` })),
     nearbyError,
     pairing,
   });

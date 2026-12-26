@@ -96,8 +96,8 @@ function startError(error: unknown, port: number): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Restarts on every change, so turning access or the local network off also cuts whoever was using it. */
-async function apply({ enabled, lan }: AppSettings['webAccess']): Promise<void> {
+/** Turning it off also cuts whoever was using it. */
+async function apply({ enabled }: AppSettings['webAccess']): Promise<void> {
   await close(true);
   if (!enabled) return;
   try {
@@ -109,7 +109,6 @@ async function apply({ enabled, lan }: AppSettings['webAccess']): Promise<void> 
     failure = startError(error, configuredPort());
     return;
   }
-  if (!lan) return;
   try {
     running.endpoint.lan = await openWebLan(running.server, configuredPort());
   } catch (error) {
@@ -127,10 +126,10 @@ async function stopDiscovery(): Promise<void> {
   await closed;
 }
 
-/** Follows the server: this computer is only advertised while others can reach it. */
+/** Follows the server: this computer is only advertised while others can reach it, but always looks for others. */
 async function applyDiscovery(): Promise<void> {
   await stopDiscovery();
-  if (!getSettings().webAccess.discover) return;
+  if (!getSettings().webAccess.enabled) return;
   const lan = running?.endpoint.lan;
   discovery = runWebDiscovery({ browse: true, advertise: lan && { ...lan, name: desktopMachineName() } }, (found, problem) => remoteSession.setNearby(found, problem));
 }
@@ -149,9 +148,9 @@ export const webService = {
     void change(() => apply(getSettings().webAccess));
     void change(applyDiscovery);
     onSettingsChange((next, prev) => {
-      const served = next.webAccess.enabled !== prev.webAccess.enabled || next.webAccess.lan !== prev.webAccess.lan;
-      if (served) void change(() => apply(next.webAccess));
-      if (served || next.webAccess.discover !== prev.webAccess.discover) void change(applyDiscovery);
+      if (next.webAccess.enabled === prev.webAccess.enabled) return;
+      void change(() => apply(next.webAccess));
+      void change(applyDiscovery);
     });
   },
   stop: () => change(async () => { await stopDiscovery(); await close(); }),
@@ -165,7 +164,7 @@ export const webService = {
   },
   async allowFirewall(): Promise<MobileLanFirewall | null> {
     const target = firewallTarget();
-    if (!target) throw new Error('Turn on “Also on the local network” first.');
+    if (!target) throw new Error('This computer isn’t reachable on the local network yet.');
     await allowLanFirewall(target);
     return readLanFirewall(target);
   },

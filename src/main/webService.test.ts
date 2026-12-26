@@ -6,9 +6,10 @@ type Access = AppSettings['webAccess'];
 type Report = (found: FoundSpillway[], problem: string | null) => void;
 
 const mocks = vi.hoisted(() => ({
-  settings: { webAccess: { enabled: false, lan: false, discover: false } },
+  settings: { webAccess: { enabled: false } },
   changed: undefined as undefined | ((next: unknown, prev: unknown) => void),
   setNearby: vi.fn(),
+  openWebLan: vi.fn(async () => ({ port: 47332, pin: 'pin' })),
   runs: [] as { options: unknown; report: unknown; searchAgain: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[],
 }));
 
@@ -21,7 +22,7 @@ vi.mock('./webServer', () => ({
   createWebServer: () => ({ start: async () => ({ host: '0.0.0.0', port: 47331 }), close: async () => undefined, broadcast: () => undefined }),
 }));
 vi.mock('./webLan', () => ({
-  openWebLan: async () => ({ port: 47332, pin: 'pin' }),
+  openWebLan: mocks.openWebLan,
   runWebDiscovery: (options: unknown, report: unknown) => {
     const run = { options, report, searchAgain: vi.fn(), close: vi.fn(async () => undefined) };
     mocks.runs.push(run);
@@ -49,23 +50,22 @@ async function set(next: Partial<Access>): Promise<void> {
 
 beforeEach(async () => {
   await webService.stop();
-  mocks.settings = { webAccess: { enabled: false, lan: false, discover: false } };
+  mocks.settings = { webAccess: { enabled: false } };
   mocks.runs.length = 0;
   mocks.setNearby.mockClear();
   webService.start();
 });
 
-it('looks for others only while discovery is on', async () => {
-  await set({ lan: true });
+it('is found, and looks for others, only while linking is on', async () => {
   expect(mocks.runs).toEqual([]);
-  await set({ discover: true });
-  expect(mocks.runs.map(({ options }) => options)).toEqual([{ browse: true, advertise: undefined }]);
+  await set({ enabled: true });
+  expect(mocks.runs.map(({ options }) => options)).toEqual([{ browse: true, advertise: { port: 47332, pin: 'pin', name: 'desk' } }]);
   (mocks.runs[0]!.report as Report)([found], null);
   expect(mocks.setNearby).toHaveBeenLastCalledWith([found], null);
   webService.searchNearby();
   expect(mocks.runs[0]!.searchAgain).toHaveBeenCalledOnce();
 
-  await set({ discover: false });
+  await set({ enabled: false });
   expect(mocks.runs[0]!.close).toHaveBeenCalledOnce();
   expect(mocks.setNearby).toHaveBeenLastCalledWith([], null);
   webService.searchNearby();
@@ -73,15 +73,8 @@ it('looks for others only while discovery is on', async () => {
   expect(mocks.runs[0]!.searchAgain).toHaveBeenCalledOnce();
 });
 
-it('lets others find this computer only while they can reach it over the local network', async () => {
-  await set({ discover: true, enabled: true });
-  await set({ lan: true });
-  await set({ enabled: false });
-  await webService.stop();
-  expect(mocks.runs.map(({ options }) => options)).toEqual([
-    { browse: true, advertise: undefined },
-    { browse: true, advertise: { port: 47332, pin: 'pin', name: 'desk' } },
-    { browse: true, advertise: undefined },
-  ]);
-  for (const run of mocks.runs) expect(run.close).toHaveBeenCalledOnce();
+it('still looks for others when the local network listener fails', async () => {
+  mocks.openWebLan.mockRejectedValueOnce(new Error('in use'));
+  await set({ enabled: true });
+  expect(mocks.runs.map(({ options }) => options)).toEqual([{ browse: true, advertise: undefined }]);
 });

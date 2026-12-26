@@ -10,20 +10,18 @@ export interface RemoteInstanceInfo {
   label: string;
   url: string;
   linked: boolean;
+  /** Reached at an address only its certificate vouches for, which a browser can't check. */
+  pinned: boolean;
   connection: RemoteConnection;
   error: string | null;
 }
 
-/** A Spillway found on the local network. Its name and address are only claims until it is linked. */
+/** An unlinked Spillway found on the local network. Its name and address are only claims. */
 export interface NearbySpillway {
   /** webLanId of its certificate. */
   id: string;
   name: string;
   address: string;
-  /** Label of the instance it matches; null when it isn't linked. */
-  linkedAs: string | null;
-  /** The address it was linked at, where a browser can tell it is really that computer; null when there is none. */
-  trustedUrl: string | null;
 }
 
 export interface RemoteInstancesState {

@@ -24,6 +24,7 @@ const BUCKET_PUBLISH_MS = 250;
 const pendingBuckets = new Map<string, ActivityBucket>();
 let bucketTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingWatermark = 0;
+let resetTimer: ReturnType<typeof setTimeout> | undefined;
 
 function discardBuckets(): void {
   clearTimeout(bucketTimer);
@@ -32,6 +33,8 @@ function discardBuckets(): void {
 }
 
 function queueBuckets(): void {
+  // The coming reset makes readers load the stored totals, these included.
+  if (resetTimer) return;
   // Each row replaces the full bucket. A snapshot can skip the batch only if it covers the last write.
   for (const bucket of log.lastAppendBuckets) pendingBuckets.set(bucketKey(bucket), bucket);
   pendingWatermark = log.lastAppendWatermark;
@@ -42,9 +45,16 @@ function queueBuckets(): void {
 }
 
 const reset = () => {
+  clearTimeout(resetTimer);
+  resetTimer = undefined;
   discardBuckets();
   port.postMessage({ event: 'reset' });
 };
+/** Each proxy record that replaces its client-log copy needs a reset, and a replay brings hundreds; every reset reloads the page. */
+function queueReset(): void {
+  discardBuckets();
+  resetTimer ??= setTimeout(reset, BUCKET_PUBLISH_MS);
+}
 void log.prune();
 try { log.archiveExportReset(); }
 catch (error) { log.archiveExportStartupError(`Portable export startup cleanup failed: ${String(error)}`); }
@@ -110,7 +120,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
     const stored = log.append(e);
     try { log.archiveObserve(e); }
     finally {
-      if (revision !== log.revision) reset();
+      if (revision !== log.revision) queueReset();
       else if (stored && log.lastAppendBuckets.length) queueBuckets();
     }
     return stored;
@@ -151,6 +161,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   traceQuery: (q) => log.traceQuery(q), traceAttempts: (q) => log.traceAttempts(q),
   close: async () => {
     closing = true;
+    clearTimeout(resetTimer);
     discardBuckets();
     clearImmediate(startupMaintenance);
     clearInterval(archiveMaintenance);

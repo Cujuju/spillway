@@ -151,5 +151,5 @@ export function mirrorRecords(db: Db, config: ClickHouseConfig, store: ClickHous
       : db.prepare(`SELECT kind,key FROM clickhouse_mirror WHERE ${ofKinds} AND at<?`).all(...kinds, prune.before);
     const remove = db.prepare('DELETE FROM clickhouse_mirror WHERE kind=? AND key=?');
     for (const row of candidates as { kind: string; key: string }[]) if (!pushed.has(id(row.kind, row.key))) remove.run(row.kind, row.key);
-  })();
+  }).immediate();
 }

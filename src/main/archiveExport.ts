@@ -177,7 +177,7 @@ export class ArchiveExporter {
         if (!page.more) break;
         before = archiveCursor(page.entries.at(-1)!);
       }
-    })();
+    }).immediate();
     const { epoch, sequence, dropped, gaps, restarts, rejected } = status;
     const id = randomUUID();
     this.current = { id, state: 'preview', writtenRecords: 0, writtenBytes: 0, path: null, error: null, warning: null, manifest: {

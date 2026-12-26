@@ -98,7 +98,7 @@ export class EvalCaseStore {
     const parsed = decodeCaseFile(bytes);
     const imported = parsed.cases.length ? parsed.cases.map((c): EvalCase => ({ ...c, provenance: { ...c.provenance, source: 'portable-import', archiveId: c.capture.entry.id, importedFrom: c.provenance.importedFrom ?? parsed.source } })) : parsed.captures.map((capture) => this.fromCapture(capture, { title: `Imported ${capture.entry.traceId}`, notes: '', expectedOutcome: '', assertions: [], context: { repository: '', revision: '', workspace: 'unknown', notes: '' } }, parsed.source,
       `case:${parsed.source.slice(0, 8)}-${parsed.source.slice(8, 12)}-${parsed.source.slice(12, 16)}-${parsed.source.slice(16, 20)}-${createStableSuffix(parsed.source, capture.entry.id)}`));
-    this.db.transaction(() => { for (const c of [...imported].sort((a, b) => a.id.localeCompare(b.id) || a.revision - b.revision)) this.insert(c, null); })();
+    this.db.transaction(() => { for (const c of [...imported].sort((a, b) => a.id.localeCompare(b.id) || a.revision - b.revision)) this.insert(c, null); }).immediate();
     return imported.map((c) => ({ id: c.id, revision: c.revision, title: c.annotation.title, createdAt: c.createdAt, bytes: Buffer.byteLength(JSON.stringify(c)) }));
   }
   async importFile(file: string): Promise<EvalCaseSummary[]> {

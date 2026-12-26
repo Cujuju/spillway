@@ -3,6 +3,7 @@ import type { ArchiveEntry } from '@shared/archive';
 import type { PortableCapture } from '@shared/archiveExport';
 import { EVAL_ASSERTION_LIMITS, EVAL_LIMITS, type EvalAnnotation, type EvalCase } from '@shared/evalCase';
 import { portableCapture } from './archiveExport';
+import { CREDENTIAL_NAMES, credentialReplacer } from './credentialText';
 
 export const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown, max = 8192): v is string => typeof v === 'string' && v.length <= max;
@@ -98,21 +99,33 @@ export function decodeCaseFile(bytes: Buffer): { cases: EvalCase[]; captures: Po
   return { cases, captures, source: sha256(bytes) };
 }
 
+const CREDENTIAL_KEY = new RegExp(`^(?:${CREDENTIAL_NAMES}|credentials)$`, 'i');
+const CREDENTIAL_KEY_END = new RegExp(`(?:${CREDENTIAL_NAMES})$`, 'i');
 /** Request bodies also hold keys such as `client_secret` and `x-api-key`, and flags such as `has_password`. */
-const secretKey = (key: string, value: unknown, embedded: boolean): boolean => /^(?:api[_-]?key|password|secret|authorization|credentials|access[_-]?token)$/i.test(key)
-  || (embedded && value !== null && typeof value !== 'boolean' && /(?:api[_-]?key|password|secret|authorization|access[_-]?token)$/i.test(key));
-/** A credential in text that is not JSON as a whole: `name: value`, or cut-off JSON at any level of escaping. */
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*(?:\\*["']\s*)?[:=]\s*)(?!(?:null|true|false)\b)(?:("(?:[^"\\]|\\.)*(?:"|\\?$)|'(?:[^'\\]|\\.)*(?:'|\\?$)|(?:\\+["'])[\s\S]*?(?:(?<!\\)\\+["']|$))|(?:(?:Basic|Token|ApiKey|Digest)\s+)?[^\s,"'\\}{[]+)/gi;
+const secretKey = (key: string, value: unknown, embedded: boolean): boolean => CREDENTIAL_KEY.test(key)
+  || (embedded && value !== null && typeof value !== 'boolean' && CREDENTIAL_KEY_END.test(key));
+const redactFields = credentialReplacer(CREDENTIAL_NAMES, (name, quote) => `${name}${quote}[REDACTED]${quote}`);
 
 /** Redacts common credential forms; arbitrary private prose still requires user review. */
 export function redactExport(c: EvalCase, includeBodies: boolean, secrets: string[] = []): EvalCase {
   const tokens = (text: string): string => {
     for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
-    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
+    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
   };
-  const scrub = (text: string, depth: number): string => structured(text, depth)
-    ?? tokens(text.replace(/^(data:\s*)([[{].*)$/gm, (line, prefix: string, data: string) => { const clean = structured(data, depth); return clean === null ? line : prefix + clean; }))
-      .replace(SECRET_FIELD, (_, name: string, quoted?: string) => { const quote = /^\\*["']/.exec(quoted ?? '')?.[0] ?? ''; return `${name}${quote}[REDACTED]${quote}`; });
+  const plain = (text: string): string => redactFields(tokens(text));
+  const scrub = (text: string, depth: number): string => {
+    const whole = structured(text, depth);
+    if (whole !== null) return whole;
+    let out = '', rest = 0;
+    // Events redacted by key stay out of the text pass, which could match across their strings.
+    for (const line of text.matchAll(/^(data:\s*)([[{].*)$/gm)) {
+      const clean = structured(line[2]!, depth);
+      if (clean === null) continue;
+      out += plain(text.slice(rest, line.index)) + line[1]! + clean;
+      rest = line.index + line[0].length;
+    }
+    return out + plain(text.slice(rest));
+  };
   /** JSON in a string, redacted by key so it still parses; null when it is not JSON. */
   const structured = (text: string, depth: number): string | null => {
     if (!/^\s*[[{]/.test(text)) return null;

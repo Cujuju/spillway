@@ -119,8 +119,21 @@ it.each([
   ['{"password":"abc\\\\","status":200}', '{"[redacted],"status":200}'],
   ['openai_api_key="two words" next', 'openai_[redacted] next'],
   ['cut {\\"password\\":\\"two words', 'cut {\\"[redacted]'],
+  ['Cookie: a=1; session=s3cr3t\nnext', '[redacted]\nnext'],
+  ['Authorization: Token my_secret_tok next', '[redacted] next'],
+  ['clientSecret="s3cr3t" openaiApiKey=abc next', 'client[redacted] openai[redacted] next'],
+  ['cut {\\"password\\":\\"ends in \\\\\\\\\\",\\"status\\":200', 'cut {\\"[redacted],\\"status\\":200'],
 ])('redacts a whole credential, and only it, in %s', (raw, expected) => {
   expect(new DiagnosticSanitizer().text(raw)).toBe(expected);
+});
+it('keeps nested JSON valid when its text only mentions a credential', () => {
+  const raw = JSON.stringify({ nested: JSON.stringify({ msg: 'enter password:', next: 'kept' }) });
+  expect(new DiagnosticSanitizer().payload(raw).content).toEqual(JSON.parse(raw));
+});
+it('scans long runs of backslashes, quotes and field names in linear time', () => {
+  const s = new DiagnosticSanitizer(), start = performance.now();
+  for (const part of ['\\', '\\"', '"', 'password', 'password="', 'password=\\', ' ', 'cookie=a=']) s.text(`password: ${part.repeat(60_000)}`, 1_000_000);
+  expect(performance.now() - start).toBeLessThan(2_000);
 });
 it('drops prefixed secret fields and structured secrets from nested JSON', () => {
   const nested = JSON.stringify({ openai_api_key: 'a b', client_secret: ['x'], auth_token: 'y', path: 'ends in \\', name: 'kept' });

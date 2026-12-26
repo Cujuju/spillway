@@ -179,8 +179,22 @@ it('redacts whole credentials, not parts of them, in JSON, event streams and pla
   // Cut-off JSON, plain and as a string inside other JSON.
   expect(redacted('{"has_password":false,"password":"a, b","n":1,"secret":"two wor')).toBe('{"has_password":false,"password":"[REDACTED]","n":1,"secret":"[REDACTED]"');
   expect(redacted('{"x":"{\\"password\\":\\"a, b\\",\\"n\\":1')).toBe('{"x":"{\\"password\\":\\"[REDACTED]\\",\\"n\\":1');
+  expect(redacted(String.raw`{"x":"{\"password\":\"correct \\\"horse\\\"\",\"next\":\"ok`)).toBe(String.raw`{"x":"{\"password\":\"[REDACTED]\",\"next\":\"ok`);
+  expect(redacted(String.raw`{"x":"{\"password\":\"ends in \\\\\",\"next\":\"don't`)).toBe(String.raw`{"x":"{\"password\":\"[REDACTED]\",\"next\":\"don't`);
+  // Text that only mentions a credential leaves the event around it intact.
+  const event = 'data: {"text":"enter password:","next":"important"}\n\n';
+  expect(redacted(event)).toBe(event);
   const plain = JSON.stringify({ text: 'nothing private', big: 1 }, null, 2);
   expect(redacted(plain)).toBe(plain);
+});
+it('redacts OAuth tokens, cookies and GitHub tokens in every form', () => {
+  const fields = { refresh_token: 'rt_1', id_token: 'id_1', oauthToken: 'oa_1', cookie: 'sid=ck_1; b=ck_2', 'set-cookie': 'sid=ck_3' };
+  const c = evalFixture();
+  c.capture.payload.data!.request = JSON.stringify(fields);
+  c.capture.payload.data!.response = `data: ${JSON.stringify(fields)}\n\nCookie: a=ck_4; session=ck_5\nrefresh_token=rt_2 pushed with ghp_abcdefghijklmnop1234`;
+  const { request, response } = redactExport(c, true).capture.payload.data!;
+  expect(Object.values(JSON.parse(request))).toEqual(Array(5).fill('[REDACTED]'));
+  expect(response).not.toMatch(/(?:rt|id|oa|ck)_\d|ghp_/);
 });
 it('native file reader rejects directories and malformed files without committing', async () => {
   const { store, dir } = setup();

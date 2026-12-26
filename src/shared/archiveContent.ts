@@ -33,7 +33,7 @@ export function archiveSearchText(request: string, response: string, frames: Cap
     unescapeJson(frames.length ? frames.filter((f) => f.direction === direction).map((f) => f.payload).join('\n') : body);
   const sent = side('request', request);
   const reply = `${readableStreamText(response, frames.filter((f) => f.direction === 'response'))}\n${side('response', response)}`;
-  return `${reply.slice(0, Math.max(SEARCH_TEXT_CHARS / 2, SEARCH_TEXT_CHARS - sent.length))}\n${sent}`.slice(0, SEARCH_TEXT_CHARS);
+  return `${reply.slice(0, Math.max(SEARCH_TEXT_CHARS / 2, SEARCH_TEXT_CHARS - sent.length - 1))}\n${sent}`.slice(0, SEARCH_TEXT_CHARS);
 }
 export function readableStreamText(text: string, frames: CaptureFrame[] = []): string {
   const values = frames.length ? frames.flatMap((f) => packets(f.payload)) : packets(text);

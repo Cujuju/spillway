@@ -4,6 +4,7 @@
 
 - ClickHouse read-through (`src/main/activityHistory.ts`, `docs/clickhouse-export.md`) uses SELECTs only. Activity combines source-keyed metadata with local rows in a private reader’s TEMP schema. Fetched facts and per-source watermarks persist in the reader-only, encrypted `history-cache.db` (attached read-only, keyed to the destination and local source), so a new reader fetches only the delta. Never import remote history into the writer or enqueue it for export. Plans keeps its bounded quota reader.
 - Thinking report, Overview Compare and test plans read turns through `RetainedTurns` (`src/main/retainedTurns.ts`) on the writer or the Activity history worker: the range's days plus the rest of every session tree they touch, kept current from a TEMP-trigger log of changed rows (another connection's commit reloads). A report that also runs other reads wraps them in `RetainedTurns.snapshot()` so both share one transaction; a caller-owned transaction gets uncached turns. Relink usage identities with `UPDATE`, never `INSERT OR REPLACE`. Never group a time-cut subset of requests; turns and subagents cross range edges.
+- Drift, Waste and rate-limit health read decoded requests through one `RetainedRequests` (`src/main/retainedRequests.ts`) per connection; totals through `ActivityTotalsCache`. Both re-read only the rows named in `activity_changes`. A report that needs another request field adds it to `RequestFacts`. Days unread for 5 minutes are released.
 
 ## Client logs, timing and drift
 

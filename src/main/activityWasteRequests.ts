@@ -1,9 +1,9 @@
 import type { WasteQuery } from '@shared/activityWaste';
-import type { ActivityEvent } from '@shared/types';
+import { inScope } from '@shared/activityScope';
 import type { Db } from './activityDb';
-import { scopeClause } from './activityRequestReads';
 import { dayWindow, RETAINED_TURNS_SQL } from './retainedTurns';
-import { retainedDaySql } from './requestPrune';
+import type { HeldRequest, RetainedRequests } from './retainedRequests';
+import { pruningBefore } from './requestPrune';
 
 /** Keeps SQLite IN-clause parameter counts well below SQLITE_MAX_VARIABLE_NUMBER. */
 const SESSION_QUERY_CHUNK = 500;
@@ -22,10 +22,8 @@ interface TimelineRow {
   effort: string | null;
 }
 
-interface WasteRow { id: number; atMs: number; e: ActivityEvent }
-
 /** Sessions whose predecessors may include a row outside the selected requests. */
-export function partialSessions(db: Db, rows: readonly WasteRow[]): Set<string> {
+export function partialSessions(db: Db, rows: readonly HeldRequest[]): Set<string> {
   const counts = new Map<string, number>();
   for (const { e: { sessionId } } of rows) if (sessionId) counts.set(sessionId, (counts.get(sessionId) ?? 0) + 1);
   if (!counts.size) return new Set();
@@ -61,21 +59,11 @@ export function sessionPredecessors(db: Db, sessionIds: readonly string[], to: n
   return pred;
 }
 
-export function readWasteRows(db: Db, q: WasteQuery, to: number): WasteRow[] {
-  const clause = scopeClause(q.scope);
-  let rawRows: { id: number; event: string }[];
-  if (q.from === null) {
-    const upperDay = dayWindow(to, to).to;
-    const sql = `SELECT id, event FROM requests WHERE day <= ? AND ${retainedDaySql()}${clause ? ` AND ${clause.sql}` : ''}`;
-    rawRows = db.prepare(sql).all(upperDay, ...(clause?.params ?? [])) as { id: number; event: string }[];
-  } else {
-    // Bound stored day by Earth's UTC-12..UTC+14 span so requests_by_day serves the range without dropping timezone-shifted rows.
-    const win = dayWindow(q.from, to);
-    const sql = `SELECT id, event FROM requests WHERE day BETWEEN ? AND ? AND ${retainedDaySql()}${clause ? ` AND ${clause.sql}` : ''}`;
-    rawRows = db.prepare(sql).all(win.from, win.to, ...(clause?.params ?? [])) as { id: number; event: string }[];
-  }
-  return rawRows
-    .map((r) => { const e = JSON.parse(r.event) as ActivityEvent; return { id: r.id, atMs: Date.parse(e.at), e }; })
-    .filter((r) => Number.isFinite(r.atMs) && (q.from === null || r.atMs >= q.from) && r.atMs <= to)
+export function readWasteRows(db: Db, q: WasteQuery, to: number, requests: RetainedRequests): HeldRequest[] {
+  // Bound stored day by Earth's UTC-12..UTC+14 span so timezone-shifted rows are kept.
+  const window = q.from === null ? { from: '', to: dayWindow(to, to).to } : dayWindow(q.from, to);
+  const cutoff = pruningBefore(db) ?? '';
+  return requests.read(db, window.from, window.to)
+    .filter((r) => r.day >= cutoff && inScope(q.scope, r.e) && Number.isFinite(r.atMs) && (q.from === null || r.atMs >= q.from) && r.atMs <= to)
     .sort((a, b) => a.atMs - b.atMs || a.id - b.id);
 }

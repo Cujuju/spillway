@@ -233,7 +233,10 @@ export interface MobileSnapshot {
   watch?: WatchQuota;
   quotaGraphs?: MobileQuotaGraphs;
   theme: string;
+  /** Phone UIs from before `coordinates` look this up themselves. */
   zipCode: string;
+  /** The ZIP's point in the Census table; absent for a blank or unknown ZIP, and from desktops that predate it. */
+  coordinates?: { latitude: number; longitude: number };
   timeZone: string;
   span: { from: number; to: number };
   buckets: ActivityBucket[];

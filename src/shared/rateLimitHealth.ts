@@ -82,7 +82,7 @@ export interface HealthAttemptInput {
   outputTokens: number | null;
   latencyMs: number | null;
   ttftMs: number | null;
-  outputTiming?: OutputTiming | null;
+  outputTiming?: Pick<OutputTiming, 'sampleTokens' | 'sampleMs'> | null;
 }
 
 export interface HealthBaselineInput {

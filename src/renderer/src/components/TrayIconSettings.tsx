@@ -3,8 +3,9 @@ import ArrowUp from 'lucide-solid/icons/arrow-up';
 import Plus from 'lucide-solid/icons/plus';
 import Trash2 from 'lucide-solid/icons/trash';
 import { createMemo, For, Show } from 'solid-js';
-import { DEFAULT_TRAY_LOOK, type TrayIconScope, type TrayIconSpec } from '@shared/settings';
+import { DEFAULT_TRAY_LOOK, type TrayIconLook, type TrayIconScope, type TrayIconSpec } from '@shared/settings';
 import { KNOWN_WINDOW_LABELS, providerLabel, readTray, shownPercent, thresholdInUnit, trayIconText, windowLabel } from '@shared/trayValues';
+import { moveById } from '../lib/moveById';
 import { isString, persistedSignal } from '../lib/persisted';
 import { TRAY_ICONS_HELP } from '../lib/platform';
 import { drawTrayIcon, paintFor, TRAY_PX_2X } from '../lib/trayRender';
@@ -75,12 +76,18 @@ export function TrayIconSettings() {
   const canAdd = () => !!effectiveWindow() && (scope() !== 'account' || !!effectiveCredential()) && !duplicate();
   const add = () => {
     const spec = draft();
-    set((d) => void d.items.push({ id: specId(spec), ...spec, look: DEFAULT_TRAY_LOOK }));
-  };
-  const move = (index: number, delta: number) =>
+    const id = specId(spec);
     set((d) => {
-      const [item] = d.items.splice(index, 1);
-      if (item) d.items.splice(index + delta, 0, item);
+      if (!d.items.some((item) => item.id === id)) d.items.push({ id, ...spec, look: DEFAULT_TRAY_LOOK });
+    });
+  };
+  // By id: an edit still being saved can shift the rows.
+  const move = (id: string, delta: number) => set((d) => moveById(d.items, id, delta));
+  const remove = (id: string) => set((d) => void (d.items = d.items.filter((item) => item.id !== id)));
+  const setLook = (id: string, change: Partial<TrayIconLook>) =>
+    set((d) => {
+      const item = d.items.find((i) => i.id === id);
+      if (item) item.look = { ...item.look, ...change };
     });
 
   const preview = (spec: TrayIconSpec) => {
@@ -132,17 +139,14 @@ export function TrayIconSettings() {
                   <div>{preview(spec).reading.title}</div>
                   <div class="muted truncate">{describe(spec)} · {preview(spec).reading.source}</div>
                 </div>
-                <button class="btn ghost icon-btn" title="Move up" disabled={i() === 0} onClick={() => move(i(), -1)}><ArrowUp size={ICON_PX} /></button>
-                <button class="btn ghost icon-btn" title="Move down" disabled={i() === t().items.length - 1} onClick={() => move(i(), 1)}><ArrowDown size={ICON_PX} /></button>
-                <button class="btn ghost icon-btn" title="Remove" onClick={() => set((d) => void d.items.splice(i(), 1))}><Trash2 size={ICON_PX} /></button>
+                <button class="btn ghost icon-btn" title="Move up" disabled={i() === 0} onClick={() => move(spec.id, -1)}><ArrowUp size={ICON_PX} /></button>
+                <button class="btn ghost icon-btn" title="Move down" disabled={i() === t().items.length - 1} onClick={() => move(spec.id, 1)}><ArrowDown size={ICON_PX} /></button>
+                <button class="btn ghost icon-btn" title="Remove" onClick={() => remove(spec.id)}><Trash2 size={ICON_PX} /></button>
                 <TrayIconLookEditor
                   look={spec.look}
                   provider={spec.provider}
                   savedColors={t().savedColors}
-                  onChange={(look) => {
-                    const index = i();
-                    set((d) => void (d.items[index]!.look = look));
-                  }}
+                  onChange={(change) => setLook(spec.id, change)}
                   onSavedColorsChange={(colors) => set((d) => void (d.savedColors = colors))}
                 />
               </div>

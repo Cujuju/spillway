@@ -73,7 +73,7 @@ export class ActivityRpc extends EventEmitter {
         const [dropped] = this.pending.splice(index, 1);
         dropped!.reject(new Error('Activity queue overflow'));
         this.droppedEvents++;
-        this.emit('failure', this.dropNotice());
+        this.emit('overflow', this.dropNotice());
         if (index === 0) { clearTimeout(this.retry); this.send(); }
       }
       this.enqueue({ request: { id: ++this.nextId, method, args } as Request, resolve: resolve as (value: unknown) => void, reject });

@@ -1,3 +1,4 @@
+import '../styles/archive.css';
 import '../styles/activityHealth.css';
 import { For, Show } from 'solid-js';
 import type { AccountHealthRow, ModelHealthRow, RateLimitHealthReport } from '@shared/rateLimitHealth';
@@ -67,7 +68,7 @@ export function RateLimitHealthPanel(props: {
   return (
     <Show when={!props.compact || models().length > 0}>
       <section class="card health-card" classList={{ 'health-alert': flaggedCount() > 0, 'health-compact': !!props.compact }}>
-        <div class="panel-head health-head">
+        <div class="panel-head">
           <h3 class="section-label">Live rate limits &amp; speed</h3>
           <span class="muted">Last {props.report?.windowMinutes ?? 60}m vs {props.report?.baselineDays ?? 7}d baseline</span>
           <InfoTip title="Live provider health" rows={HEALTH_INFO_ROWS}

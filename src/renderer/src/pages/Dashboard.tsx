@@ -142,7 +142,7 @@ export function Dashboard() {
   const cards = createProviderPools(() => providers().map((p) => p.id), credsOf, lengths, () => snapshot()?.strategy ?? '');
   /** A row's forecast comes from its provider's pool projection for that window, so rows and cards agree. */
   const forecastOf = (c: Credential, key: string) =>
-    cards().find((p) => p.id === c.provider)?.lines().find((l) => l.model.key() === key)?.model.forecast()?.accounts.get(c.id) ?? null;
+    cards().find((p) => p.id === c.provider)?.lines().find((l) => l.model.keyOf(c) === key)?.model.forecast()?.accounts.get(c.id) ?? null;
   // Lines of the providers in view; the chart only picks among these, so it never charts an empty window.
   const visibleCards = () => cards().filter((c) => provider() === ALL || c.id === provider());
   const visibleLines = createMemo(() => visibleCards().flatMap((c) => c.lines().map((line) => ({ provider: c.id, line }))));
@@ -159,11 +159,10 @@ export function Dashboard() {
   const markersOf = (id: string) => {
     const models = modelsOf(id);
     return models.flatMap((m) => {
-      const key = m.key();
-      if (!key) return [];
       const prov = m.provider();
       return credsOf(prov).flatMap((c) => {
-        const er = earlyResetOf(c, key);
+        const key = m.keyOf(c);
+        const er = key && earlyResetOf(c, key);
         return er ? [{ t: er.detectedAt, label: `${RESET_GLYPH} Early reset`, color: providerVar(prov) }] : [];
       });
     });

@@ -3,13 +3,15 @@ import '../styles/board.css';
 import {
   normalize, tileIds, TilingWorkspace, type CollapseEdge, type Placing, type TileContext, type TileNode, type TileSize,
 } from '@cujuju/solidjs-tiling-window-manager';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
 import X from 'lucide-solid/icons/x';
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js';
 import { appendRow } from '../lib/boardGrow';
 
 /** CSS token for the gap between tiles (also the divider's grab area), shared with every other card gap. */
 const TILE_GAP_TOKEN = '--card-gap';
-/** Matches the header's title text, so the remove button doesn't set the header's height. */
+/** Matches the header's title text, so the buttons don't set the header's height. */
 const ICON_PX = 12;
 /** Height asked for a tile added below the board: a header plus a readable chart. */
 const NEW_ROW_PX = 320;
@@ -57,7 +59,7 @@ export interface TileDef<S> {
   /** The body reaches the tile's edges, like a full-width table. */
   bleed?: boolean;
   removeLabel?: string;
-  /** Header content before the remove button. */
+  /** Header content before the buttons. */
   createHead: (spec: () => S, id: string) => JSX.Element;
   /** Built once per tile; it reads `spec` inside its own JSX and memos. */
   createBody: (spec: () => S, id: string) => JSX.Element;
@@ -103,7 +105,7 @@ export function TileBoard<S extends { kind: string }>(props: {
   /** Saving rebuilds every spec object; equal specs must not redraw the tile. */
   same: (a: S | undefined, b: S | undefined) => boolean;
   placing: PendingTile<S> | null; onPlacingEnd: () => void; empty: string; placeBelowLabel: string;
-  /** Double-clicking a header folds the tile to it, and again reopens it. */
+  /** Double-clicking a header or pressing its chevron folds the tile to it, and again reopens it. */
   collapsible?: boolean;
 }) {
   let area: HTMLDivElement | undefined;
@@ -172,10 +174,11 @@ export function TileBoard<S extends { kind: string }>(props: {
             if (!def) return null;
             const head = def.createHead(spec, tile.id);
             const body = def.createBody(spec, tile.id);
+            const folded = () => !!tile.collapse.edge();
+            const foldLabel = () => (folded() ? 'Reopen chart' : 'Collapse chart');
             // A folded tile's title switch is disabled: still named for screen readers, out of the tab order. board.css lets clicks through to the header.
             const disableFoldedTitle = (header: HTMLElement) => createEffect(() => {
-              const folded = !!tile.collapse.edge();
-              for (const button of header.querySelectorAll<HTMLButtonElement>(':scope > button.section-label')) button.disabled = folded;
+              for (const button of header.querySelectorAll<HTMLButtonElement>(':scope > button.section-label')) button.disabled = folded();
             });
             return (
               <Show when={specFor(tile.id)}>
@@ -188,6 +191,11 @@ export function TileBoard<S extends { kind: string }>(props: {
                     title={headTitle(tile, !!props.collapsible)}>
                     {head}
                     <span class="spacer" />
+                    <Show when={props.collapsible && (folded() || foldEdge(tile))}>
+                      <button type="button" class="btn ghost icon-btn" title={foldLabel()} aria-label={foldLabel()} aria-expanded={!folded()} onClick={() => toggleCollapse(tile)}>
+                        <Show when={folded()} fallback={<ChevronUp size={ICON_PX} />}><ChevronDown size={ICON_PX} /></Show>
+                      </button>
+                    </Show>
                     <button type="button" class="btn ghost icon-btn" title={def.removeLabel ?? 'Remove chart'} aria-label={def.removeLabel ?? 'Remove chart'} onClick={tile.remove}>
                       <X size={ICON_PX} />
                     </button>

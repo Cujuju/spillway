@@ -89,6 +89,27 @@ export interface WebLinkRequest {
   code?: string;
 }
 
+/** Linking with a code shown on the other computer (webPairing.ts). */
+export const WEB_PAIR_PATH = '/api/pair/';
+export const PAIRING_CODE_DIGITS = 8;
+export const PAIRING_ATTEMPTS = 3;
+export const PAIRING_TTL_MINUTES = 2;
+export const PAIRING_TTL_MS = PAIRING_TTL_MINUTES * 60_000;
+/** The digits of a typed code; null unless there are exactly enough. */
+export const pairingDigits = (raw: string): string | null => {
+  const digits = raw.replace(/[\s-]/g, '');
+  return /^\d+$/.test(digits) && digits.length === PAIRING_CODE_DIGITS ? digits : null;
+};
+/** In two groups, so it is easier to copy by hand. */
+export const pairingCodeText = (code: string): string => `${code.slice(0, PAIRING_CODE_DIGITS / 2)} ${code.slice(PAIRING_CODE_DIGITS / 2)}`;
+
+/** Another computer asks to link, and this one shows the code. `name` is only a claim. */
+export interface PairingRequest {
+  name: string;
+  code: string;
+  expiresAt: number;
+}
+
 /** How long a sign-in link works: long enough to carry it from an SSH session to a browser. */
 export const LOGIN_CODE_TTL_MINUTES = 10;
 

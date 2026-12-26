@@ -78,7 +78,6 @@ function scopedAllDaysPage(db: Db, q: ActivityPageQuery, drive: KeyDrive): Activ
       baseWhere.push('id < ?');
       extraParams.push(q.before);
     }
-    if (q.failedOnly) baseWhere.push('failed = 1');
     const restClause = scopeClause(drive.rest);
     if (restClause) {
       baseWhere.push(restClause.sql);
@@ -114,7 +113,9 @@ const historyOrder = `${REQUEST_TIME} DESC, id DESC`;
 export function requestPage(openDb: () => Db, query: ActivityPageQuery, shared = false): ActivityPage {
   const q = normalizeQuery(query);
   if (!q || hasEmptyKeyScope(q.scope)) return { events: [], more: false };
-  if (!shared && q.day === null) {
+  // Failures are few: their partial index finds a page faster than reading every row of an account, client or source.
+  const useFailedIndex = !shared && q.day === null && q.failedOnly;
+  if (!shared && q.day === null && !useFailedIndex) {
     const drive = keyDrive(q.scope);
     if (drive) return scopedAllDaysPage(openDb(), q, drive);
   }
@@ -137,8 +138,9 @@ export function requestPage(openDb: () => Db, query: ActivityPageQuery, shared =
   const filter = `WHERE ${where.join(' AND ')}`;
   // Without stats the planner sorts every retained proxy row via requests_by_source; proxy_page scans id order directly even with effort filters.
   const useProxyIndex = !shared && q.day === null && q.scope.source === 'proxy' && q.scope.accounts === null && q.scope.clients === null;
+  const index = useFailedIndex ? 'requests_failed' : useProxyIndex ? PROXY_PAGE_INDEX : null;
   // One extra row says whether another page follows.
-  const rows = openDb().prepare(`SELECT id, event FROM requests${useProxyIndex ? ` INDEXED BY ${PROXY_PAGE_INDEX}` : ''} ${filter} ORDER BY ${shared ? historyOrder : 'id DESC'} LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
+  const rows = openDb().prepare(`SELECT id, event FROM requests${index ? ` INDEXED BY ${index}` : ''} ${filter} ORDER BY ${shared ? historyOrder : 'id DESC'} LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
   return { events: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: rows.length > ACTIVITY_PAGE_SIZE };
 }
 
@@ -162,6 +164,17 @@ function readDaySummaryRows(db: Db, scope: ActivityScope): DaySummaryRow[] {
     return [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   }
   const drive = keyDrive(scope);
+  if (drive && !scope.efforts) {
+    // Covering indexes hold every column here, so no request row is read or its JSON parsed.
+    const { accounts, clients } = scope;
+    const proxy = scope.source === 'proxy';
+    const members = ([['requests_by_account', ACCOUNT_KEY_SQL, accounts], ['requests_by_client', CLIENT_KEY_SQL, clients]] as const)
+      .flatMap(([index, keySql, keys]) => (keys ? [{ keys, sql: `id IN (SELECT id FROM requests INDEXED BY ${index} WHERE ${keySql} IN (${keys.map(() => '?').join(', ')}))` }] : []));
+    return db.prepare(`SELECT day, count(*) AS requests, sum(failed) AS failed, max(id) AS newestId
+      FROM requests INDEXED BY ${proxy ? 'requests_by_source' : 'requests_day_summary'}
+      WHERE ${proxy ? `${SOURCE_KEY_SQL} = 'proxy' AND ` : ''}${retainedDaySql()} AND ${members.map((m) => m.sql).join(' AND ')}
+      GROUP BY day ORDER BY day DESC`).all(...members.flatMap((m) => m.keys)) as DaySummaryRow[];
+  }
   if (drive) {
     // Per-key GROUP BY follows the index's day order; multi-key IN(...) would build a temp B-tree over every matching row.
     const rest = scopeClause(drive.rest);

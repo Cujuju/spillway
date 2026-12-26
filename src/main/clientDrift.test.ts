@@ -4,22 +4,23 @@ import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientSetupState } from '@shared/types';
 
+const { POLL_MS } = vi.hoisted(() => ({ POLL_MS: 250 }));
 vi.mock('./configFileWatch', async (original) => {
   const actual = await original<typeof import('./configFileWatch')>();
-  return { ...actual, watchConfigFile: vi.fn(actual.watchConfigFile) };
+  return { ...actual, watchConfigFile: vi.fn((file: string, onChange: () => void) => actual.watchConfigFile(file, onChange, POLL_MS)) };
 });
 vi.mock('./settingsStore', () => ({ writeFileAtomic: (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
 } }));
 const { ClientDrift } = await import('./clientDrift');
-const { CONFIG_FILE_POLL_MS, watchConfigFile } = await import('./configFileWatch');
-/** Real stat polling: a few polls cover mtime granularity and a slow CI filesystem. */
-const POLLED = { timeout: 5 * CONFIG_FILE_POLL_MS };
+const { watchConfigFile } = await import('./configFileWatch');
+/** Real stat polling, kept well above the poll: a loaded runner can delay one. */
+const POLLED = { timeout: 5_000 };
 /** watchFile takes its first stat asynchronously; a change before it lands in the baseline. */
-/** One baseline poll and up to two waits of five polls each. */
-const POLLING_TEST_MS = 11 * CONFIG_FILE_POLL_MS;
-const baseline = () => new Promise((resolve) => setTimeout(resolve, CONFIG_FILE_POLL_MS));
+/** The baseline and up to two polled waits. */
+const POLLING_TEST_MS = 11_000;
+const baseline = () => new Promise((resolve) => setTimeout(resolve, POLL_MS));
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 

@@ -3,6 +3,7 @@ import { isUtf8 } from 'node:buffer';
 import { constants, gunzipSync, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { CAPTURE_BODY_LIMIT, CAPTURE_CHUNK_BYTES, type CaptureRecord, type ArchiveDetail } from '@shared/archive';
 import type { Db } from './activityDb';
+import { connectionStatements } from './connectionStatements';
 import type { ArchiveFactSink } from './archiveStore';
 import { pieceBytes, type Body } from './archivePieces';
 import { CLICKHOUSE_BASE64_WIRE, CLICKHOUSE_CDC_WIRE_VERSION, CLICKHOUSE_RAW_WIRE_VERSION, CLICKHOUSE_WIRE_VERSION, wireContent, type ClickHouseWireVersion } from './clickhouseWire';
@@ -14,6 +15,15 @@ CREATE TABLE IF NOT EXISTS archive_wire(entry_id TEXT NOT NULL,sequence INTEGER 
 CREATE INDEX IF NOT EXISTS archive_wire_piece ON archive_wire(piece_id);
 CREATE INDEX IF NOT EXISTS archive_wire_frame ON archive_wire(entry_id,frame_index,sequence DESC);
 `;
+const statementsFor = connectionStatements({
+  entry: `SELECT e.detail,e.capture_id,e.capture_epoch,e.stored_bytes,t.clickhouse_wire_version AS exportVersion
+    FROM archive_entries e LEFT JOIN archive_threads t ON t.id=e.thread_id WHERE e.id=?`,
+  lastChunk: 'SELECT direction,frame_type,frame_at,frame_end AS ended FROM archive_wire WHERE entry_id=? AND frame_index=? ORDER BY sequence DESC LIMIT 1',
+  insertPiece: 'INSERT INTO archive_pieces(thread_id,bytes) VALUES(?,?)',
+  insertChunk: 'INSERT INTO archive_wire VALUES(?,?,?,?,?,?,?,?,?)',
+  updateEntry: "UPDATE archive_entries SET state='pending',reason='capture-open',bytes=?,stored_bytes=?,detail=?,capture_sequence=? WHERE id=?",
+  updateThread: 'UPDATE archive_threads SET stored_bytes=stored_bytes+?,logical_bytes=logical_bytes+? WHERE id=?',
+});
 export const wireThread = (epoch: string, captureId: string): string => JSON.stringify(['wire', epoch, captureId]);
 export interface WireDetail {
   wire: 2; entryId: string; firstSequence: number; requestType: string; responseType: string; requestEncoding: string; responseEncoding: string; format: 'http' | 'websocket';
@@ -29,8 +39,8 @@ export function ingestWire(db: Db, r: CaptureRecord, sink?: ArchiveFactSink): vo
   if (typeof r.traceId !== 'string' || !TRACE.test(r.traceId) || typeof r.id !== 'string' || !r.id || r.id.length > 128 || !date(r.startedAt) || !['http', 'websocket'].includes(r.format ?? '') || !['start', 'data', 'end'].includes(r.event ?? '') || !['requestBytes', 'responseBytes', 'frameCount'].every((k) => uint(r[k as keyof CaptureRecord])) || !['method', 'path', 'reason', 'requestType', 'responseType', 'requestEncoding', 'responseEncoding'].every((k) => typeof r[k as keyof CaptureRecord] === 'string' && Buffer.byteLength(String(r[k as keyof CaptureRecord])) <= 8192)) throw new Error('Invalid capture stream metadata');
   const id = `trace:${r.traceId}`, thread = wireThread(r.epoch, r.id);
   let firstSequence = r.sequence;
-  const before = db.prepare(`SELECT e.detail,e.capture_id,e.capture_epoch,e.stored_bytes,t.clickhouse_wire_version AS exportVersion
-    FROM archive_entries e LEFT JOIN archive_threads t ON t.id=e.thread_id WHERE e.id=?`).get(id) as {
+  const statements = statementsFor(db);
+  const before = statements.entry.get(id) as {
     detail: string; capture_id: string; capture_epoch: string; stored_bytes: number; exportVersion: ClickHouseWireVersion | null;
   } | undefined;
   if (r.event === 'start') {
@@ -53,14 +63,14 @@ export function ingestWire(db: Db, r: CaptureRecord, sink?: ArchiveFactSink): vo
       if (r.requestBytes !== expected.requestBytes || r.responseBytes !== expected.responseBytes || r.frameCount !== expected.frameCount) throw new Error('Capture chunk byte count mismatch');
       if (c.frame ? !['text', 'binary'].includes(c.type) || !date(c.at) : c.type !== '' || c.end) throw new Error('Invalid capture message boundary');
       if (c.frame) {
-        const previous = db.prepare('SELECT direction,frame_type,frame_at,frame_end AS ended FROM archive_wire WHERE entry_id=? AND frame_index=? ORDER BY sequence DESC LIMIT 1').get(id, c.frame) as { direction: string; frame_type: string; frame_at: string; ended: number } | undefined;
+        const previous = statements.lastChunk.get(id, c.frame) as { direction: string; frame_type: string; frame_at: string; ended: number } | undefined;
         if (previous && (previous.ended || previous.direction !== c.direction || previous.frame_type !== c.type || previous.frame_at !== c.at)) throw new Error('Invalid capture message continuation');
       }
       const compressed = bytes.length ? zstdCompressSync(bytes) : null;
-      const piece = compressed ? Number(db.prepare('INSERT INTO archive_pieces(thread_id,bytes) VALUES(?,?)').run(thread, compressed).lastInsertRowid) : null;
-      db.prepare('INSERT INTO archive_wire VALUES(?,?,?,?,?,?,?,?,?)').run(id, r.sequence, piece, c.direction, c.offset, c.frame, c.type, c.at, Number(c.end));
-      db.prepare("UPDATE archive_entries SET state='pending',reason='capture-open',bytes=?,stored_bytes=?,detail=?,capture_sequence=? WHERE id=?").run(expected.requestBytes + expected.responseBytes, Buffer.byteLength(JSON.stringify(expected)), JSON.stringify(expected), r.sequence, id);
-      db.prepare('UPDATE archive_threads SET stored_bytes=stored_bytes+?,logical_bytes=logical_bytes+? WHERE id=?').run((compressed?.length ?? 0) + Buffer.byteLength(JSON.stringify(expected)) - before.stored_bytes, bytes.length, thread);
+      const piece = compressed ? Number(statements.insertPiece.run(thread, compressed).lastInsertRowid) : null;
+      statements.insertChunk.run(id, r.sequence, piece, c.direction, c.offset, c.frame, c.type, c.at, Number(c.end));
+      statements.updateEntry.run(expected.requestBytes + expected.responseBytes, Buffer.byteLength(JSON.stringify(expected)), JSON.stringify(expected), r.sequence, id);
+      statements.updateThread.run((compressed?.length ?? 0) + Buffer.byteLength(JSON.stringify(expected)) - before.stored_bytes, bytes.length, thread);
       const { data: _data, ...chunk } = c;
       if (before.exportVersion !== CLICKHOUSE_CDC_WIRE_VERSION) {
         sink?.append({ kind: 'capture-chunk', traceId: r.traceId, at: r.startedAt, captureState: 'pending', record: { captureId: r.id, epoch: r.epoch, sequence: r.sequence, chunk, representation: CLICKHOUSE_BASE64_WIRE, rawBytes: bytes.length }, content: wireContent(thread, before.exportVersion, piece, bytes.length) });

@@ -98,17 +98,34 @@ export function decodeCaseFile(bytes: Buffer): { cases: EvalCase[]; captures: Po
   return { cases, captures, source: sha256(bytes) };
 }
 
+/** Request bodies also hold keys such as `client_secret` and `x-api-key`, and flags such as `has_password`. */
+const secretKey = (key: string, value: unknown, embedded: boolean): boolean => /^(?:api[_-]?key|password|secret|authorization|credentials|access[_-]?token)$/i.test(key)
+  || (embedded && value !== null && typeof value !== 'boolean' && /(?:api[_-]?key|password|secret|authorization|access[_-]?token)$/i.test(key));
+/** A credential in text that is not JSON as a whole: `name: value`, or cut-off JSON at any level of escaping. */
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*(?:\\*["']\s*)?[:=]\s*)(?!(?:null|true|false)\b)(?:("(?:[^"\\]|\\.)*(?:"|\\?$)|'(?:[^'\\]|\\.)*(?:'|\\?$)|(?:\\+["'])[\s\S]*?(?:(?<!\\)\\+["']|$))|(?:(?:Basic|Token|ApiKey|Digest)\s+)?[^\s,"'\\}{[]+)/gi;
+
 /** Redacts common credential forms; arbitrary private prose still requires user review. */
 export function redactExport(c: EvalCase, includeBodies: boolean, secrets: string[] = []): EvalCase {
-  const scrub = (text: string): string => {
+  const tokens = (text: string): string => {
     for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
-    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]').replace(/((?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*(?:\\*["']\s*)?[:=]\s*(?:\\*["'])?)[^\s,"'\\}]+/gi, '$1[REDACTED]');
+    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
   };
-  const walk = (v: unknown, depth = 0): unknown => {
+  const scrub = (text: string, depth: number): string => structured(text, depth)
+    ?? tokens(text.replace(/^(data:\s*)([[{].*)$/gm, (line, prefix: string, data: string) => { const clean = structured(data, depth); return clean === null ? line : prefix + clean; }))
+      .replace(SECRET_FIELD, (_, name: string, quoted?: string) => { const quote = /^\\*["']/.exec(quoted ?? '')?.[0] ?? ''; return `${name}${quote}[REDACTED]${quote}`; });
+  /** JSON in a string, redacted by key so it still parses; null when it is not JSON. */
+  const structured = (text: string, depth: number): string | null => {
+    if (!/^\s*[[{]/.test(text)) return null;
+    try {
+      const value: unknown = JSON.parse(text), before = JSON.stringify(value), after = JSON.stringify(walk(value, depth + 1, true));
+      return tokens(before === after ? text : after);
+    } catch { return null; }
+  };
+  const walk = (v: unknown, depth = 0, embedded = false): unknown => {
     if (depth > 64) throw new Error('Export nesting exceeds limit');
-    if (typeof v === 'string') return scrub(v);
-    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
-    if (object(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(?:api[_-]?key|password|secret|authorization|credentials|access[_-]?token)$/i.test(k) ? '[REDACTED]' : walk(x, depth + 1)]));
+    if (typeof v === 'string') return scrub(v, depth);
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1, embedded));
+    if (object(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, secretKey(k, x, embedded) ? '[REDACTED]' : walk(x, depth + 1, embedded)]));
     return v;
   };
   const out = walk(c) as EvalCase;

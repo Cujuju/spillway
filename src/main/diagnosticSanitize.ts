@@ -32,7 +32,7 @@ export class DiagnosticSanitizer {
       .replace(/-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?(?:-----END [^-]+-----|$)/g, REDACTED)
       .replace(/(?:Bearer|Basic)\s+[a-z0-9._~+\/-]+=*/gi, REDACTED)
       .replace(/(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)/gi, REDACTED)
-      .replace(/\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)(?:\\*["'])?\s*[:=]\s*(?:(\\*["'])[\s\S]*?(?<!\\)\1|[^\s,;]+)/gi, REDACTED)
+      .replace(/(?<![a-z0-9])(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)(?:\\*["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*(?:"|\\?$)|'(?:[^'\\]|\\.)*(?:'|\\?$)|(\\+["'])[\s\S]*?(?:(?<!\\)\1|$)|[^\s,;]+)/gi, REDACTED)
       .replace(/https?:\/\/[^\s<>"']+/gi, '[url omitted]')
       .replace(/\b[A-Z]:[\\/][^\s<>"']+|\/(?:Users|home|root|etc|var|tmp)\/[^\s<>"']+/g, '[path omitted]');
     result = redactEmails(result);
@@ -47,7 +47,13 @@ export class DiagnosticSanitizer {
     let nodes = 0, partial = false;
     const visit = (value: unknown, depth = 0): unknown => {
       if (++nodes > 10_000 || depth > 24) { partial = true; this.changes++; return '[structure limit]'; }
-      if (typeof value === 'string') { if (value.length > 64 * 1024) partial = true; return this.text(value, 64 * 1024); }
+      if (typeof value === 'string') {
+        let text = value;
+        // Tool arguments and results hold JSON; its secret fields go by name too.
+        if (/^\s*[[{]/.test(value)) try { text = JSON.stringify(visit(JSON.parse(value), depth + 1)); } catch { /* Plain text. */ }
+        if (text.length > 64 * 1024) partial = true;
+        return this.text(text, 64 * 1024);
+      }
       if (Array.isArray(value)) {
         if (value.length > 1000) { partial = true; this.changes++; }
         return value.slice(0, 1000).map((v) => visit(v, depth + 1));

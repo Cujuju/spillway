@@ -113,6 +113,16 @@ it.each([1, 2, 3])('redacts credentials in JSON nested %i strings deep and leave
   for (let i = 0; i < depth; i++) raw = JSON.stringify({ nested: raw });
   let value = new DiagnosticSanitizer().payload(raw).content as { nested: string };
   for (let i = 1; i < depth; i++) value = JSON.parse(value.nested);
-  expect(value.nested).not.toMatch(/abcd1234|correct|horse|s3cr3t|value/);
-  expect(value.nested).toContain('"name":"kept"}');
+  expect(JSON.parse(value.nested)).toEqual({ database: {}, name: 'kept' });
+});
+it.each([
+  ['{"password":"abc\\\\","status":200}', '{"[redacted],"status":200}'],
+  ['openai_api_key="two words" next', 'openai_[redacted] next'],
+  ['cut {\\"password\\":\\"two words', 'cut {\\"[redacted]'],
+])('redacts a whole credential, and only it, in %s', (raw, expected) => {
+  expect(new DiagnosticSanitizer().text(raw)).toBe(expected);
+});
+it('drops prefixed secret fields and structured secrets from nested JSON', () => {
+  const nested = JSON.stringify({ openai_api_key: 'a b', client_secret: ['x'], auth_token: 'y', path: 'ends in \\', name: 'kept' });
+  expect(JSON.parse((new DiagnosticSanitizer().payload(JSON.stringify({ nested })).content as { nested: string }).nested)).toEqual({ path: 'ends in \\', name: 'kept' });
 });

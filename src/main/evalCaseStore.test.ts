@@ -163,6 +163,25 @@ it.each([1, 2, 3])('redacts credentials in JSON nested %i strings deep and keeps
   for (let i = 0; i < depth; i++) value = JSON.parse(value.nested);
   expect(value).toEqual({ api_key: '[REDACTED]', password: '[REDACTED]', database: { secret: '[REDACTED]', name: 'kept' } });
 });
+it('redacts whole credentials, not parts of them, in JSON, event streams and plain text', () => {
+  const body = { Authorization: 'Basic dXNlcjpwYXNz', password: '"quoted" pass, word', client_secret: { value: 's3cr3t' }, api_key: null, has_password: false, max_tokens: 5 };
+  const clean = { Authorization: '[REDACTED]', password: '[REDACTED]', client_secret: '[REDACTED]', has_password: false, max_tokens: 5 };
+  const redacted = (request: string) => {
+    const c = evalFixture();
+    c.capture.payload.data!.request = request;
+    return redactExport(c, true).capture.payload.data!.request;
+  };
+  expect(JSON.parse(redacted(JSON.stringify(body)))).toMatchObject(clean);
+  const stream = redacted(`event: x\ndata: ${JSON.stringify({ arguments: JSON.stringify(body) })}\n\ndata: [DONE]\n`);
+  expect(JSON.parse(JSON.parse(stream.split('\n')[1]!.slice(6)).arguments)).toMatchObject(clean);
+  expect(stream).toMatch(/^event: x\ndata: .*\n\ndata: \[DONE\]\n$/);
+  expect(redacted('Authorization: Basic dXNlcjpwYXNz\npassword = "a, b" kept')).toBe('Authorization: [REDACTED]\npassword = "[REDACTED]" kept');
+  // Cut-off JSON, plain and as a string inside other JSON.
+  expect(redacted('{"has_password":false,"password":"a, b","n":1,"secret":"two wor')).toBe('{"has_password":false,"password":"[REDACTED]","n":1,"secret":"[REDACTED]"');
+  expect(redacted('{"x":"{\\"password\\":\\"a, b\\",\\"n\\":1')).toBe('{"x":"{\\"password\\":\\"[REDACTED]\\",\\"n\\":1');
+  const plain = JSON.stringify({ text: 'nothing private', big: 1 }, null, 2);
+  expect(redacted(plain)).toBe(plain);
+});
 it('native file reader rejects directories and malformed files without committing', async () => {
   const { store, dir } = setup();
   await expect(store.importFile(dir)).rejects.toThrow();

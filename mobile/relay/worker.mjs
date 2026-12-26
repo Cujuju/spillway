@@ -24,8 +24,8 @@ function valid(content) {
 
 const empty = status => new Response(null, { status });
 
-const association = JSON.stringify({
-  applinks: { details: [{ appIDs: ['LZK9QL2X7T.com.cujuju.spillway'], components: [{ '/': '/pair' }] }] },
+const association = teamId => JSON.stringify({
+  applinks: { details: [{ appIDs: [teamId + '.com.cujuju.spillway'], components: [{ '/': '/pair' }] }] },
 });
 
 const pairingPage = `<!doctype html>
@@ -60,7 +60,9 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === '/.well-known/apple-app-site-association') {
-      return staticPage(request, association, {
+      // iOS caches this file, so never serve one naming the wrong app.
+      if (!env.APNS_TEAM_ID) return empty(503);
+      return staticPage(request, association(env.APNS_TEAM_ID), {
         'Content-Type': 'application/json',
         'Cache-Control': 'public, max-age=3600',
       });

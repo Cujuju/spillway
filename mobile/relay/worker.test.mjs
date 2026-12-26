@@ -4,7 +4,8 @@ import test from 'node:test';
 import worker from './worker.mjs';
 
 const associationPath = '/.well-known/apple-app-site-association';
-const requestPage = (path, method) => worker.fetch(new Request('https://spillway.cujuju.foo' + path, { method }), {});
+const teamId = 'TEAMID1234';
+const requestPage = (path, method, env = { APNS_TEAM_ID: teamId }) => worker.fetch(new Request('https://spillway.cujuju.foo' + path, { method }), env);
 
 test('associates only the pairing path with the Spillway iPhone app', async () => {
   const response = await requestPage(associationPath, 'GET');
@@ -13,8 +14,12 @@ test('associates only the pairing path with the Spillway iPhone app', async () =
   assert.equal(response.headers.get('cache-control'), 'public, max-age=3600');
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual(await response.json(), {
-    applinks: { details: [{ appIDs: ['LZK9QL2X7T.com.cujuju.spillway'], components: [{ '/': '/pair' }] }] },
+    applinks: { details: [{ appIDs: [teamId + '.com.cujuju.spillway'], components: [{ '/': '/pair' }] }] },
   });
+});
+
+test('serves no association without a team ID', async () => {
+  assert.equal((await requestPage(associationPath, 'GET', {})).status, 503);
 });
 
 test('serves a static pairing fallback with privacy headers', async () => {

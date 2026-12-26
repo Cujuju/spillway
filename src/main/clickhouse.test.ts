@@ -262,7 +262,7 @@ it('keeps the source label across a reopen', () => {
 it('defaults database to spillway and source label to spillway-<machine> without overwriting configured installs', () => {
   expect(DEFAULT_CLICKHOUSE_CONFIG.database).toBe('spillway');
   expect(defaultClickHouseSourceLabel('Workstation.local')).toBe('spillway-Workstation');
-  expect(defaultClickHouseSourceLabel("Shawn's-Mac.local")).toBe("spillway-Shawn's-Mac");
+  expect(defaultClickHouseSourceLabel("Alex's-Mac.local")).toBe("spillway-Alex's-Mac");
   expect(defaultClickHouseSourceLabel('')).toBe('');
   expect(defaultClickHouseSourceLabel('a'.repeat(80)).length).toBe(CLICKHOUSE_SOURCE_LABEL_MAX);
 

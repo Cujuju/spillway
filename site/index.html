@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spillway</title>
+  <meta name="description" content="A desktop app that pools your AI subscriptions behind one local proxy and shows what is left of every limit.">
+  <meta name="theme-color" content="#071d57">
+  <link rel="icon" href="./logo.png">
+  <link rel="preload" href="./fonts/marcellus.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./src/site.css">
+</head>
+<body>
+  <a class="skip" href="#pool">Skip to features</a>
+
+  <header class="hero" id="top">
+    <canvas id="cascade" aria-hidden="true"></canvas>
+    <div class="intro">
+      <p class="brand"><img src="./logo.png" alt="" width="44" height="44">Spillway</p>
+      <h1>When one account fills, the next takes the flow</h1>
+      <p>A desktop app that pools your Claude, Codex and other AI subscriptions behind one local proxy, and shows what is left of every limit.</p>
+      <p class="actions"><a class="button" href="{{download}}">Download</a><a href="{{repo}}">View the source</a></p>
+    </div>
+    <div class="basins" role="group" aria-label="Demonstration: press an account to reset its limit"></div>
+  </header>
+
+  <nav aria-label="Features"><div>{{nav}}<a class="get" href="#start">Get started</a></div></nav>
+
+  <main>
+    {{rooms}}
+
+    <section class="start" id="start" aria-labelledby="start-title">
+      <h2 id="start-title">Get started</h2>
+      <ol>{{steps}}</ol>
+      <div class="get-it">
+        <p><a class="button" href="{{download}}">Download</a></p>
+        <dl>{{platforms}}</dl>
+      </div>
+      <p class="terms"><strong>Read the terms first.</strong> Pooling subscription accounts may break a provider’s terms, and providers can limit or close accounts for it. Anyone with your client key can spend every pooled account’s quota. <a href="{{repo}}/blob/main/docs/security.md">Security and terms</a></p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Spillway is open source under the MIT license.</p>
+    <p><a href="{{repo}}">Source</a> <a href="{{repo}}#readme">Documentation</a> <a href="{{repo}}/releases">Releases</a> <a href="{{repo}}/issues">Issues</a></p>
+    <p>Screenshots and artwork show sample data.</p>
+  </footer>
+
+  <dialog id="viewer" aria-label="Screenshot"><button type="button">Close</button><img alt=""></dialog>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

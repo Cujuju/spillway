@@ -1,4 +1,4 @@
-import { providerColors } from './providerColors';
+import { providerColors } from './providerColors.ts';
 
 /** Built-in colour themes (StockApp model): each theme is a full set of base colours. Tints derive in tokens.css. */
 

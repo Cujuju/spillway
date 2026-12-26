@@ -1,5 +1,5 @@
 import { HoverTip } from './ChartTip';
-import { createMemo, createSignal, For, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { ActivityScope } from '@shared/activityScope';
 import type { ActivityDayTotal } from '@shared/types';
 import { UNCACHED_INPUT_LABEL, type Summary } from '../lib/activityStats';
@@ -8,9 +8,10 @@ import { exactCount } from '../lib/format';
 import { costText } from './activityFormat';
 import { TokenCell } from './TokenCell';
 import { ProviderGlyph } from './ui';
-import { createActivityReload } from '../lib/activityReload';
 
 const COLUMN_COUNT = 9;
+/** Fewest table rows added as the end nears, so years of days never paint at once. */
+const RENDER_BATCH = 200;
 
 /** `provider` is unset on a day row, which sums every provider. */
 function CountCells(props: { c: Summary; provider?: string }) {
@@ -34,17 +35,34 @@ function CountCells(props: { c: Summary; provider?: string }) {
 }
 
 /** Totals for `scope` per day, week, month or year, newest first, broken down by account and model. */
-export function ActivityTotals(props: { account: (authIndex: string | null) => string; scope: ActivityScope; period: TotalsPeriod }) {
-  const [totals, setTotals] = createSignal<ActivityDayTotal[]>([]);
-  const load = () => void window.api.activityTotals().then(setTotals);
-  const reload = createActivityReload(load);
-  onMount(reload.refresh);
-  onCleanup(window.api.onActivityReset(reload.refresh));
-  onCleanup(window.api.onActivity(reload.schedule));
-  onCleanup(reload.cancel);
-
+export function ActivityTotals(props: { totals: ActivityDayTotal[]; account: (authIndex: string | null) => string; scope: ActivityScope; period: TotalsPeriod }) {
   const days = createMemo<ReturnType<typeof periodTotals>>((previous) =>
-    periodTotals(totals(), props.scope, props.period, previous));
+    periodTotals(props.totals, props.scope, props.period, previous));
+
+  const [limit, setLimit] = createSignal(RENDER_BATCH);
+  /** Whole periods, newest first, until they fill `limit` rows. */
+  const shown = createMemo(() => {
+    let rows = 0;
+    const end = days().findIndex((d) => (rows += d.rows.length + 1) >= limit());
+    return end < 0 ? days() : days().slice(0, end + 1);
+  });
+  const rowCount = (list: ReturnType<typeof periodTotals>) => list.reduce((n, d) => n + d.rows.length + 1, 0);
+  const unbuilt = createMemo(() => rowCount(days().slice(shown().length)));
+  /** Average height of the built rows; reserves the rest's, so the scrollbar spans every period. */
+  const [rowPx, setRowPx] = createSignal(0);
+  const watchEnd = (el: HTMLElement) => createEffect(() => {
+    limit();
+    // Observing again reports at once, so a jump past the built rows fills up to the window.
+    const observer = new IntersectionObserver((entries) => {
+      const { boundingClientRect: end, intersectionRect: near, isIntersecting } = entries.at(-1)!;
+      const height = (end.top - el.parentElement!.getBoundingClientRect().top) / rowCount(shown());
+      if (!(height > 0)) return;
+      setRowPx(height);
+      if (isIntersecting) setLimit((n) => n + Math.max(RENDER_BATCH, Math.ceil((near.bottom - end.top) / height)));
+    }, { scrollMargin: '100%' });
+    observer.observe(el);
+    onCleanup(() => observer.disconnect());
+  });
 
   const maxCost = createMemo(() => days().reduce((max, d) => Math.max(max, d.total.costUsd), 0));
 
@@ -65,7 +83,7 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
         </tr>
       </thead>
       <tbody>
-        <For each={days()} fallback={<tr><td colSpan={COLUMN_COUNT} class="muted">{props.scope.accounts === null && props.scope.clients === null ? 'No requests recorded yet.' : 'No requests match these filters.'}</td></tr>}>
+        <For each={shown()} fallback={<tr><td colSpan={COLUMN_COUNT} class="muted">{props.scope.accounts === null && props.scope.clients === null ? 'No requests recorded yet.' : 'No requests match these filters.'}</td></tr>}>
           {(d) => (
             <>
               <tr class="group-row">
@@ -96,6 +114,7 @@ export function ActivityTotals(props: { account: (authIndex: string | null) => s
             </>
           )}
         </For>
+        <Show when={unbuilt()}><tr ref={watchEnd} style={{ height: `${unbuilt() * rowPx()}px` }}><td colSpan={COLUMN_COUNT} class="older-note">Loading older…</td></tr></Show>
       </tbody>
     </table>
     </div>

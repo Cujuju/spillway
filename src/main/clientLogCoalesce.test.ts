@@ -25,11 +25,12 @@ async function parse(lines: object[]): Promise<ImportedEvent[]> {
 }
 /** Adding a cost and subtracting it again leaves float residue in the sum. */
 const roundCosts = (json: string) => JSON.parse(json, (key, value: unknown) => typeof value === 'number' && /cost/i.test(key) ? Number(value.toFixed(9)) : value) as unknown;
-/** Every table in order with row ids, except the checkpoints and the count of total writes. */
+/** Every table in order with row ids, except the checkpoints and the counts of writes: the change log keeps which rows changed, not how often. */
 function tables(log: ActivityLog): Record<string, unknown[]> {
   log.db.exec("UPDATE clickhouse_export SET source_id = ''"); // random per database
   const names = log.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'sqlite_%' ORDER BY name").pluck().all() as string[];
-  return Object.fromEntries(names.filter((n) => n !== 'client_log_checkpoints').map((name) => [name,
+  const changed = log.db.prepare('SELECT DISTINCT request_id, total_key FROM activity_changes ORDER BY request_id, total_key').all();
+  return Object.fromEntries(names.filter((n) => n !== 'client_log_checkpoints').map((name) => [name, name === 'activity_changes' ? changed :
     (log.db.prepare(`SELECT ${name === 'activity_totals' ? 'key, total' : '*'} FROM "${name}" ${name === 'activity_totals' ? 'ORDER BY rowid' : ''}`).all() as Record<string, unknown>[])
       .filter((r) => r.key !== 'bucket-watermark')
       .map((r) => name === 'activity_totals' ? { key: r.key, total: Object.entries(roundCosts(r.total as string) as object) } : r)]));

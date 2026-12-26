@@ -138,6 +138,15 @@ function enqueueProxyLog(line: LogLine): void {
   else queueMicrotask(flush);
 }
 
+/** Main's stored lines, then those that arrived after the last one it had stored. */
+function mergeStartupLogs(stored: LogLine[]): void {
+  flushPendingLogs();
+  const key = ({ at, stream, text }: LogLine) => JSON.stringify([at, stream, text]);
+  const held = new Set(stored.map(key));
+  const lastArrived = logs().findLastIndex((line) => held.has(key(line)));
+  setLogs([...stored, ...logs().slice(lastArrived + 1)].slice(-MAX_LOG_LINES));
+}
+
 /** History refetch after a snapshot is cheap (local file) and keeps the chart current. */
 const HISTORY_REFRESH_MS = 5 * 60_000;
 
@@ -198,6 +207,11 @@ let receivedCatalogEvent = false;
 let receivedImportEvent = false;
 let receivedMigrationEvent = false;
 let receivedCompactionEvent = false;
+let receivedSnapshotEvent = false;
+let receivedUsageErrorEvent = false;
+let receivedStatusEvent = false;
+let receivedTaskbarEvent = false;
+let receivedSettingsEvent = false;
 let reloadActivity: (() => void) | undefined;
 
 function reportStartupError(err: unknown): void {
@@ -207,7 +221,6 @@ function reportStartupError(err: unknown): void {
 
 export async function initStore(): Promise<void> {
   setStoreStartup({ status: 'loading' });
-  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
   reloadActivity = undefined;
   try {
     // Main can send navigation events before the startup reads finish.
@@ -220,6 +233,17 @@ export async function initStore(): Promise<void> {
     api.onActivityImport((state) => { receivedImportEvent = true; setActivityImport(state); });
     api.onArchiveMigration((state) => { receivedMigrationEvent = true; setArchiveMigration(state); });
     api.onActivityCompaction((state) => { receivedCompactionEvent = true; setActivityCompaction(state); });
+    api.onSnapshot((next) => {
+      receivedSnapshotEvent = true;
+      setSnapshot(next);
+      setUsageError(null);
+    });
+    api.onUsageError((error) => { receivedUsageErrorEvent = true; setUsageError(error); });
+    api.onProxyStatus((status) => { receivedStatusEvent = true; setProxyStatus(status); });
+    stopProxyLog?.();
+    stopProxyLog = api.onProxyLog(enqueueProxyLog);
+    api.onTaskbarDark((dark) => { receivedTaskbarEvent = true; setTaskbarDark(dark); });
+    api.onSettings((s) => { receivedSettingsEvent = true; setSettingsSignal(s); });
     await runStartup();
   } catch (err) {
     reportStartupError(err);
@@ -233,6 +257,9 @@ export async function retryStartup(): Promise<void> {
 }
 
 async function runStartup(): Promise<void> {
+  // Each attempt reads again, so only events from here on are newer.
+  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
+  receivedSnapshotEvent = receivedUsageErrorEvent = receivedStatusEvent = receivedTaskbarEvent = receivedSettingsEvent = false;
   const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
     api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
   ]);
@@ -243,15 +270,15 @@ async function runStartup(): Promise<void> {
   if (!receivedImportEvent) setActivityImport(initialImport);
   if (!receivedMigrationEvent) setArchiveMigration(initialMigration);
   if (!receivedCompactionEvent) setActivityCompaction(initialCompaction);
-  setTaskbarDark(dark);
-  setSettingsSignal(s);
-  setSnapshot(latest.snapshot);
-  setUsageError(latest.error);
-  setProxyStatus(status);
+  if (!receivedTaskbarEvent) setTaskbarDark(dark);
+  if (!receivedSettingsEvent) setSettingsSignal(s);
+  if (!receivedSnapshotEvent) setSnapshot(latest.snapshot);
+  if (!receivedSnapshotEvent && !receivedUsageErrorEvent) setUsageError(latest.error);
+  if (!receivedStatusEvent) setProxyStatus(status);
   setHistory(hist);
   setWindowSummaries(summaries);
   setObservedSpans(spans);
-  setLogs(logLines);
+  mergeStartupLogs(logLines);
   reloadActivity = bucketStore.reload;
   bucketStore.start();
   if (typeof document !== 'undefined' && visibilityDocument !== document) {
@@ -260,16 +287,6 @@ async function runStartup(): Promise<void> {
     visibilityDocument = document;
   }
 
-  api.onSnapshot((next) => {
-    setSnapshot(next);
-    setUsageError(null);
-  });
-  api.onUsageError(setUsageError);
-  api.onProxyStatus(setProxyStatus);
-  stopProxyLog?.();
-  stopProxyLog = api.onProxyLog(enqueueProxyLog);
-  api.onTaskbarDark(setTaskbarDark);
-  api.onSettings((s) => { setSettingsSignal(s); });
   api.onActivity(() => { setLiveActivityVersion((version) => version + 1); });
 
   tickEachMinute();

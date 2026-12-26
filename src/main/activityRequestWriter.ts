@@ -169,13 +169,18 @@ export class ActivityRequestWriter {
       if (pruned) void requestPrune(this.db);
       return changed;
     } catch (e) {
-      this.totalsCache.invalidate();
-      this.conversationAccounts.clear();
-      this.prunedOn = '';
-      this.appendedBuckets = [];
-      this.appendedWatermark = 0;
+      this.forgetAppends();
       throw e;
     }
+  }
+
+  /** Drops what memory holds of appends whose transaction rolled back. */
+  forgetAppends(): void {
+    this.totalsCache.invalidate();
+    this.conversationAccounts.clear();
+    this.prunedOn = '';
+    this.appendedBuckets = [];
+    this.appendedWatermark = 0;
   }
 
   private appendedBuckets: ActivityBucket[] = [];

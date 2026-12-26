@@ -227,6 +227,15 @@ export class ActivityLog {
   get lastAppendWatermark(): number { return this.writer.lastAppendWatermark; }
   append(event: AccountedActivityEvent): StoredActivityEvent | null { return this.writer.append(event); }
 
+  /** Commits every append in `work` at once. Each keeps its own savepoint, so one that fails leaves the others in place. */
+  appendTogether<T>(work: () => T): T {
+    const { db } = this;
+    // Opened first: its migration needs a durable transaction of its own.
+    void this.archive;
+    try { return db.transaction(work).immediate(); }
+    catch (e) { this.writer.forgetAppends(); throw e; }
+  }
+
   page(query: ActivityPageQuery): ActivityPage { return requestPage(() => this.db, query); }
 
   /** Each day with stored requests in `scope`, newest first; cost comes from the day's totals. */

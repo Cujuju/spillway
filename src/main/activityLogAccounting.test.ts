@@ -59,6 +59,29 @@ describe('client-log accounting', () => {
   });
 });
 
+it('keeps the appends around a failed one when they commit together', () => {
+  activityLog.clear();
+  const at = daysAgo(0);
+  activityLog.appendTogether(() => {
+    activityLog.append(event(at, { requestId: 'first' }));
+    expect(() => activityLog.append(event(at, { requestId: 'bad', latencyMs: 1n as never }))).toThrow();
+    activityLog.append(event(at, { requestId: 'last' }));
+  });
+  expect(storedCount()).toBe(2);
+  expect(activityLog.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(2);
+});
+
+it('forgets appends whose shared commit failed, so a retry counts them once', () => {
+  activityLog.clear();
+  const at = daysAgo(0);
+  const events = ['a', 'b'].map((requestId, i) => event(at, { requestId, sessionId: 'claude:s', authIndex: `account-${i}` }));
+  expect(() => activityLog.appendTogether(() => { for (const e of events) activityLog.append(e); throw new Error('disk full'); })).toThrow('disk full');
+  expect(storedCount()).toBe(0);
+  expect(activityLog.totalsList()).toEqual([]);
+  const stored = activityLog.appendTogether(() => events.map((e) => activityLog.append(e)));
+  expect(stored.map((e) => e?.movedFrom)).toEqual([null, 'account-0']);
+  expect(activityLog.totalsList().reduce((n, t) => n + t.requests, 0)).toBe(2);
+});
 
 it('does not delete a newer request when SQLite reuses a pruned imported row id', async () => {
   activityLog.clear();

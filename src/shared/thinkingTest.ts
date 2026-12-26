@@ -21,7 +21,10 @@ export const CAPTURE_GAP_ADVICE: Partial<Record<CaptureGap, string>> = {
 export const captureAdvice = (skipped: TestPlan['skipped']): string[] =>
   [...new Set(skipped.flatMap((s) => (s.cause && CAPTURE_GAP_ADVICE[s.cause]) || []))];
 
+export type PromptSource = 'captures' | 'claude-code';
+
 export interface TestPlanRequest {
+  source?: PromptSource;
   query: ThinkingQuery;
   setting: ThinkingSetting;
   /** Additional settings. The baseline also answers every prompt. */
@@ -31,6 +34,9 @@ export interface TestPlanRequest {
 
 /** What a test would do and cost; nothing runs until it is started. Expires like an eval replay preview. */
 export interface TestPlan {
+  source?: PromptSource;
+  /** Masked, transient preview of the exact sample bound to this plan. */
+  prompts?: string[];
   mode: 'prompt';
   id: string;
   setting: ThinkingSetting;
@@ -86,6 +92,7 @@ export interface AlternativeResult {
 }
 
 export interface ThinkingTest {
+  source?: PromptSource;
   mode?: 'prompt';
   gradingCostUsd?: number | null;
   id: string;

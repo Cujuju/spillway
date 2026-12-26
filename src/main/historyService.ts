@@ -45,8 +45,29 @@ export function activityRead<K extends ReadMethod>(method: K, ...args: Parameter
 }
 
 let planId = 0;
+let transcriptReader: ActivityRpc | undefined;
+export function cancelTranscriptRead() {
+  transcriptReader?.cancel();
+  transcriptReader = undefined;
+}
 /** Fetching sampled exchanges must leave the history worker available to serve other views. */
 export async function prepareThinkingTest(req: Parameters<ActivityMethods['thinkingTestPrepare']>[0]) {
+  cancelTranscriptRead();
+  if (req.source === 'claude-code') {
+    // Scan only this instance's retained turns, away from the writer and shared-history reader.
+    const local = transcriptReader = makeReaderRpc();
+    local.on('failure', () => local.cancel());
+    local.start();
+    try {
+      return await local.call('thinkingTestPrepare', req);
+    } catch (error) {
+      if (local !== transcriptReader) return null;
+      throw error;
+    } finally {
+      if (local === transcriptReader) transcriptReader = undefined;
+      await local.close().catch(() => local.cancel());
+    }
+  }
   const current = active;
   if (!current) return activityLog.call('thinkingTestPrepare', req);
   const id = ++planId;

@@ -255,7 +255,8 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
     inputTokens: 100, outputTokens: 20, cachedTokens: 0, failed: false,
   } as ActivityEvent))).flat();
   const db = {} as Db, retained: Pick<RetainedTurns, 'snapshot'> = { snapshot: (_, run) => run(() => group(events)) };
-  const detail = vi.fn(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
+  const distinct = (trace: string) => JSON.stringify({ ...body, messages: [{ role: 'user', content: trace }] });
+  const detail = vi.fn((trace: string) => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: distinct(trace), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
   const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough: null }), detail };
   const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
   const plan = await prepareTest(db, archive, req, retained);
@@ -267,7 +268,7 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
   detail.mockImplementation((...args: unknown[]) => {
     const trace = args[0] as string, session = trace.slice(0, trace.lastIndexOf('-'));
     rejectedSession ??= session;
-    return { state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: session === rejectedSession ? '{' : JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail;
+    return { state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: session === rejectedSession ? '{' : distinct(trace), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail;
   });
   const replaced = await prepareTest(db, archive, req, retained);
   expect(detail).toHaveBeenCalledTimes(req.turns + 2);
@@ -275,7 +276,7 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
   expect(replaced.plan.replayableTurns).toBe(retainedTurns - 1);
   expect(replaced.plan.skipped).toEqual([{ reason: 'body incomplete', turns: 1 }]);
   detail.mockClear();
-  detail.mockImplementation(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: detail.mock.calls.length === 1 ? '{' : JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
+  detail.mockImplementation((trace) => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: detail.mock.calls.length === 1 ? '{' : distinct(trace), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
   const recovered = await prepareTest(db, archive, req, retained);
   expect(detail).toHaveBeenCalledTimes(req.turns + 1);
   expect(recovered.plan.replayableTurns).toBe(retainedTurns);

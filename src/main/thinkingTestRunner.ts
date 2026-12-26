@@ -47,7 +47,7 @@ export class ThinkingTestRunner {
     for (const [id, p] of this.plans) if (Date.now() >= Date.parse(p.prepared.plan.expiresAt)) this.plans.delete(id);
     const target = this.target(); replayDestination(target, '/v1/messages');
     this.plans.set(prepared.plan.id, { prepared: structuredClone(prepared), targetHash: sha256(JSON.stringify(target)) });
-    return prepared.plan;
+    return { ...prepared.plan, prompts: prepared.samples.map(s => maskEmails(s.prompt)) };
   }
   status(id: string): ThinkingTest { const job = this.jobs.get(id); if (!job) throw new Error('Thinking test not available'); return structuredClone(job.test); }
   replies(id: string, index: number): PromptReplies | null {
@@ -58,10 +58,11 @@ export class ThinkingTestRunner {
   start(id: string): ThinkingTest {
     const plan = this.plans.get(id); this.plans.delete(id);
     if (!plan || Date.now() >= Date.parse(plan.prepared.plan.expiresAt)) throw new Error('Thinking test plan expired or already used');
+    if (!plan.prepared.samples.length) throw new Error('No prompts to test');
     const target = this.target();
     if (sha256(JSON.stringify(target)) !== plan.targetHash) throw new Error('Proxy destination/auth changed; prepare a new plan');
     if ([...this.jobs.values()].some((j) => j.test.state === 'running')) throw new Error('Cancel the active thinking test first');
-    const test: ThinkingTest = { id, mode: 'prompt', gradingCostUsd: 0, setting: plan.prepared.plan.setting, state: 'running', startedAt: new Date().toISOString(), finishedAt: null, done: 0, total: plan.prepared.samples.length * settings(plan.prepared).length, costUsd: 0, results: [], grades: [], error: null };
+    const test: ThinkingTest = { id, mode: 'prompt', source: plan.prepared.plan.source, gradingCostUsd: 0, setting: plan.prepared.plan.setting, state: 'running', startedAt: new Date().toISOString(), finishedAt: null, done: 0, total: plan.prepared.samples.length * settings(plan.prepared).length, costUsd: 0, results: [], grades: [], error: null };
     for (const [oldId, old] of this.jobs) if (settingKey(old.test.setting) === settingKey(test.setting)) this.jobs.delete(oldId);
     const controller = new AbortController();
     // Keep text separate from status, persistence and ClickHouse exports.

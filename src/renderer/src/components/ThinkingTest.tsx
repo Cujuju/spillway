@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, Show, untrack } from 'solid-js';
 import { settingKey, type KindStat, type SettingReport, type ThinkingQuery, type ThinkingSetting } from '@shared/thinking';
-import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
+import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type PromptSource, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
 import { dateTime, usd } from '../lib/format';
 import { defaultAlternatives } from '../lib/thinkingTests';
 import { KIND_TEXT, settingName, share } from '../lib/thinkingReport';
@@ -27,6 +27,8 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
   // Starts from the verdict's two alternatives; the user's ticks own it after that.
   const [picked, setPicked] = createSignal<string[]>(untrack(() => defaultAlternatives(props.s).map(settingKey)));
   const [turns, setTurns] = createSignal<number>(DEFAULT_TEST_TURNS);
+  const [source, setSource] = createSignal<PromptSource>('captures');
+  const [draw, setDraw] = createSignal(0);
   const [plan, setPlan] = createSignal<TestPlan | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -34,14 +36,16 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
   const toggle = (key: string) => setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key]));
   let request = 0;
   // A plan is only good for the choices it was made from.
-  createEffect(on([picked, turns], () => {
+  createEffect(on([picked, turns, source, draw], () => {
     const id = ++request;
     setPlan(null); setError(null);
     if (!chosen().length) return;
-    window.api.thinkingTestPlan({ query: props.query, setting: props.s.setting, alternatives: chosen(), turns: turns() })
+    window.api.thinkingTestPlan({ source: source(), query: props.query, setting: props.s.setting, alternatives: chosen(), turns: turns() })
       .then((p) => {
-        if (p.mode !== 'prompt') throw new Error('Update the connected Spillway instance to compare standalone prompts.');
-        if (id === request) setPlan(p);
+        if (id !== request) return;
+        if (!p) throw new Error('Sample canceled. Reshuffle to try again.');
+        if (p.mode !== 'prompt' || (source() === 'claude-code' && p.source !== source())) throw new Error('Update the connected Spillway instance to compare standalone prompts.');
+        setPlan(p);
       })
       .catch((err: unknown) => { if (id === request) setError(err instanceof Error ? err.message : 'Could not plan the test'); });
   }));
@@ -62,8 +66,8 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
         {plan() && sampledTotal() > 0 ? `Run test · about ${usd(plan()!.estimatedCostUsd)}` : 'Run test'}
       </button>
     </>}>
-      <p class="think-dialog-lede">Each setting, including {settingName(props.s.setting)}, answers the same user prompts through your accounts. No earlier messages or tools are included. The original model grades each reply for correctness, completeness and instruction following.</p>
-      <p class="think-dialog-lede">Grading is included in the estimate. Actual cost depends on reply length. Review replies before closing Spillway or rerunning this test. Prompt and reply text stay out of saved results.</p>
+      <p class="think-dialog-lede">Each setting, including {settingName(props.s.setting)}, answers the same user prompts through your accounts. No earlier messages or tools are included. The original model grades each reply. Asking for missing context can pass.</p>
+      <p class="think-dialog-lede">The estimate includes grading. Actual cost depends on reply length. Review prompts for private information before starting.</p>
       <div class="think-dialog-group">
         <div class="think-alt-l">Compare against</div>
         <For each={choices()}>
@@ -72,17 +76,33 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
           )}
         </For>
       </div>
+      <Show when={props.s.setting.provider === 'claude'}>
+        <div class="think-dialog-group">
+          <div class="think-alt-l">Random sample from</div>
+          <Seg label="Prompt source" value={source()} options={[{ value: 'captures', label: 'Recorded requests' }, { value: 'claude-code', label: 'Claude Code history' }]} onChange={setSource} />
+        </div>
+        <p class="think-dialog-lede">{source() === 'claude-code'
+          ? 'Uses matching transcripts on the selected Spillway instance, even when request recording was off.'
+          : 'Uses recorded requests from the selected instance and available ClickHouse history.'}</p>
+      </Show>
       <div class="think-dialog-group">
         <Seg label="Prompts to test" value={turns()} options={TEST_TURN_CHOICES.map((n) => ({ value: n, label: `${n} prompts` }))} onChange={setTurns} />
+        <button class="btn" type="button" disabled={busy() || !chosen().length || (!plan() && !error())} onClick={() => setDraw(n => n + 1)}>Reshuffle</button>
       </div>
       <Show when={error()}><p class="think-dialog-error">{error()}</p></Show>
       <Show when={plan()} fallback={<p class="muted think-dialog-note">{chosen().length ? 'Checking your recorded turns…' : 'Pick at least one setting.'}</p>}>
         {(p) => (
           <div class="think-dialog-plan">
-            <p>{p().replayableTurns.toLocaleString(appLocale())} of your {p().eligibleTurns.toLocaleString(appLocale())} turns on {settingName(p().setting)} have a recorded request. Each sampled one is checked before it runs.
+            <p>{p().replayableTurns.toLocaleString(appLocale())} of your {p().eligibleTurns.toLocaleString(appLocale())} turns on {settingName(p().setting)} {source() === 'claude-code' ? 'have distinct prompts in Claude Code history.' : 'have recorded requests. Spillway checks each sampled prompt.'}
               <Show when={sampledTotal() > 0}> The test uses {sampledTotal()}: {p().sampled.filter((k) => k.turns > 0).map((k) => `${k.turns} ${KIND_TEXT[k.kind].name.toLowerCase()}${k.turns === 1 ? '' : 's'}`).join(', ')}.</Show>
               <Show when={p().clickhouseTurns > 0}> ClickHouse supplied {p().clickhouseTurns} of {sampledTotal()} prompts.</Show>
             </p>
+            <Show when={p().prompts?.length}>
+              <details class="think-preview">
+                <summary>Review {sampledTotal()} prompts before sending</summary>
+                <ol><For each={p().prompts}>{prompt => <li>{prompt}</li>}</For></ol>
+              </details>
+            </Show>
             <Show when={p().skipped.length}>
               <ul class="think-skipped"><For each={p().skipped}>{(r) => <li>{r.turns.toLocaleString(appLocale())} · {r.reason}</li>}</For></ul>
             </Show>

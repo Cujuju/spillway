@@ -9,7 +9,8 @@ import { kind, setting } from './activityThinking';
 import { scopedTurnRequests, type RetainedTurns } from './retainedTurns';
 import type { Db } from './activityDb';
 import { MAX_METADATA, type ArchiveStore } from './archiveStore';
-import { object } from './evalCaseCodec';
+import { containsCredential, object } from './evalCaseCodec';
+import { claudeTestPrompts } from './claudeTestPrompts';
 import { TEST_ROUTES } from './thinkingTestCodec';
 
 // Same approval lifetime as eval replay previews.
@@ -51,6 +52,11 @@ export function captureGap(e: ActivityEvent, m: ReturnType<ArchiveStore['capture
   return { cause: 'not-recorded', reason: NOT_RECORDED };
 }
 export type TestExchange = Pick<ArchiveDetail, 'method' | 'path' | 'format' | 'state' | 'request' | 'requestCut' | 'requestDecoded' | 'requestEncoding' | 'previewOnly'>;
+const CLIENT_NOTICES = [
+  /^(?:Delegated task |Update on (?:delegated task |pull request #\d+ )|Note: the T3 server restarted)/i,
+  /^Continue (?:from )?where you left off\.(?:$| Your last turn)/i,
+  /^(?:\[Request interrupted|<task-notification>|<local-command-|<command-name>|<teammate-message|\[T3 Code)/i,
+];
 const NO_PROMPT = 'no standalone user text in the recorded request';
 
 function promptText(content: unknown): string {
@@ -77,9 +83,16 @@ export function capturedPrompt(d: TestExchange | null): string {
   const last = Array.isArray(input) ? input.at(-1) : undefined;
   const text = responses && typeof input === 'string' ? input
     : object(last) && last.role === 'user' ? promptText(last.content) : '';
+  return standalonePrompt(text);
+}
+
+function standalonePrompt(text: string): string {
   const prompt = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim();
   if (!prompt || /^(?:<environment_context>|<user_instructions>|# AGENTS\.md instructions for )/i.test(prompt)) throw new Error(NO_PROMPT);
   if (prompt.length > PROMPT_CHARS) throw new Error('prompt too long to grade in full');
+  if (CLIENT_NOTICES.some(pattern => pattern.test(prompt))) throw new Error('automated client message');
+  if (/<assistant_citation|\[assistant-quote-\d+\]|<t3_context\b|\[Attached image|Untrusted captured-window data/i.test(prompt)) throw new Error('prompt includes attached context');
+  if (containsCredential(prompt)) throw new Error('possible credential in prompt');
   return prompt;
 }
 export function stratify<T extends { kind: TurnKind }>(items: T[], count: number, random = Math.random): T[] {
@@ -112,6 +125,8 @@ export interface SharedCaptures {
 export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanRequest, retained: Pick<RetainedTurns, 'snapshot'>, shared?: SharedCaptures): Promise<PreparedTest> {
   if (!req || !TEST_TURN_CHOICES.some((n) => n === req.turns) || !req.alternatives.length || !Number.isFinite(req.query.from) || !Number.isFinite(req.query.to) || req.query.from > req.query.to) throw new Error('Invalid thinking test request');
   if (req.alternatives.some((a) => a.provider !== req.setting.provider) || new Set([req.setting, ...req.alternatives].map(settingKey)).size !== req.alternatives.length + 1) throw new Error('Alternatives must be distinct settings from the same provider');
+  const localLogs = req.source === 'claude-code';
+  if (localLogs && (req.setting.provider !== 'claude' || shared)) throw new Error('Claude Code history requires local Claude turns');
   const scope = normalizeScope(req.query.scope);
   // Resolve source identities and local eligibility in one snapshot. Never hold a transaction across network reads.
   const turns = retained.snapshot(db, get => {
@@ -122,6 +137,10 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
       if (!Number.isFinite(at) || at < req.query.from || at > req.query.to || settingKey(setting(t.first)) !== settingKey(req.setting)) continue;
       const scoped = scopedTurnRequests(t, scope);
       if (!scoped.length) continue;
+      if (localLogs) {
+        selected.push({ turnAt: t.first.at, kind: kind({ first: t.first, requests: scoped }), candidates: [{ event: t.first, capture: {} }] });
+        continue;
+      }
       const candidates: Candidate[] = [];
       for (const e of scoped) {
         if (e.sessionKind === 'subagent' || e.sessionId !== t.first.sessionId || settingKey(setting(e)) !== settingKey(req.setting)) continue;
@@ -148,6 +167,22 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
   if (shared) await shared.load();
   const available: TestTurn[] = [], skipped = new Map<string, { turns: number; cause?: CaptureGap }>();
   const skip = (reason: string, cause?: CaptureGap) => skipped.set(reason, { turns: (skipped.get(reason)?.turns ?? 0) + 1, cause });
+  if (localLogs) {
+    const prompts = await claudeTestPrompts(turns.map(t => t.candidates[0]!.event));
+    const unique = new Map<string, TestSample>();
+    for (const turn of turns) {
+      const e = turn.candidates[0]!.event;
+      if (e.failed) { skip('failed request'); continue; }
+      const content = prompts.get(e);
+      if (content === undefined) { skip('no matching local Claude Code prompt'); continue; }
+      try {
+        const prompt = standalonePrompt(promptText(content));
+        if (unique.has(prompt)) { skip('duplicate prompt'); continue; }
+        unique.set(prompt, { prompt, kind: turn.kind, turnAt: turn.turnAt, traceId: e.traceId ?? null, outputTokens: e.outputTokens });
+      } catch (error) { skip((error as Error).message); }
+    }
+    return finishPlan(req, turns, stratify([...unique.values()], req.turns), unique.size, 0, skipped);
+  }
   for (const turn of turns) {
     const candidates = [];
     let why: Skip = { reason: NOT_RECORDED, cause: 'not-recorded' };
@@ -163,6 +198,7 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
     else skip(why.reason, why.cause);
   }
   const samples: TestSample[] = [];
+  const seen = new Set<string>();
   let replayableTurns = available.length, clickhouseTurns = 0;
   // Randomize each kind once; failed validation consumes a candidate, never a sample slot.
   const pools = TURN_KINDS.map((kind) => stratify(available.filter((t) => t.kind === kind), available.length));
@@ -175,7 +211,10 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
         for (const e of candidate.candidates) {
           try {
             const detail = e.capture.detail ? await e.capture.detail() : archive.detail(e.event.traceId!);
-            sample = { prompt: capturedPrompt(detail), turnAt: candidate.turnAt, traceId: e.event.traceId!, kind: candidate.kind, outputTokens: e.event.outputTokens };
+            const prompt = capturedPrompt(detail);
+            if (seen.has(prompt)) { reason = 'duplicate prompt'; break; }
+            seen.add(prompt);
+            sample = { prompt, turnAt: candidate.turnAt, traceId: e.event.traceId!, kind: candidate.kind, outputTokens: e.event.outputTokens };
             if (e.capture.detail) clickhouseTurns++;
             break;
           } catch (error) { reason = (error as Error).message; }
@@ -185,6 +224,11 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
       }
     }
   }
+  return finishPlan(req, turns, samples, replayableTurns, clickhouseTurns, skipped);
+}
+
+function finishPlan(req: TestPlanRequest, turns: TestTurn[], samples: TestSample[], replayableTurns: number, clickhouseTurns: number,
+  skipped: Map<string, { turns: number; cause?: CaptureGap }>): PreparedTest {
   const shares = Object.fromEntries(TURN_KINDS.map((k) => [k, turns.length ? turns.filter(t => t.kind === k).length / turns.length : 0])) as Record<TurnKind, number>;
   const settings = [req.setting, ...req.alternatives];
   const estimatedCostUsd = samples.reduce((total, sample) => {
@@ -193,5 +237,5 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
     const judge = coldCost(judgeSetting(req.setting), input + output + JUDGE_INSTRUCTION_TOKENS, ESTIMATED_JUDGE_TOKENS);
     return total + settings.reduce((sum, target) => sum + coldCost(target, input, output) + judge, 0);
   }, 0);
-  return { samples, shares, plan: { mode: 'prompt', id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, clickhouseTurns, skipped: [...skipped].map(([reason, { turns, cause }]) => (cause ? { reason, turns, cause } : { reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };
+  return { samples, shares, plan: { mode: 'prompt', source: req.source ?? 'captures', id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, clickhouseTurns, skipped: [...skipped].map(([reason, { turns, cause }]) => (cause ? { reason, turns, cause } : { reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };
 }

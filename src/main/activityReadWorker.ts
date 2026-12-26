@@ -1,4 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { prepareTest } from './thinkingTestPlan';
+import { localTestArchive } from './archiveStore';
 import { ActivityHistory } from './activityHistory';
 import type { HistorySource } from './clickhouseHistory';
 import { ActivityLog } from './activityStore';
@@ -13,6 +15,8 @@ const log = history?.log ?? new ActivityLog({ ...config, readonly: true });
 
 let planning: AbortController | undefined;
 const methods = {
+  thinkingTestPrepare: (req: Parameters<ActivityLog['thinkingTestPrepare']>[0]) =>
+    prepareTest(log.db, localTestArchive(log.db), req, log.retainedTurns),
   historyTestPrepare: history && ((id: number, req: Parameters<ActivityLog['thinkingTestPrepare']>[0]) => {
     planning?.abort();
     const controller = planning = new AbortController();

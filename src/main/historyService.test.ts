@@ -6,7 +6,8 @@ vi.mock('./clickhouseService', () => ({ credentialsFor: () => undefined }));
 vi.mock('./activityService', () => ({
   activityLog: { call: async (method: string) => (method === 'clickhouseStatus' ? { config: { enabled: true } } : { sourceId: 'local' }), emit: mock.emit },
   makeReaderRpc: () => {
-    const reader = Object.assign(new EventEmitter(), { cancel: vi.fn(), start: vi.fn(), call: async (method: string, id: number) => {
+    const reader = Object.assign(new EventEmitter(), { cancel: vi.fn(), start: vi.fn(), close: async () => undefined, call: async (method: string, id: number) => {
+      if (method === 'thinkingTestPrepare') return mock.plan(id, reader);
       if (method === 'historyTestPrepare') return mock.plan(id, reader);
       if (method === 'historyMerge') return ok;
       mock.fetch().then(() => ({}), (e: Error) => ({ error: e.message })).then((value: object) => reader.emit('history-fetched', value));
@@ -62,4 +63,17 @@ it('routes concurrent plan replies by ID and cancels pending plans on destinatio
   stopHistory();
   await expect(pending).rejects.toThrow();
   expect(reader.listenerCount('test-prepared')).toBe(0);
+});
+
+it('keeps transcript scans local and quietly supersedes a pending draw', async () => {
+  mock.fetch.mockResolvedValue(undefined);
+  await syncHistory({}, []);
+  const req = { source: 'claude-code' } as Parameters<typeof prepareThinkingTest>[0];
+  mock.plan.mockRejectedValueOnce(new Error('Activity worker closed')).mockResolvedValueOnce({ samples: ['latest'] });
+  const outdated = prepareThinkingTest(req);
+  const latest = prepareThinkingTest(req);
+  await expect(outdated).resolves.toBeNull();
+  await expect(latest).resolves.toEqual({ samples: ['latest'] });
+  expect(mock.readers[0]!.cancel).not.toHaveBeenCalled();
+  expect(mock.readers[1]!.cancel).toHaveBeenCalledOnce();
 });

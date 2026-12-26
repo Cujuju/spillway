@@ -44,7 +44,7 @@ export function PromptComparison(props: { test: ThinkingTest; onClose: () => voi
           </tbody>
         </table>
       </div>
-      <p class="think-dialog-lede">Reply costs use reported tokens at list prices. Grading cost · {cost(props.test.gradingCostUsd)}. The original model graded each reply independently. Only graded pairs count in the baseline comparison.</p>
+      <p class="think-dialog-lede">Reply costs use reported tokens at list prices. Grading cost · {cost(props.test.gradingCostUsd)}. Only graded pairs count. A clarification can pass. Review replies before restarting Spillway or rerunning the test.</p>
       <div class="think-dialog-group">
         <button class="btn" type="button" disabled={!index()} onClick={() => setIndex(i => i - 1)}>Previous</button>
         <b aria-live="polite">Prompt {index() + 1} of {count()}</b>

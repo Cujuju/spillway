@@ -60,7 +60,7 @@ export interface DesktopApi {
   evalExportPrepare(id: string, revision: number, includeBodies: boolean): Promise<EvalExportPreview>;
   evalExportSave(token: string): Promise<string | null>;
   evalExportDiscard(): Promise<void>;
-  thinkingTestPlan(req: TestPlanRequest): Promise<TestPlan>;
+  thinkingTestPlan(req: TestPlanRequest): Promise<TestPlan | null>;
   thinkingTestStart(planId: string): Promise<ThinkingTest>;
   thinkingTestStatus(id: string): Promise<ThinkingTest>;
   thinkingTestReplies(id: string, index: number): Promise<PromptReplies | null>;

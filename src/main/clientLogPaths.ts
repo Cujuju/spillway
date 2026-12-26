@@ -22,6 +22,18 @@ export function shouldSkipClientLogPath(file: string, provider: ClientLogProvide
   });
 }
 
+const CODEX_ROLLOUT = /^rollout-(\d{4})-(\d{2})-(\d{2})T/;
+/** Where Codex moves a rollout on archiving (`sessions/YYYY/MM/DD/` to `archived_sessions/`) or unarchiving; null for other logs. */
+export function codexMovedPath(file: string): string | null {
+  const { dir, base } = path.parse(path.resolve(file));
+  const date = CODEX_ROLLOUT.exec(base)?.slice(1);
+  if (!date) return null;
+  if (path.basename(dir) === 'archived_sessions') return path.join(path.dirname(dir), 'sessions', ...date, base);
+  const sessions = path.resolve(dir, '..', '..', '..');
+  return dir === path.join(sessions, ...date) && path.basename(sessions) === 'sessions'
+    ? path.join(path.dirname(sessions), 'archived_sessions', base) : null;
+}
+
 /** Resolves T3 Code's userdata root from env or default ~/.t3/userdata. */
 export function t3UserdataDir(): string {
   return process.env.T3_USERDATA_DIR || path.join(process.env.T3CODE_HOME || path.join(homedir(), '.t3'), 'userdata');

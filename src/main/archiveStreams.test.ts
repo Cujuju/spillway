@@ -150,6 +150,35 @@ it('indexes message continuation lookups and accounts for a multi-page capture i
   expect(wireBytes(db, 'response').equals(response)).toBe(true);
   expectTotals();
 });
+const searchHits = (archive: ArchiveStore, text: string) => archive.query({ text }).entries.length;
+const REPLY = Buffer.from(['zeb', 'rafish', ' caf\u00e9 \"quoted\" ending'].map((delta) => `data: ${JSON.stringify({ type: 'response.output_text.delta', delta })}\n\n`).join(''));
+
+it.each([0.5, 2.5, 4.5])('finds the streamed reply and the prompt of a %d MiB request', (mib) => {
+  const { archive } = setup();
+  const request = Buffer.from(JSON.stringify({ input: [{ role: 'user', content: `opening\nquestion ${'filler text '.repeat(mib * 1024 * 1024 / 12)}` }] }));
+  ingest(archive, stream(request, REPLY));
+  for (const text of ['zebrafish', 'ending', 'caf\u00e9', 'opening', 'question', '"role":"user"']) expect(searchHits(archive, text), text).toBe(1);
+});
+
+it('keeps the prompt searchable next to a reply longer than the index limit', () => {
+  const { archive } = setup();
+  ingest(archive, stream(Buffer.from('{"input":"opening question"}'), Buffer.concat([REPLY, Buffer.from('data: {"delta":"filler text"}\n\n'.repeat(200_000))])));
+  expect(searchHits(archive, 'question')).toBe(1); expect(searchHits(archive, 'zebrafish')).toBe(1);
+});
+
+it('removes entries indexed with other text by an earlier version', () => {
+  const { archive, db } = setup();
+  ingest(archive, stream(Buffer.from('{"input":"opening question"}'), REPLY));
+  const { search_key: key } = db.prepare('SELECT search_key FROM archive_entries').get() as { search_key: number };
+  db.prepare('DELETE FROM archive_search WHERE rowid=?').run(key);
+  db.prepare('INSERT INTO archive_search(rowid,text) VALUES(?,?)').run(key, 'earlier text earlier text');
+  expect(searchHits(archive, 'earlier')).toBe(1);
+  archive.setPolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true });
+  archive.prune(Date.now() + 30 * 86_400_000, true);
+  expect(db.prepare("SELECT count(*) AS n FROM archive_search WHERE archive_search MATCH 'earlier'").get()).toEqual({ n: 0 });
+  db.exec("INSERT INTO archive_search(archive_search) VALUES('integrity-check')");
+});
+
 it('compiles no SQL for each further WebSocket message', () => {
   const { archive, db } = setup(), body = randomBytes(40 * 300);
   const records = stream(Buffer.alloc(0), body, { messages: 40 });

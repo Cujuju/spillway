@@ -1,16 +1,7 @@
 import type { CaptureFrame } from './archive';
 
-function stringsIn(value: unknown): string[] {
-  const result: string[] = [], stack: unknown[] = [value];
-  let nodes = 0;
-  while (stack.length && nodes++ < 100_000) {
-    const item = stack.pop();
-    if (typeof item === 'string') result.push(item);
-    else if (Array.isArray(item)) stack.push(...item.slice(0, 10_000).toReversed());
-    else if (item && typeof item === 'object') stack.push(...Object.values(item).slice(0, 10_000).toReversed());
-  }
-  return result;
-}
+const SEARCH_TEXT_CHARS = 4 * 1024 * 1024;
+const unescapeJson = (text: string): string => text.replace(/\\(?:u[\da-fA-F]{4}|[nrt"\\/bf])/g, (s) => JSON.parse(`"${s}"`));
 function deltaText(value: unknown): string {
   if (!value || typeof value !== 'object') return '';
   const r = value as Record<string, unknown>;
@@ -36,11 +27,13 @@ function packets(text: string): unknown[] {
   }
   return result;
 }
-/** Decodes JSON escapes and joins streamed text deltas without changing saved protocol text. */
+/** Decodes JSON escapes and joins streamed reply deltas. A long reply leaves the request at least half of the limit. */
 export function archiveSearchText(request: string, response: string, frames: CaptureFrame[] = []): string {
-  const messages = frames.length ? frames.map((f) => f.payload) : [request, response];
-  const values = messages.flatMap(packets);
-  return [...messages, ...values.flatMap(stringsIn), values.map(deltaText).join('')].join('\n').slice(0, 4 * 1024 * 1024);
+  const side = (direction: CaptureFrame['direction'], body: string) =>
+    unescapeJson(frames.length ? frames.filter((f) => f.direction === direction).map((f) => f.payload).join('\n') : body);
+  const sent = side('request', request);
+  const reply = `${readableStreamText(response, frames.filter((f) => f.direction === 'response'))}\n${side('response', response)}`;
+  return `${reply.slice(0, Math.max(SEARCH_TEXT_CHARS / 2, SEARCH_TEXT_CHARS - sent.length - 1))}\n${sent}`.slice(0, SEARCH_TEXT_CHARS);
 }
 export function readableStreamText(text: string, frames: CaptureFrame[] = []): string {
   const values = frames.length ? frames.flatMap((f) => packets(f.payload)) : packets(text);

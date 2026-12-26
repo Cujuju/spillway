@@ -67,9 +67,11 @@ async function refresh(accounts: PlanAccounts, credentials: QuotaContext['creden
       });
       reader.start();
     }
-    const [[fetched]] = await Promise.all([once(reader, 'history-fetched', { signal: stopped.signal }), reader.call('historyFetch')]) as [[{ error?: string }], void];
+    const target = reader;
+    const [[fetched]] = await Promise.all([once(target, 'history-fetched', { signal: stopped.signal }), target.call('historyFetch')]) as [[{ error?: string }], void];
+    if (current !== generation) return { state: 'off' };
     if (fetched.error !== undefined) throw new Error(fetched.error);
-    const result = await reader.call('historyMerge', accounts, credentials);
+    const result = await target.call('historyMerge', accounts, credentials);
     if (current !== generation) return { state: 'off' };
     const reset = active !== reader || result.changed;
     active = reader;

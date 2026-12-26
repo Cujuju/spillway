@@ -171,7 +171,7 @@ it.each([
   { failure: new ManagementError('consume failed', 502), locks: true },
   { failure: new Error('Unexpected reset outcome: undefined'), locks: true },
   { failure: new ManagementError('unknown account', 404), locks: false },
-  { failure: new ManagementError('unavailable', 503), locks: false },
+  { failure: new ManagementError('unavailable', 503), locks: true },
 ])('a second spend after "$failure.message" is refused: $locks', async ({ failure, locks }) => {
   const authIndex = `unknown-${failure.message}`;
   const at = (checkedAt: number) => ({ ...snapshot, credentials: [{ id: authIndex, authIndex, provider: 'codex', windows: [],
@@ -180,6 +180,7 @@ it.each([
   await usage.refresh();
   vi.mocked(management.useResetCredit).mockRejectedValueOnce(failure).mockResolvedValue({ outcome: 'reset', snapshot });
   await expect(usage.useResetCredit(authIndex)).rejects.toBe(failure);
+  expect(usage.latest()?.credentials[0]?.resetCredits?.awaitingRefresh ?? false).toBe(locks);
   if (locks) await expect(usage.useResetCredit(authIndex)).rejects.toThrow('not re-read yet');
   expect(management.useResetCredit).toHaveBeenCalledOnce();
   vi.mocked(management.refreshUsage).mockResolvedValueOnce(at(Date.now() + 1_000));

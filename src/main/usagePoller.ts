@@ -38,8 +38,8 @@ export function usageNotice(event: UsageEvent): NoticeInput | null {
   return null;
 }
 
-/** A timeout, dropped connection or 5xx can follow a spend; a 4xx, or 503 for a missing service, precedes it. */
-const mayHaveSpent = (err: unknown) => !(err instanceof ManagementError) || (err.status >= 500 && err.status !== 503);
+/** A timeout, dropped connection or 5xx can follow a spend; a 4xx precedes it. */
+const mayHaveSpent = (err: unknown) => !(err instanceof ManagementError) || err.status >= 500;
 
 class UsagePoller extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
@@ -163,8 +163,13 @@ class UsagePoller extends EventEmitter {
         const outcome = err instanceof UsageRefreshError ? err.outcome ?? null : null;
         resetCreditLog.use(credential, grantId, outcome, err instanceof Error ? err.message : String(err));
         // The held credits on screen predate the spend; a repeat could spend another (Codex redeems by fresh ID).
-        if (outcome === 'reset' || (outcome === null && mayHaveSpent(err))) this.awaitingRefresh.set(authIndex, Date.now());
+        const locked = outcome === 'reset' || (outcome === null && mayHaveSpent(err));
+        if (locked) this.awaitingRefresh.set(authIndex, Date.now());
         if (err instanceof UsageRefreshError) this.acceptMutation(err.snapshot);
+        else if (locked && this.last) {
+          this.last = this.flagAwaitingRefresh(this.last);
+          this.emit('snapshot', this.last);
+        }
         throw err;
       }
     });

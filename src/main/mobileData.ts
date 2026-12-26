@@ -1,4 +1,4 @@
-import { mobileProviderQuotaPools, providerQuotas, quotaPoolRows } from './mobileProviderQuotaPools';
+import { mobileProviderQuotaPools, providerQuotas, quotaPoolRows, type QuotaPoolRow } from './mobileProviderQuotaPools';
 import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { rollPastResets } from '@shared/usageWindows';
@@ -7,6 +7,7 @@ import { maskCredential, maskEmails } from '@shared/privacy';
 import type { OlderBuckets, OlderRead } from '@shared/activityOlder';
 import { MOBILE_INPUT_DEADLINE_MS, type MobileAccount, type MobileRange, type MobileSnapshot } from '@shared/mobileCompanion';
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
+import { localHourStart } from '../renderer/src/lib/rhythmProfile';
 import { NO_SESSION_VALUES, sessionValues, type SessionValues } from '../renderer/src/lib/poolCapacity';
 import type { ActivityBucket, ActivityBucketSnapshot, UsageSnapshot } from '@shared/types';
 import { LastKnownReads } from './lastKnownRead';
@@ -59,7 +60,26 @@ const olderReads = new LastKnownReads<OlderRead<OlderBuckets>>({ deadlineMs: MOB
 activityLog.on('reset', () => {
   sessionReads.clear();
   bucketReads.clear();
+  quotaView = undefined;
 });
+
+type QuotaInputs = Parameters<typeof buildMobileQuotaGraphs>[0];
+/** Building takes hundreds of milliseconds on the main thread; until then only the graphs' live end point falls behind. */
+const QUOTA_VIEW_MAX_AGE_MS = 60_000;
+let quotaView: { key: unknown[]; at: number; poolRows: QuotaPoolRow[]; quotaGraphs: ReturnType<typeof buildMobileQuotaGraphs> } | undefined;
+
+/** Pool rows and graphs, built again once any input changes. */
+function currentQuotaView(inputs: QuotaInputs) {
+  const { now, snapshot, forecastBuckets, ...others } = inputs;
+  const hour = localHourStart(now);
+  // These two are new objects on every request. The running hour's bucket grows with each one and barely moves the forecast.
+  const key = [JSON.stringify([snapshot, hour, forecastBuckets.filter((b) => b.start < hour)]), ...Object.values(others)];
+  const age = quotaView ? now - quotaView.at : -1;
+  if (!quotaView || age < 0 || age >= QUOTA_VIEW_MAX_AGE_MS || key.some((part, i) => part !== quotaView!.key[i])) {
+    quotaView = { key, at: now, poolRows: quotaPoolRows(snapshot, inputs.samples, inputs.sessionValues), quotaGraphs: buildMobileQuotaGraphs(inputs) };
+  }
+  return quotaView;
+}
 
 /** Session values for pool sizing, rebuilt when the account set changes or history is cleared. */
 function sessionRead() {
@@ -103,10 +123,8 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
   const current = snapshot && rollPastResets(snapshot, fetchedAt);
   const settings = getSettings();
   const { showEmails, drainLookbackHours, forecastHours, refreshIntervalSeconds } = settings.dashboard;
-  const samples = history.all();
-  const poolRows = quotaPoolRows(current, samples, values);
-  const quotaGraphs = buildMobileQuotaGraphs({
-    snapshot: current, samples, summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast, sessionValues: values,
+  const { poolRows, quotaGraphs } = currentQuotaView({
+    snapshot: current, samples: history.all(), summaries: history.summaries(), observed: history.observed(), forecastBuckets: forecast, sessionValues: values,
     strategy: snapshot?.strategy ?? settings.proxy.strategy, drainLookbackHours, forecastHours, refreshIntervalSeconds, now: fetchedAt, showEmails,
   });
   return {

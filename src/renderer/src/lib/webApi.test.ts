@@ -27,7 +27,7 @@ it('trims omitted credentials and preserves explicit null credentials', async ()
 
 it('reports a resync only when the event stream reopens after a drop', () => {
   let source!: { onopen(): void; onerror(): void };
-  vi.stubGlobal('EventSource', class { constructor() { source = this as never; } });
+  vi.stubGlobal('EventSource', class { static CLOSED = 2; readyState = 0; constructor() { source = this as never; } });
   const api = createWebApi({ platform: 'linux', hourCycle: 'h23' });
   const resynced = vi.fn();
   api.onResync(resynced);

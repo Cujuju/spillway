@@ -207,20 +207,17 @@ export function createActivityBucketStore(
 
   const reload = () => loadActivity(true);
 
-  /** Stored activity changed in ways no delta describes. */
-  function reset(): void {
-    setLiveActivityVersion((version) => version + 1);
-    if (!canMergeLiveBuckets()) {
-      activityDirty = dirtiedDuringLoad = forecastDirty = forecastDirtiedDuringLoad = true;
-      return;
-    }
-    reload();
-  }
-
   function start(): void {
     started = true;
     reload();
-    api.onActivityReset(reset);
+    api.onActivityReset(() => {
+      setLiveActivityVersion((version) => version + 1);
+      if (!canMergeLiveBuckets()) {
+        activityDirty = dirtiedDuringLoad = forecastDirty = forecastDirtiedDuringLoad = true;
+        return;
+      }
+      reload();
+    });
     api.onActivityBuckets(receiveBucketDelta);
   }
 
@@ -237,6 +234,6 @@ export function createActivityBucketStore(
   return {
     activityBuckets, setActivityBuckets, activityBucketStatus, liveActivityVersion, setLiveActivityVersion,
     forecastBuckets, setForecastBuckets, sessionValues, refreshSessionValues: loadSessionValues,
-    holdActivityDays, subscribeActivityBuckets, start, reload, reset, reveal, tick, hide: clearBucketRetry,
+    holdActivityDays, subscribeActivityBuckets, start, reload, reveal, tick, hide: clearBucketRetry,
   };
 }

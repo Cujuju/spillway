@@ -3,7 +3,7 @@ import { billingTier, priceTableSnapshot, tokenCost } from '@shared/modelPrices'
 import type { Db } from './activityDb';
 import { connectionStatements } from './connectionStatements';
 import { firstAfter, firstAtOrAfter, type AccountSpend, type SpendEvent } from './quotaSpend';
-import { MAX_INCREMENTAL_ROWS } from './retainedTurns';
+import { MAX_INCREMENTAL_ROWS, type RequestWindow } from './retainedTurns';
 
 /** Allow one minute after a request finishes for quota telemetry to reflect its usage. */
 const QUOTA_REPORTING_LAG_MS = 60_000;
@@ -15,8 +15,8 @@ interface RawRequestRow {
   at: string | null; authIndex: string | null; provider: string | null; model: string | null;
   latencyMs: number | null;
   costUsd: number | null; inputTokens: number | null; outputTokens: number | null;
-  cachedTokens: number | null; cacheWriteTokens: number | null; cacheWrite1hTokens: number | null;
-  cacheWriteLongTokens: number | null; tier: string | null;
+  cachedTokens: number | null; cacheWriteTokens: number | null; cacheWrite1hTokens?: number | null;
+  cacheWriteLongTokens?: number | null; tier?: string | null;
 }
 interface SpendRow { authIndex: string; event: SpendEvent }
 
@@ -27,9 +27,11 @@ const COLUMNS = `id, day, json_extract(event, '$.at') AS at, json_extract(event,
   json_extract(event, '$.outputTokens') AS outputTokens, json_extract(event, '$.cachedTokens') AS cachedTokens,
   json_extract(event, '$.cacheWriteTokens') AS cacheWriteTokens, json_extract(event, '$.cacheWrite1hTokens') AS cacheWrite1hTokens,
   json_extract(event, '$.cacheWriteLongTokens') AS cacheWriteLongTokens, json_extract(event, '$.tier') AS tier`;
-/** Only `fromDay` reads every loaded day; the rest search the rowid. */
+/** The initial load searches days. Incremental updates search rowids. */
 export const RETAINED_SPEND_SQL = {
   fromDay: `SELECT ${COLUMNS} FROM requests WHERE day >= ?`,
+  beforeWindow: `SELECT ${COLUMNS} FROM requests WHERE day >= ? AND day < ?`,
+  afterWindow: `SELECT ${COLUMNS} FROM requests WHERE day > ?`,
   // New rows take ids above the top rowid re-read at each refresh; an id freed and reused before then is in the change log.
   after: `SELECT ${COLUMNS} FROM requests WHERE id > ?`,
   byIds: `SELECT ${COLUMNS} FROM requests WHERE id IN (SELECT value FROM json_each(?))`,
@@ -39,18 +41,22 @@ export const RETAINED_SPEND_SQL = {
 const statementsFor = connectionStatements(RETAINED_SPEND_SQL);
 
 export function decodeSpend(r: Omit<RawRequestRow, 'id' | 'day'>): SpendRow | null {
-  if (!r.authIndex || !r.at || !r.provider || !r.model) return null;
+  return priceSpend(r, r.model, r.costUsd);
+}
+
+function priceSpend(r: Omit<RawRequestRow, 'id' | 'day' | 'costUsd'>, model: string | null, recordedCost?: number | null): SpendRow | null {
+  if (!r.authIndex || !r.at || !r.provider || !model) return null;
   const atMs = Date.parse(r.at);
   if (!Number.isFinite(atMs)) return null;
-  const costUsd = typeof r.costUsd === 'number' && Number.isFinite(r.costUsd)
-    ? r.costUsd
-    : tokenCost(r.provider, r.model, r.at, {
+  const costUsd = typeof recordedCost === 'number' && Number.isFinite(recordedCost)
+    ? recordedCost
+    : tokenCost(r.provider, model, r.at, {
         inputTokens: r.inputTokens ?? 0, outputTokens: r.outputTokens ?? 0, cachedTokens: r.cachedTokens ?? 0,
         cacheWriteTokens: r.cacheWriteTokens ?? 0, cacheWrite1hTokens: r.cacheWrite1hTokens, cacheWriteLongTokens: r.cacheWriteLongTokens,
         tier: billingTier(r.tier),
       })?.usd ?? null;
   const durationMs = Number.isFinite(r.latencyMs) && r.latencyMs! > 0 ? r.latencyMs! : 0;
-  return { authIndex: r.authIndex, event: { atMs, settledAtMs: atMs + durationMs + QUOTA_REPORTING_LAG_MS, provider: r.provider, model: r.model, costUsd } };
+  return { authIndex: r.authIndex, event: { atMs, settledAtMs: atMs + durationMs + QUOTA_REPORTING_LAG_MS, provider: r.provider, model, costUsd } };
 }
 
 /**
@@ -78,12 +84,24 @@ class RetainedSpend {
   /** Rows stored without a cost are priced from this table. */
   readonly prices = priceTableSnapshot();
 
-  constructor(private db: Db, readonly fromDay: string, readonly version: number) {
+  constructor(private db: Db, readonly fromDay: string, readonly version: number, window?: RequestWindow) {
     const s = statementsFor(db);
     this.drain = db.prepare(`DELETE FROM temp.${CHANGE_LOG} RETURNING id`);
     this.drain.run();
     this.maxId = (s.maxId.get() as { id: number }).id;
-    for (const r of s.fromDay.all(fromDay) as RawRequestRow[]) this.add(r);
+    if (!window || window.days.to < fromDay) {
+      for (const r of s.fromDay.all(fromDay) as RawRequestRow[]) this.add(r);
+      return;
+    }
+    // Compare decoded every request in these days in this transaction. Quota history can extend past either end.
+    const { from, to } = window.days;
+    if (fromDay < from) for (const r of s.beforeWindow.all(fromDay, from) as RawRequestRow[]) this.add(r);
+    for (const { id, day, request, recordedCost } of window.rows) {
+      if (day < fromDay) continue;
+      const row = priceSpend(request, request.effectiveModel ?? request.model, recordedCost);
+      if (row) this.rows.set(id, row);
+    }
+    for (const r of s.afterWindow.all(to) as RawRequestRow[]) this.add(r);
   }
 
   private add(r: RawRequestRow): void {
@@ -127,25 +145,25 @@ const held = new WeakMap<Db, RetainedSpend>();
 
 export function invalidateSpend(db: Db): void { held.delete(db); }
 
-function retainedSpend(db: Db, fromDay: string): RetainedSpend {
+function retainedSpend(db: Db, fromDay: string, window?: RequestWindow): RetainedSpend {
   // Another connection's commit (an import) bypasses this connection's TEMP triggers.
   const version = Number(db.pragma('data_version', { simple: true }));
   const logIntact = ensureChangeLog(db);
   const cached = held.get(db);
   // A cache from an earlier day holds every later day too; callers bound events by time (AccountSpend).
   if (logIntact && cached && cached.fromDay <= fromDay && cached.version === version && cached.prices === priceTableSnapshot() && cached.refresh()) return cached;
-  const next = new RetainedSpend(db, fromDay, version);
+  const next = new RetainedSpend(db, fromDay, version, window);
   held.set(db, next);
   return next;
 }
 
 /** Retained request costs by `authIndex`, for accounts with a request in `[fromMs, toMs]`. */
-export function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndices: ReadonlySet<string>): Map<string, AccountSpend> {
+export function loadSpendByAuth(db: Db, fromMs: number, toMs: number, authIndices: ReadonlySet<string>, window?: RequestWindow): Map<string, AccountSpend> {
   const byAuth = new Map<string, AccountSpend>();
   if (authIndices.size === 0 || fromMs > toMs) return byAuth;
   // A read transaction: a rollback can then only restore drained log rows, which reapply unchanged.
   const load = () => {
-    for (const [authIndex, events] of retainedSpend(db, localDay(fromMs)).events()) {
+    for (const [authIndex, events] of retainedSpend(db, localDay(fromMs), window).events()) {
       if (!authIndices.has(authIndex)) continue;
       if (firstAfter(events, toMs) > firstAtOrAfter(events, fromMs)) byAuth.set(authIndex, { events, fromMs, toMs });
     }

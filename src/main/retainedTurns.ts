@@ -28,7 +28,8 @@ interface Row { id: number; day: string; event: string; time: number | null; cos
 /** Compare tasks price the stored event, while turns use the accounted cost. */
 export interface WindowRequest { id: number; day: string; request: Request; recordedCost: number | undefined }
 interface LoadedRow extends WindowRequest { time: number | null; inWindow: boolean }
-type InspectWindow = (rows: readonly WindowRequest[]) => void;
+export interface RequestWindow { days: DayWindow; rows: readonly WindowRequest[] }
+type InspectWindow = (window: RequestWindow) => void;
 export type RetainedTurnsGetter = (from: number, to: number, inspectWindow?: InspectWindow) => Grouped;
 // A request's identity has its key and its row. `->` keeps the cost's JSON text, so JavaScript parses the digits itself.
 const ROWS_SQL = `SELECT requests.id, requests.day, requests.event, julianday(json_extract(requests.event, '$.at')) AS time, i.event -> '$.costUsd' AS cost
@@ -191,7 +192,7 @@ class LoadedRequests {
 export function loadRetainedTurns(db: Db, from: number, to: number, inspectWindow?: InspectWindow): Grouped {
   const load = () => {
     const loaded = new LoadedRequests(db, dayWindow(from, to));
-    inspectWindow?.(loaded.windowRequests());
+    inspectWindow?.({ days: loaded.window, rows: loaded.windowRequests() });
     return group(loaded.requests());
   };
   return db.inTransaction ? load() : db.transaction(load)();
@@ -265,7 +266,7 @@ export class RetainedTurns {
           const grouped = group(loaded.requests());
           next = { db, version, loaded, grouped, changes: held?.changes ?? new ChangedRequests(db) };
         }
-        inspectWindow?.(next.loaded.windowRequests());
+        inspectWindow?.({ days: window, rows: next.loaded.windowRequests() });
         return next.grouped;
       }))();
       if (next) {

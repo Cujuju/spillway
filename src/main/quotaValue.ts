@@ -3,6 +3,7 @@ import type { HistorySample } from '@shared/types';
 import type { Db } from './activityDb';
 import type { AccountSpend, SpendEvent } from './quotaSpend';
 import { loadSpendByAuth } from './retainedSpend';
+import type { RequestWindow } from './retainedTurns';
 import { oldestRetainedDay } from './requestPrune';
 import { estimateClaudeSevenDayNonFable, estimateWindow, FABLE_WEEKLY_KEY, type DatedSample } from './quotaWindowEstimate';
 
@@ -38,7 +39,7 @@ function windowsForCredential(
 export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
   remote: ReadonlyMap<string, SpendEvent[]>;
   fromMs?: number;
-}): QuotaWindowSummary[] {
+}, window?: RequestWindow): QuotaWindowSummary[] {
   const basis = plans ? 'matched' : 'adjusted';
   if (!context.samples.length || !context.credentials.length) return [];
   const retained = oldestRetainedDay(db);
@@ -68,7 +69,7 @@ export function estimateQuotaWindows(db: Db, context: QuotaContext, plans?: {
 
   const authIndices = new Set(context.credentials.map((c) => c.authIndex));
   const localFrom = Math.max(fromMs, localStart ?? fromMs);
-  const spendByAuth = retained === null ? new Map<string, AccountSpend>() : loadSpendByAuth(db, localFrom, toMs, authIndices);
+  const spendByAuth = retained === null ? new Map<string, AccountSpend>() : loadSpendByAuth(db, localFrom, toMs, authIndices, window);
   // Retained spend lists back cached window indexes. Only sort fresh arrays.
   for (const [auth, remote] of plans?.remote ?? []) {
     const local = spendByAuth.get(auth);

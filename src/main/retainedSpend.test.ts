@@ -7,7 +7,7 @@ import { installCatalogPrices } from '@shared/modelPrices';
 import { openActivityDb, openKeyed, type Db } from './activityDb';
 import { firstAfter, firstAtOrAfter } from './quotaSpend';
 import { loadSpendByAuth } from './retainedSpend';
-import { MAX_INCREMENTAL_ROWS } from './retainedTurns';
+import { loadRetainedTurns, MAX_INCREMENTAL_ROWS } from './retainedTurns';
 
 const KEY = 'ab'.repeat(32);
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-retained-spend-'));
@@ -45,6 +45,28 @@ function uncached(fromMs?: number, toMs?: number) {
 }
 
 describe('loadSpendByAuth', () => {
+  it('reuses the Compare window, preserving recorded cost and both tails of quota history', () => {
+    const middle = BASE + 3 * DAY;
+    const end = BASE + 6 * DAY;
+    insert(db, 10, 'a', 1);
+    const id = insert(db, (middle - BASE) / MIN, 'a', 2);
+    insert(db, (end - BASE) / MIN, 'a', 3);
+    db.prepare("UPDATE requests SET event = json_set(event, '$.effectiveModel', 'upstream') WHERE id = ?").run(id);
+    db.transaction(() => {
+      loadRetainedTurns(db, middle, middle, window => {
+        expect(window.rows.map(r => r.id)).toEqual([id]);
+        // Grouped turns may carry a different cost from usage_identities.
+        window.rows[0]!.request.costUsd = 99;
+        const account = loadSpendByAuth(db, BASE, end, AUTHS, window).get('a')!;
+        expect(account.events.map(e => e.costUsd)).toEqual([1, 2, 3]);
+        expect(account.events[1]!.model).toBe('upstream');
+      });
+    })();
+    expect(spend(db, BASE, end)).toEqual(uncached(BASE, end));
+    db.prepare('DELETE FROM requests WHERE id = ?').run(id);
+    expect(spend(db, BASE, end)).toEqual(uncached(BASE, end));
+  });
+
   it('follows inserts, updates and deletes after the first load', () => {
     const first = insert(db, 10, 'a', 1);
     insert(db, 20, 'b', 2);

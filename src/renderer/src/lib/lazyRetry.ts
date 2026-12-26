@@ -69,7 +69,7 @@ export interface LazyRetryOptions {
 export function lazyRetry<T extends Component<any>>(
   loader: () => Promise<{ default: T }>,
   options?: LazyRetryOptions,
-): T & { preload: () => void } {
+): T & { preload: () => Promise<void> } {
   let loaded: T | undefined;
   let inFlight: Promise<T> | undefined;
 
@@ -121,9 +121,29 @@ export function lazyRetry<T extends Component<any>>(
     }) as unknown as JSX.Element;
   }) as T;
   return Object.assign(component, {
-    preload() {
+    async preload() {
       // Surface failures through the mounted route's error boundary. A later mount can retry a transient failure.
-      if (!loaded && !inFlight && documentCssPreloadError === undefined) void load().catch(() => {});
+      if (!loaded && documentCssPreloadError === undefined) await load().catch(() => {});
     },
   });
+}
+
+/** Load one module per idle turn without mounting a page, starting its reports or restoring its scroll. */
+export function preloadAtIdle(views: readonly { preload(): Promise<void> }[]): void {
+  if (typeof requestIdleCallback === 'undefined') return;
+  let idle: number | undefined;
+  let disposed = false;
+  const schedule = (index: number) => {
+    const view = views[index];
+    if (disposed || !view || documentCssPreloadError !== undefined) return;
+    idle = requestIdleCallback(() => {
+      idle = undefined;
+      void view.preload().then(() => schedule(index + 1));
+    });
+  };
+  onCleanup(() => {
+    disposed = true;
+    if (idle !== undefined) cancelIdleCallback(idle);
+  });
+  schedule(0);
 }

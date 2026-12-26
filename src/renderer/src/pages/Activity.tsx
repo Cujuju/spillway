@@ -22,7 +22,7 @@ import { createHeld, createViewPanes, createViewScroll, type ShownFigure } from 
 import { bucketFigures, driftFigure, evalsFigure, plansFigure, thinkingFigure, tracesFigure, wasteFigure, type Figure } from '../lib/viewFigures';
 import { dayText, daysToFetch, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
 import type { RequestFilter } from '../components/ActivityRequests';
-import { lazyRetry } from '../lib/lazyRetry';
+import { lazyRetry, preloadAtIdle } from '../lib/lazyRetry';
 import { Notice, Seg } from '../components/ui';
 import { ViewPane } from '../components/ViewPane';
 import { ViewTabs, type ViewTabGroup } from '../components/ViewTabs';
@@ -99,6 +99,7 @@ export function Activity() {
     return [...combined.values()];
   });
   onMount(() => {
+    preloadAtIdle(Object.values(modules));
     let loading = false, disposed = false;
     const sync = async () => {
       if (loading || document.hidden) return;
@@ -275,7 +276,7 @@ export function Activity() {
         </div></Show>
       }>
         <h1 class="dash-title">Activity</h1>
-        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} preload={(v) => modules[v].preload()} figure={figure} note={figureDates} />
+        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} preload={(v) => void modules[v].preload()} figure={figure} note={figureDates} />
         <span class="header-status" ref={status}><ActivityImport /></span>
       </PageHeader>
 

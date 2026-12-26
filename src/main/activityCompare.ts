@@ -7,7 +7,7 @@ import type { Db } from './activityDb';
 import { clipDaySpan, daySpan, localMidnight } from './activityDaySpan';
 import type { ActivityTotal } from './activityTotals';
 import { estimateQuotaWindows, planReachForCombo, type QuotaContext } from './quotaValue';
-import { measureTurnSteps, scopedTurnRequests, type RetainedTurnsGetter, type Turn, type WindowRequest } from './retainedTurns';
+import { measureTurnSteps, scopedTurnRequests, type RequestWindow, type RetainedTurnsGetter, type Turn, type WindowRequest } from './retainedTurns';
 import { oldestRetainedDay } from './requestPrune';
 
 /** Longest parent chain followed to a root; deeper or cyclic chains stop at the last session reached. */
@@ -70,13 +70,13 @@ export function compareActivity(
   }
   const oldest = oldestRetainedDay(db);
   const retained = clipDaySpan(oldest, range);
+  let window: RequestWindow | undefined;
   if (retained) {
-    let window: readonly WindowRequest[] = [];
-    const { turns } = getTurns(q.from, to, (requests) => { window = requests; });
-    for (const detail of retainedDetails(window, turns, q, retained)) Object.assign(row(detail.model, detail.effort), detail);
+    const { turns } = getTurns(q.from, to, (loaded) => { window = loaded; });
+    for (const detail of retainedDetails(window?.rows ?? [], turns, q, retained)) Object.assign(row(detail.model, detail.effort), detail);
   }
   const quotaSummaries = quota && quota.samples.length > 0 && quota.credentials.length > 0
-    ? estimateQuotaWindows(db, quota)
+    ? estimateQuotaWindows(db, quota, undefined, window)
     : [];
   const allowedAccounts = q.scope.accounts ? new Set(q.scope.accounts) : null;
   for (const r of rows.values()) {

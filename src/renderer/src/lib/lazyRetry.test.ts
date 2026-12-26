@@ -1,6 +1,6 @@
 import { createComponent, createEffect, createRoot, ErrorBoundary } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAZY_IMPORT_MAX_RETRIES, LAZY_IMPORT_RETRY_BASE_MS, lazyRetry, recordStylesheetLinkError, resetLazyRetryState, retryDynamicImport } from './lazyRetry';
+import { LAZY_IMPORT_MAX_RETRIES, LAZY_IMPORT_RETRY_BASE_MS, lazyRetry, preloadAtIdle, recordStylesheetLinkError, resetLazyRetryState, retryDynamicImport } from './lazyRetry';
 
 describe('retryDynamicImport', () => {
   beforeEach(() => {
@@ -55,14 +55,34 @@ describe('lazyRetry', () => {
   beforeEach(() => resetLazyRetryState());
   afterEach(() => resetLazyRetryState());
 
+  it('waits for the current import and another idle turn, and stops on disposal', async () => {
+    const idle = vi.fn((_run: () => void) => 1);
+    const cancel = vi.fn();
+    vi.stubGlobal('requestIdleCallback', idle);
+    vi.stubGlobal('cancelIdleCallback', cancel);
+    try {
+      let resolve!: () => void;
+      const pending = new Promise<void>(done => { resolve = done; });
+      const first = lazyRetry(async () => { await pending; return { default: () => '' }; });
+      const second = { preload: vi.fn(async () => {}) };
+      const dispose = createRoot(stop => { preloadAtIdle([first, second]); return stop; });
+      idle.mock.calls[0]![0]();
+      expect(idle).toHaveBeenCalledOnce();
+      resolve();
+      await new Promise(done => setImmediate(done));
+      expect(idle).toHaveBeenCalledTimes(2);
+      dispose();
+      expect(cancel).toHaveBeenCalledWith(1);
+      expect(second.preload).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('shares a speculative import without mounting or restoring scroll until navigation', async () => {
     const render = vi.fn(() => 'rendered');
     const loader = vi.fn(async () => ({ default: render }));
     const onReady = vi.fn();
     const Lazy = lazyRetry(loader, { onReady });
-    Lazy.preload();
-    Lazy.preload();
-    await new Promise((resolve) => setImmediate(resolve));
+    await Promise.all([Lazy.preload(), Lazy.preload()]);
     expect(render).not.toHaveBeenCalled();
     expect(onReady).not.toHaveBeenCalled();
     createRoot((dispose) => {

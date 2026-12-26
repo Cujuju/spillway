@@ -19,7 +19,7 @@ export { Dialog } from './Dialog';
 export function fixedIcon(Icon: Component<{ size: number }>, size: number) {
   let template: Node | undefined;
   const build = () => {
-    const icon = <Icon size={size} />;
+    const icon = <Icon size={size} aria-hidden="true" />;
     if (icon instanceof SVGSVGElement) template = icon.cloneNode(true);
     return icon;
   };

@@ -1,6 +1,6 @@
 import { createComputed, createEffect, on, onCleanup, onMount, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
-import { lazyRetry } from './lib/lazyRetry';
+import { lazyRetry, preloadAtIdle } from './lib/lazyRetry';
 import { persistedSignal } from './lib/persisted';
 import { PairingPrompt } from './components/PairingPrompt';
 import { Sidebar } from './components/Sidebar';
@@ -30,12 +30,7 @@ const isScrollMap = (v: unknown): v is ScrollMap =>
 
 export function App() {
   createEffect(() => applyTheme(settings().general.theme));
-  // The small log viewer shares the shell's dependencies. Load it at idle without mounting the log list.
-  onMount(() => {
-    if (typeof requestIdleCallback === 'undefined') return;
-    const idle = requestIdleCallback(Logs.preload);
-    onCleanup(() => cancelIdleCallback(idle));
-  });
+  onMount(() => preloadAtIdle(Object.values(routes)));
   // Each page keeps its own scroll position across page switches and restarts.
   const [scrolls, setScrolls] = persistedSignal<ScrollMap>('pageScroll', {}, isScrollMap);
   let main!: HTMLElement;
@@ -84,7 +79,7 @@ export function App() {
     <div class="shell">
       <TitleBar />
       <div class="shell-body">
-        <Sidebar preload={(target) => routes[target].preload()} />
+        <Sidebar preload={(target) => void routes[target].preload()} />
         <main class="page" ref={main} onScroll={onScroll}>
           {/* These pages give their spare height to one child (log view, board, quota chart) instead of leaving it blank. */}
           <div class="page-inner" classList={{ fill: page() === 'logs' || page() === 'activity' || page() === 'dashboard' }}>

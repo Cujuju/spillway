@@ -14,6 +14,10 @@ import { toBucket } from './activityTotals';
 import { requestDay, requestPage } from './activityRequestReads';
 import { invalidateSpend } from './retainedSpend';
 import { caseSummaries } from './evalCaseStore';
+import { localTestArchive } from './archiveStore';
+import { ClickHouseTestCaptures } from './clickhouseTestCaptures';
+import { prepareTest } from './thinkingTestPlan';
+import type { TestPlanRequest } from '@shared/thinkingTest';
 import { validateAnnotation } from './evalCaseCodec';
 
 // Leave space for the renderer, report working sets and the system on small machines.
@@ -119,6 +123,11 @@ export class ActivityHistory {
       this.fetched = false;
       return { changed: true, buckets: this.buckets };
     })();
+  }
+
+  thinkingTestPrepare(req: TestPlanRequest, signal: AbortSignal) {
+    const { db, retainedTurns } = this.log;
+    return prepareTest(db, localTestArchive(db), req, retainedTurns, new ClickHouseTestCaptures(db, this.source, signal));
   }
 
   compare(query: Parameters<ActivityLog['compare']>[0], quota?: QuotaContext) {

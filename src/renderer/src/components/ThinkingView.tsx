@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { settingKey, type SettingReport, type ThinkingQuery, type ThinkingReport } from '@shared/thinking';
 import type { ThinkingTest } from '@shared/thinkingTest';
 import { createThinkingTests } from '../lib/thinkingTests';
+import { PromptComparison } from './PromptComparison';
 import { MismatchDialog, TestDialog, TestStatus } from './ThinkingTest';
 import { THINKING_BOARD_VERSION, VERDICT_RANKS, type ThinkingPanelKind, type ThinkingPanelSpec } from '@shared/thinkingBoard';
 import { usd } from '../lib/format';
@@ -78,7 +79,7 @@ function SettingTitle(props: { report: ThinkingReport | null | undefined; prefix
 export function ThinkingView(props: { report: ThinkingReport | null | undefined; query: ThinkingQuery; placing: PendingThinkingTile | null; onPlacingEnd: () => void }) {
   const tests = createThinkingTests();
   const [testing, setTesting] = createSignal<{ s: SettingReport; query: ThinkingQuery } | null>(null);
-  const [mismatches, setMismatches] = createSignal<ThinkingTest | null>(null);
+  const [results, setResults] = createSignal<ThinkingTest | null>(null);
   /** Tables show a test's results only once it has finished; the verdict shows progress. */
   const finished = (s: SettingReport) => { const t = tests.of(s.setting); return t?.state === 'complete' ? t : undefined; };
   const state = createTileBoard<ThinkingPanelSpec>(() => settings().activity.thinkingBoard,
@@ -108,7 +109,7 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
           <Show when={at(spec) && props.report}>{(r) => <span class="chart-head-note num">{usd(at(spec)!.costUsdPerWeek, 0)} a week · {Math.round(perWeek(r(), at(spec)!.turns)).toLocaleString(appLocale())} turns</span>}</Show>
         </>
       ),
-      createBody: (spec) => ready(() => <Show when={at(spec)} fallback={<div class="muted">No other setting in this range.</div>}>{(s) => <Verdict s={s()} peakMedian={peakMedian()} status={<TestStatus test={tests.of(s().setting)} kinds={s().kinds} onTest={() => setTesting({ s: s(), query: props.query })} onCancel={tests.cancel} onMismatches={setMismatches} />} />}</Show>),
+      createBody: (spec) => ready(() => <Show when={at(spec)} fallback={<div class="muted">No other setting in this range.</div>}>{(s) => <Verdict s={s()} peakMedian={peakMedian()} status={<TestStatus test={tests.of(s().setting)} kinds={s().kinds} onTest={() => setTesting({ s: s(), query: props.query })} onCancel={tests.cancel} onResults={setResults} />} />}</Show>),
     },
     buckets: {
       minSize: MIX_MIN,
@@ -147,7 +148,9 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
       <TileBoard class="activity-board" state={state} def={(kind) => DEFS[kind]} same={sameSpec} placing={props.placing} onPlacingEnd={props.onPlacingEnd}
         empty="No panels. Use “Add panel” to place one." placeBelowLabel="Place below all panels" />
       <Show when={testing()}>{(t) => <TestDialog s={t().s} query={t().query} onStarted={tests.started} onClose={() => setTesting(null)} />}</Show>
-      <Show when={mismatches()}>{(t) => <MismatchDialog test={t()} onClose={() => setMismatches(null)} />}</Show>
+      <Show when={results()}>{(t) => <Show when={t().mode === 'prompt'} fallback={<MismatchDialog test={t()} onClose={() => setResults(null)} />}>
+        <PromptComparison test={t()} onClose={() => setResults(null)} />
+      </Show>}</Show>
     </>
   );
 }

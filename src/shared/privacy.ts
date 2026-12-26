@@ -3,7 +3,7 @@
 import type { Credential, UsageSnapshot } from './types';
 
 /** An email-like run, also inside auth file names such as "claude-name@example.com.json". */
-const EMAIL_RUN = /[^\s@/\\]+@[^\s@/\\]+\.[^\s@/\\]+/g;
+const EMAIL_RUN = /(?<![^\s@/\\])[^\s@/\\]+@[^\s@/\\]+\.[^\s@/\\]+/g;
 /** Fixed width, so the mask reveals neither the username nor its length. */
 const MASKED_USERNAME = '•••';
 

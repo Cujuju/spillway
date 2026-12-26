@@ -1,4 +1,4 @@
-import { activityRead } from './historyService';
+import { activityRead, cancelTranscriptRead, prepareThinkingTest } from './historyService';
 import { activityLog } from './activityService';
 import { proxy } from './proxySupervisor';
 import { proxyIdentity } from './proxyIdentity';
@@ -13,9 +13,16 @@ export const thinkingTestRunner = new ThinkingTestRunner(() => {
 let generation = 0, deleting = false;
 export async function thinkingTestPlan(req: TestPlanRequest) {
   if (deleting) throw new Error('Activity deletion in progress');
-  const revision = generation, prepared = await activityLog.call('thinkingTestPrepare', req);
+  const revision = generation, prepared = await prepareThinkingTest(req);
+  if (!prepared) return null;
   if (generation !== revision) throw new Error('Thinking test planning canceled');
   return thinkingTestRunner.prepare(prepared);
 }
 export async function thinkingTests() { return { ...await activityRead('thinkingTests'), ...thinkingTestRunner.current() }; }
-export async function clearThinkingTests<T>(operation: () => Promise<T>): Promise<T> { generation++; deleting = true; try { await thinkingTestRunner.clear(); return await operation(); } finally { generation++; deleting = false; } }
+export async function clearThinkingTests<T>(operation: () => Promise<T>): Promise<T> {
+  generation++;
+  deleting = true;
+  cancelTranscriptRead();
+  try { await thinkingTestRunner.clear(); return await operation(); }
+  finally { generation++; deleting = false; }
+}

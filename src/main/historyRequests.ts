@@ -9,7 +9,7 @@ import { PRUNING_BEFORE_KEY } from './requestPrune';
 import { fallbackKey, sameUsage } from './usageMerge';
 
 export const HISTORY_REQUESTS = `
-CREATE TEMP TABLE extra_requests(id INTEGER PRIMARY KEY, day TEXT, failed INTEGER, event TEXT, key TEXT UNIQUE);
+CREATE TEMP TABLE extra_requests(id INTEGER PRIMARY KEY, day TEXT, failed INTEGER, event TEXT, key TEXT UNIQUE, origin TEXT NOT NULL);
 CREATE INDEX temp.extra_day ON extra_requests(day,id);
 CREATE INDEX temp.extra_session ON extra_requests(json_extract(event,'$.sessionId'));
 CREATE INDEX temp.extra_parent ON extra_requests(json_extract(event,'$.parentSessionId'));
@@ -40,7 +40,7 @@ export function combineRequests(db: Db, local: string, account: Account) {
       AND json_extract(r.event,'$.at')=i.at AND coalesce(json_extract(r.event,'$.source'),'proxy')=i.source
       AND json_extract(r.event,'$.authIndex') IS json_extract(i.event,'$.authIndex')
     WHERE i.key=?`);
-  const insert = db.prepare('INSERT OR IGNORE INTO extra_requests VALUES(?,?,?,?,?)');
+  const insert = db.prepare('INSERT OR IGNORE INTO extra_requests VALUES(?,?,?,?,?,?)');
   const matched = db.prepare("SELECT 1 FROM extra_coverage WHERE key=? AND matched=1");
   const sourceMatched = db.prepare("SELECT 1 FROM facts WHERE kind='coverage' AND origin=? AND key=? AND json_extract(record,'$.matched')=1");
   const totals = historyTotals(db, local, account);
@@ -120,8 +120,9 @@ export function combineRequests(db: Db, local: string, account: Account) {
 
   // SQLite fills table pages only when ids ascend. Newest first leaves them half empty, so TEMP reaches its cap twice as soon.
   for (const { rowid, authIndex, key } of accepted.sort((a, b) => a.rowid - b.rowid)) {
-    const e = { ...stored(rowid, (request.get(rowid) as Fact).record), authIndex };
-    insert.run(e.id, localDay(Date.parse(e.at)), Number(e.failed), JSON.stringify(e), key);
+    const { origin, record } = request.get(rowid) as Fact;
+    const e = { ...stored(rowid, record), authIndex };
+    insert.run(e.id, localDay(Date.parse(e.at)), Number(e.failed), JSON.stringify(e), key, origin);
   }
 
   return totals.finish(adjustments);

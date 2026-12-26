@@ -1,4 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { prepareTest } from './thinkingTestPlan';
+import { localTestArchive } from './archiveStore';
 import { ActivityHistory } from './activityHistory';
 import type { HistorySource } from './clickhouseHistory';
 import { ActivityLog } from './activityStore';
@@ -11,7 +13,18 @@ const config = workerData as WorkerConfig & { history?: HistorySource };
 const history = config.history ? new ActivityHistory(config, config.history) : undefined;
 const log = history?.log ?? new ActivityLog({ ...config, readonly: true });
 
+let planning: AbortController | undefined;
 const methods = {
+  thinkingTestPrepare: (req: Parameters<ActivityLog['thinkingTestPrepare']>[0]) =>
+    prepareTest(log.db, localTestArchive(log.db), req, log.retainedTurns),
+  historyTestPrepare: history && ((id: number, req: Parameters<ActivityLog['thinkingTestPrepare']>[0]) => {
+    planning?.abort();
+    const controller = planning = new AbortController();
+    void history.thinkingTestPrepare(req, controller.signal).then(
+      prepared => controller.signal.aborted ? { id, error: 'Thinking test planning canceled' } : { id, prepared },
+      () => ({ id, error: 'Could not prepare the thinking test' }),
+    ).then(value => port.postMessage({ event: 'test-prepared', value } satisfies WorkerMessage));
+  }),
   historyFetch: history && (() => {
     void history.fetch().then(() => ({}), (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
       .then((value) => port.postMessage({ event: 'history-fetched', value } satisfies WorkerMessage));

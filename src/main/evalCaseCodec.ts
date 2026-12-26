@@ -109,12 +109,16 @@ const FIELDS = [
   ...credentialPatterns(CREDENTIAL_NAMES),
 ].map((pattern) => ({ pattern, label: '[REDACTED]' }));
 
+function redactTokens(text: string, secrets: string[]): string {
+  for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
+  return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
+}
+
+export const containsCredential = (text: string) => redactMarked(redactTokens(text, []), FIELDS) !== text;
+
 /** Redacts common credential forms; arbitrary private prose still requires user review. */
 export function redactExport(c: EvalCase, includeBodies: boolean, secrets: string[] = []): EvalCase {
-  const tokens = (text: string): string => {
-    for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
-    return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
-  };
+  const tokens = (text: string) => redactTokens(text, secrets);
   const plain = (text: string): string => redactMarked(tokens(text), FIELDS);
   const scrub = (text: string, depth: number): string => {
     const whole = structured(text, depth);

@@ -38,7 +38,7 @@ import type { BuildInfo } from './buildInfo';
 import type { DiagnosticPreview, DiagnosticSaveResult, DiagnosticSelection } from './diagnosticBundle';
 import type { DriftQuery, DriftReport } from './drift';
 import type { RateLimitHealthReport } from './rateLimitHealth';
-import type { TestPlanRequest, TestPlan, ThinkingTest } from './thinkingTest';
+import type { PromptReplies, TestPlanRequest, TestPlan, ThinkingTest } from './thinkingTest';
 import type { CanaryResult, CanaryStatus } from './canary';
 import type { AppSettings } from './settings';
 import type { PriceCatalogState } from './modelPrices';
@@ -60,9 +60,10 @@ export interface DesktopApi {
   evalExportPrepare(id: string, revision: number, includeBodies: boolean): Promise<EvalExportPreview>;
   evalExportSave(token: string): Promise<string | null>;
   evalExportDiscard(): Promise<void>;
-  thinkingTestPlan(req: TestPlanRequest): Promise<TestPlan>;
+  thinkingTestPlan(req: TestPlanRequest): Promise<TestPlan | null>;
   thinkingTestStart(planId: string): Promise<ThinkingTest>;
   thinkingTestStatus(id: string): Promise<ThinkingTest>;
+  thinkingTestReplies(id: string, index: number): Promise<PromptReplies | null>;
   thinkingTestCancel(id: string): Promise<void>;
   /** Latest test per setting, retained across restarts. */
   thinkingTests(): Promise<Record<string, ThinkingTest>>;

@@ -15,7 +15,7 @@ export const INVOKE = {
   mobilePairingCode: 'mobile:pairing-code', mobileRevokePhone: 'mobile:revoke-phone', mobileTailscaleAddress: 'mobile:tailscale-address',
   evalList: 'eval:list', evalGet: 'eval:get', evalCreate: 'eval:create', evalRevise: 'eval:revise', evalDelete: 'eval:delete', evalImport: 'eval:import',
   evalExportPrepare: 'eval:export-prepare', evalExportSave: 'eval:export-save', evalExportDiscard: 'eval:export-discard',
-  thinkingTestPlan: 'thinking-test:plan', thinkingTestStart: 'thinking-test:start', thinkingTestStatus: 'thinking-test:status', thinkingTestCancel: 'thinking-test:cancel', thinkingTests: 'thinking-test:list',
+  thinkingTestPlan: 'thinking-test:plan', thinkingTestStart: 'thinking-test:start', thinkingTestStatus: 'thinking-test:status', thinkingTestReplies: 'thinking-test:replies', thinkingTestCancel: 'thinking-test:cancel', thinkingTests: 'thinking-test:list',
   evalReplayPrepare: 'eval:replay-prepare', evalReplayStart: 'eval:replay-start', evalReplayStatus: 'eval:replay-status', evalReplayCancel: 'eval:replay-cancel',
   archiveExportPrepare: 'archive:export-prepare', archiveExportStatus: 'archive:export-status', archiveExportSave: 'archive:export-save', archiveExportCancel: 'archive:export-cancel',
   clickhouseStatus: 'clickhouse:status', clickhouseSave: 'clickhouse:save', clickhouseDiagnose: 'clickhouse:diagnose', clickhouseRetry: 'clickhouse:retry', clickhouseClear: 'clickhouse:clear', clickhouseCancel: 'clickhouse:cancel',

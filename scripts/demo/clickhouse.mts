@@ -5,7 +5,7 @@ import { zstdDecompressSync } from 'node:zlib';
 // DESCRIBE types as ClickHouse 26 prints them: named tuples span lines.
 const CLICKHOUSE_COLUMNS = { schema_version: 'UInt16', source_id: 'String', source_label: 'LowCardinality(String)', seq: 'UInt64', kind: 'LowCardinality(String)', record_key: 'String', trace_id: 'String', thread_id: 'String', at: "DateTime64(3, 'UTC')", capture_state: 'LowCardinality(String)', content_policy: 'LowCardinality(String)', request_pieces: 'Array(Tuple(\n    piece_seq UInt64,\n    offset UInt32,\n    length UInt32))', response: 'String', frames_json: 'String', record_json: 'String' };
 const CLICKHOUSE_PIECE_COLUMNS = { source_id: 'String', thread_id: 'String', seq: 'UInt64', at: "DateTime64(3, 'UTC')", bytes: 'String' };
-export interface DemoClickHouseRow { source_id: string; source_label?: string; seq: number; kind: string; at: string; record_key: string; trace_id?: string; record_json: string; capture_state?: string; content_policy?: string; schema_version?: number; request_pieces?: { piece_seq: string | number; offset: number; length: number }[] }
+export interface DemoClickHouseRow { source_id: string; source_label?: string; seq: number; kind: string; at: string; record_key: string; trace_id?: string; thread_id?: string; response?: string; record_json: string; capture_state?: string; content_policy?: string; schema_version?: number; request_pieces?: { piece_seq: string | number; offset: number; length: number }[] }
 interface DemoClickHousePiece { source_id: string; thread_id: string; seq: number | string; at: string; bytes: string | Buffer }
 
 function readRawPieces(body: Buffer): DemoClickHousePiece[] {
@@ -190,6 +190,28 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
     .map((row) => ({ ...row, requests: String(row.requests) })));
 }
 
+function selectCaptures(sql: string, params: URLSearchParams, rows: Map<string, DemoClickHouseRow>, pieces: Map<string, DemoClickHousePiece>) {
+  const origin = params.get('param_origin');
+  if (sql.startsWith('SELECT trace_id, thread_id, schema_version')) {
+    const ids = new Set<string>(JSON.parse(params.get('param_traces')!.replaceAll("'", '"')));
+    return asLines([...rows.values()].filter(row => row.source_id === origin && ids.has(row.trace_id ?? '') &&
+      (row.kind === 'capture-end' || (['capture', 'snapshot', 'capture-chunk'].includes(row.kind) && row.content_policy === 'included')))
+      .sort((a, b) => b.seq - a.seq)
+      .map(({ trace_id, thread_id, schema_version, kind, capture_state, record_json, request_pieces }) => ({
+        trace_id, thread_id, schema_version, kind, capture_state, record_json,
+        refs: request_pieces?.map(p => [String(p.piece_seq), p.offset, p.length]) ?? [],
+      })));
+  }
+  if (sql.startsWith('SELECT toString(seq) AS piece,')) {
+    const thread = Buffer.from(params.get('param_thread')!, 'base64').toString();
+    return asLines(params.get('param_ids')!.slice(1, -1).split(',').flatMap(piece => {
+      const row = pieces.get(`${origin}:${piece}`);
+      return row?.thread_id === thread ? [{ piece, data: Buffer.from(row.bytes).toString('base64') }] : [];
+    }));
+  }
+  return undefined;
+}
+
 /** Loopback-only synthetic destination; rows models SELECT FINAL, requests retains physical retry duplicates. */
 export async function startDemoClickHouse() {
   const requests: { url: string; sql: string; user: string | undefined; key: string | undefined; contentType?: string; encoding?: string }[] = [];
@@ -243,7 +265,7 @@ export async function startDemoClickHouse() {
         else if (sql.startsWith('SELECT engine_full')) res.end(JSON.stringify({ data: [{ engine_full: behavior.engine, sorting_key: isPieces && behavior.sorting.replaceAll(' ', '') === 'source_id,at,seq' ? 'source_id,thread_id,seq' : behavior.sorting, partition_key: behavior.partition }] }));
         else if (sql.startsWith('CREATE TABLE') || sql.startsWith('ALTER TABLE') || sql.startsWith('INSERT')) res.end('');
         else {
-          const output = selectActivity(sql, params, facts);
+          const output = selectCaptures(sql, params, rows, pieces) ?? selectActivity(sql, params, facts);
           if (output === undefined) res.writeHead(400).end('Unsupported demo query');
           else res.end(output);
         }

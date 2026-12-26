@@ -138,7 +138,7 @@ export function* readWireMessages(db: Db, entryId: string): Generator<{ directio
   }
 }
 
-const decodedPreview = (bytes: Buffer, encoding: string) => decodeWireText(bytes, encoding, CAPTURE_BODY_LIMIT);
+export const decodedPreview = (bytes: Buffer, encoding: string) => decodeWireText(bytes, encoding, CAPTURE_BODY_LIMIT);
 /** UI and search previews are bounded independently of retained wire bytes. */
 export function readWireBody(db: Db, id: string, detail: WireDetail): Body & Pick<ArchiveDetail, 'previewOnly'> {
   const buffers = { request: Buffer.alloc(Math.min(detail.requestBytes, CAPTURE_BODY_LIMIT)), response: Buffer.alloc(Math.min(detail.responseBytes, CAPTURE_BODY_LIMIT)) }, sizes = { request: 0, response: 0 };

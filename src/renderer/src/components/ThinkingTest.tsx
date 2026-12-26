@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, Show, untrack } from 'solid-js';
 import { settingKey, type KindStat, type SettingReport, type ThinkingQuery, type ThinkingSetting } from '@shared/thinking';
-import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
+import { captureAdvice, DEFAULT_TEST_TURNS, MIN_KIND_GRADED, TEST_TURN_CHOICES, type AlternativeResult, type Assessment, type PromptSource, type TestPlan, type ThinkingTest, type TurnGrade } from '@shared/thinkingTest';
 import { dateTime, usd } from '../lib/format';
 import { defaultAlternatives } from '../lib/thinkingTests';
 import { KIND_TEXT, settingName, share } from '../lib/thinkingReport';
@@ -8,12 +8,13 @@ import { Dialog, Seg } from './ui';
 import { appLocale } from '@shared/timeFormat';
 
 /** "18 of 20 matched" with a bar; "too few to tell" under MIN_KIND_GRADED; "not tested" without a result. */
-export function Matched(props: { result: { matched: number; graded: number } | undefined; small?: boolean }) {
+export function Matched(props: { result: { matched: number; graded: number } | undefined; small?: boolean; prompt?: boolean }) {
+  const verb = () => props.prompt ? 'passed' : 'matched';
   return (
     <Show when={props.result && props.result.graded > 0 && props.result} fallback={<span class="muted">not tested</span>}>
       {(r) => (
-        <Show when={!props.small || r().graded >= MIN_KIND_GRADED} fallback={<span class="muted" title={`${r().matched} of ${r().graded} matched`}>too few to tell</span>}>
-          <span class="think-hit">{r().matched} of {r().graded} matched<span class="think-hit-bar" aria-hidden="true"><i style={{ width: `${(r().matched / r().graded) * 100}%` }} /></span></span>
+        <Show when={!props.small || r().graded >= MIN_KIND_GRADED} fallback={<span class="muted" title={`${r().matched} of ${r().graded} ${verb()}`}>too few to tell</span>}>
+          <span class="think-hit">{r().matched} of {r().graded} {verb()}<span class="think-hit-bar" aria-hidden="true"><i style={{ width: `${(r().matched / r().graded) * 100}%` }} /></span></span>
         </Show>
       )}
     </Show>
@@ -26,6 +27,9 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
   // Starts from the verdict's two alternatives; the user's ticks own it after that.
   const [picked, setPicked] = createSignal<string[]>(untrack(() => defaultAlternatives(props.s).map(settingKey)));
   const [turns, setTurns] = createSignal<number>(DEFAULT_TEST_TURNS);
+  const [assessment, setAssessment] = createSignal<Assessment>('completion');
+  const [source, setSource] = createSignal<PromptSource>('captures');
+  const [draw, setDraw] = createSignal(0);
   const [plan, setPlan] = createSignal<TestPlan | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -33,12 +37,18 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
   const toggle = (key: string) => setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key]));
   let request = 0;
   // A plan is only good for the choices it was made from.
-  createEffect(on([picked, turns], () => {
+  createEffect(on([picked, turns, assessment, source, draw], () => {
     const id = ++request;
     setPlan(null); setError(null);
     if (!chosen().length) return;
-    window.api.thinkingTestPlan({ query: props.query, setting: props.s.setting, alternatives: chosen(), turns: turns() })
-      .then((p) => { if (id === request) setPlan(p); })
+    window.api.thinkingTestPlan({ assessment: assessment(), source: source(), query: props.query, setting: props.s.setting, alternatives: chosen(), turns: turns() })
+      .then((p) => {
+        if (id !== request) return;
+        if (!p) throw new Error('Sample canceled. Reshuffle to try again.');
+        if (p.mode !== 'prompt' || (source() === 'claude-code' && p.source !== source())) throw new Error('Update the connected Spillway instance to compare standalone prompts.');
+        if (assessment() !== (p.assessment ?? 'reply')) throw new Error('Update the connected Spillway instance to check task completion or choose Reply quality.');
+        setPlan(p);
+      })
       .catch((err: unknown) => { if (id === request) setError(err instanceof Error ? err.message : 'Could not plan the test'); });
   }));
   const start = async () => {
@@ -58,7 +68,14 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
         {plan() && sampledTotal() > 0 ? `Run test · about ${usd(plan()!.estimatedCostUsd)}` : 'Run test'}
       </button>
     </>}>
-      <p class="think-dialog-lede">Replays one recorded request from each sampled turn at the settings below, through your own accounts. No tools run. A model then judges whether each reply makes the same next move.</p>
+      <div class="think-dialog-group">
+        <Seg label="What to measure" value={assessment()} options={[{ value: 'completion', label: 'Task completion' }, { value: 'reply', label: 'Reply quality' }]} onChange={setAssessment} />
+      </div>
+      <p class="think-dialog-lede">Each setting, including {settingName(props.s.setting)}, gets only the user prompt through your accounts. The original model grades each reply.</p>
+      <p class="think-dialog-lede">{assessment() === 'completion'
+        ? 'One extra check per prompt sets the same requirements for every reply. Tasks needing files, tools or earlier messages are skipped. Asking for context alone fails.'
+        : 'A justified request for missing context can pass. No tools run.'}</p>
+      <p class="think-dialog-lede">The estimate includes all checks and assumes every prompt gets a reply. Review prompts for private information before starting. Email addresses hidden in the preview are sent as written.</p>
       <div class="think-dialog-group">
         <div class="think-alt-l">Compare against</div>
         <For each={choices()}>
@@ -67,20 +84,37 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
           )}
         </For>
       </div>
+      <Show when={props.s.setting.provider === 'claude'}>
+        <div class="think-dialog-group">
+          <div class="think-alt-l">Random sample from</div>
+          <Seg label="Prompt source" value={source()} options={[{ value: 'captures', label: 'Recorded requests' }, { value: 'claude-code', label: 'Claude Code history' }]} onChange={setSource} />
+        </div>
+        <p class="think-dialog-lede">{source() === 'claude-code'
+          ? 'Uses matching transcripts on the selected Spillway instance, even when request recording was off.'
+          : 'Uses recorded requests from the selected instance and available ClickHouse history.'}</p>
+      </Show>
       <div class="think-dialog-group">
-        <Seg label="Turns to test" value={turns()} options={TEST_TURN_CHOICES.map((n) => ({ value: n, label: `${n} turns` }))} onChange={setTurns} />
+        <Seg label="Prompts to test" value={turns()} options={TEST_TURN_CHOICES.map((n) => ({ value: n, label: `${n} prompts` }))} onChange={setTurns} />
+        <button class="btn" type="button" disabled={busy() || !chosen().length || (!plan() && !error())} onClick={() => setDraw(n => n + 1)}>Reshuffle</button>
       </div>
       <Show when={error()}><p class="think-dialog-error">{error()}</p></Show>
-      <Show when={plan()} fallback={<p class="muted think-dialog-note">{chosen().length ? 'Checking your recorded turns…' : 'Pick at least one setting.'}</p>}>
+      <Show when={plan()} fallback={<p class="muted think-dialog-note">{chosen().length ? 'Checking your turns…' : 'Pick at least one setting.'}</p>}>
         {(p) => (
           <div class="think-dialog-plan">
-            <p>{p().replayableTurns.toLocaleString(appLocale())} of your {p().eligibleTurns.toLocaleString(appLocale())} turns on {settingName(p().setting)} have a recorded request. Each sampled one is checked before it runs.
+            <p>{p().replayableTurns.toLocaleString(appLocale())} of your {p().eligibleTurns.toLocaleString(appLocale())} turns on {settingName(p().setting)} {source() === 'claude-code' ? 'have distinct prompts in Claude Code history.' : 'have recorded requests. Spillway checks each sampled prompt.'}
               <Show when={sampledTotal() > 0}> The test uses {sampledTotal()}: {p().sampled.filter((k) => k.turns > 0).map((k) => `${k.turns} ${KIND_TEXT[k.kind].name.toLowerCase()}${k.turns === 1 ? '' : 's'}`).join(', ')}.</Show>
+              <Show when={p().clickhouseTurns > 0}> ClickHouse supplied {p().clickhouseTurns} of {sampledTotal()} prompts.</Show>
             </p>
+            <Show when={p().prompts?.length}>
+              <details class="think-preview">
+                <summary>Review {sampledTotal()} prompts before sending</summary>
+                <ol><For each={p().prompts}>{prompt => <li>{prompt}</li>}</For></ol>
+              </details>
+            </Show>
             <Show when={p().skipped.length}>
               <ul class="think-skipped"><For each={p().skipped}>{(r) => <li>{r.turns.toLocaleString(appLocale())} · {r.reason}</li>}</For></ul>
             </Show>
-            <Show when={sampledTotal() === 0}><p class="think-dialog-error">Nothing to replay in this range. {captureAdvice(p().skipped).join(' ')}</p></Show>
+            <Show when={sampledTotal() === 0}><p class="think-dialog-error">No standalone prompts in this range. {captureAdvice(p().skipped).join(' ')}</p></Show>
           </div>
         )}
       </Show>
@@ -111,7 +145,7 @@ export function MismatchDialog(props: { test: ThinkingTest; onClose: () => void 
 }
 
 /** A verdict's last line: not tested, testing with progress, or each alternative's result. */
-export function TestStatus(props: { test: ThinkingTest | undefined; kinds: KindStat[]; onTest: () => void; onCancel: (test: ThinkingTest) => void; onMismatches: (test: ThinkingTest) => void }) {
+export function TestStatus(props: { test: ThinkingTest | undefined; kinds: KindStat[]; onTest: () => void; onCancel: (test: ThinkingTest) => void; onResults: (test: ThinkingTest) => void }) {
   const differ = () => props.test?.grades.filter((g) => g.outcome === 'differ').length ?? 0;
   /** Samples are spread evenly across kinds, so the traffic-weighted rate can differ from the raw count. */
   const weighted = (r: AlternativeResult) => (r.weightedMatchShare === null ? '' : ` (${share(r.weightedMatchShare)} weighted)`);
@@ -125,16 +159,20 @@ export function TestStatus(props: { test: ThinkingTest | undefined; kinds: KindS
       <Show when={props.test} fallback={<><span>Estimates only, not tested yet.</span><span class="spacer" /><button class="btn" type="button" onClick={props.onTest}>Test on your turns…</button></>}>
         {(t) => (
           <Show when={t().state !== 'running'} fallback={<>
-            <span>Testing · {t().done} of {t().total} replays · {usd(t().costUsd)} so far</span><span class="spacer" />
+            <span>Testing · {t().done} of {t().total} {t().tasks ? 'checks' : 'replies'} · {usd(t().costUsd)} reported so far</span><span class="spacer" />
             <button class="btn" type="button" onClick={() => props.onCancel(t())}>Cancel</button>
           </>}>
             <span>
               <Show when={t().state === 'complete'} fallback={<>{t().state === 'canceled' ? 'Test canceled.' : `Test failed: ${t().error ?? 'unknown error'}`}</>}>
-                <For each={t().results}>{(r, i) => <>{i() ? ' · ' : ''}<b>{settingName(r.setting)}</b> matched on {r.matched} of {r.graded}{weighted(r)}{untested(r)}</>}</For>
+                <Show when={t().tasks}>{tasks => <>Standalone tasks · {Object.values(tasks()).filter(c => c.status === 'ready').length} of {Object.keys(tasks()).length} eligible · </>}</Show>
+                <Show when={!t().tasks || t().grades.length} fallback="No tasks graded.">
+                <For each={t().results}>{(r, i) => <>{i() ? ' · ' : ''}<b>{settingName(r.setting)}</b> {t().mode === 'prompt' ? 'passed' : 'matched on'} {r.matched} of {r.graded}{weighted(r)}{!t().tasks && untested(r)}{r.errors ? ` · ${r.errors} ungraded` : ''}</>}</For>
+                </Show>
               </Show>
             </span>
             <span class="spacer" />
-            <Show when={differ() > 0}><button class="link" type="button" onClick={() => props.onMismatches(t())}>See the {differ()} that didn't match</button></Show>
+            <Show when={t().mode === 'prompt' && t().done > 0}><button class="btn" type="button" onClick={() => props.onResults(t())}>Compare replies</button></Show>
+            <Show when={differ() > 0}><button class="link" type="button" onClick={() => props.onResults(t())}>See the {differ()} that didn't match</button></Show>
             <button class="btn ghost" type="button" onClick={props.onTest}>Test again…</button>
           </Show>
         )}

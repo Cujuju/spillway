@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { describe, expect, it, vi } from 'vitest';
-import { claudeTranscriptTitle, codexIndexTitles, conversationNames, nativeConversationId, t3ThreadSessions } from './conversationNames';
+import { claudeTranscriptTitle, codexIndexTitles, conversationNames, nativeConversationId, readClaudeFiles, t3ThreadSessions } from './conversationNames';
 
 vi.mock('node:fs/promises', { spy: true });
 
@@ -75,6 +75,26 @@ describe('names', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it.skipIf(process.platform === 'win32')('follows linked projects and transcripts for titles only', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-linked-titles-'));
+  vi.stubEnv('CLAUDE_CONFIG_DIR', dir);
+  const projects = path.join(dir, 'projects');
+  const outside = path.join(dir, 'outside');
+  try {
+    await mkdir(path.join(projects, 'local'), { recursive: true });
+    await mkdir(outside);
+    const file = path.join(outside, 'one.jsonl');
+    await writeFile(file, '{"type":"custom-title","customTitle":"Mine"}');
+    await symlink(outside, path.join(projects, 'linked'), 'dir');
+    await symlink(file, path.join(projects, 'local', 'two.jsonl'));
+    expect([...(await readClaudeFiles('titles')).keys()].sort()).toEqual(['one.jsonl', 'two.jsonl']);
+    expect((await readClaudeFiles('evaluation')).size).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it('stats only the transcripts that exist, and finds a new one after the list refreshes', async () => {

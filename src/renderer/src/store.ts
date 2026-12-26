@@ -1,5 +1,5 @@
 import type { ActivityCompactionState, ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
-import { createComputed, createMemo, createRoot, createSignal, on, onCleanup } from 'solid-js';
+import { createComputed, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { unwrap } from 'solid-js/store';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
 import { maskEmails, maskSnapshot } from '@shared/privacy';
@@ -283,8 +283,6 @@ function resync(): void {
   void rereadLogs();
 }
 
-let stopActivityVersions: (() => void) | undefined;
-
 export async function initStore(): Promise<void> {
   setStoreStartup({ status: 'loading' });
   reloadActivity = undefined;
@@ -355,16 +353,7 @@ async function runStartup(): Promise<void> {
     visibilityDocument = document;
   }
 
-  // Activity reports remount with a fresh query. Other pages have no report to invalidate on every request.
-  stopActivityVersions?.();
-  stopActivityVersions = createRoot(dispose => {
-    createComputed(() => {
-      if (page() === 'dashboard' || page() === 'activity') {
-        onCleanup(api.onActivity(() => { setLiveActivityVersion((version) => version + 1); }, 'notify'));
-      }
-    });
-    return dispose;
-  });
+  api.onActivity(() => { setLiveActivityVersion((version) => version + 1); });
 
   tickEachMinute();
   setInterval(() => {

@@ -1,6 +1,5 @@
-import { createComputed, createEffect, on, onCleanup, onMount, Show } from 'solid-js';
-import { Dynamic } from 'solid-js/web';
-import { lazyRetry, preloadAtIdle } from './lib/lazyRetry';
+import { createComputed, createEffect, Match, on, onCleanup, Show, Switch } from 'solid-js';
+import { lazyRetry } from './lib/lazyRetry';
 import { persistedSignal } from './lib/persisted';
 import { PairingPrompt } from './components/PairingPrompt';
 import { Sidebar } from './components/Sidebar';
@@ -20,7 +19,6 @@ const Logs = lazyPage('logs', () => import('./pages/Logs').then((m) => ({ defaul
 const Providers = lazyPage('providers', () => import('./pages/Providers').then((m) => ({ default: m.Providers })));
 const Proxy = lazyPage('proxy', () => import('./pages/Proxy').then((m) => ({ default: m.Proxy })));
 const Settings = lazyPage('settings', () => import('./pages/Settings').then((m) => ({ default: m.Settings })));
-const routes = { dashboard: Dashboard, providers: Providers, activity: Activity, proxy: Proxy, logs: Logs, settings: Settings, help: Help };
 
 /** Scroll saves wait for the scrolling to settle, so a fling writes storage once. */
 const SCROLL_SAVE_DEBOUNCE_MS = 250;
@@ -30,7 +28,6 @@ const isScrollMap = (v: unknown): v is ScrollMap =>
 
 export function App() {
   createEffect(() => applyTheme(settings().general.theme));
-  onMount(() => preloadAtIdle(Object.values(routes)));
   // Each page keeps its own scroll position across page switches and restarts.
   const [scrolls, setScrolls] = persistedSignal<ScrollMap>('pageScroll', {}, isScrollMap);
   let main!: HTMLElement;
@@ -79,7 +76,7 @@ export function App() {
     <div class="shell">
       <TitleBar />
       <div class="shell-body">
-        <Sidebar preload={(target) => void routes[target].preload()} />
+        <Sidebar />
         <main class="page" ref={main} onScroll={onScroll}>
           {/* These pages give their spare height to one child (log view, board, quota chart) instead of leaving it blank. */}
           <div class="page-inner" classList={{ fill: page() === 'logs' || page() === 'activity' || page() === 'dashboard' }}>
@@ -91,7 +88,15 @@ export function App() {
                 </Notice>
               )}
             </Show>
-            <Dynamic component={routes[page()]} />
+            <Switch>
+              <Match when={page() === 'dashboard'}><Dashboard /></Match>
+              <Match when={page() === 'providers'}><Providers /></Match>
+              <Match when={page() === 'activity'}><Activity /></Match>
+              <Match when={page() === 'proxy'}><Proxy /></Match>
+              <Match when={page() === 'logs'}><Logs /></Match>
+              <Match when={page() === 'settings'}><Settings /></Match>
+              <Match when={page() === 'help'}><Help /></Match>
+            </Switch>
           </div>
         </main>
       </div>

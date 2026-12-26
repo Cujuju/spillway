@@ -39,12 +39,14 @@ export function queryRateLimitHealth(db: Db, rawScope: ActivityScope, nowMs = Da
   // Stored days can overlap across time zones. The exact UTC timestamp decides which window owns each request.
   for (const { day, e } of held) {
     if (e.source === 'client-log' || !inScope(scope, e)) continue;
+    const baselineStream = e.failed === false && e.stream === true;
+    if (!baselineStream && day < recentDays.from) continue;
     const at = timestampKey(e.at);
     if (at >= recentKey) {
       if (day >= recentDays.from && at <= nowKey) attempts.push(attempt(e));
       continue;
     }
-    if (day > baselineDays.to || at < baselineKey || e.failed !== false || e.stream !== true) continue;
+    if (!baselineStream || day > baselineDays.to || at < baselineKey) continue;
     const tokens = positive(e.outputTiming?.sampleTokens), ms = positive(e.outputTiming?.sampleMs), ttftMs = positive(e.ttftMs);
     const decoded = tokens !== null && ms !== null;
     if (!decoded && ttftMs === null) continue;

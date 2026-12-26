@@ -48,31 +48,17 @@ const settles = (pending: Accessor<boolean>) => new Promise<void>((resolve) => {
 /** Each view keeps its own scroll position in the page they share. */
 export function createViewScroll<V extends string>(view: Accessor<V>, scroller: () => Element | null | undefined): void {
   const tops = new Map<V, number>();
-  let outgoing: number | undefined;
   // Runs before the views swap, while the page still has the closing view's height.
   createComputed(on(view, (_next, previous) => {
-    outgoing = scroller()?.scrollTop;
-    if (previous !== undefined && outgoing !== undefined) tops.set(previous, outgoing);
+    const top = scroller()?.scrollTop;
+    if (previous !== undefined && top !== undefined) tops.set(previous, top);
     return view();
   }));
-  createEffect(on(view, (next) => {
-    const target = tops.get(next) ?? 0;
-    // Writing scrollTop forces layout of the newly revealed pane. At the top there is nothing to restore.
-    if (outgoing === 0 && target === 0) return;
-    const el = scroller();
-    if (el) el.scrollTop = target;
-  }, { defer: true }));
+  createEffect(on(view, (next) => { const el = scroller(); if (el) el.scrollTop = tops.get(next) ?? 0; }, { defer: true }));
 }
 
-/** Follow inputs while live, then hold the last value. A cached module can mount before the live selector propagates. */
-export function createHeld<T>(live: Accessor<boolean>, read: Accessor<T>): Accessor<T> {
-  const initial = Symbol();
-  const held = createMemo<T | typeof initial>((previous) => live() ? read() : previous, initial);
-  return () => {
-    const value = held();
-    return value === initial ? read() : value;
-  };
-}
+/** `read` while the view is live, else its last value. Empty until first live, which building the view makes it. */
+export const createHeld = <T,>(live: Accessor<boolean>, read: Accessor<T>): Accessor<T> => createMemo<T>((previous) => (live() ? read() : previous as T));
 
 /** Keeps views mounted, so opening one only reveals it. Closed ones are built and refreshed one at a time while the page is visible. */
 export function createViewPanes<V extends string>(view: Accessor<V>, sources: Record<V, PaneSource>): ViewPanes<V> {
@@ -86,19 +72,14 @@ export function createViewPanes<V extends string>(view: Accessor<V>, sources: Re
 
   const mounted = (v: V) => built().has(v);
   const build = (v: V) => setBuilt((all) => (all.has(v) ? all : new Set([...all, v])));
-  // A warming view stays live across the handoff, so its in-flight read and subscriptions survive.
-  const live = createSelector(
-    () => ({ warming: turn(), shown: view() === open() ? view() : null }),
-    (v: V, panes) => panes.warming === v || panes.shown === v,
-  );
+  // Selectors, so another view's turn never reloads the open one.
+  const hasTurn = createSelector(turn);
+  const isOpen = createSelector(() => (view() === open() ? view() : null));
+  const live = (v: V) => hasTurn(v) || isOpen(v);
   const state = (v: V): PaneState => (view() === v ? 'shown' : turn() === v ? 'warming' : 'parked');
 
   // Kept content paints first; only then does the view catch up with what changed while it was closed.
   createEffect(on(view, (next) => {
-    if (turn() === next) {
-      batch(() => { setOpen(() => next); setTurn(null); });
-      return;
-    }
     setTurn(null);
     if (untrack(() => mounted(next))) void painted().then(() => { if (!disposed && view() === next) setOpen(() => next); });
     else batch(() => { build(next); setOpen(() => next); });
@@ -148,22 +129,17 @@ export function createViewPanes<V extends string>(view: Accessor<V>, sources: Re
     }
   }
 
-  // Keep the first deadline across quick switches. run waits for whichever view is open at that point.
-  let scheduled: ReturnType<typeof setTimeout> | undefined;
   createEffect(() => {
     view();
     for (const v of order) sources[v].key();
-    scheduled ??= setTimeout(() => {
-      scheduled = undefined;
-      void run();
-    }, PANE_DELAY_MS);
+    const timer = setTimeout(() => void run(), PANE_DELAY_MS);
+    onCleanup(() => clearTimeout(timer));
   });
   const check = () => void run();
   const timer = setInterval(check, CHECK_MS);
   document.addEventListener('visibilitychange', check);
   onCleanup(() => {
     disposed = true;
-    clearTimeout(scheduled);
     clearInterval(timer);
     document.removeEventListener('visibilitychange', check);
   });

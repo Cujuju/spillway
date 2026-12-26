@@ -7,9 +7,9 @@ import { speedSamplesText } from './SpeedValue';
 import { inScope, type ActivityScope } from '@shared/activityScope';
 import type { CompareReport } from '@shared/activityCompare';
 import {
-  axisLabel, bucketTitle, bucketUnit, type BucketUnit, type Span,
+  axisLabel, bucketStarts, bucketTitle, bucketUnit, type BucketUnit, type Span,
 } from '../lib/activityRange';
-import { byAccount, byClient, byModel, byModelEffort, seriesByUnit, summarize } from '../lib/activityStats';
+import { byAccount, byClient, byModel, byModelEffort, series, summarize } from '../lib/activityStats';
 import { compactNumber, tokPerSec, usd } from '../lib/format';
 import type { ActivityBucket } from '@shared/types';
 import { now, settings } from '../store';
@@ -29,9 +29,8 @@ export function ActivityOverview(props: {
   const rows = createMemo(() => props.buckets.filter(r => inScope(props.scope, r)));
   const scoped = createMemo(() => rows().filter((r) => r.start >= span().from && r.start <= span().to));
   const total = createMemo(() => summarize(scoped()));
-  const seriesFor = createMemo(() => seriesByUnit(scoped(), span()));
   const createTrendSeries = (u: () => BucketUnit): TrendSeries => {
-    const points = createMemo(() => seriesFor()(u()));
+    const points = createMemo(() => series(scoped(), bucketStarts(span(), u()), span().to));
     const pointTitle = (i: number) => bucketTitle(points()[i]!.start, points()[i]!.end, u());
     return {
       points,

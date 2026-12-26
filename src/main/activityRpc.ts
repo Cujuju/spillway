@@ -1,5 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { createQuotaSender } from './quotaSamples';
 import { PRIORITY_ACTIVITY_METHODS, type ActivityMethods as BaseMethods, type AppendBatchResult, type EvalMethods, type HistoryMethods, type Reply, type Request, type WorkerMessage } from './activityProtocol';
 type ActivityMethods = BaseMethods & EvalMethods & HistoryMethods;
 /** One second avoids a hot crash loop while keeping queued proxy events close to real time. */
@@ -15,18 +14,11 @@ interface InFlight { request: Request; items: Pending[] }
 /** Keeps unacknowledged requests in order across crashes; database mutations must be replay-safe. */
 export class ActivityRpc extends EventEmitter {
   private port: RpcPort | null = null;
-  private encode = createQuotaSender();
   private pending: Pending[] = [];
   private nextId = 0;
   private inFlight: InFlight | null = null;
   droppedEvents = 0;
   get unacknowledgedEvents(): number { return this.pending.filter((p) => p.request.method === 'append').length; }
-  /** A WAL read can bypass a long turn report without overtaking an earlier configuration or data change. */
-  get computingTurnsOnly(): boolean {
-    const method = this.inFlight?.request.method;
-    return (method === 'compare' || method === 'thinking') && this.pending.every(({ request }) =>
-      request.method === 'compare' || request.method === 'thinking' || request.method === 'clickhouseStatus');
-  }
   private retry: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private closing = false;
@@ -36,7 +28,6 @@ export class ActivityRpc extends EventEmitter {
     if (this.closed || this.port) return;
     try {
       const port = this.factory();
-      this.encode = createQuotaSender();
       this.port = port;
       port.on('message', (message: WorkerMessage) => {
         if (this.port !== port) return;
@@ -129,7 +120,7 @@ export class ActivityRpc extends EventEmitter {
       ? { id: head.request.id, method: 'appendBatch', args: [items.map((item) => (item.request as Extract<Request, { method: 'append' }>).args[0])] }
       : head.request;
     this.inFlight = { request, items };
-    try { this.port.postMessage(this.encode(request)); }
+    try { this.port.postMessage(request); }
     catch (e) { this.port.emit('error', e); }
   }
   /** Discards unacknowledged calls and prevents late worker messages from restarting retries. */

@@ -50,7 +50,7 @@ it('caches PNGs by all draw inputs and reuses the canvas for each size', () => {
     measureText: () => ({ width: 8, actualBoundingBoxAscent: 6, actualBoundingBoxDescent: 0 }),
   });
   const contexts = [ctx(), ctx()];
-  const canvases = contexts.map((context) => ({ getContext: vi.fn(() => context), toDataURL: vi.fn(() => 'data:image/png;base64,mock') }));
+  const canvases = contexts.map((context) => ({ getContext: () => context, toDataURL: vi.fn(() => 'data:image/png;base64,mock') }));
   const createElement = vi.fn().mockReturnValueOnce(canvases[0]).mockReturnValueOnce(canvases[1]);
   vi.stubGlobal('document', { createElement });
 
@@ -68,7 +68,6 @@ it('caches PNGs by all draw inputs and reuses the canvas for each size', () => {
   drawTrayIcon(TRAY_PX_1X, '50', { ...paint, darkTaskbar: false });
 
   expect(createElement).toHaveBeenCalledTimes(2);
-  for (const canvas of canvases) expect(canvas.getContext).toHaveBeenCalledExactlyOnceWith('2d', { willReadFrequently: true });
   expect(contexts[0]!.fillText).toHaveBeenCalledTimes(6);
   expect(contexts[0]!.clearRect.mock.calls).toEqual(Array.from({ length: 6 }, () => [0, 0, TRAY_PX_1X, TRAY_PX_1X]));
   expect(canvases[0]!.toDataURL).toHaveBeenCalledTimes(6);

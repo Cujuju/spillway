@@ -6,7 +6,7 @@ import ChevronUp from 'lucide-solid/icons/chevron-up';
 import Copy from 'lucide-solid/icons/copy';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { Flyout } from '@cujuju/solidjs-select-flyout';
-import { createSignal, createUniqueId, For, onCleanup, Show, type Component, type JSX } from 'solid-js';
+import { createSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js';
 import { resetParts } from '@shared/resetTime';
 import { providerLabel } from '@shared/trayValues';
 import { minuteToTime, timeToMinute } from '@shared/windowStartSettings';
@@ -14,17 +14,6 @@ import { isBoolean, persistedSignal } from '../lib/persisted';
 import { providerLogo, providerLogoUrl, providerVar } from '../lib/providers';
 
 export { Dialog } from './Dialog';
-
-/** Only for fixed-size decorative icons. Cache the detached SVG, never a mounted node or its handlers. */
-export function fixedIcon(Icon: Component<{ size: number }>, size: number) {
-  let template: Node | undefined;
-  const build = () => {
-    const icon = <Icon size={size} aria-hidden="true" />;
-    if (icon instanceof SVGSVGElement) template = icon.cloneNode(true);
-    return icon;
-  };
-  return () => template ? template.cloneNode(true) as SVGSVGElement : build();
-}
 
 /** StockApp-style On/Off toggle. */
 export function Toggle(props: { value: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {
@@ -70,9 +59,9 @@ export function Seg<T extends string | number>(props: { label?: string; compact?
                 {o.label}
               </button>
             );
-            return <>{o.tipRows
-              ? <HoverTip title={o.label} rows={o.tipRows} layout="contents">{button()}</HoverTip>
-              : button()}</>;
+            return <Show when={o.tipRows} fallback={button()}>{(rows) => (
+              <HoverTip title={o.label} rows={rows()} layout="contents">{button()}</HoverTip>
+            )}</Show>;
           }}
         </For>
       </div>
@@ -106,7 +95,9 @@ export function SettingRow(props: { label: string; help?: string; nested?: boole
     <div class="list-row" classList={{ nested: props.nested, stacked: props.stacked }}>
       <div class="list-row-text">
         <div class="list-row-label">{props.label}</div>
-        {props.help && <div class="list-row-help">{props.help}</div>}
+        <Show when={props.help}>
+          <div class="list-row-help">{props.help}</div>
+        </Show>
       </div>
       <div class="list-row-actions">{props.children}</div>
     </div>
@@ -156,7 +147,9 @@ export function NumberField(props: {
         onBlur={(e) => commit(e.currentTarget)}
         onKeyDown={(e) => e.key === 'Enter' && commit(e.currentTarget)}
       />
-      {props.unit && <span class="number-field-unit">{props.unit}</span>}
+      <Show when={props.unit}>
+        <span class="number-field-unit">{props.unit}</span>
+      </Show>
     </label>
   );
 }
@@ -227,8 +220,6 @@ export function ResetTime(props: { at: string | number; now: number }) {
 
 /** Chevron size beside a text button label. */
 const CHEVRON_PX = 14;
-const ClosedChevron = fixedIcon(ChevronDown, CHEVRON_PX);
-const OpenChevron = fixedIcon(ChevronUp, CHEVRON_PX);
 
 /** A list row whose details open in an inset panel beneath it. */
 export function ExpandRow(props: { stateKey: string; label: string; help: string; action: string; children: JSX.Element }) {
@@ -244,8 +235,8 @@ export function ExpandRow(props: { stateKey: string; label: string; help: string
       <div class="list-row-actions">
         <button type="button" class="btn ghost" aria-expanded={open()} onClick={() => setOpen(!open())}>
           {props.action}
-            <Show when={open()} fallback={<ClosedChevron />}>
-              <OpenChevron />
+          <Show when={open()} fallback={<ChevronDown size={CHEVRON_PX} />}>
+            <ChevronUp size={CHEVRON_PX} />
           </Show>
         </button>
       </div>
@@ -259,8 +250,6 @@ export function ExpandRow(props: { stateKey: string; label: string; help: string
 /** Long enough to notice, short enough that a second copy shows a fresh confirmation. */
 const COPIED_SHOWN_MS = 1500;
 const COPY_ICON_PX = 14;
-const CopyIcon = fixedIcon(Copy, COPY_ICON_PX);
-const CopiedIcon = fixedIcon(Check, COPY_ICON_PX);
 
 /** Copies a value and remembers it for a moment, so the control that copied it can confirm. */
 export function createCopier() {
@@ -294,8 +283,8 @@ export function CopyButton(props: { value: string; what: string; label?: string;
       disabled={props.disabled}
       onClick={() => void copier.copy(props.value)}
     >
-      <Show when={copied()} fallback={<CopyIcon />}>
-        <CopiedIcon />
+      <Show when={copied()} fallback={<Copy size={COPY_ICON_PX} />}>
+        <Check size={COPY_ICON_PX} />
       </Show>
       <Show when={!props.chip}>{copied() ? 'Copied' : (props.label ?? 'Copy')}</Show>
     </button>

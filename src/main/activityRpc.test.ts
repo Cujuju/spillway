@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ActivityRpc, ACTIVITY_QUEUE_CAP, ACTIVITY_RESTART_BACKOFF_MS, APPEND_BATCH_EVENTS, type RpcPort } from './activityRpc';
 import type { Request } from './activityProtocol';
-import { createQuotaReceiver, quotaSnapshot } from './quotaSamples';
 class Port extends EventEmitter implements RpcPort {
   sent: Request[] = [];
   postMessage(request: Request): void { this.sent.push(request); }
@@ -15,41 +14,6 @@ class Port extends EventEmitter implements RpcPort {
 }
 const label = (r: Request) => r.method === 'appendBatch' ? r.args[0].map((e) => e.requestId) : r.method;
 afterEach(() => vi.useRealTimers());
-it('shares immutable quota history per port and replays a complete snapshot on restart', async () => {
-  vi.useFakeTimers();
-  const ports: Port[] = [];
-  const rpc = new ActivityRpc(() => { const port = new Port(); ports.push(port); return port; });
-  rpc.start();
-  const port = ports[0]!;
-  const receive = createQuotaReceiver();
-  const quota = { samples: quotaSnapshot([{ at: '2026-01-01', used: {} }]), credentials: [] };
-  const first = rpc.call('planWindows', quota);
-  const sent = structuredClone(port.sent[0]!);
-  expect(sent.quotaSamples).toBe('replace');
-  receive(sent);
-  port.reply([]);
-  await first;
-  const second = rpc.call('compare', {} as never, { ...quota });
-  const wire = structuredClone(port.sent[1]!);
-  expect(wire.quotaSamples).toBe('reuse');
-  expect(wire.args[1]).toEqual({ credentials: [], samples: [] });
-  expect(() => createQuotaReceiver()(wire)).toThrow('Missing quota history');
-  receive(wire);
-  expect(wire.args[1]).toEqual(quota);
-  port.emit('error', new Error('crash'));
-  await vi.advanceTimersByTimeAsync(ACTIVITY_RESTART_BACKOFF_MS);
-  const next = ports[1]!;
-  expect(next.sent[0]!.quotaSamples).toBe('replace');
-  expect(next.sent[0]!.args[1]).toEqual(quota);
-  next.reply(null);
-  await second;
-  const changed = rpc.call('planWindows', { ...quota, samples: quotaSnapshot([]) });
-  expect(next.sent[1]!.quotaSamples).toBe('replace');
-  next.reply([]);
-  await changed;
-  rpc.cancel();
-});
-
 it('serializes requests and propagates errors without blocking later calls', async () => {
   const port = new Port();
   const rpc = new ActivityRpc(() => port);

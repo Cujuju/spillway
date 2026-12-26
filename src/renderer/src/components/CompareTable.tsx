@@ -5,10 +5,10 @@ import type { PlanReach, QuotaWindowEstimate } from '@shared/quotaValue';
 import Check from 'lucide-solid/icons/check';
 import { comboRow, modelName } from '../lib/comboSelection';
 import { coverageStart, daysFraction, daysOf, money, multiple, points, share, spanText } from '../lib/compareFormat';
-import { compactNumber, exactCount, pct, usd } from '../lib/format';
+import { compactNumber, pct, usd } from '../lib/format';
 import { costText } from './activityFormat';
 import { ProviderGlyph } from './ui';
-import { numberFormat } from '@shared/timeFormat';
+import { appLocale } from '@shared/timeFormat';
 
 const PER_MILLION = 1_000_000;
 const PERCENT = 100;
@@ -36,7 +36,7 @@ interface Row {
 
 /** A combination with no figures (pinned, but absent from this range) shows a dash. */
 const dash = '—';
-const rate = (n: number) => `$${numberFormat({ maximumFractionDigits: 2 }).format(n)}`;
+const rate = (n: number) => `$${n.toLocaleString(appLocale(), { maximumFractionDigits: 2 })}`;
 const perTask = (c: CompareRow, f: (t: NonNullable<CompareRow['tasks']>) => number) => (c.tasks ? f(c.tasks) : null);
 const perTurn = (c: CompareRow, f: (t: NonNullable<CompareRow['turns']>) => number | null) => (c.turns ? f(c.turns) : null);
 const shown = (v: number | null, f: (v: number) => string) => (v === null ? dash : f(v));
@@ -55,7 +55,7 @@ function wholeRows(r: CompareReport): Row[] {
     { label: 'Price per MTok', hint: 'List price per million tokens: input / output', text: (c) => { const p = currentRates(c.model); return p ? `${rate(p.input)} / ${rate(p.output)}` : dash; } },
     { label: 'Cache price', hint: 'List price per million tokens: cache read / 5-minute write', text: (c) => { const p = currentRates(c.model); return p ? `${usd(p.cacheRead)} / ${usd(p.cacheWrite)}` : dash; } },
     { label: 'API cost', value: (c) => c.whole.costUsd, text: (c) => usd(c.whole.costUsd), kind: 'multiple' },
-    { label: 'Requests', value: (c) => c.whole.requests, text: (c) => exactCount(c.whole.requests), kind: 'multiple' },
+    { label: 'Requests', value: (c) => c.whole.requests, text: (c) => c.whole.requests.toLocaleString(appLocale()), kind: 'multiple' },
     { label: 'Cost per request', hint: 'Mean API cost per request', value: (c) => (c.whole.requests ? c.whole.costUsd / c.whole.requests : null), text: (c) => shown(c.whole.requests ? c.whole.costUsd / c.whole.requests : null, (v) => usd(v, REQUEST_COST_DIGITS)), kind: 'multiple' },
     { label: 'Cost per MTok', hint: 'API cost per million tokens, all token types', value: (c) => (tokens(c) ? (c.whole.costUsd / tokens(c)) * PER_MILLION : null), text: (c) => shown(tokens(c) ? (c.whole.costUsd / tokens(c)) * PER_MILLION : null, (v) => usd(v)), kind: 'multiple' },
     { label: 'Cache hit', hint: 'Share of input tokens read from cache', value: (c) => share(c.whole.cachedTokens, c.whole.promptTokens), text: (c) => percent(share(c.whole.cachedTokens, c.whole.promptTokens)), kind: 'points' },
@@ -66,9 +66,9 @@ function wholeRows(r: CompareReport): Row[] {
 }
 
 function taskRows(): Row[] {
-  const median = (n: number) => numberFormat({ maximumFractionDigits: MEDIAN_DIGITS }).format(n);
+  const median = (n: number) => n.toLocaleString(appLocale(), { maximumFractionDigits: MEDIAN_DIGITS });
   return [
-    { label: 'Tasks', hint: 'Tasks, counted by root session', value: (c) => c.tasks?.tasks ?? null, text: (c) => exactCount(c.tasks?.tasks ?? 0), kind: 'multiple' },
+    { label: 'Tasks', hint: 'Tasks, counted by root session', value: (c) => c.tasks?.tasks ?? null, text: (c) => (c.tasks?.tasks ?? 0).toLocaleString(appLocale()), kind: 'multiple' },
     { label: 'Cost per task', stat: 'median', value: (c) => perTask(c, (t) => t.medianCostUsd), text: (c) => <b>{shown(perTask(c, (t) => t.medianCostUsd), (v) => usd(v))}</b>, kind: 'multiple' },
     { label: '', stat: 'mean', value: (c) => perTask(c, (t) => t.meanCostUsd), text: (c) => shown(perTask(c, (t) => t.meanCostUsd), (v) => usd(v)), kind: 'multiple' },
     { label: '', stat: 'p90', hint: '90th percentile cost per task', value: (c) => perTask(c, (t) => t.p90CostUsd), text: (c) => shown(perTask(c, (t) => t.p90CostUsd), (v) => usd(v)), kind: 'multiple' },
@@ -83,9 +83,9 @@ function taskRows(): Row[] {
 }
 
 function turnRows(): Row[] {
-  const stepNum = (n: number) => numberFormat({ maximumFractionDigits: MEDIAN_DIGITS }).format(n);
+  const stepNum = (n: number) => n.toLocaleString(appLocale(), { maximumFractionDigits: MEDIAN_DIGITS });
   return [
-    { label: 'Turns', hint: 'Turns, one per user prompt', value: (c) => c.turns?.turns ?? null, text: (c) => exactCount(c.turns?.turns ?? 0), kind: 'multiple' },
+    { label: 'Turns', hint: 'Turns, one per user prompt', value: (c) => c.turns?.turns ?? null, text: (c) => (c.turns?.turns ?? 0).toLocaleString(appLocale()), kind: 'multiple' },
     { label: 'Steps per turn', stat: 'mean', value: (c) => perTurn(c, (t) => t.meanSteps), text: (c) => <b>{shown(perTurn(c, (t) => t.meanSteps), stepNum)}</b>, kind: 'multiple' },
     { label: '', stat: 'median', value: (c) => perTurn(c, (t) => t.medianSteps), text: (c) => shown(perTurn(c, (t) => t.medianSteps), stepNum), kind: 'multiple' },
     { label: 'Thinking steps', stat: 'mean', hint: 'Thinking steps per turn', value: (c) => perTurn(c, (t) => t.meanThinkingSteps), text: (c) => <b>{shown(perTurn(c, (t) => t.meanThinkingSteps), stepNum)}</b>, kind: 'multiple' },
@@ -118,7 +118,7 @@ const tasksPerWeek = (c: CompareRow): number | null =>
     : null;
 
 const quotaPctText = (v: number) => pct(v, v < SMALL_QUOTA_PCT_THRESHOLD ? SMALL_QUOTA_PCT_DIGITS : SHARE_DIGITS);
-const tasksCountText = (v: number) => numberFormat({ maximumFractionDigits: v >= WHOLE_TASKS_FROM ? 0 : MEDIAN_DIGITS }).format(v);
+const tasksCountText = (v: number) => v.toLocaleString(appLocale(), { maximumFractionDigits: v >= WHOLE_TASKS_FROM ? 0 : MEDIAN_DIGITS });
 
 function planReachRows(): Row[] {
   return [
@@ -243,9 +243,10 @@ export function CompareTable(props: { report: CompareReport; shown: string[]; ba
       </tbody>
       <Show when={unknown().requests > 0}>
         <tfoot><tr><td colSpan={span()}>
-          Not in any column: {exactCount(unknown().requests)} requests with no recorded effort, {costText(unknown())} ({unknown().models.map((m) => `${modelName(m.model)}: ${exactCount(m.requests)} requests, ${costText(m)}`).join(' · ')}).
+          Not in any column: {unknown().requests.toLocaleString(appLocale())} requests with no recorded effort, {costText(unknown())} ({unknown().models.map((m) => `${modelName(m.model)}: ${m.requests.toLocaleString(appLocale())} requests, ${costText(m)}`).join(' · ')}).
         </td></tr></tfoot>
       </Show>
     </table>
   );
 }
+

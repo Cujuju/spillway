@@ -122,19 +122,10 @@ export function drawTrayIcon(size: number, text: string, p: TrayIconPaint): stri
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
-    // Every draw ends in a PNG readback. Avoid synchronizing with the GPU for these tiny surfaces.
-    drawing = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true })! };
+    drawing = { canvas, ctx: canvas.getContext('2d')! };
     canvases.set(size, drawing);
   }
   const { canvas, ctx } = drawing;
-  paintTrayIcon(ctx, size, text, p);
-  const png = canvas.toDataURL('image/png');
-  if (pngCache.size >= MAX_TRAY_PNG_CACHE) pngCache.delete(pngCache.keys().next().value!);
-  pngCache.set(key, png);
-  return png;
-}
-
-function paintTrayIcon(ctx: CanvasRenderingContext2D, size: number, text: string, p: TrayIconPaint): void {
   ctx.clearRect(0, 0, size, size);
   ctx.save();
 
@@ -169,4 +160,8 @@ function paintTrayIcon(ctx: CanvasRenderingContext2D, size: number, text: string
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(text, size / 2, size / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
   ctx.restore();
+  const png = canvas.toDataURL('image/png');
+  if (pngCache.size >= MAX_TRAY_PNG_CACHE) pngCache.delete(pngCache.keys().next().value!);
+  pngCache.set(key, png);
+  return png;
 }

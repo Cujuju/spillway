@@ -2,28 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MONTH_FROM_WEEK, WEEK_MS } from '@shared/quotaValue';
 import { estimateQuotaWindows, planReachForCombo, type QuotaCredentialContext } from './quotaValue';
 import { db, BASE, MIN, HOUR, DAY_MIN, insertReq, sample, agCred, claudeCred } from './quotaValue.fixture';
-import { quotaSnapshot } from './quotaSamples';
 
 describe('estimateQuotaWindows', () => {
-  it('refreshes snapshot estimates on credential, spend, sample and basis changes', () => {
-    const reading = (minutes: number, used: number) => sample(minutes, { [agCred.id]: { 'ag_summary:gemini-5h': used } });
-    const samples = quotaSnapshot([reading(0, 10), reading(60, 20)]);
-    const quota = { credentials: [agCred], samples };
-    insertReq(10, { costUsd: 8 });
-    const first = estimateQuotaWindows(db, quota);
-    expect(first[0]!.estimate.observedUsd).toBe(8);
-    first.length = 0;
-    expect(estimateQuotaWindows(db, quota)[0]!.estimate.observedUsd).toBe(8);
-    const credentials = [{ ...agCred, planLabel: 'changed' }];
-    expect(estimateQuotaWindows(db, { samples, credentials })[0]!.planLabel).toBe('changed');
-    insertReq(20, { costUsd: 4 });
-    expect(estimateQuotaWindows(db, { samples, credentials })[0]!.estimate.observedUsd).toBe(12);
-    const updated = quotaSnapshot([reading(0, 10), reading(60, 30)]);
-    expect(estimateQuotaWindows(db, { samples: updated, credentials })[0]!.estimate.observedPercent).toBe(20);
-    const plans = { remote: new Map() };
-    expect(estimateQuotaWindows(db, quota, plans)).toEqual(estimateQuotaWindows(db, { ...quota, samples: [...samples] }, plans));
-  });
-
   it('computes $/100%, median, IQR and excludes early provider resets', () => {
     const r5A = BASE + 5 * HOUR;
     const rwA = BASE + 7 * 24 * HOUR;

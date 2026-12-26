@@ -8,7 +8,7 @@ import type { ActivityBucketDelta, ActivityBucketSnapshot, Credential, LogLine, 
 // IPC clones the request before main normalizes it.
 const api = {
   setSettings: async (s: AppSettings) => normalizeSettings(structuredClone(s)),
-  activityBucketSnapshot: vi.fn<(days: number | null, includeHeld?: boolean, includeForecast?: boolean) => Promise<ActivityBucketSnapshot>>().mockResolvedValue({ held: [], forecast: [], watermark: 0 }),
+  activityBucketSnapshot: vi.fn<(days: number | null, includeHeld?: boolean) => Promise<ActivityBucketSnapshot>>().mockResolvedValue({ held: [], forecast: [], watermark: 0 }),
   activityPlanWindows: vi.fn<() => Promise<QuotaWindowSummary[]>>().mockResolvedValue([]),
 };
 const stubWindow = () => vi.stubGlobal('window', { api, matchMedia: () => ({ matches: true, addEventListener: () => {} }) });
@@ -27,10 +27,6 @@ const snap = (...credentials: Credential[]): UsageSnapshot => ({ fetchedAt: '', 
 function mockActivityEvents() {
   let live = () => {};
   let delta = (_value: ActivityBucketDelta) => {};
-  const onActivityBuckets = vi.fn((cb: (value: ActivityBucketDelta) => void, _delivery?: 'notify') => {
-    delta = cb;
-    return vi.fn(() => { delta = () => {}; });
-  });
   let reset = () => {};
   let price = (_state: PriceCatalogState) => {};
   const logListeners = new Set<(line: LogLine) => void>();
@@ -58,13 +54,13 @@ function mockActivityEvents() {
       return () => logListeners.delete(listener);
     },
     onMaximized: subscribe, onTaskbarDark: subscribe, onSettings: subscribe, onResync: subscribe,
-    onActivity: (cb: () => void) => { live = cb; return () => { if (live === cb) live = () => {}; }; },
-    onActivityBuckets,
+    onActivity: (cb: () => void) => { live = cb; return () => {}; },
+    onActivityBuckets: (cb: (value: ActivityBucketDelta) => void) => { delta = cb; return () => {}; },
     onActivityReset: (cb: () => void) => { reset = cb; return () => {}; },
     onPriceCatalog: (cb: (state: PriceCatalogState) => void) => { price = cb; return () => {}; },
   });
   const show = (visible: boolean) => { doc.hidden = !visible; doc.dispatchEvent(new Event('visibilitychange')); };
-  return { doc, onActivityBuckets, live: () => live(), delta: (value: ActivityBucketDelta) => delta(value), reset: () => reset(), price: () => price(catalog), show, log: (line: LogLine) => logListeners.forEach((cb) => cb(line)) };
+  return { doc, live: () => live(), delta: (value: ActivityBucketDelta) => delta(value), reset: () => reset(), price: () => price(catalog), show, log: (line: LogLine) => logListeners.forEach((cb) => cb(line)) };
 }
 
 export { api, cred, mockActivityEvents, snap, store, stubWindow };

@@ -51,7 +51,6 @@ import { rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { toStored, type RequestRow } from './activityRequestRow';
 import { proxyCoverage, requestDay, requestDays, requestDaySummaries, requestPage } from './activityRequestReads';
 import { ActivityRequestWriter } from './activityRequestWriter';
-import type { PlanSpend } from '@shared/planValue';
 import { ActivityTotalsCache } from './activityTotalsCache';
 import { requestVacuum } from './freelistVacuum';
 import { PRUNING_BEFORE_KEY } from './requestPrune';
@@ -276,14 +275,6 @@ export class ActivityLog {
   waste(q: WasteQuery) { return this.db.transaction(() => wasteActivity(this.db, q, Date.now(), this.requests))(); }
 
   totalsList(): ActivityDayTotal[] { return this.totalsCache.totalsList(); }
-  /** Preserve the daily totals' addition order and all dates for month rollover. */
-  planSpend(): PlanSpend[] {
-    const spend: PlanSpend[] = [];
-    for (const { day, authIndex, costUsd } of this.totalsList()) {
-      if (authIndex !== null) spend.push({ day, authIndex, costUsd });
-    }
-    return spend;
-  }
 
   /** First local day held by each Activity store. Runs on the writer worker so live `setRetention` updates apply immediately. */
   activityOlderBoundaries() {
@@ -295,7 +286,7 @@ export class ActivityLog {
   buckets(days: number | null): ActivityBucket[] { return this.totalsCache.buckets(days); }
 
   /** Both ranges use one clock and share bucket objects from the same totals. */
-  bucketSnapshot(...args: Parameters<ActivityTotalsCache['bucketSnapshot']>): ActivityBucketSnapshot { return this.totalsCache.bucketSnapshot(...args); }
+  bucketSnapshot(days: number | null, includeHeld = true): ActivityBucketSnapshot { return this.totalsCache.bucketSnapshot(days, includeHeld); }
 
   /** Hides requests outside the retention setting now; resolves once bounded steps delete them. Their totals stay. */
   prune(): Promise<void> { return this.writer.prune(); }

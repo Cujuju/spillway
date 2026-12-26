@@ -31,7 +31,7 @@ import type { ActivityScope } from './activityScope';
 import type { OlderBuckets, OlderRead } from './activityOlder';
 import type { ThinkingQuery, ThinkingReport } from './thinking';
 import type { CompareQuery, CompareReport } from './activityCompare';
-import type { PlanMeasurements, PlanMeasurementsMode, PlanSpend } from './planValue';
+import type { PlanMeasurements, PlanMeasurementsMode } from './planValue';
 import type { QuotaWindowSummary } from './quotaValue';
 import type { WasteQuery, WasteReport } from './activityWaste';
 import type { BuildInfo } from './buildInfo';
@@ -213,8 +213,6 @@ export interface DesktopApi {
   /** Each local day with stored requests from `accounts`, newest first. */
   activityDaySummaries(scope: ActivityScope): Promise<ActivityDaySummary[]>;
   activityTotals(): Promise<ActivityDayTotal[]>;
-  /** Older linked instances ignore the projection and return full daily rows. */
-  activityTotals(projection?: 'planSpend'): Promise<PlanSpend[]>;
   activityThinking(query: ThinkingQuery): Promise<ThinkingReport | null>;
   /** Combination cards and Compare table (Overview); null for a malformed query. */
   activityCompare(query: CompareQuery): Promise<CompareReport | null>;
@@ -230,7 +228,7 @@ export interface DesktopApi {
   archiveMigrationState(): Promise<ArchiveMigrationState>;
   activityCoverage(): Promise<ProxyCoverage>;
   /** Activity and fixed forecast ranges from the same totals and local-day boundary; null holds all activity. */
-  activityBucketSnapshot(days: number | null, includeHeld?: boolean, includeForecast?: boolean): Promise<ActivityBucketSnapshot>;
+  activityBucketSnapshot(days: number | null, includeHeld?: boolean): Promise<ActivityBucketSnapshot>;
   /** Deletes recent, stored and total activity. */
   clearActivity(): Promise<void>;
   /** Titles the clients gave these conversations (proxy session IDs); IDs without one are left out. */
@@ -310,10 +308,7 @@ export interface DesktopApi {
   /** The event stream reopened after a drop, so events may have been missed. */
   onResync(cb: () => void): () => void;
   onPriceCatalog(cb: (state: PriceCatalogState) => void): () => void;
-  /** Notification listeners skip copying the payload across Electron's context bridge. */
-  onActivity(cb: () => void, delivery: 'notify'): () => void;
   onActivity(cb: (e: StoredActivityEvent) => void): () => void;
-  onActivityBuckets(cb: () => void, delivery: 'notify'): () => void;
   onActivityBuckets(cb: (delta: ActivityBucketDelta) => void): () => void;
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
   onTaskbarDark(cb: (dark: boolean) => void): () => void;

@@ -15,13 +15,7 @@ vi.stubGlobal('window', {
 });
 
 const { createDaySummaries } = await import('./daySummaries');
-const { mergeRefreshedRows, reconcileRows, refreshedShownCount, viewportRows } = await import('./requestRows');
-
-it('budgets a full viewport of dense rows and always makes progress', () => {
-  expect(viewportRows(0)).toBe(1);
-  expect(viewportRows(1080)).toBe(47);
-  expect(viewportRows(2160)).toBe(94);
-});
+const { mergeRefreshedRows, reconcileRows, refreshedShownCount } = await import('./requestRows');
 
 const row = (id: number, patch: Partial<StoredActivityEvent> = {}): StoredActivityEvent => ({
   id, at: '2026-11-23T12:00:00Z', requestId: `r-${id}`, selectionId: null, upstreamId: null,

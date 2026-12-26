@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyCounts } from '@shared/activityCounts';
 import type { ActivityBucket } from '@shared/types';
 import { bucketStarts, rangeSpan, type BucketUnit } from './activityRange';
-import { byAccount, byModel, byModelEffort, series, seriesByUnit, summarize, timingMean } from './activityStats';
+import { byAccount, byModel, byModelEffort, series, summarize, timingMean } from './activityStats';
 
 // Local-clock times so bucket edges don't depend on the test machine's zone.
 const NOW = new Date(2026, 9, 26, 14, 30).getTime();
@@ -12,15 +12,6 @@ const row = (start: number, patch: Partial<ActivityBucket> = {}): ActivityBucket
 });
 
 describe('series / summarize', () => {
-  it('shares a resolution within a snapshot and regroups fresh buckets', () => {
-    const span = { from: at(0, 10), to: NOW };
-    const points = seriesByUnit([row(NOW)], span);
-    expect(points('day')).toBe(points('day'));
-    expect(points('hour')).toHaveLength(5);
-    expect(points('day')[0]!.summary.requests).toBe(1);
-    expect(seriesByUnit([], span)('day')[0]!.summary.requests).toBe(0);
-  });
-
   // series() bins by start regardless of unit; week and month exercise the irregular rollovers.
   it.each<BucketUnit>(['day', 'week', 'month'])('matches every %s boundary, including week and month rollovers', (unit) => {
     const end = new Date(2027, 1, 2, 14).getTime();

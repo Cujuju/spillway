@@ -1,4 +1,4 @@
-import { createComputed, createEffect, createRoot, createSignal, untrack } from 'solid-js';
+import { createEffect, createRoot, createSignal } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Figure } from './viewFigures';
 
@@ -53,35 +53,6 @@ it('builds closed views one at a time after the open one, and marks a figure fro
   t.dispose();
 });
 
-it('keeps the initial deadline across switches but waits for the new foreground report', async () => {
-  const t = setup();
-  await settle(PANE_DELAY_MS / 2);
-  t.setView('waste');
-  await settle(PANE_DELAY_MS / 2);
-  expect(t.panes.mounted('evals')).toBe(false);
-  t.setPending(false);
-  await settle(0);
-  expect(t.panes.state('evals')).toBe('warming');
-  t.dispose();
-});
-
-it('keeps a warming report subscribed when it becomes the open view', async () => {
-  const t = setup();
-  const loads = vi.fn();
-  const stop = createRoot(dispose => {
-    createEffect(() => { if (t.panes.live('waste')) loads(); });
-    return dispose;
-  });
-  await settle(PANE_DELAY_MS);
-  expect(loads).toHaveBeenCalledTimes(1);
-  t.setView('waste');
-  expect(t.panes.live('waste')).toBe(true);
-  await settle(FRAME_MS + 1);
-  expect(loads).toHaveBeenCalledTimes(1);
-  stop();
-  t.dispose();
-});
-
 it('shows a kept view at once and lets it catch up only after that paint', async () => {
   const t = setup();
   t.setPending(false);
@@ -99,21 +70,6 @@ it('loads a view opened before it was built without waiting', () => {
   const t = setup();
   t.setView('waste');
   expect([t.panes.mounted('waste'), t.panes.live('waste'), t.seen()]).toEqual([true, true, 'a']);
-  t.dispose();
-});
-
-it.each(['click', 'background'])('supplies held inputs during a synchronous first mount by %s', async (path) => {
-  const t = setup();
-  const mount = vi.fn();
-  const dispose = createRoot((end) => {
-    createComputed(() => { if (t.panes.mounted('waste')) mount(untrack(t.seen)); });
-    return end;
-  });
-  t.setKey('latest');
-  if (path === 'click') t.setView('waste');
-  else await settle(PANE_DELAY_MS);
-  expect(mount).toHaveBeenCalledWith('latest');
-  dispose();
   t.dispose();
 });
 
@@ -160,20 +116,6 @@ it('moves on from a report that never answers', async () => {
   await settle(PANE_DELAY_MS + TURN_LIMIT_MS + TURNS_MS);
   expect([t.panes.state('waste'), t.panes.mounted('evals')]).toEqual(['parked', true]);
   t.dispose();
-});
-
-it('avoids forcing a layout for views that stay at the top', () => {
-  const write = vi.fn();
-  const page = { get scrollTop() { return 0; }, set scrollTop(value: number) { write(value); } };
-  const { setView, dispose } = createRoot((end) => {
-    const [view, set] = createSignal<View>('overview');
-    createViewScroll(view, () => page as Element);
-    return { setView: set, dispose: end };
-  });
-  setView('waste');
-  setView('overview');
-  expect(write).not.toHaveBeenCalled();
-  dispose();
 });
 
 it('opens each view where it was left, and a new one at the top', async () => {

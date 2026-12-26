@@ -3,8 +3,7 @@ import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { accountKey, clientKey } from '@shared/activityScope';
 import { promptTokens, uncachedInputTokens } from '@shared/modelPrices';
 import type { ActivityBucket, ActivityCounts } from '@shared/types';
-import { dateTimeFormat, formatDate } from '@shared/timeFormat';
-import { bucketStarts, type BucketUnit, type Span } from './activityRange';
+import { appLocale } from '@shared/timeFormat';
 
 export type Metric = ActivityMetric;
 
@@ -44,40 +43,22 @@ export interface SeriesPoint {
   summary: Summary;
 }
 
-/** Last bucket starting at or before the timestamp, or -1 before the series. */
-export function seriesIndex(starts: readonly number[], at: number): number {
-  let low = 0;
-  let high = starts.length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (starts[mid]! <= at) low = mid + 1;
-    else high = mid;
-  }
-  return low - 1;
-}
-
 /** Sums rows into the range's buckets; rows before the first bucket are left out. */
 export function series(rows: ActivityBucket[], starts: number[], now: number): SeriesPoint[] {
   if (!starts.length) return [];
   const groups = starts.map(() => [] as ActivityBucket[]);
   for (const r of rows) {
     if (r.start < starts[0]! || r.start > now) continue;
-    groups[seriesIndex(starts, r.start)]!.push(r);
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (starts[mid]! <= r.start) low = mid + 1;
+      else high = mid;
+    }
+    groups[low - 1]!.push(r);
   }
   return starts.map((start, i) => ({ start, end: starts[i + 1] ?? now, summary: summarize(groups[i]!) }));
-}
-
-/** Charts at the same resolution share one grouping for this set of scoped buckets and time range. */
-export function seriesByUnit(rows: ActivityBucket[], range: Span) {
-  const grouped = new Map<BucketUnit, SeriesPoint[]>();
-  return (unit: BucketUnit) => {
-    let points = grouped.get(unit);
-    if (!points) {
-      points = series(rows, bucketStarts(range, unit), range.to);
-      grouped.set(unit, points);
-    }
-    return points;
-  };
 }
 
 export interface ModelRow {
@@ -142,4 +123,4 @@ export const byAccount = (rows: ActivityBucket[]): AccountRow[] =>
   groupSummaries(rows, (r) => accountKey(r.authIndex)).map(({ first, summary }) => ({ provider: first.provider, authIndex: first.authIndex, summary }));
 
 /** Hour of day, local clock, for chart and grid labels. */
-export const hourLabel = (h: number) => formatDate(dateTimeFormat({ hour: 'numeric' }), new Date(2000, 0, 1, h));
+export const hourLabel = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString(appLocale(), { hour: 'numeric' });

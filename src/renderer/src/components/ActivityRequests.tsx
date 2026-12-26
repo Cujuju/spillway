@@ -6,11 +6,11 @@ import { inScope, type ActivityScope } from '@shared/activityScope';
 import { ACTIVITY_PAGE_SIZE, type StoredActivityEvent } from '@shared/types';
 import type { DaySummaries } from '../lib/daySummaries';
 import { conversationLabel } from '../lib/conversationNames';
-import { dayLabel, exactCount } from '../lib/format';
+import { dayLabel } from '../lib/format';
 import { currentLayout, DEFAULT_LAYOUT, isColumnLayout, LOCKED_COLUMN, shownColumns, type ColumnLayout } from '../lib/requestColumns';
 import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
-import { mergeRefreshedRows, reconcileRows, refreshedShownCount, viewportRows } from '../lib/requestRows';
+import { mergeRefreshedRows, reconcileRows, refreshedShownCount, REQUEST_RENDER_BATCH } from '../lib/requestRows';
 import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, sortRequests, type RequestSort, type SortKey } from '../lib/requestSort';
 import { now } from '../store';
 import { costText } from './activityFormat';
@@ -18,15 +18,10 @@ import { RateLimitHealthPanel } from './RateLimitHealthPanel';
 import { ActivityRequestTableHeader } from './ActivityRequestTableControls';
 import { RequestColumnCustomizer } from './RequestColumnCustomizer';
 import { RequestRow } from './RequestRow';
-import { fixedIcon } from './ui';
+import { appLocale } from '@shared/timeFormat';
 
 export type RequestFilter = 'all' | 'failed';
 const CHEVRON_PX = 13;
-const ClosedDay = fixedIcon(ChevronRight, CHEVRON_PX);
-const OpenDay = fixedIcon(ChevronDown, CHEVRON_PX);
-/** Keep one more screen buffered for the first scroll. Subsequent reads use full pages. */
-const BUFFERED_SCREENS = 2;
-const initialPageSize = () => Math.min(ACTIVITY_PAGE_SIZE, viewportRows(window.innerHeight) * BUFFERED_SCREENS);
 
 /** One day's rows loaded so far. */
 interface Section {
@@ -118,10 +113,9 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
           const rows = replace ? reconcileRows(cur.rows, merged) : merged;
           const labels = { account: (id: string | null) => props.account(id), conversation: conversationLabel };
           const orderedFor = (list: readonly StoredActivityEvent[]) => (isRecordedOrder(sort()) ? list : sortRequests(list, sort(), labels));
-          const batch = viewportRows(window.innerHeight);
           const shown = replace
-            ? refreshedShownCount(orderedFor(cur.rows), cur.shown, orderedFor(rows), batch)
-            : cur.loaded ? cur.shown + batch : batch;
+            ? refreshedShownCount(orderedFor(cur.rows), cur.shown, orderedFor(rows))
+            : cur.loaded ? cur.shown + REQUEST_RENDER_BATCH : REQUEST_RENDER_BATCH;
           return { ...cur, rows, more: page.more, loaded: true, loading: false, shown };
         });
       })
@@ -135,7 +129,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
     const failed = failedOnly();
     const scope = props.scope;
     const existing = section(day).rows;
-    const target = Math.max(existing.length, initialPageSize());
+    const target = Math.max(existing.length, ACTIVITY_PAGE_SIZE);
     const oldest = existing.at(-1);
     const gen = generation;
     if (isRecordedOrder(sort())) {
@@ -151,7 +145,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
           return Date.parse(last.at) > Date.parse(oldest.at) || (last.at === oldest.at && last.id > oldest.id);
         };
         while (more && needsMore() && gen === generation) {
-          const page = await window.api.activityPage({ day, failedOnly: failed, scope, before, limit: before === null ? Math.min(target, ACTIVITY_PAGE_SIZE) : ACTIVITY_PAGE_SIZE });
+          const page = await window.api.activityPage({ day, failedOnly: failed, scope, before });
           events.push(...page.events);
           more = page.more;
           before = page.events.at(-1)?.id ?? null;
@@ -168,14 +162,14 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
     const s = section(day);
     if (s.loading) return;
     if (s.loaded && s.shown < s.rows.length) {
-      setSection(day, (cur) => ({ ...cur, shown: cur.shown + viewportRows(window.innerHeight) }));
+      setSection(day, (cur) => ({ ...cur, shown: cur.shown + REQUEST_RENDER_BATCH }));
       return;
     }
     // Read now, so the load matches the filters it started under.
     const failed = failedOnly();
     const scope = props.scope;
     if (isRecordedOrder(sort())) {
-      const query = { day, failedOnly: failed, scope, before: s.rows.at(-1)?.id ?? null, limit: s.loaded ? ACTIVITY_PAGE_SIZE : initialPageSize() };
+      const query = { day, failedOnly: failed, scope, before: s.rows.at(-1)?.id ?? null };
       if (!s.loaded || s.more) fetchInto(day, () => window.api.activityPage(query));
     } else if (!s.loaded) {
       fetchInto(day, () => window.api.activityDay(day, failed, scope).then((events) => ({ events, more: false })));
@@ -197,11 +191,6 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
   };
 
   onMount(() => {
-    // Today's default page can load alongside the day counts. Other orders need the entire day.
-    const day = today();
-    if (props.active && !document.hidden && !props.days.loaded() && isOpen(day) && !sections()[day] && isRecordedOrder(sort())) {
-      loadMore(day);
-    }
     // An IPC event handler: it reads current state on each event, untracked by design.
     // oxlint-disable-next-line solid/reactivity
     onCleanup(window.api.onActivity((e) => {
@@ -230,7 +219,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
         <ActivityRequestTableHeader columns={columns()} spotlight={spotlight()} sort={sort()} onSort={setSort} />
         <For each={shownDays()} fallback={<tbody><tr><td colSpan={columns().length} class="muted">No requests.</td></tr></tbody>}>
           {(day) => {
-            const summary = createMemo(() => props.days.byDay().get(day));
+            const summary = () => props.days.byDay().get(day);
             // Same object until this day's section changes, so other days' updates don't re-sort it.
             const own = createMemo(() => section(day));
             const ordered = createRequestOrder(() => own().rows, sort, { account: (id) => props.account(id), conversation: conversationLabel });
@@ -241,12 +230,12 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
                 <tr class="group-row day-row">
                   <td colSpan={columns().length}>
                     <button type="button" class="day-toggle" aria-expanded={isOpen(day)} onClick={() => toggle(day)}>
-                      <Show when={isOpen(day)} fallback={<ClosedDay />}>
-                        <OpenDay />
+                      <Show when={isOpen(day)} fallback={<ChevronRight size={CHEVRON_PX} />}>
+                        <ChevronDown size={CHEVRON_PX} />
                       </Show>
                       <span>{dayName(day)}</span>
                       <span class="muted">
-                        {exactCount(summary()?.requests ?? 0)} requests · {exactCount(summary()?.failed ?? 0)} failed
+                        {(summary()?.requests ?? 0).toLocaleString(appLocale())} requests · {(summary()?.failed ?? 0).toLocaleString(appLocale())} failed
                          · {summary() ? costText(summary()!) : '—'}
                       </span>
                     </button>

@@ -7,9 +7,9 @@ import Settings2 from 'lucide-solid/icons/settings-2';
 import { PLAN_PRICES_CHECKED } from '@shared/planPrices';
 import { isSubscriptionLogin, QUOTA_HISTORY_DAYS, type PlanValueGroup, type PlanValueReport, type PlanValueRow } from '@shared/planValue';
 import type { QuotaWindowEstimate } from '@shared/quotaValue';
-import { dateTimeFormat, formatDate, numberFormat } from '@shared/timeFormat';
+import { appLocale } from '@shared/timeFormat';
 import { providerLabel } from '@shared/trayValues';
-import { dayLabel, exactCount, pct, usd } from '../lib/format';
+import { dayLabel, pct, usd } from '../lib/format';
 import { openSettings, settings, snapshot } from '../store';
 import { HoverTip, type TipRow } from './ChartTip';
 import { PlanAccountLinks } from './PlanAccountLinks';
@@ -30,7 +30,7 @@ const BREAK_EVEN = 1;
 const NO_ESTIMATE = 'Waiting for quota changes that match priced requests in Spillway.';
 
 const below = (v: number | null) => v !== null && v < BREAK_EVEN;
-const formatMultiple = (v: number, roundingMode: 'floor' | 'halfExpand') => numberFormat({ maximumFractionDigits: MULTIPLE_DIGITS, roundingMode }).format(v);
+const formatMultiple = (v: number, roundingMode: 'floor' | 'halfExpand') => v.toLocaleString(appLocale(), { maximumFractionDigits: MULTIPLE_DIGITS, roundingMode });
 /** Rounds down only when a below-break-even multiple would otherwise read as 1×. */
 const multiple = (v: number | null) => {
   if (v === null) return DASH;
@@ -39,7 +39,7 @@ const multiple = (v: number | null) => {
 };
 const dollars = (v: number | null) => (v === null ? DASH : usd(v, DOLLAR_DIGITS));
 const share = (v: number) => pct(v * PERCENT);
-const plural = (n: number, one: string, many: string) => `${exactCount(n)} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString(appLocale())} ${n === 1 ? one : many}`;
 const sourceName = { off: 'This device', ok: 'ClickHouse + local', partial: 'Partial history', unavailable: 'This device' };
 const barWidth = (v: number) => `${Math.min(PERCENT, Math.max(0, v * PERCENT)).toFixed(1)}%`;
 const monthRows = (v: PlanValueRow): TipRow[] => [
@@ -56,11 +56,11 @@ function estimateRows(e: QuotaWindowEstimate): TipRow[] {
     { label: 'API value per 100%', value: usd(e.usdPerFull, DOLLAR_DIGITS) },
     { label: 'Median', value: usd(e.medianUsdPerFull, DOLLAR_DIGITS) },
     { label: 'Middle half', value: `${usd(e.iqr[0], DOLLAR_DIGITS)} – ${usd(e.iqr[1], DOLLAR_DIGITS)}` },
-    { label: 'Clean intervals', value: exactCount(e.intervals) },
+    { label: 'Clean intervals', value: e.intervals.toLocaleString(appLocale()) },
     { label: 'Quota observed', value: pct(e.observedPercent) },
     { label: 'Spend matched', value: usd(e.observedUsd) },
   ];
-  if (e.unmatchedIntervals > 0) rows.push({ label: 'Skipped jumps', value: exactCount(e.unmatchedIntervals) });
+  if (e.unmatchedIntervals > 0) rows.push({ label: 'Skipped jumps', value: e.unmatchedIntervals.toLocaleString(appLocale()) });
   return rows;
 }
 
@@ -124,7 +124,7 @@ function AccountCells(props: { v: PlanValueRow; scale: number }) {
     <>
       <BucketCell title="5-hour bucket" estimate={props.v.fiveHour} />
       <BucketCell title="Weekly bucket" estimate={props.v.weekly} />
-      <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : numberFormat({ maximumFractionDigits: SESSIONS_DIGITS }).format(props.v.sessionsPerWeek)}</td>
+      <td class="tabular num">{props.v.sessionsPerWeek === null ? DASH : props.v.sessionsPerWeek.toLocaleString(appLocale(), { maximumFractionDigits: SESSIONS_DIGITS })}</td>
       <td class="tabular num" title={props.v.price?.source === 'override' ? 'Your price, from Settings → Plan prices' : undefined}>
         <Show when={price() !== null} fallback={<span class="muted" title="No bundled price. Set one in Settings → Plan prices.">{DASH}</span>}>
           {usd(price()!, DOLLAR_DIGITS)}<Show when={props.v.price?.source === 'override'}><span class="plans-override">*</span></Show>
@@ -144,7 +144,7 @@ const planName = (g: PlanValueGroup) => `${providerLabel(g.provider)} ${g.planLa
 
 /** Activity → Plans compares each subscription account's measured API value with its price. */
 export function PlansView(props: { report: PlanValueReport | null | undefined; remotePending?: boolean; onRetry?: () => void }) {
-  const monthName = (r: PlanValueReport) => formatDate(dateTimeFormat({ month: 'long' }), new Date(r.month.from));
+  const monthName = (r: PlanValueReport) => new Date(r.month.from).toLocaleDateString(appLocale(), { month: 'long' });
   const scale = createMemo(() => (props.report ? trackScale(props.report) : 0));
   const [showLinks, setShowLinks] = createSignal(false);
   const savedAliasCount = createMemo(() => Object.keys(settings().activity.planAccountAliases).length);

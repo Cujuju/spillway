@@ -1,6 +1,6 @@
-import { createMemo, createSelector, For, Show, type Component, type JSX } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
+import { For, Show, type Component, type JSX } from 'solid-js';
 import { PageHeader } from './PageHeader';
-import { fixedIcon } from './ui';
 
 /** A nav entry. `title` heads the body when the short nav `label` is not enough. */
 export interface NavItem<T extends string> {
@@ -18,21 +18,10 @@ export interface NavGroup<T extends string> {
 }
 
 const SECTION_ICON_PX = 15;
-const icons = new WeakMap<NavItem<string>['icon'], ReturnType<typeof fixedIcon>>();
-function sectionIcon(icon: NavItem<string>['icon']) {
-  let render = icons.get(icon);
-  if (!render) {
-    render = fixedIcon(icon, SECTION_ICON_PX);
-    icons.set(icon, render);
-  }
-  return render();
-}
 
 /** Grouped section list on the left; the selected section's title and body on the right. */
 export function SectionedPage<T extends string>(props: { nav: readonly NavGroup<T>[]; section: T; onSelect: (id: T) => void; children: JSX.Element }) {
-  const selected = createSelector(() => props.section);
-  const items = createMemo(() => new Map(props.nav.flatMap((g) => g.items.map((item) => [item.id, item] as const))));
-  const current = () => items().get(props.section);
+  const current = () => props.nav.flatMap((g) => g.items).find((i) => i.id === props.section);
   return (
     <div class="sectioned">
       <nav class="sectioned-nav">
@@ -46,9 +35,9 @@ export function SectionedPage<T extends string>(props: { nav: readonly NavGroup<
                     <Show when={i.gapBefore}>
                       <div class="sectioned-nav-gap" />
                     </Show>
-                    <button class="nav-btn" classList={{ active: selected(i.id) }} aria-current={selected(i.id) ? 'page' : undefined}
+                    <button class="nav-btn" classList={{ active: props.section === i.id }} aria-current={props.section === i.id ? 'page' : undefined}
                       onClick={() => props.onSelect(i.id)}>
-                      {sectionIcon(i.icon)}
+                      <Dynamic component={i.icon} size={SECTION_ICON_PX} aria-hidden="true" />
                       {i.label}
                     </button>
                   </>

@@ -33,14 +33,12 @@ function keyDrive(scope: ActivityScope): KeyDrive | null {
 }
 
 /** Renderer input arrives untyped over IPC. */
-function normalizeQuery(q: Partial<ActivityPageQuery> | undefined): Required<ActivityPageQuery> | null {
+function normalizeQuery(q: Partial<ActivityPageQuery> | undefined): ActivityPageQuery | null {
   const day = q?.day ?? null;
   const before = q?.before ?? null;
   if (day !== null && (typeof day !== 'string' || !DAY_KEY.test(day))) return null;
   if (before !== null && !Number.isSafeInteger(before)) return null;
-  const limit = q?.limit ?? ACTIVITY_PAGE_SIZE;
-  if (!Number.isSafeInteger(limit) || limit <= 0) return null;
-  return { day, failedOnly: q?.failedOnly === true, scope: normalizeScope(q?.scope), before, limit: Math.min(limit, ACTIVITY_PAGE_SIZE) };
+  return { day, failedOnly: q?.failedOnly === true, scope: normalizeScope(q?.scope), before };
 }
 
 /** SQL condition limiting requests to `scope`'s accounts and clients; null when every request is in scope. */
@@ -56,7 +54,7 @@ export function scopeClause(scope: ActivityScope): { sql: string; params: string
 }
 
 /** Pages all retained days for an account or client scope via per-(key, day) index seeks, highest id first, stopping once no stream can beat the page cutoff (#606). */
-function scopedAllDaysPage(db: Db, q: Required<ActivityPageQuery>, drive: KeyDrive): ActivityPage {
+function scopedAllDaysPage(db: Db, q: ActivityPageQuery, drive: KeyDrive): ActivityPage {
   const run = (): ActivityPage => {
     const cutoffDay = pruningBefore(db) ?? '';
     const seek = drive.kind === 'account' ? accountSeekFor(db) : clientSeekFor(db);
@@ -89,7 +87,7 @@ function scopedAllDaysPage(db: Db, q: Required<ActivityPageQuery>, drive: KeyDri
     const readStream = db.prepare(`${baseSql} ORDER BY id DESC LIMIT ?`);
     let readStreamAbove: ReturnType<Db['prepare']> | null = null;
 
-    const limit = q.limit + 1;
+    const limit = ACTIVITY_PAGE_SIZE + 1;
     let kept: RequestRow[] = [];
     let cutoff: number | null = null;
     for (const stream of streams) {
@@ -104,7 +102,7 @@ function scopedAllDaysPage(db: Db, q: Required<ActivityPageQuery>, drive: KeyDri
       kept = [...kept, ...rows].sort((a, b) => b.id - a.id).slice(0, limit);
       if (kept.length === limit) cutoff = kept[limit - 1]!.id;
     }
-    return { events: kept.slice(0, q.limit).map(toStored), more: kept.length > q.limit };
+    return { events: kept.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: kept.length > ACTIVITY_PAGE_SIZE };
   };
   return db.inTransaction ? run() : db.transaction(run)();
 }
@@ -142,8 +140,8 @@ export function requestPage(openDb: () => Db, query: ActivityPageQuery, shared =
   const useProxyIndex = !shared && q.day === null && q.scope.source === 'proxy' && q.scope.accounts === null && q.scope.clients === null;
   const index = useFailedIndex ? 'requests_failed' : useProxyIndex ? PROXY_PAGE_INDEX : null;
   // One extra row says whether another page follows.
-  const rows = openDb().prepare(`SELECT id, event FROM requests${index ? ` INDEXED BY ${index}` : ''} ${filter} ORDER BY ${shared ? historyOrder : 'id DESC'} LIMIT ?`).all(...params, q.limit + 1) as RequestRow[];
-  return { events: rows.slice(0, q.limit).map(toStored), more: rows.length > q.limit };
+  const rows = openDb().prepare(`SELECT id, event FROM requests${index ? ` INDEXED BY ${index}` : ''} ${filter} ORDER BY ${shared ? historyOrder : 'id DESC'} LIMIT ?`).all(...params, ACTIVITY_PAGE_SIZE + 1) as RequestRow[];
+  return { events: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toStored), more: rows.length > ACTIVITY_PAGE_SIZE };
 }
 
 function mergeDaySummary(byDay: Map<string, DaySummaryRow>, day: string, requests: number, failed: number, newestId: number): void {

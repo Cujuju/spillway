@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js';
-import { isSubscriptionLogin, monthToDateByAuth, planValueReport, type PlanMeasurements, type PlanSpend, type PlanValueReport } from '@shared/planValue';
+import { isSubscriptionLogin, monthToDateByAuth, planValueReport, type PlanMeasurements, type PlanValueReport } from '@shared/planValue';
+import type { ActivityDayTotal } from '@shared/types';
 import { HISTORY_SAMPLE_SPACING_MS, windowObservationMs } from '@shared/usageWindows';
 import { now, settings, snapshot } from '../store';
 import { createActivityReload } from './activityReload';
@@ -13,7 +14,7 @@ export interface PlansReportState {
 }
 
 /** The report from its two reads, with the current accounts, prices and time. */
-export function buildPlansReport(measurements: PlanMeasurements, totals: PlanSpend[]): PlanValueReport {
+export function buildPlansReport(measurements: PlanMeasurements, totals: ActivityDayTotal[]): PlanValueReport {
   const accounts = (snapshot()?.credentials ?? []).filter(isSubscriptionLogin).map((c) => ({
     id: c.id, authIndex: c.authIndex, provider: c.provider, label: c.label, plan: c.plan,
   }));
@@ -43,7 +44,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
   ])));
   const aliasesKey = createMemo(() => JSON.stringify(settings().activity.planAccountAliases));
   const [measurements, setMeasurements] = createSignal<PlanMeasurements | null | undefined>(undefined);
-  const [totals, setTotals] = createSignal<PlanSpend[] | null | undefined>(undefined);
+  const [totals, setTotals] = createSignal<ActivityDayTotal[] | null | undefined>(undefined);
   const [remotePending, setRemotePending] = createSignal(false);
   const [measuring, setMeasuring] = createSignal(false), [totalling, setTotalling] = createSignal(false);
 
@@ -136,7 +137,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     setTotalling(true);
     totalsDirty = false;
     try {
-      const result = await window.api.activityTotals('planSpend');
+      const result = await window.api.activityTotals();
       if (disposed || gen !== totalsGen) return;
       setTotals(result);
     } catch (err) {
@@ -168,7 +169,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     const doc = typeof document === 'undefined' ? undefined : document;
     doc?.addEventListener('visibilitychange', onVisibility);
     onCleanup(() => doc?.removeEventListener('visibilitychange', onVisibility));
-    onCleanup(window.api.onActivity(reloadTotals.schedule, 'notify'));
+    onCleanup(window.api.onActivity(reloadTotals.schedule));
     onCleanup(window.api.onActivityReset(() => {
       reloadTotals.cancel();
       void loadMeasurements(false);

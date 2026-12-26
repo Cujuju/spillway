@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appLocale, setHourCycle } from '@shared/timeFormat';
-import { hourLabel } from './activityStats';
 import { byteSize, compactDuration, compactNumber, dateTime, dayLabel, dayTime, exactCount, quotaPercent, timeAgo, tokPerSec, usd } from './format';
 
 const H = 3_600_000;
@@ -11,9 +10,6 @@ describe('date labels', () => {
     setHourCycle(cycle);
     const date = new Date(2026, 0, 1, 15, 5);
     const locale = appLocale();
-    for (const hour of [0, 12, 23]) {
-      expect(hourLabel(hour)).toBe(new Date(2000, 0, 1, hour).toLocaleTimeString(locale, { hour: 'numeric' }));
-    }
     const time = { hour: 'numeric', minute: '2-digit' } as const;
     const day = { month: 'short', day: 'numeric' } as const;
     expect(dayTime(date.getTime())).toBe(date.toLocaleString(locale, { weekday: 'short', ...time }));

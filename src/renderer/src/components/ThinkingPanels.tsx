@@ -1,17 +1,17 @@
 import { For, Show, type JSX } from 'solid-js';
 import { THINKING_BUCKETS, TURN_KINDS, type Alternative, type BucketStat, type SettingReport, type ThinkingReport } from '@shared/thinking';
 import { MIN_KIND_GRADED, type ThinkingTest } from '@shared/thinkingTest';
-import { exactCount, usd } from '../lib/format';
+import { usd } from '../lib/format';
 import { kindsResult, resultFor } from '../lib/thinkingTests';
 import { Matched } from './ThinkingTest';
 import {
   alternativeMethod, alternativeName, cheaperModel, estimatedLowerEffort, KIND_TEXT, lowerEffort, mixedOption, perWeek, settingName, share,
 } from '../lib/thinkingReport';
-import { numberFormat } from '@shared/timeFormat';
+import { appLocale } from '@shared/timeFormat';
 
 const BUCKET_NAME = { light: 'Light', typical: 'Typical', heavy: 'Heavy' } as const;
 const STEP_DIGITS = 1;
-const stepCountText = (n: number) => numberFormat({ maximumFractionDigits: STEP_DIGITS }).format(n);
+const stepCountText = (n: number) => n.toLocaleString(appLocale(), { maximumFractionDigits: STEP_DIGITS });
 
 /** The verdict's line after the thinking share, from the buckets: says where the thinking cost sits. */
 function whereLine(s: SettingReport): string {
@@ -142,7 +142,7 @@ export function KindsTable(props: { report: ThinkingReport; s: SettingReport; te
                 return (
                   <tr>
                     <td class="name">{KIND_TEXT[kind].name}<small>{KIND_TEXT[kind].rule}</small></td>
-                    <td class="num">{exactCount(Math.round(perWeek(props.report, k().turns)))}<span class="sub">{share(props.s.turns ? k().turns / props.s.turns : 0)}</span></td>
+                    <td class="num">{Math.round(perWeek(props.report, k().turns)).toLocaleString(appLocale())}<span class="sub">{share(props.s.turns ? k().turns / props.s.turns : 0)}</span></td>
                     <td class="num">
                       {k().turns ? stepCountText(k().meanStepsPerTurn) : '—'}
                       <Show when={k().turns && k().meanThinkingStepsPerTurn !== null}>
@@ -159,7 +159,7 @@ export function KindsTable(props: { report: ThinkingReport; s: SettingReport; te
             </For>
           </tbody>
           <tfoot><tr>
-            <td>All turns</td><td class="num">{exactCount(Math.round(perWeek(props.report, props.s.turns)))}</td>
+            <td>All turns</td><td class="num">{Math.round(perWeek(props.report, props.s.turns)).toLocaleString(appLocale())}</td>
             <td class="num">
               {stepCountText(props.s.meanStepsPerTurn)}
               <Show when={props.s.meanThinkingStepsPerTurn !== null}>

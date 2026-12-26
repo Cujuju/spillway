@@ -1,7 +1,5 @@
 import { expect, it } from 'vitest';
 import { emptyCounts } from '@shared/activityCounts';
-import { summarize } from './activityStats';
-import { compactNumber, exactCount } from './format';
 import type { WasteReport } from '@shared/activityWaste';
 import type { EvalCaseSummary } from '@shared/evalCase';
 import type { PlanValueReport } from '@shared/planValue';
@@ -28,21 +26,6 @@ it('draws the cost trend from the priced requests its figure counts', () => {
   const read = (r: ActivityBucket[]) => bucketFigures(r, { accounts: null, clients: null }, { from, to: from + 3 * hour - 1 }).overview;
   expect(read(rows)).toMatchObject({ text: '$6.00', line: 'M0 95L50 5L100 50' });
   expect(read([rows[0]!, row(1, 1, 1, 0), rows[2]!]).line).toBe('');
-});
-
-it('matches full report counts at both bounds for included and separately billed cache tokens', () => {
-  const from = new Date(2026, 0, 5, 9).getTime();
-  const to = from + 3_600_000;
-  const row = (provider: string, start: number, authIndex = 'a'): ActivityBucket => ({
-    ...emptyCounts(), start, wholeDay: false, provider, authIndex, model: 'm', client: null,
-    requests: 1, inputTokens: 100, cachedTokens: 50, cacheWriteTokens: 10, outputTokens: 8,
-  });
-  const selected = [row('claude', to), row('codex', from)];
-  const all = [...selected, row('claude', to + 1), row('codex', from - 1), row('claude', from, 'b')];
-  const figures = bucketFigures(all, { accounts: ['a'], clients: null }, { from, to });
-  const tokens = summarize(selected).totalTokens;
-  expect(figures.totals).toMatchObject({ text: compactNumber(tokens), title: `${exactCount(tokens)} tokens` });
-  expect(figures.requests.title).toBe('2 requests');
 });
 
 it('warns about waste only from 5% of spend', () => {

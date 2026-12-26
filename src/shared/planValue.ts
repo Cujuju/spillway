@@ -1,7 +1,7 @@
 import { localDay } from './activityCounts';
 import { SUBSCRIPTION_PROVIDERS, planPrice, type PlanPrice } from './planPrices';
 import { bestWindowPerAccount, monthlyFromWeekly, type QuotaWindowEstimate, type QuotaWindowSummary } from './quotaValue';
-import type { ActivityDayTotal, Credential, CredentialPlan } from './types';
+import type { Credential, CredentialPlan } from './types';
 
 /** A subscription login: no API key, and a subscription provider, a reported plan or quota windows (usage-billed service accounts have none). */
 export function isSubscriptionLogin(c: Pick<Credential, 'apiKey' | 'provider' | 'plan' | 'windows'>): boolean {
@@ -105,8 +105,6 @@ export interface UnmatchedPlanAccount {
   allowedAccountIds?: string[];
 }
 
-export type PlanSpend = Pick<ActivityDayTotal, 'day' | 'authIndex' | 'costUsd'>;
-
 export interface PlanMeasurements {
   summaries: QuotaWindowSummary[];
   source: 'off' | 'ok' | 'unavailable' | 'partial';
@@ -138,7 +136,7 @@ export function localMonth(now: number): { from: number; to: number } {
 }
 
 export function monthToDateByAuth(
-  totals: Iterable<PlanSpend>,
+  totals: Iterable<{ day: string; authIndex: string | null; costUsd: number }>,
   now: number,
 ): Map<string, number> {
   const start = localDay(localMonth(now).from);

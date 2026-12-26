@@ -28,26 +28,6 @@ const cost = (e: ActivityEvent) => tokenCost(e.provider, e.effectiveModel ?? e.m
 const report = (): ThinkingReport => log.thinking({ scope: { accounts: null, clients: null }, from: now - 2 * HOUR_MS, to: now }, [])!;
 const append = (minutes: number, patch: Partial<ActivityEvent> = {}) => log.append(event(minutes, { sessionId: 'root', turnKey: 'one', thinkingTokens: 100, ...patch }));
 
-it('refreshes a rolling report for entering turns, exclusions, filters and later writes', () => {
-  append(60);
-  append(30, { turnKey: 'two' });
-  append(15, { turnKey: null });
-  const until = (minutes: number, accounts: string[] | null = null) => log.thinking({
-    scope: { accounts, clients: null }, from: now - 2 * HOUR_MS, to: now - minutes * 60_000,
-  }, [])!;
-  const first = until(50);
-  expect(first.settings[0]!.turns).toBe(1);
-  first.settings.length = 0;
-  expect(until(40).settings[0]!.turns).toBe(1);
-  expect(until(30).settings[0]!.turns).toBe(2);
-  expect(until(15).untracked.requests).toBe(1);
-  expect(until(10, ['other']).settings).toEqual([]);
-  expect(until(10).settings[0]!.turns).toBe(2);
-  append(12, { turnKey: 'three' });
-  expect(until(10).settings[0]!.turns).toBe(3);
-  expect(until(40).settings[0]!.turns).toBe(1);
-});
-
 it('groups consecutive keys, attaches nested subagents at their first request, and excludes missing identities', () => {
   append(60); append(59);
   append(58, { sessionId: 'child', parentSessionId: 'root', sessionKind: 'subagent', turnKey: 'child' });

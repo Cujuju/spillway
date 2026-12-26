@@ -1,13 +1,13 @@
 import { addCounts, emptyCounts, localDay, localHourStart } from '@shared/activityCounts';
 import { comboKey, taskStats, turnStats, type CompareQuery, type CompareReport, type CompareRow, type DaySpan, type TaskSums } from '@shared/activityCompare';
 import { inScope, normalizeScope } from '@shared/activityScope';
-import { priceTableSnapshot, promptTokens, tokenCost } from '@shared/modelPrices';
-import { appTimeZone } from '@shared/timeFormat';
+import { promptTokens, tokenCost } from '@shared/modelPrices';
 import type { Db } from './activityDb';
 import { clipDaySpan, daySpan, localMidnight } from './activityDaySpan';
 import type { ActivityTotal } from './activityTotals';
+import { scopeClause } from './activityStore';
 import { estimateQuotaWindows, planReachForCombo, type QuotaContext } from './quotaValue';
-import { measureTurnSteps, scopedTurnRequests, type RequestWindow, type RetainedTurnsGetter, type Turn, type WindowRequest } from './retainedTurns';
+import { measureTurnSteps, scopedTurnRequests, type Request, type RetainedTurnsGetter, type Turn, type WindowRequest } from './retainedTurns';
 import { oldestRetainedDay } from './requestPrune';
 
 /** Longest parent chain followed to a root; deeper or cyclic chains stop at the last session reached. */
@@ -70,13 +70,18 @@ export function compareActivity(
   }
   const oldest = oldestRetainedDay(db);
   const retained = clipDaySpan(oldest, range);
-  let window: RequestWindow | undefined;
   if (retained) {
-    const { turns } = getTurns(q.from, to, (loaded) => { window = loaded; });
-    for (const detail of retainedDetails(window?.rows ?? [], turns, q, retained)) Object.assign(row(detail.model, detail.effort), detail);
+    const clause = scopeClause(q.scope);
+    let requests: readonly WindowRequest[] | undefined;
+    const { turns } = getTurns(q.from, to, clause ? undefined : (window) => { requests = window; });
+    const taskRequests = requests
+      ? requests.filter(({ day }) => day >= retained.from && day <= retained.to)
+      : taskRows(db, retained, clause);
+    addTasks(taskRequests, q, rows, row);
+    addTurns(turns, q, rows, row);
   }
   const quotaSummaries = quota && quota.samples.length > 0 && quota.credentials.length > 0
-    ? estimateQuotaWindows(db, quota, undefined, window)
+    ? estimateQuotaWindows(db, quota)
     : [];
   const allowedAccounts = q.scope.accounts ? new Set(q.scope.accounts) : null;
   for (const r of rows.values()) {
@@ -97,44 +102,25 @@ export function compareActivity(
 }
 
 interface Task extends TaskSums { rootAt: string | null; firstAt: string }
-type Detail = Pick<CompareRow, 'key' | 'model' | 'effort' | 'tasks' | 'turns' | 'asSubagentCostUsd'>;
-type DetailRow = (model: string, effort: string) => Detail;
+type TaskRow = Pick<WindowRequest, 'id' | 'request' | 'recordedCost'>;
 
-// A changed request replaces the turn array, including changes outside the window that affect a session tree.
-const details = new WeakMap<Turn[], { inputs: string; prices: string; to: number; next: number; rows: Detail[] }>();
-
-function retainedDetails(window: readonly WindowRequest[], turns: Turn[], q: CompareQuery, retained: DaySpan): Detail[] {
-  const inputs = JSON.stringify([q.from, q.scope, retained, appTimeZone()]);
-  const prices = priceTableSnapshot();
-  const last = details.get(turns);
-  if (last && last.inputs === inputs && last.prices === prices && last.to <= q.to && q.to < last.next) return structuredClone(last.rows);
-  const rows = new Map<string, Detail>();
-  const row: DetailRow = (model, effort) => {
-    const key = comboKey({ model, effort });
-    if (!rows.has(key)) rows.set(key, { key, model, effort, tasks: null, turns: null, asSubagentCostUsd: 0 });
-    return rows.get(key)!;
-  };
-  let next = Infinity;
-  const includesHour = (at: string) => {
-    const hour = localHourStart(Date.parse(at));
-    if (hour > q.to) next = Math.min(next, hour);
-    return hour >= q.from && hour <= q.to;
-  };
-  // Filter tasks, leaving whole session trees intact for turn grouping.
-  const tasks = window.filter(({ day, request }) => day >= retained.from && day <= retained.to && inScope(q.scope, request) && includesHour(request.at));
-  addTasks(tasks, rows, row);
-  addTurns(turns, q, rows, row, includesHour);
-  const result = [...rows.values()];
-  details.set(turns, { inputs, prices, to: q.to, next, rows: result });
-  return structuredClone(result);
+function* taskRows(db: Db, span: DaySpan, clause: ReturnType<typeof scopeClause>): Generator<TaskRow> {
+  const sql = `SELECT id, event FROM requests WHERE day >= ? AND day <= ?${clause ? ` AND ${clause.sql}` : ''}`;
+  const stored = db.prepare(sql).all(span.from, span.to, ...(clause?.params ?? [])) as { id: number; event: string }[];
+  for (const { id, event } of stored) {
+    const request = JSON.parse(event) as Request;
+    yield { id, request, recordedCost: request.costUsd };
+  }
 }
 
 /** Groups retained requests into tasks: a root session with its subagent, fork and compaction sessions; a sessionless request is its own task. */
-function addTasks(stored: WindowRequest[], rows: Map<string, Detail>, row: DetailRow): void {
-  const requests: WindowRequest[] = [];
+function addTasks(stored: Iterable<TaskRow>, q: CompareQuery, rows: Map<string, CompareRow>, row: (model: string, effort: string) => CompareRow): void {
+  const requests: TaskRow[] = [];
   const parents = new Map<string, string>();
   for (const storedRow of stored) {
     const e = storedRow.request;
+    const hour = localHourStart(Date.parse(e.at));
+    if (!(hour >= q.from && hour <= q.to)) continue;
     if (e.sessionId && e.parentSessionId && !parents.has(e.sessionId)) parents.set(e.sessionId, e.parentSessionId);
     if (e.reasoningEffort) requests.push(storedRow);
   }
@@ -178,14 +164,14 @@ function addTasks(stored: WindowRequest[], rows: Map<string, Detail>, row: Detai
 function addTurns(
   turns: Turn[],
   q: CompareQuery,
-  rows: Map<string, Detail>,
-  row: DetailRow,
-  includesHour: (at: string) => boolean,
+  rows: Map<string, CompareRow>,
+  row: (model: string, effort: string) => CompareRow,
 ): void {
   const byCombo = new Map<string, { steps: number; thinkingSteps: number | null }[]>();
   for (const t of turns) {
     if (!t.first.reasoningEffort) continue;
-    if (!includesHour(t.first.at)) continue;
+    const hour = localHourStart(Date.parse(t.first.at));
+    if (hour < q.from || hour > q.to) continue;
     const scoped = scopedTurnRequests(t, q.scope);
     const measured = measureTurnSteps(scoped);
     if (!measured.steps) continue;

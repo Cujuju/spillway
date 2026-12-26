@@ -67,7 +67,6 @@ export interface DemoProxy {
   endpoint: string;
   /** Request events the stream replays to its first reader. */
   eventCount: number;
-  append(events: DemoData['events']): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -185,11 +184,10 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
     replayed = true;
   }
 
-  let sequence = 0;
-  async function replay(res: ServerResponse, batch = data.events): Promise<void> {
-    for (let i = 0; i < batch.length && streams.has(res); i += REPLAY_BATCH) {
-      res.write(batch.slice(i, i + REPLAY_BATCH).map((e) => `id: ${++sequence}\nevent: request\ndata: ${JSON.stringify({ ...e, cache_creation_1h_tokens: 0, cache_creation_long_tokens: 0, tier: e.tier ?? 'standard', trace_id: demoTrace(e.request_id) })}\n\n`).join(''));
-      if (i + REPLAY_BATCH < batch.length) await sleep(REPLAY_PAUSE_MS);
+  async function replay(res: ServerResponse): Promise<void> {
+    for (let i = 0; i < data.events.length && streams.has(res); i += REPLAY_BATCH) {
+      res.write(data.events.slice(i, i + REPLAY_BATCH).map((e, offset) => `id: ${i + offset + 1}\nevent: request\ndata: ${JSON.stringify({ ...e, cache_creation_1h_tokens: 0, cache_creation_long_tokens: 0, tier: e.tier ?? 'standard', trace_id: demoTrace(e.request_id) })}\n\n`).join(''));
+      await sleep(REPLAY_PAUSE_MS);
     }
   }
 
@@ -328,11 +326,6 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
   return {
     endpoint: `http://${LOOPBACK}:${port}`,
     eventCount: data.events.length,
-    append: async (batch) => {
-      const stream = streams.values().next().value;
-      if (!stream) throw new Error('Demo proxy has no activity subscriber');
-      await replay(stream, batch);
-    },
     close: () => {
       clearInterval(keepalive);
       streams.forEach((s) => s.end());

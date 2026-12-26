@@ -22,7 +22,7 @@ import { createHeld, createViewPanes, createViewScroll, type ShownFigure } from 
 import { bucketFigures, driftFigure, evalsFigure, plansFigure, thinkingFigure, tracesFigure, wasteFigure, type Figure } from '../lib/viewFigures';
 import { dayText, daysToFetch, isCustomRange, RANGES, rangeSpan, type CustomRange, type Range } from '../lib/activityRange';
 import type { RequestFilter } from '../components/ActivityRequests';
-import { lazyRetry, preloadAtIdle } from '../lib/lazyRetry';
+import { lazyRetry } from '../lib/lazyRetry';
 import { Notice, Seg } from '../components/ui';
 import { ViewPane } from '../components/ViewPane';
 import { ViewTabs, type ViewTabGroup } from '../components/ViewTabs';
@@ -55,10 +55,6 @@ const VIEW_GROUPS = [
   { label: 'Models', tone: 'models', views: [{ value: 'drift', label: 'Drift' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] },
 ] as const satisfies readonly ViewTabGroup<string>[];
 type View = (typeof VIEW_GROUPS)[number]['views'][number]['value'];
-const modules = {
-  overview: ActivityOverview, plans: PlansView, waste: WasteView, totals: ActivityTotals, requests: ActivityRequests,
-  traces: SessionTraces, drift: DriftView, thinking: ThinkingView, evals: EvalCases,
-};
 const VIEWS: readonly View[] = VIEW_GROUPS.flatMap((g) => g.views.map((v) => v.value));
 const FILTERS: readonly RequestFilter[] = ['all', 'failed'];
 /** Default custom span: the last 30 days. */
@@ -79,9 +75,6 @@ const lastDays = (days: number): CustomRange => ({ from: dayText(Date.now() - (d
 // Match the live report cadence. The worker only requests new sequences after the first read.
 const HISTORY_REFRESH_MS = 60_000;
 
-/** Only a change in the available choices should rebuild a filter, even when every bucket is replaced. */
-const sameChoices = (previous: unknown, next: unknown) => JSON.stringify(previous) === JSON.stringify(next);
-
 export function Activity() {
   const [history, setHistory] = createSignal<Awaited<ReturnType<typeof window.api.activityHistory>>>();
   const buckets = createMemo(() => {
@@ -99,7 +92,6 @@ export function Activity() {
     return [...combined.values()];
   });
   onMount(() => {
-    preloadAtIdle(Object.values(modules));
     let loading = false, disposed = false;
     const sync = async () => {
       if (loading || document.hidden) return;
@@ -160,10 +152,9 @@ export function Activity() {
   createEffect(() => holdActivityDays(daysToFetch(range(), overviewSpan(), now())));
   // Reports compute the span at emit time so live refreshes include requests after the last minute tick.
   const currentOverviewSpan = () => rangeSpan(range(), Date.now(), custom(), earliest());
-  // Until shared history answers we already query local data. An "off" answer leaves that source unchanged.
-  const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state ?? 'off']));
+  const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state]));
   const overviewRangeKey = createMemo(() => (range() === 'all' ? `all:${earliest() ?? ''}` : baseRangeKey()));
-  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts), undefined, { equals: sameChoices });
+  const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts));
   // The page's time frame covers every figure but those of views with their own.
   const overviewFigures = createMemo(() => bucketFigures(buckets(), scope(), overviewSpan()));
   // Reports load only in effects, which run once `panes` below exists.
@@ -219,8 +210,8 @@ export function Activity() {
   // snapshot() is already masked when "Show emails" is off.
   const accountNames = createMemo(() => new Map((snapshot()?.credentials ?? []).map((c) => [c.authIndex, c.label])));
   const accountName = (authIndex: string | null) => (authIndex ? (accountNames().get(authIndex) ?? authIndex) : 'Unknown account');
-  const groups = createMemo(() => accountGroups(snapshot()?.credentials ?? [], buckets(), accounts()), undefined, { equals: sameChoices });
-  const clientChoices = createMemo(() => clientOptions(buckets(), clients()), undefined, { equals: sameChoices });
+  const groups = createMemo(() => accountGroups(snapshot()?.credentials ?? [], buckets(), accounts()));
+  const clientChoices = createMemo(() => clientOptions(buckets(), clients()));
   const timeFrame = (): TimeFrame | undefined => {
     if (view() === 'overview' || view() === 'waste' || view() === 'thinking') return { range: range(), custom: custom(), today: dayText(now()), onRange: setRange, onCustom: setCustom };
     if (view() === 'traces') return { range: traceRange(), custom: traceCustom(), today: dayText(now()), onRange: setTraceRange, onCustom: setTraceCustom, ranges: TRACE_RANGES, maxDays: TRACE_MAX_DAYS };
@@ -276,7 +267,7 @@ export function Activity() {
         </div></Show>
       }>
         <h1 class="dash-title">Activity</h1>
-        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} preload={(v) => void modules[v].preload()} figure={figure} note={figureDates} />
+        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} figure={figure} note={figureDates} />
         <span class="header-status" ref={status}><ActivityImport /></span>
       </PageHeader>
 

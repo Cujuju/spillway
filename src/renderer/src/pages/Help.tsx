@@ -4,7 +4,7 @@ import GitBranch from 'lucide-solid/icons/git-branch';
 import Pause from 'lucide-solid/icons/pause';
 import Wrench from 'lucide-solid/icons/wrench';
 import '../styles/help.css';
-import { createMemo, For, Index, Show } from 'solid-js';
+import { For, Show } from 'solid-js';
 import { SectionedPage, type NavGroup, type NavItem } from '../components/SectionedPage';
 import { persistedSignal } from '../lib/persisted';
 import { TRAY_NAME } from '../lib/platform';
@@ -109,27 +109,27 @@ const NAV: NavGroup<string>[] = GROUPS.map((g) => ({ group: g.group, items: g.to
 const [topicId, setTopicId] = persistedSignal('helpTopic', FIRST_TOPIC.id, TOPICS.map((t) => t.id));
 
 export function Help() {
-  const topic = createMemo(() => TOPICS.find((t) => t.id === topicId()) ?? FIRST_TOPIC);
+  const topic = () => TOPICS.find((t) => t.id === topicId()) ?? FIRST_TOPIC;
   return (
     <SectionedPage nav={NAV} section={topic().id} onSelect={setTopicId}>
       <p class="card card-wash help-when">{topic().when}</p>
       <section class="card help-topic">
         <h2 class="card-title">Steps</h2>
         <ol class="help-steps">
-          <Index each={topic().steps}>{(s) => <li>{s()}</li>}</Index>
+          <For each={topic().steps}>{(s) => <li>{s}</li>}</For>
         </ol>
         <div class="help-example">
           <span class="section-label">Example</span>
-          <Index each={topic().example}>{(term, i) => <>
-            <Show when={i > 0}><span aria-hidden="true">→</span></Show>
-            <span classList={{ 'example-choice': i === 1 }}>{term()}</span>
-          </>}</Index>
+          <For each={topic().example}>{(term, i) => <>
+            <Show when={i() > 0}><span aria-hidden="true">→</span></Show>
+            <span classList={{ 'example-choice': i() === 1 }}>{term}</span>
+          </>}</For>
         </div>
         <Show when={topic().notes.length}>
           <aside class="help-impact">
             <h2 class="section-label">What changes</h2>
             <ul class="help-notes">
-              <Index each={topic().notes}>{(n) => <li>{n()}</li>}</Index>
+              <For each={topic().notes}>{(n) => <li>{n}</li>}</For>
             </ul>
           </aside>
         </Show>

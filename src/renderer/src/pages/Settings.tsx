@@ -13,8 +13,7 @@ import Smartphone from 'lucide-solid/icons/smartphone';
 import Download from 'lucide-solid/icons/download';
 import Info from 'lucide-solid/icons/info';
 import ServerIcon from 'lucide-solid/icons/server';
-import { createSignal, Show, type Component } from 'solid-js';
-import { Dynamic } from 'solid-js/web';
+import { createSignal, Match, Show, Switch } from 'solid-js';
 import type { ApiKeyOrder, AppSettings, RoutingStrategy, ServerErrorAction } from '@shared/settings';
 import { AboutSection } from '../components/AboutSection';
 import { ActivityStorageSettings } from '../components/ActivityStorage';
@@ -225,17 +224,26 @@ function DashboardSection() {
   );
 }
 
-const sections = {
-  general: General, appearance: Appearance, notifications: NotificationSettings, startup: Startup,
-  proxy: ProxySection, windowStart: WindowStartSettings, dashboard: DashboardSection,
-  storage: ActivityStorageSettings, capture: RequestCaptureSettings, clickhouse: ClickHouseSettings,
-  planPrices: PlanPriceSettings, mobile: MobileSettings, instances: InstancesSettings, updates: UpdateSettings, about: AboutSection,
-} satisfies Record<SettingsSection, Component>;
-
 export function Settings() {
   return (
     <SectionedPage nav={NAV} section={section()} onSelect={setSection}>
-      <Dynamic component={sections[section()]} />
+      <Switch>
+        <Match when={section() === 'general'}><General /></Match>
+        <Match when={section() === 'mobile'}><MobileSettings /></Match>
+        <Match when={section() === 'appearance'}><Appearance /></Match>
+        <Match when={section() === 'startup'}><Startup /></Match>
+        <Match when={section() === 'proxy'}><ProxySection /></Match>
+        <Match when={section() === 'windowStart'}><WindowStartSettings /></Match>
+        <Match when={section() === 'dashboard'}><DashboardSection /></Match>
+        <Match when={section() === 'notifications'}><NotificationSettings /></Match>
+        <Match when={section() === 'updates'}><UpdateSettings /></Match>
+        <Match when={section() === 'capture'}><RequestCaptureSettings /></Match>
+        <Match when={section() === 'storage'}><ActivityStorageSettings /></Match>
+        <Match when={section() === 'clickhouse'}><ClickHouseSettings /></Match>
+        <Match when={section() === 'planPrices'}><PlanPriceSettings /></Match>
+        <Match when={section() === 'instances'}><InstancesSettings /></Match>
+        <Match when={section() === 'about'}><AboutSection /></Match>
+      </Switch>
     </SectionedPage>
   );
 }

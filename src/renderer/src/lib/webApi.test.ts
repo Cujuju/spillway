@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CLICKHOUSE_CONFIG } from '@shared/clickhouse';
-import { EVENTS } from '@shared/ipc';
 import type { createWebApi as CreateWebApi } from './webApi';
 
 let createWebApi: typeof CreateWebApi;
@@ -24,23 +23,6 @@ it('trims omitted credentials and preserves explicit null credentials', async ()
     { args: [config] },
     { args: [config, null] },
   ]);
-});
-
-it('delivers notifications without payloads alongside full activity subscriptions', () => {
-  let source!: { onmessage(event: { data: string }): void };
-  vi.stubGlobal('EventSource', class { constructor() { source = this as never; } });
-  const api = createWebApi({ platform: 'linux', hourCycle: 'h23' });
-  const notify = vi.fn(), full = vi.fn();
-  const stop = api.onActivity(notify, 'notify');
-  api.onActivity(full);
-  const message = { data: JSON.stringify({ channel: EVENTS.onActivity, payload: { id: 1 } }) };
-  source.onmessage(message);
-  expect(notify).toHaveBeenCalledWith();
-  expect(full).toHaveBeenCalledWith({ id: 1 });
-  stop();
-  source.onmessage(message);
-  expect(notify).toHaveBeenCalledOnce();
-  expect(full).toHaveBeenCalledTimes(2);
 });
 
 it('reports a resync only when the event stream reopens after a drop', () => {

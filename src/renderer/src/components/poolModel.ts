@@ -1,7 +1,6 @@
 import { createMemo, createRoot, mapArray } from 'solid-js';
 import type { Credential } from '@shared/types';
 import { poolSummary, poolWindowKey, project } from '../lib/forecast';
-import { accountsFor } from '../lib/forecastState';
 import { sustainedForecastRate } from '../lib/forecastRate';
 import { poolShares, preparePoolEvidence, type AccountShare } from '../lib/poolCapacity';
 import { emptySpans, joinEvents, pastResets, type PoolEvents } from '../lib/poolEvents';
@@ -75,24 +74,6 @@ export const poolRemaining = (credentials: Credential[], key: string) =>
 /** A provider's accounts and history with one window key per length; see `alignPoolWindows`. */
 type PoolView = ReturnType<typeof alignPoolWindows>;
 
-// Share maps belong to one evidence snapshot. Keep only the latest historical lines per map across Dashboard mounts.
-const recordedLines = new WeakMap<Map<string, AccountShare>, {
-  samples: PoolView['samples']; inputs: string; past: ReturnType<typeof pastSeries>; resets: number[];
-}>();
-
-function recordedLine(view: PoolView, key: string, shares: Map<string, AccountShare>) {
-  const { samples, group } = view;
-  // Current readings seed accounts without samples. The remaining windows can cap historical capacity.
-  const inputs = JSON.stringify([key, accountsFor(group, key, shares)]);
-  const last = recordedLines.get(shares);
-  if (last && last.samples === samples && last.inputs === inputs) return last;
-  const past = pastSeries(samples, group, key, WHOLE_HISTORY, shares);
-  const resets = pastResets(samples, shares, key, WHOLE_HISTORY);
-  const line = { samples, inputs, past, resets };
-  recordedLines.set(shares, line);
-  return line;
-}
-
 function viewShares(credentials: Credential[], view: PoolView, key: string): Map<string, AccountShare> {
   if (!view.mixed) return sharedPoolShares(credentials, key);
   // Capacity evidence keeps each account's own keys.
@@ -135,10 +116,12 @@ export function createPoolModel(
   const summary = createMemo(() => (key() ? poolSummary(view().group, key()!, shares()) : null));
   const rate = createMemo(() => (key() ? drainRatePerHour(view().samples, shares(), key()!, now(), settings().dashboard.drainLookbackHours) : null));
   // Whole-history scans stay out of the memos that read now(), which rerun every minute.
-  const recorded = createMemo(() => (key() ? recordedLine(view(), key()!, shares()) : { past: [], resets: [] }));
+  const recorded = createMemo(() => (key() ? pastSeries(view().samples, view().group, key()!, WHOLE_HISTORY, shares()) : []));
+  const samples = createMemo(() => view().samples);
+  const recordedResets = createMemo(() => (key() ? pastResets(samples(), shares(), key()!, WHOLE_HISTORY) : []));
   const past = createMemo(() => {
     const s = summary();
-    return s ? appendLivePoint(recorded().past, now(), s.remaining) : [];
+    return s ? appendLivePoint(recorded(), now(), s.remaining) : [];
   });
   const projection = createMemo(() =>
     key() ? project(view().group, key()!, sustainedForecastRate(view().samples, view().summaries, view().group, key()!, shares(), anchorKey(), anchorShares(), now(), settings().dashboard.drainLookbackHours, rhythm()) ?? 0, now(), settings().dashboard.forecastHours, strategy(), shares(), rhythm()) : null,
@@ -146,7 +129,7 @@ export function createPoolModel(
   /** Resets and empty stretches, recorded then projected, for the chart's provider lane. */
   const events = createMemo((): PoolEvents => {
     const p = projection();
-    return p ? joinEvents({ resets: recorded().resets, empty: emptySpans(past()) }, p, now()) : { resets: [], empty: [] };
+    return p ? joinEvents({ resets: recordedResets(), empty: emptySpans(past()) }, p, now()) : { resets: [], empty: [] };
   });
   /** Computed lazily only when the Drain rate tab reads it, avoiding eager history scans on the Remaining tab. */
   const drain = () => (key() ? drainSeries(view().samples, shares(), key()!, WHOLE_HISTORY) : []);

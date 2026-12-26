@@ -5,14 +5,13 @@ import type { ActivityDayTotal } from '@shared/types';
 import { UNCACHED_INPUT_LABEL, type Summary } from '../lib/activityStats';
 import { periodTotals, periodLabel, TOTALS_PERIODS, type TotalsPeriod } from '../lib/totalsPeriod';
 import { exactCount } from '../lib/format';
-import { viewportRows } from '../lib/requestRows';
 import { costText } from './activityFormat';
 import { TokenCell } from './TokenCell';
 import { ProviderGlyph } from './ui';
 
 const COLUMN_COUNT = 9;
-/** Start the next batch a quarter viewport before the last built row reaches the screen. */
-const ROW_LOOKAHEAD = '25%';
+/** Fewest table rows added as the end nears, so years of days never paint at once. */
+const RENDER_BATCH = 200;
 
 /** `provider` is unset on a day row, which sums every provider. */
 function CountCells(props: { c: Summary; provider?: string }) {
@@ -40,7 +39,7 @@ export function ActivityTotals(props: { totals: ActivityDayTotal[]; account: (au
   const days = createMemo<ReturnType<typeof periodTotals>>((previous) =>
     periodTotals(props.totals, props.scope, props.period, previous));
 
-  const [limit, setLimit] = createSignal(viewportRows(window.innerHeight));
+  const [limit, setLimit] = createSignal(RENDER_BATCH);
   /** Whole periods, newest first, until they fill `limit` rows. */
   const shown = createMemo(() => {
     let rows = 0;
@@ -59,8 +58,8 @@ export function ActivityTotals(props: { totals: ActivityDayTotal[]; account: (au
       const height = (end.top - el.parentElement!.getBoundingClientRect().top) / rowCount(shown());
       if (!(height > 0)) return;
       setRowPx(height);
-      if (isIntersecting) setLimit((n) => n + Math.max(viewportRows(window.innerHeight), Math.ceil((near.bottom - end.top) / height)));
-    }, { scrollMargin: ROW_LOOKAHEAD });
+      if (isIntersecting) setLimit((n) => n + Math.max(RENDER_BATCH, Math.ceil((near.bottom - end.top) / height)));
+    }, { scrollMargin: '100%' });
     observer.observe(el);
     onCleanup(() => observer.disconnect());
   });

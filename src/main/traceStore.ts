@@ -6,7 +6,6 @@ import { normalizeOutputTiming } from '@shared/outputTiming';
 import { TRACE_ATTEMPT_PAGE_SIZE, TRACE_MAX_DAYS, TRACE_PAGE_SIZE, TRACE_SCAN_LIMIT, traceNodeId, type TraceAttempt, type TraceAttemptPage, type TraceAttemptQuery, type TraceCoverage, type TracePage, type TraceQuery, type TraceRange } from '@shared/sessionTrace';
 import { traceNodes } from './traceGraph';
 import { archiveTextMatch } from './archiveStore';
-import { repeatedRead } from './repeatedRead';
 
 const REQUEST_IDENTITY = `CASE WHEN json_extract(event,'$.source')='client-log' THEN 'client-log:'||json_extract(event,'$.requestId') ELSE 'proxy:'||json_extract(event,'$.requestId')||':'||coalesce(json_extract(event,'$.authIndex'),'')||':'||json_extract(event,'$.at') END`;
 const ARCHIVE_IDENTITY = `CASE WHEN json_valid(identity) AND json_array_length(identity)=3 THEN 'proxy:'||json_extract(identity,'$[0]')||':'||coalesce(json_extract(identity,'$[2]'),'')||':'||json_extract(identity,'$[1]') ELSE 'archive:'||identity END`;
@@ -104,21 +103,7 @@ function nodeFilter(nodeId: string | undefined, origin: 'activity' | 'archive'):
   if (nodeId.startsWith('attempt:')) return { sql: `${origin === 'activity' ? REQUEST_IDENTITY : ARCHIVE_IDENTITY}=?`, args: [nodeId.slice(8)] };
   throw new Error('Invalid trace node');
 }
-type Filters = Pick<TraceQuery, 'nodeId' | 'parentSessionId' | 'text'>;
-type Bounds = Required<TraceRange>;
-type Cursor = { range: Bounds; key: string; after: [number | string, string] };
-
-/** A preset moves its end forward on every visit. Check both time indexes for rows entering the range, including future timestamps. */
-function sameObservations(db: Db, [a, prev]: [Filters, Bounds], [b, next]: [Filters, Bounds]): boolean {
-  if (a.nodeId !== b.nodeId || a.parentSessionId !== b.parentSessionId || a.text !== b.text ||
-    prev.from !== next.from || prev.source !== next.source || prev.to > next.to) return false;
-  if (prev.to === next.to) return true;
-  const exists = (table: string, column: string) => {
-    const at = `json_extract(${column},'$.at')`;
-    return db.prepare(`SELECT 1 FROM ${table} WHERE ${at}>? AND ${at}<=? LIMIT 1`).get(prev.to, next.to);
-  };
-  return !exists('requests', 'event') && !exists('archive_attempts', ARCHIVE_DETAIL);
-}
+type Cursor = { range: Required<TraceRange>; key: string; after: [number | string, string] };
 function cursor(raw: unknown): Cursor | null {
   if (raw === undefined || raw === '') return null;
   if (typeof raw !== 'string' || raw.length > 16_384) throw new Error('Invalid trace cursor');
@@ -170,12 +155,12 @@ export class TraceStore {
       .all(ids, ...match.args) as { trace_id: string }[]).map((r) => r.trace_id));
     return new Set(traced.filter((a) => hits.has(a.traceId)).map(traceNodeId));
   }
-  /** Only the local worker can reuse a scan. Merged history also changes through TEMP views. */
-  static localQuery(connection: () => Db) {
-    const scan = repeatedRead(connection, (q: Filters, bounds: Bounds) => new TraceStore(connection()).scan(q, bounds), undefined, sameObservations);
-    return (q: TraceQuery) => new TraceStore(connection()).query(q, scan);
-  }
-  private scan(q: Filters, bounds: Bounds) {
+  query(q: TraceQuery = {}): TracePage {
+    for (const [v, max] of [[q.parentSessionId, 512], [q.text, 256]] as const) if (v !== undefined && (typeof v !== 'string' || v.length > max)) throw new Error('Invalid trace filter');
+    const c = cursor(q.before), bounds = range({ from: q.from ?? c?.range.from, to: q.to ?? c?.range.to, source: q.source ?? c?.range.source });
+    const sort = q.sort === 'failed' || q.sort === 'recent' ? q.sort : 'cost';
+    const key = JSON.stringify([bounds, sort, q.nodeId ?? '', q.parentSessionId ?? '', q.text ?? '']);
+    if (c && (c.key !== key || (sort === 'recent' ? !date(c.after[0]) : typeof c.after[0] !== 'number'))) throw new Error('Trace cursor does not match query');
     // One WAL read snapshot keeps requests, archive_attempts and archive_entries consistent with concurrent writes.
     const { observations, coverage, recorded } = this.db.transaction(() => {
       const raw = this.read(q, bounds, TRACE_SCAN_LIMIT + 1), limited = raw.length > TRACE_SCAN_LIMIT;
@@ -186,23 +171,13 @@ export class TraceStore {
     })();
     const needle = (typeof q.text === 'string' ? q.text.slice(0, 256) : '').toLowerCase();
     const children = new Set(observations.filter((a) => a?.parentSessionId === q.parentSessionId && a?.sessionId).map((a) => a!.sessionId));
+    const score = (n: ReturnType<typeof traceNodes>[number]): number | string => sort === 'recent' ? n.lastAt : sort === 'failed' ? n.metrics.failed : n.metrics.costUsd ?? -1;
     const matching = traceNodes(observations.filter((a): a is TraceAttempt => a !== null))
       .filter((n) => !q.nodeId || n.id === q.nodeId)
       .filter((n) => !q.parentSessionId || children.has(n.sessionId))
-      .filter((n) => !needle || recorded.has(n.id) || [n.id, ...n.models, ...n.efforts].some((s) => s.toLowerCase().includes(needle)));
-    return { matching, coverage };
-  }
-  query(q: TraceQuery = {}, scan = this.scan.bind(this)): TracePage {
-    for (const [v, max] of [[q.parentSessionId, 512], [q.text, 256]] as const) if (v !== undefined && (typeof v !== 'string' || v.length > max)) throw new Error('Invalid trace filter');
-    const c = cursor(q.before), bounds = range({ from: q.from ?? c?.range.from, to: q.to ?? c?.range.to, source: q.source ?? c?.range.source });
-    const sort = q.sort === 'failed' || q.sort === 'recent' ? q.sort : 'cost';
-    const key = JSON.stringify([bounds, sort, q.nodeId ?? '', q.parentSessionId ?? '', q.text ?? '']);
-    if (c && (c.key !== key || (sort === 'recent' ? !date(c.after[0]) : typeof c.after[0] !== 'number'))) throw new Error('Trace cursor does not match query');
-    const { matching, coverage: original } = scan({ nodeId: q.nodeId, parentSessionId: q.parentSessionId, text: q.text }, bounds);
-    const coverage = { ...original, ...bounds };
-    const score = (n: ReturnType<typeof traceNodes>[number]): number | string => sort === 'recent' ? n.lastAt : sort === 'failed' ? n.metrics.failed : n.metrics.costUsd ?? -1;
-    const nodes = matching.filter((n) => !c || score(n) < c.after[0] || score(n) === c.after[0] && n.id < c.after[1])
+      .filter((n) => !needle || recorded.has(n.id) || [n.id, ...n.models, ...n.efforts].some((s) => s.toLowerCase().includes(needle)))
       .sort((a, b) => score(a) < score(b) ? 1 : score(a) > score(b) ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+    const nodes = matching.filter((n) => !c || score(n) < c.after[0] || score(n) === c.after[0] && n.id < c.after[1]);
     const page = nodes.slice(0, TRACE_PAGE_SIZE), last = page.at(-1), more = nodes.length > TRACE_PAGE_SIZE;
     return { nodes: page, total: matching.length, more, next: more && last ? JSON.stringify({ range: bounds, key, after: [score(last), last.id] }) : null, coverage };
   }

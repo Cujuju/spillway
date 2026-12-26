@@ -103,19 +103,16 @@ export function createActivityBucketStore(
     const requestHour = localHourStart(Date.now());
     const request = ++activityRequest;
     activityLoading = true;
-    // Even an offscreen forced snapshot must detect writes while the read is in flight.
-    if (includeHeld && !stopBuckets) listenForBuckets();
     dirtiedDuringLoad = false;
     forecastDirtiedDuringLoad = false;
     pendingDeltas = [];
     forecastDirty ||= wantsForecast;
-    const includeForecast = forecastDirty;
-    if (includeForecast) {
+    if (forecastDirty) {
       pendingForecastHour = requestHour;
       loadSessionValues();
     }
     if (includeHeld) setActivityBucketStatus('loading');
-    void api.activityBucketSnapshot(untrack(activityDays), includeHeld, includeForecast).then(({ held, forecast, watermark }) => {
+    void api.activityBucketSnapshot(untrack(activityDays), includeHeld).then(({ held, forecast, watermark }) => {
       if (request !== activityRequest) return;
       bucketRetryDelay = 0;
       let nextHeld: ActivityBucket[] | undefined;
@@ -137,7 +134,7 @@ export function createActivityBucketStore(
           setActivityBuckets(nextHeld);
           setActivityBucketStatus('ready');
         }
-        if (includeForecast) {
+        if (forecastDirty) {
           forecastDirty = forecastDirtiedDuringLoad;
           if (!forecastDirty) lastForecastHour = requestHour;
           pendingForecastHour = undefined;
@@ -157,18 +154,9 @@ export function createActivityBucketStore(
     });
   };
 
-  function markBucketsDirty(): void {
-    activityDirty = dirtiedDuringLoad = true;
-    // One invalidation is enough until the next read or subscription.
-    if (!bucketSubscribers) {
-      stopBuckets?.();
-      stopBuckets = undefined;
-    }
-  }
-
   function receiveBucketDelta(delta: ActivityBucketDelta): void {
     if (!canMergeLiveBuckets()) {
-      markBucketsDirty();
+      activityDirty = dirtiedDuringLoad = true;
       return;
     }
     if (activityLoading) {
@@ -187,18 +175,8 @@ export function createActivityBucketStore(
     setActivityBuckets((held) => mergeBucketDeltas(held, [delta]));
   }
 
-  let stopBuckets: (() => void) | undefined;
-  function listenForBuckets(): void {
-    if (!started) return;
-    stopBuckets?.();
-    if (bucketSubscribers) stopBuckets = api.onActivityBuckets(receiveBucketDelta);
-    else if (!activityDirty || activityLoading) stopBuckets = api.onActivityBuckets(markBucketsDirty, 'notify');
-    else stopBuckets = undefined;
-  }
-
   function subscribeActivityBuckets(): () => void {
     if (++bucketSubscribers === 1) {
-      listenForBuckets();
       if (activityDirty || activityLoading) setActivityBucketStatus('loading');
       queueMicrotask(() => {
         if (bucketSubscribers > 0 && !isDocumentHidden() && activityDirty && !activityLoading) {
@@ -208,10 +186,7 @@ export function createActivityBucketStore(
     }
     return () => {
       bucketSubscribers--;
-      if (bucketSubscribers === 0) {
-        listenForBuckets();
-        if (!forecastDirty) clearBucketRetry();
-      }
+      if (bucketSubscribers === 0 && !forecastDirty) clearBucketRetry();
     };
   }
 
@@ -244,10 +219,9 @@ export function createActivityBucketStore(
 
   function start(): void {
     started = true;
-    stopBuckets?.();
-    stopBuckets = undefined;
     reload();
     api.onActivityReset(reset);
+    api.onActivityBuckets(receiveBucketDelta);
   }
 
   function reveal(): void {

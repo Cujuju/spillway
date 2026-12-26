@@ -52,17 +52,17 @@ export class ActivityTotalsCache {
   }
 
   /** Both ranges use one clock and share bucket objects from the same totals. */
-  bucketSnapshot(days: number | null, includeHeld = true, includeForecast = true): ActivityBucketSnapshot {
+  bucketSnapshot(days: number | null, includeHeld = true): ActivityBucketSnapshot {
     return this.db.transaction(() => {
       const watermark = this.bucketWatermark();
       const now = Date.now();
       const heldDays = !includeHeld || days === null ? null : new Set(lastDays(now, days));
-      const forecastDays = includeForecast && new Set(lastDays(now, RHYTHM_LOOKBACK_DAYS));
+      const forecastDays = new Set(lastDays(now, RHYTHM_LOOKBACK_DAYS));
       const held: ActivityBucket[] = [];
       const forecast: ActivityBucket[] = [];
       for (const total of this.load().values()) {
         const inHeld = includeHeld && (heldDays === null || heldDays.has(total.day));
-        const inForecast = forecastDays && forecastDays.has(total.day);
+        const inForecast = forecastDays.has(total.day);
         if (!inHeld && !inForecast) continue;
         const bucket = toBucket(total);
         if (inHeld) held.push(bucket);

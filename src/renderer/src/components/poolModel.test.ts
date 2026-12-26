@@ -52,24 +52,7 @@ it('leaves samples older than the lookback unread on a minute tick, and rereads 
   // One pass over the times finds the lookback, whatever the number of accounts and lines.
   expect(reads).toBe(2);
 
-  reads = 0;
-  const reopened = createProviderPools(() => ['claude'], () => credentials, () => durationChoices([credentials]), () => 'round-robin')()[0]!.lines()[0]!.model;
-  expect(reopened.past()).toEqual(model.past());
-  expect(reopened.events()).toEqual(model.events());
-  expect(reads).toBe(0);
-
   setSamples([old(9, 35), old(8, 45), recent]);
   expect(model.past().map((p) => p.remaining)).toEqual([65, 55, 20, 10]);
-  dispose();
-}));
-
-it('rechecks the live seed when an account with no samples changes between mounts', () => createRoot((dispose) => {
-  setSamples([{ at: iso(NOW - H), used: {} }]);
-  const open = (used: number) => {
-    const group = [account('new', [win('primary', used, H, FIVE_H)])];
-    return createProviderPools(() => ['claude'], () => group, () => durationChoices([group]), () => 'round-robin')()[0]!.lines()[0]!.model.past()[0]!.remaining;
-  };
-  expect(open(10)).toBe(90);
-  expect(open(40)).toBe(60);
   dispose();
 }));

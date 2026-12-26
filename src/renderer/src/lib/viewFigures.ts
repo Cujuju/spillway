@@ -1,5 +1,4 @@
 import { inScope, type ActivityScope } from '@shared/activityScope';
-import { promptTokens } from '@shared/modelPrices';
 import type { WasteReport } from '@shared/activityWaste';
 import type { DriftReport } from '@shared/drift';
 import type { EvalCaseSummary } from '@shared/evalCase';
@@ -8,7 +7,7 @@ import type { TracePage } from '@shared/sessionTrace';
 import type { ThinkingReport } from '@shared/thinking';
 import type { ActivityBucket } from '@shared/types';
 import { bucketStarts, bucketUnit, type Span } from './activityRange';
-import { seriesIndex } from './activityStats';
+import { series, summarize, type Summary } from './activityStats';
 import { shownSeries, summarizeSeries, verdict } from './driftView';
 import { compactNumber, exactCount, usd } from './format';
 import { trendLine } from './trendLine';
@@ -37,28 +36,12 @@ const percent = (share: number, digits = 0) => `${(share * PERCENT).toFixed(digi
 export const tabUsd = (v: number): string =>
   v >= COMPACT_DOLLARS_FROM ? `$${compactNumber(v)}` : usd(v, v >= WHOLE_DOLLARS_FROM ? 0 : undefined);
 
-const emptyFigureCounts = () => ({ requests: 0, costUsd: 0, unpricedRequests: 0, totalTokens: 0 });
-type FigureCounts = ReturnType<typeof emptyFigureCounts>;
-
-function addFigureCounts(target: FigureCounts, row: ActivityBucket, tokens: number): void {
-  target.requests += row.requests ?? 0;
-  target.costUsd += row.costUsd ?? 0;
-  target.unpricedRequests += row.unpricedRequests ?? 0;
-  target.totalTokens += tokens;
-}
-
-/** The tab strip stays live in every view. Aggregate only its displayed metrics, preserving the original cost summation order. */
+/** Overview, Totals and Requests read the page's own buckets. */
 export function bucketFigures(buckets: ActivityBucket[], scope: ActivityScope, span: Span): Record<'overview' | 'totals' | 'requests', Figure> {
-  const starts = bucketStarts(span, bucketUnit(span));
-  const points = starts.map(emptyFigureCounts);
-  const total = emptyFigureCounts();
-  for (const row of buckets) {
-    if (!(row.start >= span.from && row.start <= span.to) || !inScope(scope, row)) continue;
-    const tokens = promptTokens(row.provider, row) + (row.outputTokens ?? 0);
-    addFigureCounts(total, row, tokens);
-    addFigureCounts(points[seriesIndex(starts, row.start)]!, row, tokens);
-  }
-  const line = (read: (s: FigureCounts) => number | null) => trendLine(points.map((s) => (s.requests ? read(s) : null)));
+  const rows = buckets.filter((r) => r.start >= span.from && r.start <= span.to && inScope(scope, r));
+  const total = summarize(rows);
+  const points = series(rows, bucketStarts(span, bucketUnit(span)), span.to).map((p) => p.summary);
+  const line = (read: (s: Summary) => number | null) => trendLine(points.map((s) => (s.requests ? read(s) : null)));
   const unpriced = total.requests > 0 && total.unpricedRequests === total.requests;
   return {
     overview: {

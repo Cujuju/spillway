@@ -9,7 +9,6 @@ import { getSettings } from './settingsStore';
 import { clearThinkingTests } from './thinkingTestService';
 import { usage } from './usagePoller';
 import type { QuotaContext } from './quotaValue';
-import { quotaSnapshot } from './quotaSamples';
 import type { Handlers } from './ipcHandlers';
 
 /** Longest preset (1 year); a longer renderer-supplied day count returns everything rather than building a huge day set. */
@@ -17,7 +16,7 @@ const MAX_BUCKET_DAYS = 365;
 
 /** Live accounts and quota history for implied plan values (quotaValue.ts). */
 export const quotaContext = (): QuotaContext => ({
-  samples: quotaSnapshot(history.all()),
+  samples: history.all(),
   credentials: (usage.latest()?.credentials ?? []).map((c) => ({
     id: c.id, authIndex: c.authIndex, provider: c.provider, planLabel: c.plan?.label ?? null,
     windows: c.windows.map((w) => ({ key: w.key, durationMs: w.durationMs, scoped: w.scoped })),
@@ -33,7 +32,7 @@ export const activityHandlers = {
   activityHistory: () => syncHistory(planAccounts(usage.latest()?.credentials ?? []), quotaContext().credentials),
   activityDay: (day, failedOnly, scope) => activityRead('day', day, failedOnly, scope),
   activityDaySummaries: (scope) => activityRead('daySummaries', scope),
-  activityTotals: (projection) => projection === 'planSpend' ? activityRead('planSpend') : activityRead('totalsList'),
+  activityTotals: () => activityRead('totalsList'),
   activityThinking: async (q) => {
     const credentials = usage.latest()?.credentials ?? [];
     const lists = await Promise.all(credentials.map(async (c) => {
@@ -64,9 +63,9 @@ export const activityHandlers = {
   activityCoverage: () => activityRead('coverage'),
   traceQuery: (q) => activityRead('traceQuery', q ?? {}),
   traceAttempts: (q) => activityRead('traceAttempts', q),
-  activityBucketSnapshot: (days, includeHeld = true, includeForecast = true) => {
+  activityBucketSnapshot: (days, includeHeld = true) => {
     const n = Math.max(1, Math.floor(Number(days) || 1));
-    return activityLog.call('bucketSnapshot', days === null || n > MAX_BUCKET_DAYS ? null : n, includeHeld !== false, includeForecast !== false);
+    return activityLog.call('bucketSnapshot', days === null || n > MAX_BUCKET_DAYS ? null : n, includeHeld !== false);
   },
   clearActivity: () => withEvalDeletion(() => clearThinkingTests(() => withClickHousePaused(() => { stopHistory(); return activityLog.call('clear'); }))),
   conversationNames: historyNames,

@@ -2,8 +2,8 @@ import { createRoot, createSignal } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HISTORY_SAMPLE_SPACING_MS } from '@shared/usageWindows';
 import { DEFAULT_SETTINGS } from '@shared/settings';
-import type { PlanMeasurements, PlanMeasurementsMode, PlanSpend } from '@shared/planValue';
-import type { Credential, UsageSnapshot } from '@shared/types';
+import type { PlanMeasurements, PlanMeasurementsMode } from '@shared/planValue';
+import type { ActivityDayTotal, Credential, UsageSnapshot } from '@shared/types';
 
 const cred = (id = 'claude-1'): Credential => ({
   id, name: id, authIndex: 'auth-1', provider: 'claude', label: 'one@example.org',
@@ -40,7 +40,7 @@ let onResetCb: (() => void) | undefined;
 
 const api = {
   activityPlanMeasurements: vi.fn<(mode?: PlanMeasurementsMode) => Promise<PlanMeasurements>>(),
-  activityTotals: vi.fn<(projection?: 'planSpend') => Promise<PlanSpend[]>>(),
+  activityTotals: vi.fn<() => Promise<ActivityDayTotal[]>>(),
   onActivity: vi.fn((cb: () => void) => { onActivityCb = cb; return () => { onActivityCb = undefined; }; }),
   onActivityReset: vi.fn((cb: () => void) => { onResetCb = cb; return () => { onResetCb = undefined; }; }),
 };
@@ -55,7 +55,12 @@ function setupEnv() {
 }
 
 const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-const dayTotal = (costUsd: number): PlanSpend => ({ day: '2026-12-14', authIndex: 'auth-1', costUsd });
+const dayTotal = (costUsd: number): ActivityDayTotal => ({
+  day: '2026-12-14', provider: 'claude', authIndex: 'auth-1', model: 'claude-opus-4-5',
+  requests: 1, failed: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0,
+  costUsd, uncachedCostUsd: costUsd, latencyCount: 0, latencySumMs: 0, ttftCount: 0, ttftSumMs: 0,
+  decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0,
+} as ActivityDayTotal);
 
 afterEach(() => {
   api.activityPlanMeasurements.mockReset();
@@ -75,9 +80,7 @@ it('shows local measurements immediately while ClickHouse loads in the backgroun
   api.activityPlanMeasurements
     .mockResolvedValueOnce({ summaries: [], source: 'off', remoteSpend: [], remotePending: true })
     .mockReturnValueOnce(new Promise((resolve) => { resolveFull = resolve; }));
-  // A linked instance without projection support still returns full rows, including unattributed spend.
-  const totals = [{ ...dayTotal(12), requests: 1 }, { ...dayTotal(7), requests: 1, authIndex: null }];
-  api.activityTotals.mockResolvedValue(totals);
+  api.activityTotals.mockResolvedValue([dayTotal(12)]);
 
   let dispose!: () => void;
   let state!: ReturnType<typeof createPlansReport>;
@@ -89,7 +92,6 @@ it('shows local measurements immediately while ClickHouse loads in the backgroun
   try {
     await flush();
     expect(api.activityPlanMeasurements.mock.calls).toEqual([['fast'], ['full']]);
-    expect(api.activityTotals).toHaveBeenCalledWith('planSpend');
     expect(state.remotePending()).toBe(true);
     expect(state.report()?.source).toBe('off');
     expect(state.report()?.total.monthToDateUsd).toBe(12);

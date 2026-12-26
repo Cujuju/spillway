@@ -2,7 +2,6 @@ import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACTIVITY_PAGE_SIZE, type ActivityDayTotal } from '@shared/types';
-import { monthToDateByAuth } from '@shared/planValue';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { dir, dbFile, retention, secrets, localDay, activityLog, lastDays, oldestKeptDay, addToTotals, hourlyBuckets, totalKey, event, storedCount, summary, daysAgo } from './activityLog.fixture';
 
@@ -101,28 +100,12 @@ describe('activityLog', () => {
     for (let i = 0; i < total; i++) activityLog.append(event(daysAgo(i % 3, 1 + (i % 20)), { requestId: `r${i}` }));
     const first = activityLog.page({ day: null, failedOnly: false, scope: EVERY_REQUEST, before: null });
     expect(first.events).toHaveLength(ACTIVITY_PAGE_SIZE);
-    const query = { day: null, failedOnly: false, scope: EVERY_REQUEST, before: null };
-    expect(activityLog.page({ ...query, limit: total })).toEqual(first);
-    expect(activityLog.page({ ...query, limit: -1 })).toEqual({ events: [], more: false });
     expect(first.more).toBe(true);
     const second = activityLog.page({ day: null, failedOnly: false, scope: EVERY_REQUEST, before: first.events.at(-1)!.id });
     expect(second.more).toBe(false);
     const ids = [...first.events, ...second.events].map((e) => e.requestId);
     expect(ids).toEqual(Array.from({ length: total }, (_, i) => `r${total - 1 - i}`));
     expect(storedCount()).toBe(total);
-  });
-
-  it('continues a short page with the default page size for day and scoped reads', () => {
-    for (const requestId of ['one', 'two', 'three']) activityLog.append(event(daysAgo(0), { requestId, authIndex: 'a1' }));
-    for (const day of [localDay(Date.now()), null]) {
-      const query = { day, failedOnly: false, scope: { accounts: ['a1'], clients: null } };
-      const first = activityLog.page({ ...query, before: null, limit: 1 });
-      expect(first.more).toBe(true);
-      expect(first.events.map(e => e.requestId)).toEqual(['three']);
-      const rest = activityLog.page({ ...query, before: first.events[0]!.id });
-      expect(rest.more).toBe(false);
-      expect(rest.events.map(e => e.requestId)).toEqual(['two', 'one']);
-    }
   });
 
   it('filters by day and failure in the query, and summarizes each day', () => {
@@ -175,27 +158,6 @@ describe('activityLog', () => {
     // Same day, account and model: one totals row per client.
     expect(activityLog.totalsList().map((t) => t.client).sort()).toEqual(['claude-cli', 'stockapp', null].sort());
     expect(activityLog.buckets(1).filter((b) => b.client === 'stockapp')).toHaveLength(1);
-  });
-
-  it('skips forecast evidence on held-only reads without changing the activity watermark or buckets', () => {
-    activityLog.append(event(new Date()));
-    const full = activityLog.bucketSnapshot(1);
-    expect(full.forecast).toHaveLength(1);
-    expect(activityLog.bucketSnapshot(1, true, false)).toEqual({ ...full, forecast: [] });
-  });
-
-  it('projects only account costs for Plans and preserves the totals across month boundaries', () => {
-    const today = new Date(), previous = new Date(today.getFullYear(), today.getMonth(), 0);
-    activityLog.append(event(previous, { requestId: 'previous', model: 'claude-opus-4-5', outputTokens: 1 }));
-    activityLog.append(event(today, { requestId: 'first', model: 'claude-opus-4-5', outputTokens: 2 }));
-    activityLog.append(event(today, { requestId: 'second', model: 'claude-sonnet-4-5', outputTokens: 3 }));
-    activityLog.append(event(today, { requestId: 'unknown', authIndex: null, outputTokens: 4 }));
-    const spend = activityLog.planSpend();
-    expect(spend).toHaveLength(3);
-    for (const row of spend) expect(Object.keys(row).sort()).toEqual(['authIndex', 'costUsd', 'day']);
-    for (const day of [previous, today]) {
-      expect(monthToDateByAuth(spend, +day)).toEqual(monthToDateByAuth(activityLog.totalsList(), +day));
-    }
   });
 
   it('reads totals stored before clients were recorded as having none, under their old key', () => {

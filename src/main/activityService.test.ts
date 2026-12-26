@@ -90,39 +90,6 @@ it('keeps a compaction running when queued events overflow meanwhile', async () 
 });
 
 describe('ActivityRouter', () => {
-  it('lets Plans read during Compare, never ahead of pending configuration, then returns to the warm writer', async () => {
-    const { router, writerPort, readerPorts } = createHarness();
-    router.start();
-    writerPort.emit('message', { event: 'reset' });
-    const reader = readerPorts[0]!;
-    const compare = router.call('compare', {} as never);
-    const status = router.call('clickhouseStatus');
-    expect(reader.sent.at(-1)?.method).toBe('clickhouseStatus');
-    reader.reply({});
-    await status;
-    const readPlans = () => router.call('planMeasurements', { samples: [], credentials: [] }, {}, { state: 'off' });
-    const concurrent = readPlans();
-    expect(reader.sent.at(-1)?.method).toBe('planMeasurements');
-    reader.reply({});
-    await concurrent;
-    const configure = router.call('clickhouseConfigure', {} as never);
-    const ordered = router.call('clickhouseStatus');
-    expect(reader.sent).toHaveLength(2);
-    writerPort.reply(null);
-    await compare;
-    expect(writerPort.sent.at(-1)?.method).toBe('clickhouseConfigure');
-    writerPort.reply();
-    await configure;
-    expect(writerPort.sent.at(-1)?.method).toBe('clickhouseStatus');
-    writerPort.reply({});
-    await ordered;
-    const warm = readPlans();
-    expect(writerPort.sent.at(-1)?.method).toBe('planMeasurements');
-    writerPort.reply({});
-    await warm;
-    router.cancel();
-  });
-
   it('routes names to the names worker, reads to the reader after reset, and writes to the writer', async () => {
     const { router, writerPort, namesPort, readerPorts } = createHarness();
     router.start();

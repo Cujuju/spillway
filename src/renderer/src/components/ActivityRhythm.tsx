@@ -1,6 +1,6 @@
 import Sunrise from 'lucide-solid/icons/sunrise';
 import Sunset from 'lucide-solid/icons/sunset';
-import { createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { darkTheme, themeTokens, type Theme } from '@shared/themes';
 import type { ActivityBucket } from '@shared/types';
 import { hourOfDay } from '../lib/activityHeat';
@@ -79,23 +79,23 @@ export function ActivityRhythm(props: {
         )}</For>
         <Show when={scene()}>{(s) => <RhythmSkyBack scene={s()} />}</Show>
         <div class="rhythm-bars" role="list" aria-label="Activity by hour of day">
-          <Index each={stats().hours}>{(s, h) => (
+          <For each={stats().hours}>{(s, h) => (
             <div
               class="rhythm-bar"
-              classList={{ peak: stats().peak === h, empty: share(h) === 0, current: currentHour() === h }}
+              classList={{ peak: stats().peak === h(), empty: share(h()) === 0, current: currentHour() === h() }}
               role="listitem"
               tabindex="0"
-              aria-label={`${hourLabel(h)}: ${props.format(s())}`}
-              style={{ height: barHeight(h), '--day': pct(dayWeight(h + 0.5, times())) }}
-              onPointerEnter={(e) => { if (!props.onSelect || e.pointerType !== 'touch') show(e, h); }}
-              onFocus={(e) => { if (!props.onSelect) show(e, h); }}
-              onClick={() => props.onSelect?.(hourLabel(h), s())}
-              onKeyDown={(e) => { if (e.key === 'Enter') props.onSelect?.(hourLabel(h), s()); }}
+              aria-label={`${hourLabel(h())}: ${props.format(s)}`}
+              style={{ height: barHeight(h()), '--day': pct(dayWeight(h() + 0.5, times())) }}
+              onPointerEnter={(e) => { if (!props.onSelect || e.pointerType !== 'touch') show(e, h()); }}
+              onFocus={(e) => { if (!props.onSelect) show(e, h()); }}
+              onClick={() => props.onSelect?.(hourLabel(h()), s)}
+              onKeyDown={(e) => { if (e.key === 'Enter') props.onSelect?.(hourLabel(h()), s); }}
               onBlur={() => setTip(null)}
             >
-              <Show when={stats().peak === h}><span class="rhythm-peak-label" aria-hidden="true">{props.format(s())}</span></Show>
+              <Show when={stats().peak === h()}><span class="rhythm-peak-label" aria-hidden="true">{props.format(s)}</span></Show>
             </div>
-          )}</Index>
+          )}</For>
         </div>
         <Show when={scene()}>{(s) => (
           <RhythmSkyFront scene={s()} phase={moonPhase(props.now)}

@@ -28,8 +28,7 @@ interface Row { id: number; day: string; event: string; time: number | null; cos
 /** Compare tasks price the stored event, while turns use the accounted cost. */
 export interface WindowRequest { id: number; day: string; request: Request; recordedCost: number | undefined }
 interface LoadedRow extends WindowRequest { time: number | null; inWindow: boolean }
-export interface RequestWindow { days: DayWindow; rows: readonly WindowRequest[] }
-type InspectWindow = (window: RequestWindow) => void;
+type InspectWindow = (rows: readonly WindowRequest[]) => void;
 export type RetainedTurnsGetter = (from: number, to: number, inspectWindow?: InspectWindow) => Grouped;
 // A request's identity has its key and its row. `->` keeps the cost's JSON text, so JavaScript parses the digits itself.
 const ROWS_SQL = `SELECT requests.id, requests.day, requests.event, julianday(json_extract(requests.event, '$.at')) AS time, i.event -> '$.costUsd' AS cost
@@ -56,7 +55,6 @@ class LoadedRequests {
   private statements;
   private rows = new Map<number, LoadedRow>();
   private ordered: LoadedRow[] = [];
-  private byDay?: WindowRequest[];
   private sessions = new Map<string, Session>();
   private pending = new Set<string>();
 
@@ -139,7 +137,6 @@ class LoadedRequests {
       }
     }
     if (!added && !previous.size) return false;
-    this.byDay = undefined;
     const detached = new Set<string>();
     for (const row of previous) {
       if (this.rows.get(row.id) === row) this.rows.delete(row.id);
@@ -184,7 +181,7 @@ class LoadedRequests {
   }
 
   windowRequests(): WindowRequest[] {
-    return this.byDay ??= [...this.rows.values()].filter((row) => row.inWindow)
+    return [...this.rows.values()].filter((row) => row.inWindow)
       .sort((a, b) => a.day === b.day ? a.id - b.id : a.day < b.day ? -1 : 1);
   }
 }
@@ -192,7 +189,7 @@ class LoadedRequests {
 export function loadRetainedTurns(db: Db, from: number, to: number, inspectWindow?: InspectWindow): Grouped {
   const load = () => {
     const loaded = new LoadedRequests(db, dayWindow(from, to));
-    inspectWindow?.({ days: loaded.window, rows: loaded.windowRequests() });
+    inspectWindow?.(loaded.windowRequests());
     return group(loaded.requests());
   };
   return db.inTransaction ? load() : db.transaction(load)();
@@ -266,7 +263,7 @@ export class RetainedTurns {
           const grouped = group(loaded.requests());
           next = { db, version, loaded, grouped, changes: held?.changes ?? new ChangedRequests(db) };
         }
-        inspectWindow?.({ days: window, rows: next.loaded.windowRequests() });
+        inspectWindow?.(next.loaded.windowRequests());
         return next.grouped;
       }))();
       if (next) {

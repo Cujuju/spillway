@@ -38,20 +38,6 @@ const sonnet = { model: 'claude-sonnet-5-5', effectiveModel: 'claude-sonnet-5-5'
 const report = (): CompareReport => log.compare({ scope: { accounts: null, clients: null }, from: now - 2 * HOUR_MS, to: now })!;
 
 describe('compareActivity', () => {
-  it('reuses retained details only until another task or turn enters the range', () => {
-    log.append(event(90, { sessionId: 'first', turnKey: 'a' }));
-    log.append(event(30, { sessionId: 'second', turnKey: 'b' }));
-    const until = (minutesAgo: number) => log.compare({
-      scope: { accounts: null, clients: null }, from: now - 2 * HOUR_MS, to: now - minutesAgo * 60_000,
-    })!.combos[0]!;
-    const first = until(75);
-    expect(first.tasks?.tasks).toBe(1);
-    first.tasks = null;
-    expect(until(61).tasks?.tasks).toBe(1);
-    expect(until(60).tasks?.tasks).toBe(2);
-    expect(until(75).tasks?.tasks).toBe(1);
-  });
-
   it('applies an append to retained comparison results without reloading the window', () => {
     const prepare = vi.spyOn(Database.prototype, 'prepare');
     const session = { sessionId: 'claude:s1' };
@@ -71,19 +57,6 @@ describe('compareActivity', () => {
     expect(quantile([1, 2, 3, 4], 0.5)).toBe(2.5);
     expect(quantile([1, 2, 3, 4], 0.9)).toBeCloseTo(3.7);
     expect(quantile([5], 0.9)).toBe(5);
-  });
-
-  it('filters cached task rows by every scope dimension without rereading events', () => {
-    const sessionId = 'claude:scope';
-    for (const patch of [{}, { client: 'other' }, { authIndex: 'b' }, { reasoningEffort: null }, { source: 'client-log' as const, outputTokens: 987 }]) {
-      log.append(event(30, { sessionId, ...patch }));
-    }
-    expect(report().combos[0]!.tasks?.medianRequests).toBe(4);
-    const prepare = vi.spyOn(Database.prototype, 'prepare');
-    const scope = { accounts: ['a'], clients: ['cli'], source: 'proxy' as const, efforts: ['high'] };
-    const r = log.compare({ scope, from: now - 2 * HOUR_MS, to: now })!;
-    expect(r.combos[0]!.tasks?.medianRequests).toBe(1);
-    expect(prepare.mock.calls.some(([sql]) => /SELECT id, event FROM requests/i.test(sql))).toBe(false);
   });
 
   it('counts subagents toward their root task and reconciles each combination\'s spend', () => {

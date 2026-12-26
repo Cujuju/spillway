@@ -8,7 +8,7 @@ import Gauge from 'lucide-solid/icons/gauge';
 import Network from 'lucide-solid/icons/network';
 import ScrollText from 'lucide-solid/icons/scroll-text';
 import SettingsIcon from 'lucide-solid/icons/settings';
-import { createSelector, For, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { For, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { activityCompaction, activityImport, archiveMigration, page, setPage, settings, snapshot, updateSettings, type Page } from '../store';
 import { isMac } from '../lib/platform';
 import { BuildCard } from './BuildCard';
@@ -52,8 +52,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 /** Page navigation. Collapsed, it is an icon rail: labels move to tooltips and badges sit on the icons. Toggles by button, shortcut, or double-clicking an item. */
-export function Sidebar(props: { preload: (target: Page) => void }) {
-  const selected = createSelector(page);
+export function Sidebar() {
   const accountCount = () => snapshot()?.credentials.length ?? 0;
   const collapsed = () => settings().general.sidebarCollapsed;
   const toggle = () => void updateSettings((d) => { d.general.sidebarCollapsed = !d.general.sidebarCollapsed; });
@@ -101,11 +100,9 @@ export function Sidebar(props: { preload: (target: Page) => void }) {
                 const button = () => (
                 <button
                   class="nav-btn"
-                  classList={{ active: selected(item.id) }}
+                  classList={{ active: page() === item.id }}
                   title={rows(item).length ? undefined : collapsed() ? item.label : undefined}
                   aria-label={item.label}
-                  onPointerEnter={() => props.preload(item.id)}
-                  onFocus={() => props.preload(item.id)}
                   onClick={() => setPage(item.id)}
                   onDblClick={toggle}
                 >

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MONTH_FROM_WEEK, WEEK_MS } from '@shared/quotaValue';
+import { MONTH_FROM_WEEK, WEEK_MS, windowBucket } from '@shared/quotaValue';
 import { estimateQuotaWindows, planReachForCombo, type QuotaCredentialContext } from './quotaValue';
 import { db, BASE, MIN, HOUR, DAY_MIN, insertReq, sample, agCred, claudeCred } from './quotaValue.fixture';
 
@@ -200,4 +200,11 @@ describe('estimateQuotaWindows', () => {
     expect(opus.weekly?.usdPerFull).toBeCloseTo(1400);
     expect(fable.weekly?.usdPerFull).toBeCloseTo(350);
   });
+});
+
+it('does not infer Codex window lengths from slot names in history', () => {
+  for (const key of ['primary', 'secondary']) {
+    expect(windowBucket('codex', { key, durationMs: null })).toBeNull();
+    expect(windowBucket('codex', { key, durationMs: WEEK_MS })).toBe('weekly');
+  }
 });

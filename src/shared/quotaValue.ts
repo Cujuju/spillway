@@ -76,7 +76,8 @@ export function windowBucket(provider: string, w: { key: string; durationMs: num
   }
   if (w.durationMs === FIVE_HOUR_MS) return 'fiveHour';
   if (w.durationMs === WEEK_MS) return 'weekly';
-  if (w.durationMs !== null) return null;
+  // Codex slots can change length. History without a duration cannot identify their bucket.
+  if (w.durationMs !== null || provider === 'codex') return null;
   if (FIVE_HOUR_KEY.test(key)) return 'fiveHour';
   if (WEEKLY_KEY.test(key)) return 'weekly';
   return null;

@@ -27,12 +27,7 @@ export function quotaPoolRows(snapshot: UsageSnapshot | null, samples: HistorySa
     return accounts.length ? { remaining: remainingOf(accounts), accounts: accounts.length } : null;
   };
   const windowIn = (kind: QuotaBucket, matches: (w: LimitWindow) => boolean): WindowOf => (c) =>
-    c.windows.find((w) => {
-      if (w.scoped || !matches(w)) return false;
-      // Codex primary and secondary are slot names. Either can hold the weekly window.
-      if (c.provider === 'codex' && w.durationMs === null) return false;
-      return windowBucket(c.provider, w) === kind;
-    });
+    c.windows.find((w) => !w.scoped && matches(w) && windowBucket(c.provider, w) === kind);
   const columns = (group: Credential[]) => {
     const column = (label: string, kind: QuotaBucket) => {
       const measured = windowIn(kind, (w) => w.usedPercent !== null);

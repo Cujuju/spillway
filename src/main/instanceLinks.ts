@@ -19,6 +19,9 @@ export const introduceInstances = (id: string | null): Promise<string[]> => remo
 
 export const linkInstance = (link: string): Promise<RemoteLinkResult> => remoteSession.linkPasted(link, thisDesktop());
 
+/** The main window's request to link a found Spillway with the code it shows. */
+export const nearbyRequest = remoteSession.nearbyRequest(thisDesktop());
+
 /** The phone gives up on a slow reply, so linking the others carries on here past the deadline, which the link itself counts towards. */
 export async function linkInstanceForPhone(link: string): Promise<MobileLinkResult> {
   const deadline = delay(MOBILE_INPUT_DEADLINE_MS, null, { ref: false });

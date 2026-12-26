@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVENTS } from '@shared/ipcChannels';
 import { UNENCRYPTED_ERROR } from '@shared/remoteInstances';
 import type { Handlers } from './ipcHandlers';
+import { readPin } from './pinnedFetch';
 import { REMOTE_EVENTS_RETRY_MS, type RemoteFetch } from './remoteClient';
 import { createRemoteSession, STALE_PAGE_ERROR, type RemoteSession } from './remoteSession';
 import type { StoredRemoteInstance } from './settingsStore';
@@ -36,7 +37,7 @@ function startSession(list: StoredRemoteInstance[], remoteFetch: RemoteFetch = f
   const reload = vi.fn();
   const store = { list: () => list, save: vi.fn(async (next: StoredRemoteInstance[]) => { list = next; }) };
   const open = () => {
-    const session = createRemoteSession({ store, machineName: () => 'desk', instanceId: () => 'id-desk', fetch: remoteFetch, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
+    const session = createRemoteSession({ store, machineName: () => 'desk', instanceId: () => 'id-desk', fetch: remoteFetch, readPin, emit: (channel, payload) => emitted.push({ channel, payload }), reload });
     cleanups.push(() => session.dispose());
     return session;
   };
@@ -341,7 +342,7 @@ describe('linking instances', () => {
     const { session, reload } = startSession([a.stored]);
     session.select('a');
     const state = await session.remove('a');
-    expect(state).toEqual({ activeId: null, instances: [], nearby: [], nearbyError: null });
+    expect(state).toEqual({ activeId: null, instances: [], nearby: [], nearbyError: null, pairing: null });
     expect(reload).toHaveBeenCalledTimes(2);
     expect(session.route('proxyStatus', [], session.generation())).toBeUndefined();
   });

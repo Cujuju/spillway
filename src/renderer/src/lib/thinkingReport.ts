@@ -9,7 +9,7 @@ const DAYS_PER_WEEK = 7;
 const PERCENT = 100;
 
 /** The Thinking tab's latest resolved report and the exact query that produced it. Undefined until answered; null on failure. */
-export function createThinkingReport(active: Accessor<boolean>, scope: Accessor<ActivityScope>, span: Accessor<Span>, rangeKey: Accessor<string>): { report: Accessor<ThinkingReport | null | undefined>; query: Accessor<ThinkingQuery | false> } {
+export function createThinkingReport(active: Accessor<boolean>, scope: Accessor<ActivityScope>, span: Accessor<Span>, rangeKey: Accessor<string>): { report: Accessor<ThinkingReport | null | undefined>; query: Accessor<ThinkingQuery | false>; pending: Accessor<boolean> } {
   const query = createReportQuery<{ scope: ActivityScope; rangeKey: string }, ThinkingQuery>(
     active,
     // Effort is what the tab compares, so the scope's effort filter never narrows it.
@@ -25,7 +25,7 @@ export function createThinkingReport(active: Accessor<boolean>, scope: Accessor<
         return { report: null as ThinkingReport | null, query: q };
       }),
   );
-  return { report: () => resolved.latest?.report, query: () => resolved.latest?.query ?? false };
+  return { report: () => resolved.latest?.report, query: () => resolved.latest?.query ?? false, pending: () => resolved.loading };
 }
 
 /** "Opus 5.5 · high". */

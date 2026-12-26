@@ -4,6 +4,7 @@ import { localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { normalizeOutputTiming, OUTPUT_TIMING_VERSION } from '@shared/outputTiming';
 import { HEALTH_BASELINE_DAYS, HEALTH_WINDOW_MS } from '@shared/rateLimitHealth';
+import { ACTIVITY_CHANGES_SCHEMA } from './activityChanges';
 import { queryRateLimitHealth } from './rateLimitHealth';
 
 const now = new Date(2026, 10, 29, 0, 30, 0, 100).getTime();
@@ -14,7 +15,8 @@ const prior = iso(cutoff - 1_000);
 let db: Database.Database;
 beforeEach(() => {
   db = new Database(':memory:');
-  db.exec('CREATE TABLE requests (day TEXT, event TEXT)');
+  db.exec(`CREATE TABLE requests (id INTEGER PRIMARY KEY, day TEXT, event TEXT); CREATE TABLE activity_totals (key TEXT);
+    CREATE TABLE meta (key TEXT, value TEXT); ${ACTIVITY_CHANGES_SCHEMA}`);
 });
 afterEach(() => db.close());
 
@@ -29,7 +31,7 @@ function add(at: string, fields: Record<string, unknown> = {}, count = 1, day = 
     stream: true, failed: false, ttftMs: 1_000, latencyMs: 2_000, outputTokens: 100, ...fields,
   };
   const outputTiming = measured(event.outputTokens, event.ttftMs, event.latencyMs);
-  const insert = db.prepare('INSERT INTO requests VALUES (?, ?)');
+  const insert = db.prepare('INSERT INTO requests (day, event) VALUES (?, ?)');
   for (let i = 0; i < count; i++) insert.run(day, JSON.stringify({ ...event, outputTiming, ...fields }));
 }
 
@@ -194,7 +196,7 @@ it('includes recent and baseline rows whose stored day was recorded in another t
   }]);
 });
 
-it('reads recent and baseline rows without building a temp B-tree', async () => {
+it('reads recent and baseline rows once, without building a temp B-tree', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
@@ -207,7 +209,7 @@ it('reads recent and baseline rows without building a temp B-tree', async () => 
     for (const scope of [EVERY_REQUEST, { accounts: ['a', 'b'], clients: ['cli'] }]) {
       const { reads } = traceActivitySql(full, key, (traced) => { queryRateLimitHealth(traced, scope, now); });
       const requestReads = reads.filter((sql) => /\bFROM requests\b/.test(sql));
-      expect(requestReads).toHaveLength(2);
+      expect(requestReads).toHaveLength(1);
       for (const sql of requestReads) expect(queryPlan(full, sql).join('\n')).not.toContain('TEMP B-TREE');
     }
   } finally {

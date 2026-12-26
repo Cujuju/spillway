@@ -6,7 +6,7 @@ import Play from 'lucide-solid/icons/play';
 import Settings2 from 'lucide-solid/icons/settings-2';
 import TriangleAlert from 'lucide-solid/icons/triangle-alert';
 import X from 'lucide-solid/icons/x';
-import { CANARY_PROBES, type CanaryStatus } from '@shared/canary';
+import { CANARY_PROBES, type CanaryResult, type CanaryStatus } from '@shared/canary';
 import { compactNumber, dateTime, dayLabel, msDuration, pct } from '../lib/format';
 import { canaryDaily, canaryTargets, latestBatch, rangeDays, targetLabel } from '../lib/canaryView';
 import { proxyStatus, settings } from '../store';
@@ -17,6 +17,7 @@ import { Notice } from './ui';
 
 const ICON_PX = 14;
 const CHART_HEIGHT_PX = 150;
+interface Loaded { results: CanaryResult[]; error: string | null }
 const OUTCOME_ICON = { pass: Check, fail: X, error: TriangleAlert } as const;
 
 function Legend(props: { items: { label: string; color: string }[] }) {
@@ -24,19 +25,23 @@ function Legend(props: { items: { label: string; color: string }[] }) {
 }
 
 /** Scheduled probes with known answers: the one check here that holds the input fixed. */
-export function CanaryPanel(props: { from: string; to: string; models: string[] }) {
+export function CanaryPanel(props: { active: boolean; from: string; to: string; models: string[] }) {
   const [status, setStatus] = createSignal<CanaryStatus | null>(null);
   void window.api.canaryStatus().then(setStatus).catch(() => undefined);
   onCleanup(window.api.onCanaryChange(setStatus));
   const [editing, setEditing] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  // Refetch when a run starts or finishes; lastRunAt alone is set at the start.
-  const [results] = createResource(() => ({ from: props.from, to: props.to, ran: status()?.lastRunAt ?? null, running: status()?.running ?? false }), (q) => window.api.canaryResults({ from: q.from, to: q.to }));
+  // Refetch on each visit, and when a run starts or finishes; lastRunAt alone is set at the start.
+  const [loaded] = createResource<Loaded, { from: string; to: string }>(
+    () => props.active && { from: props.from, to: props.to, ran: status()?.lastRunAt ?? null, running: status()?.running ?? false },
+    (q, { value }) => window.api.canaryResults({ from: q.from, to: q.to }).then((results) => ({ results, error: null }))
+      .catch((err: unknown) => ({ results: value?.results ?? [], error: `Couldn’t load probe results: ${err instanceof Error ? err.message : String(err)}` })));
+  const results = () => loaded.latest?.results ?? [];
   const days = createMemo(() => rangeDays(props.from, props.to));
-  const targets = createMemo(() => canaryTargets(settings().canary.targets, results.latest ?? []));
-  const daily = createMemo(() => canaryDaily(results.latest ?? [], days(), targets()));
-  const batch = createMemo(() => latestBatch(results.latest ?? []));
-  const hasResults = () => (results.latest?.length ?? 0) > 0;
+  const targets = createMemo(() => canaryTargets(settings().canary.targets, results()));
+  const daily = createMemo(() => canaryDaily(results(), days(), targets()));
+  const batch = createMemo(() => latestBatch(results()));
+  const hasResults = () => results().length > 0;
   const proxyDown = () => proxyStatus()?.state !== 'running';
   const runNow = async () => {
     setError(null);
@@ -67,7 +72,7 @@ export function CanaryPanel(props: { from: string; to: string; models: string[] 
           <button class="btn ghost" type="button" aria-expanded={editing()} classList={{ active: editing() }} onClick={() => setEditing((v) => !v)}><Settings2 size={ICON_PX} />{settings().canary.targets.length ? 'Set up' : 'Set up probes'}</button>
         </div>
       </header>
-      <Show when={error() ?? status()?.lastError}>{(e) => <Notice tone="error">{e()}</Notice>}</Show>
+      <Show when={error() ?? loaded.latest?.error ?? status()?.lastError}>{(e) => <Notice tone="error">{e()}</Notice>}</Show>
       <Show when={editing() || (!hasResults() && !settings().canary.targets.length)}><CanarySetup models={props.models} /></Show>
       <Show when={hasResults()} fallback={
         <Show when={settings().canary.targets.length}><p class="muted canary-empty">No probe results in this range yet. {settings().canary.enabled ? 'The first run starts soon.' : 'Turn probes on or press Run now.'}</p></Show>

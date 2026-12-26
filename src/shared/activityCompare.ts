@@ -85,7 +85,7 @@ export interface CompareReport {
 }
 
 /** Linear interpolation between closest ranks; `sorted` ascending and non-empty. */
-export function quantile(sorted: readonly number[], q: number): number {
+export function quantile(sorted: ArrayLike<number>, q: number): number {
   const pos = (sorted.length - 1) * q;
   const lo = Math.floor(pos);
   const hi = Math.ceil(pos);

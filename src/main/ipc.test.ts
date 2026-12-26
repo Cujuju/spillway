@@ -15,7 +15,7 @@ vi.mock('electron', () => ({ ipcMain: {
   handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, (event, ...args) => handler(event, PAGE_GENERATION, ...args)),
   on: vi.fn(),
 } }));
-vi.mock('./remoteService', () => ({ remoteSession: { start: vi.fn(), generation: () => PAGE_GENERATION, route: () => undefined } }));
+vi.mock('./remoteService', () => ({ remoteSession: { start: vi.fn(), generation: () => PAGE_GENERATION, route: () => undefined, nearbyRequest: () => ({}) } }));
 vi.mock('./settingsStore', () => ({ getSettings: () => settings, setSettings: (next: AppSettings) => (settings = normalizeSettings(next)) }));
 vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true, restart, applyConfig } }));
 const thinkingMocks = vi.hoisted(() => ({ latest: vi.fn(), credentialModels: vi.fn(), useResetCredit: vi.fn() }));

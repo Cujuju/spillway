@@ -60,8 +60,8 @@ Build on a Mac (electron-builder can't make macOS apps on Windows): `pnpm instal
 Any Spillway can show and control any other: accounts, proxy, settings and activity.
 
 1. On each computer with the desktop app, open **Settings → Instances** and turn on **Let other Spillways control this computer**. It is reachable over Tailscale only, unless you also turn on **Also on the local network** (see [below](#on-the-local-network)). A firewall may ask to allow Spillway incoming connections. Headless installs need no setting; see [Linking from Another Spillway](headless-linux.md#linking-from-another-spillway).
-2. On the computer to add, select the QR button beside its address and copy the sign-in link. It works once, within 10 minutes.
-3. On any computer already in the group, paste the link into **Link another Spillway**. The new computer and the others there are then linked to each other.
+2. If the computers share a local network, link them with a code: see [On the local network](#on-the-local-network). Otherwise, on the computer to add, select the QR button beside its address and copy the sign-in link. It works once, within 10 minutes.
+3. For a sign-in link: on any computer already in the group, paste it into **Link another Spillway**. The new computer and the others there are then linked to each other.
 
 With the iPhone app you can do step 3 by scanning: in **Settings**, tap a paired desktop that is already in the group, then **Link another Spillway**, and scan the QR code from step 2. The iPhone asks for Face ID or your passcode first.
 
@@ -71,10 +71,18 @@ Pick the Spillway to show at the top of the sidebar. If a computer was off or un
 
 Computers without Tailscale can link over the local network. **Also on the local network** serves this computer there on port 47332, encrypted. The sign-in link carries the fingerprint of the computer's certificate, so a linked Spillway connects to that computer and no other. A browser can't check the fingerprint and shows a certificate warning.
 
-To pick computers from a list instead of typing addresses, turn on **Find other Spillways** on each one (off by default):
+To link two computers on the same network:
 
-- It lists the Spillways it finds on the same network under their computer names. Being listed grants nothing: **Link** still asks for a sign-in link from that computer.
-- A computer is listed on others only while **Also on the local network** is on there too. A headless install is listed once started with `SPILLWAY_DISCOVERABLE=1`; see [Local network](headless-linux.md#local-network).
+1. On each desktop app, open **Settings → Instances** and select **Turn on** beside **Set up this computer for linking**. Headless installs need nothing.
+2. On one of them, select **Link** beside the other. The other one opens its Spillway window and shows an 8-digit code.
+3. Type the code on the first one within 2 minutes. After 3 wrong codes, or once it expires, select **New code**.
+
+If the other computer has no screen, run `spillway-headless --link-code` on it over SSH, or sign in to its web page, which shows the code too. **Open web page** opens the found address, but a browser can't tell whether it is really that computer: use the Tailscale address if there is one, and otherwise sign in only on a network you trust.
+
+About finding computers:
+
+- It lists the Spillways it finds on the same network under their computer names. Being listed grants nothing: **Link** needs the code from that computer.
+- A computer is listed on others only while **Also on the local network** is on there too. A headless install is listed unless started with `SPILLWAY_DISCOVERABLE=0`; see [Local network](headless-linux.md#local-network).
 - While it is on, a linked computer is found again when its local address changes.
 - Networks that block Bonjour (mDNS), such as many guest networks, list nothing. Linking with a sign-in link still works there.
 - On Windows, Settings says when Windows Firewall keeps other computers out. **Allow in Windows Firewall** asks for administrator approval, then lets the local subnet reach Spillway on TCP port 47332 and `spillway-tailcat` on UDP port 5353, on Private networks only. A network Windows treats as Public stays blocked; set it to Private in Windows Settings. The rules are in the `Spillway` group. macOS asks to let Spillway find devices on the local network.

@@ -1,6 +1,7 @@
 import { createComputed, createEffect, Match, on, onCleanup, Show, Switch } from 'solid-js';
 import { lazyRetry } from './lib/lazyRetry';
 import { persistedSignal } from './lib/persisted';
+import { PairingPrompt } from './components/PairingPrompt';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { TrayIconSync } from './components/TrayIconSync';
@@ -100,6 +101,7 @@ export function App() {
         </main>
       </div>
       <TrayIconSync />
+      <PairingPrompt />
     </div>
   );
 }

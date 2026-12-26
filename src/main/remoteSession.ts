@@ -10,7 +10,7 @@ export { REMOTE_PROBE_INTERVAL_MS } from './remoteHub';
 /** Methods this app answers itself while a remote instance is shown: the instance list, clipboard, browser and tray. */
 const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
   'remoteInstances', 'saveRemoteInstance', 'removeRemoteInstance', 'testRemoteInstance', 'selectRemoteInstance',
-  'linkInstance', 'introduceInstances', 'acceptInvite', 'searchNearby', 'webFirewall', 'allowWebFirewall',
+  'linkInstance', 'introduceInstances', 'askNearby', 'linkNearby', 'cancelNearby', 'dismissPairing', 'acceptInvite', 'searchNearby', 'webFirewall', 'allowWebFirewall',
   'openExternal', 'copyText', 'taskbarDark', 'setLimitTrays', 'setAppTooltip',
 ]);
 /** The tray shows this app's own limits; while a remote is shown they keep their last local values. */

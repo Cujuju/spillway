@@ -1,5 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbFile, secrets, localDay, activityLog, event, storedCount, daysAgo } from './activityLog.fixture';
+
+// Fixtures and queries read the clock separately, so keep both on one local day.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 10, 24, 12));
+});
+afterEach(() => vi.useRealTimers());
 
 describe('client-log accounting', () => {
   beforeEach(() => activityLog.clear());

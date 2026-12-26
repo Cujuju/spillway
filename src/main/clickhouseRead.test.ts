@@ -139,11 +139,16 @@ it('hands off an immediate fast-mode failure to full mode without hitting an off
   enable();
   fake.behavior.status = 500;
   const now = Date.now();
-  expect(await reader().plans(now, 'fast')).toEqual({ state: 'pending' });
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  const queriesAfterFast = fake.requests.length;
-  expect(await reader().plans(now, 'full')).toMatchObject({ state: 'unavailable' });
-  expect(fake.requests).toHaveLength(queriesAfterFast);
+  // Counted at the client: queries aborted by the first failure can still reach the server later.
+  const queries = vi.spyOn(globalThis, 'fetch');
+  try {
+    expect(await reader().plans(now, 'fast')).toEqual({ state: 'pending' });
+    await vi.waitFor(() => expect(reader()['planCache']?.error).toBeDefined(), { timeout: 10_000 });
+    expect(fake.requests.length).toBeGreaterThan(0);
+    const queriesAfterFast = queries.mock.calls.length;
+    expect(await reader().plans(now, 'full')).toMatchObject({ state: 'unavailable' });
+    expect(queries).toHaveBeenCalledTimes(queriesAfterFast);
+  } finally { queries.mockRestore(); }
 });
 
 it('subdivides dense sub-hour tails linearly without quadratic rescanning', async () => {

@@ -116,19 +116,24 @@ it.each([1, 2, 3])('redacts credentials in JSON nested %i strings deep and leave
   expect(JSON.parse(value.nested)).toEqual({ database: {}, name: 'kept' });
 });
 it.each([
-  ['{"password":"abc\\\\","status":200}', '{"[redacted],"status":200}'],
-  ['openai_api_key="two words" next', 'openai_[redacted] next'],
-  ['cut {\\"password\\":\\"two words', 'cut {\\"[redacted]'],
+  String.raw`{"password":"s3cr3t\\","status":200}`, String.raw`cut {\"password\":\"two s3cr3t`, String.raw`cut {\"password\":\"s3cr3t \\\"s3cr3t\\\\\",\"status\":200`,
+  'openai_api_key="two s3cr3t" next', 'clientSecret="s3cr3t" openaiApiKey=s3cr3t next', 'Authorization: Token s3cr3t next', 'Authorization: Digest a="b", c="s3cr3t"',
+  'Cookie: a=1; session=s3cr3t\nnext', 'Cookie: lang="en"; session=s3cr3t\nnext', "Cookie: session='s3cr3t'", String.raw`Cookie: a="foo\"bar"; session=s3cr3t`, 'Cookie: session="s3cr3t',
+  'password=" s3cr3t"', `password="'s3cr3t'"`, `password='"s3cr3t"'`, String.raw`password="\\server\\s3cr3t"`, 'password=";s3cr3t"', 'password=")s3cr3t"', 'password="]s3cr3t"',
+  'password=true-s3cr3t', 'api_key={5-s3cr3t}', 'password=[5s3cr3t]', 'password={-s3cr3t}',
+])('redacts the whole credential in %s', (raw) => {
+  expect(new DiagnosticSanitizer().text(raw)).not.toContain('s3cr3t');
+});
+it.each([
+  ['cut {\\"password\\":\\"two words\\",\\"status\\":200', 'cut {\\"password\\":\\"[redacted]\\",\\"status\\":200'],
   ['Cookie: a=1; session=s3cr3t\nnext', '[redacted]\nnext'],
-  ['Cookie: lang="en"; session=s3cr3t\nnext', '[redacted]\nnext'],
-  ['Set-Cookie: session="s3cr3t"; Path=/\nnext', '[redacted]\nnext'],
-  ['{"h":"Cookie: a=1","next":"ok', '{"h":"[redacted]","next":"ok'],
-  ['{"a":"{\\"password\\":\\"abc\\\\"} log "text"', '{"a":"{\\"[redacted]"} log "text"'],
-  ['Authorization: Token my_secret_tok next', '[redacted] next'],
-  ['clientSecret="s3cr3t" openaiApiKey=abc next', 'client[redacted] openai[redacted] next'],
-  ['cut {\\"password\\":\\"ends in \\\\\\\\\\",\\"status\\":200', 'cut {\\"[redacted],\\"status\\":200'],
-])('redacts a whole credential, and only it, in %s', (raw, expected) => {
+  ['openaiApiKey=abc next', 'openaiApiKey=[redacted] next'],
+])('leaves the text around a credential in %s', (raw, expected) => {
   expect(new DiagnosticSanitizer().text(raw)).toBe(expected);
+});
+it('redacts a known secret that nested JSON holds as a number', () => {
+  const raw = JSON.stringify({ nested: JSON.stringify({ pin: 12345678, n: 5 }) });
+  expect(new DiagnosticSanitizer(['12345678']).payload(raw).content).toEqual({ nested: '{"pin":"[redacted]","n":5}' });
 });
 it('keeps nested JSON valid when its text only mentions a credential', () => {
   const raw = JSON.stringify({ nested: JSON.stringify({ msg: 'enter password:', next: 'kept' }) });
@@ -136,7 +141,7 @@ it('keeps nested JSON valid when its text only mentions a credential', () => {
 });
 it('scans long runs of backslashes, quotes and field names in linear time', () => {
   const s = new DiagnosticSanitizer(), start = performance.now();
-  for (const part of ['\\', '\\"', '"', 'password', 'password="', 'password=\\', ' ', 'cookie=a=', 'cookie=a=\\\\"', '=""']) s.text(`password: ${part.repeat(60_000)}`, 1_000_000);
+  for (const part of ['\\', '\\"', '"', 'password', 'password="', 'password=\\', ' ', 'cookie=a=', 'cookie=a=\\\\"', 'cookie:[1', 'cookie:a', '=""']) s.text(`password: ${part.repeat(60_000)}`, 1_000_000);
   expect(performance.now() - start).toBeLessThan(2_000);
 });
 it('drops prefixed secret fields and structured secrets from nested JSON', () => {

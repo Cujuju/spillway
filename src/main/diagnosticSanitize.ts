@@ -1,8 +1,11 @@
-import { CREDENTIAL_NAMES, credentialReplacer } from './credentialText';
+import { CREDENTIAL_NAMES, credentialPatterns, parseJson, redactMarked } from './credentialText';
 
 const REDACTED = '[redacted]';
 const secretField = (key: string) => /(?:authorization|authentication|credential|password|passwd|secret|cookie|headers?|apikey|token$|privatekey|clientkey|managementkey|databasekey|authfile)/i.test(key.replace(/[^a-z0-9]/gi, '')) || /^(?:auth|key)$/i.test(key);
-const redactFields = credentialReplacer(`${CREDENTIAL_NAMES}|token`, () => REDACTED);
+const FIELDS = [
+  /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/dgi,
+  ...credentialPatterns(`${CREDENTIAL_NAMES}|token`),
+];
 const normalizeText = (value: string) => value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '');
 function redactEmails(value: string): string {
   // Tokenize once, then inspect the @-containing tokens without repeated prefix matching.
@@ -31,10 +34,10 @@ export class DiagnosticSanitizer {
     if (this.knownSecrets) result = result.replace(this.knownSecrets, () => REDACTED);
     const bounded = result.length > limit + 512;
     if (bounded) result = result.slice(0, limit + 512);
-    result = redactFields(result
+    result = redactMarked(result
       .replace(/-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?(?:-----END [^-]+-----|$)/g, REDACTED)
       .replace(/(?:Bearer|Basic)\s+[a-z0-9._~+\/-]+=*/gi, REDACTED)
-      .replace(/(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)/gi, REDACTED))
+      .replace(/(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)/gi, REDACTED), FIELDS, REDACTED)
       .replace(/https?:\/\/[^\s<>"']+/gi, '[url omitted]')
       .replace(/\b[A-Z]:[\\/][^\s<>"']+|\/(?:Users|home|root|etc|var|tmp)\/[^\s<>"']+/g, '[path omitted]');
     result = redactEmails(result);
@@ -52,7 +55,7 @@ export class DiagnosticSanitizer {
       if (typeof value === 'string') {
         // Tool arguments and results hold JSON; its secret fields go by name too.
         if (/^\s*[[{]/.test(value)) try {
-          const text = JSON.stringify(visit(JSON.parse(value), depth + 1));
+          const text = JSON.stringify(visit(parseJson(value, (digits) => this.text(digits)), depth + 1));
           if (text.length <= 64 * 1024) return text;
           partial = true; this.changes++; this.truncations++;
           return `${text.slice(0, 64 * 1024)}[truncated]`;

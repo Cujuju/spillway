@@ -3,7 +3,7 @@ import type { ArchiveEntry } from '@shared/archive';
 import type { PortableCapture } from '@shared/archiveExport';
 import { EVAL_ASSERTION_LIMITS, EVAL_LIMITS, type EvalAnnotation, type EvalCase } from '@shared/evalCase';
 import { portableCapture } from './archiveExport';
-import { CREDENTIAL_NAMES, credentialReplacer } from './credentialText';
+import { CREDENTIAL_NAMES, credentialPatterns, parseJson, redactMarked } from './credentialText';
 
 export const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown, max = 8192): v is string => typeof v === 'string' && v.length <= max;
@@ -100,11 +100,14 @@ export function decodeCaseFile(bytes: Buffer): { cases: EvalCase[]; captures: Po
 }
 
 const CREDENTIAL_KEY = new RegExp(`^(?:${CREDENTIAL_NAMES}|credentials)$`, 'i');
-const CREDENTIAL_KEY_END = new RegExp(`(?:${CREDENTIAL_NAMES})$`, 'i');
+const CREDENTIAL_KEY_END = new RegExp(`(?:${CREDENTIAL_NAMES})\\s*$`, 'i');
 /** Request bodies also hold keys such as `client_secret` and `x-api-key`, and flags such as `has_password`. */
 const secretKey = (key: string, value: unknown, embedded: boolean): boolean => CREDENTIAL_KEY.test(key)
   || (embedded && value !== null && typeof value !== 'boolean' && CREDENTIAL_KEY_END.test(key));
-const redactFields = credentialReplacer(CREDENTIAL_NAMES, (name, quote) => `${name}${quote}[REDACTED]${quote}`);
+const FIELDS = [
+  /(?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*(?:["']\s*)?[:=]\s*["']?(?<secret>[^\s,"'\\}]+)/dgi,
+  ...credentialPatterns(CREDENTIAL_NAMES),
+];
 
 /** Redacts common credential forms; arbitrary private prose still requires user review. */
 export function redactExport(c: EvalCase, includeBodies: boolean, secrets: string[] = []): EvalCase {
@@ -112,7 +115,7 @@ export function redactExport(c: EvalCase, includeBodies: boolean, secrets: strin
     for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
     return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
   };
-  const plain = (text: string): string => redactFields(tokens(text));
+  const plain = (text: string): string => redactMarked(tokens(text), FIELDS, '[REDACTED]');
   const scrub = (text: string, depth: number): string => {
     const whole = structured(text, depth);
     if (whole !== null) return whole;
@@ -130,16 +133,16 @@ export function redactExport(c: EvalCase, includeBodies: boolean, secrets: strin
   const structured = (text: string, depth: number): string | null => {
     if (!/^\s*[[{]/.test(text)) return null;
     try {
-      const value: unknown = JSON.parse(text), before = JSON.stringify(value), after = JSON.stringify(walk(value, depth + 1, true));
-      return before === after ? text : after;
+      const value = parseJson(text, tokens), before = JSON.stringify(value), after = JSON.stringify(walk(value, depth + 1, true));
+      // The text can hold more than its parsed value: repeated keys, or a redacted number.
+      return before === after && plain(text) === text ? text : after;
     } catch { return null; }
   };
   const walk = (v: unknown, depth = 0, embedded = false): unknown => {
     if (depth > 64) throw new Error('Export nesting exceeds limit');
     if (typeof v === 'string') return scrub(v, depth);
-    if (embedded && typeof v === 'number' && secrets.includes(String(v))) return '[REDACTED]';
     if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1, embedded));
-    if (object(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [tokens(k), secretKey(k, x, embedded) ? '[REDACTED]' : walk(x, depth + 1, embedded)]));
+    if (object(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [embedded ? plain(k) : k, secretKey(k, x, embedded) ? '[REDACTED]' : walk(x, depth + 1, embedded)]));
     return v;
   };
   const out = walk(c) as EvalCase;

@@ -14,7 +14,7 @@ const HEADER_TIMEOUT_MS = 5_000;
 const ACTIVITY_PATH = '/v1/live-activity';
 const MAX_POST_BYTES = 8_192;
 
-function acceptsGzip(header: string | undefined): boolean {
+export function acceptsGzip(header: string | undefined): boolean {
   return header?.toLowerCase().split(',').some((entry) => {
     const [name, quality] = entry.trim().split(/\s*;\s*/, 2);
     return name === 'gzip' && !/^q\s*=\s*0(?:\.0*)?$/.test(quality ?? '');

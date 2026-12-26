@@ -53,6 +53,18 @@ it('builds closed views one at a time after the open one, and marks a figure fro
   t.dispose();
 });
 
+it('keeps the initial deadline across switches but waits for the new foreground report', async () => {
+  const t = setup();
+  await settle(PANE_DELAY_MS / 2);
+  t.setView('waste');
+  await settle(PANE_DELAY_MS / 2);
+  expect(t.panes.mounted('evals')).toBe(false);
+  t.setPending(false);
+  await settle(0);
+  expect(t.panes.state('evals')).toBe('warming');
+  t.dispose();
+});
+
 it('shows a kept view at once and lets it catch up only after that paint', async () => {
   const t = setup();
   t.setPending(false);

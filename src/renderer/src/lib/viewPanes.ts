@@ -143,17 +143,22 @@ export function createViewPanes<V extends string>(view: Accessor<V>, sources: Re
     }
   }
 
+  // Keep the first deadline across quick switches. run waits for whichever view is open at that point.
+  let scheduled: ReturnType<typeof setTimeout> | undefined;
   createEffect(() => {
     view();
     for (const v of order) sources[v].key();
-    const timer = setTimeout(() => void run(), PANE_DELAY_MS);
-    onCleanup(() => clearTimeout(timer));
+    scheduled ??= setTimeout(() => {
+      scheduled = undefined;
+      void run();
+    }, PANE_DELAY_MS);
   });
   const check = () => void run();
   const timer = setInterval(check, CHECK_MS);
   document.addEventListener('visibilitychange', check);
   onCleanup(() => {
     disposed = true;
+    clearTimeout(scheduled);
     clearInterval(timer);
     document.removeEventListener('visibilitychange', check);
   });

@@ -194,6 +194,11 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
   };
 
   onMount(() => {
+    // Today's default page can load alongside the day counts. Other orders need the entire day.
+    const day = today();
+    if (props.active && !document.hidden && !props.days.loaded() && isOpen(day) && !sections()[day] && isRecordedOrder(sort())) {
+      loadMore(day);
+    }
     // An IPC event handler: it reads current state on each event, untracked by design.
     // oxlint-disable-next-line solid/reactivity
     onCleanup(window.api.onActivity((e) => {

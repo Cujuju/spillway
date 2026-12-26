@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { TRACE_ATTEMPT_PAGE_SIZE, TRACE_PAGE_SIZE, TRACE_SCAN_LIMIT } from '@shared/sessionTrace';
 import type { CaptureRecord } from '@shared/archive';
-import { traceActivitySql } from './activitySql.fixture';
+import { queryPlan, traceActivitySql } from './activitySql.fixture';
 import { TraceStore } from './traceStore';
 import { at, event, setup, query } from './traceStore.fixture';
 
@@ -72,6 +72,10 @@ it('bounds large reads and returns explicit partial coverage while exact node qu
       expect(new TraceStore(traced).query(query)).toMatchObject({ nodes: [{ sessionId: 'codex:recent' }], more: false, coverage: { limited: true, scanned: TRACE_SCAN_LIMIT } });
     });
     expect(reads).toHaveLength(2);
+    // The proxy filter must not pull the read off its time order, which costs a sort of every proxy row.
+    const plan = queryPlan(db, reads.find((statement) => statement.includes("'activity' AS origin"))!).join('\n');
+    expect(plan).toContain('SEARCH requests USING INDEX requests_trace_time');
+    expect(plan).not.toContain('TEMP B-TREE');
     for (const origin of ['activity', 'archive']) {
       const sql = reads.find((statement) => statement.includes(`'${origin}' AS origin`));
       expect.soft(Number(sql?.match(/\bLIMIT\s+(\S+)\s*$/i)?.[1]), origin).toBe(TRACE_SCAN_LIMIT + 1);
@@ -81,6 +85,17 @@ it('bounds large reads and returns explicit partial coverage while exact node qu
   expect(() => log.traceQuery({ from: 'bad' })).toThrow('date range');
   expect(() => log.traceQuery({ from: '2020-01-01', to: '2026-01-01' })).toThrow('90 days');
   expect(() => log.traceQuery({ before: '[]' })).toThrow('cursor');
+});
+
+it('accepts 90 local days across the end of daylight saving time, and pages them', () => {
+  const { log, observe } = setup();
+  // New York: from midnight at UTC-4 to a day's last millisecond at UTC-5.
+  const range = { from: '2026-09-20T04:00:00.000Z', to: '2026-12-19T04:59:59.999Z', sort: 'recent' as const };
+  for (let i = 0; i < TRACE_PAGE_SIZE + 1; i++) observe(event({ sessionId: `codex:dst-${i}`, at: '2026-11-05T12:00:00.000Z' }));
+  const first = log.traceQuery(range);
+  expect(first.nodes).toHaveLength(TRACE_PAGE_SIZE);
+  expect(log.traceQuery({ sort: 'recent', before: first.next! }).nodes).toHaveLength(1);
+  expect(() => log.traceQuery({ ...range, to: '2026-12-19T05:00:00.001Z' })).toThrow('90 days');
 });
 
 it('returns no body text and labels compaction only from the captured endpoint, with capture state intact', () => {

@@ -79,6 +79,10 @@ export const appPaths = {
   get webEndpointFile() {
     return path.join(this.root, 'web-endpoint.json');
   },
+  /** The linking code on show, for the CLI (headlessAccess.ts). */
+  get webPairingFile() {
+    return path.join(this.root, 'web-pairing.json');
+  },
   /** Unspent one-time sign-in codes (webLoginCodes.ts). */
   get webLoginCodesDir() {
     return path.join(this.root, 'web-login-codes');

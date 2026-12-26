@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile, appendFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, appendFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
@@ -90,6 +90,22 @@ it('re-reads from the first line agy wrote before its step reached the database'
   expect(byStep(8)).toMatchObject({ thinkingTokens: 42, turnKey: 'agy:1' });
   expect(records.size).toBe(4);
   expect(checkpointOf().recheck).toBeUndefined();
+  // Step 9's input has no response yet.
+  expect(await awaitingConversation(transcript, sink)).toBe(true);
+});
+
+it('polls the database after input or a tool result until a response follows or half an hour passes', async () => {
+  const tool = { step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-25T19:28:00Z' };
+  await replaceDb(CONVERSATION_STEPS);
+  for (const [lines, awaiting] of [[TRANSCRIPT_LINES.slice(0, 1), true], [TRANSCRIPT_LINES.slice(1, 2), false], [[tool], true]] as const) {
+    await appendFile(transcript, jsonl([...lines]));
+    await importClientFile(transcript, 'antigravity', sink);
+    expect(await awaitingConversation(transcript, sink)).toBe(awaiting);
+  }
+  const old = new Date(Date.now() - 31 * 60_000);
+  await writeFile(transcript, jsonl(TRANSCRIPT_LINES.slice(0, 1)));
+  await utimes(transcript, old, old);
+  await importClientFile(transcript, 'antigravity', sink);
   expect(await awaitingConversation(transcript, sink)).toBe(false);
 });
 

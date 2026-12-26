@@ -1,6 +1,6 @@
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { localDay } from '@shared/activityCounts';
 import { inScope, type ActivityScope } from '@shared/activityScope';
 import { ACTIVITY_PAGE_SIZE, type StoredActivityEvent } from '@shared/types';
@@ -39,7 +39,7 @@ const isOpenMap = (v: unknown): v is Record<string, boolean> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'boolean');
 
 /** Stored requests, one collapsible section per day, newest day first; open days load more as they scroll. */
-export function ActivityRequests(props: { account: (authIndex: string | null) => string; scope: ActivityScope; filter: RequestFilter; days: DaySummaries; customizing: boolean; onCustomized: () => void }) {
+export function ActivityRequests(props: { active: boolean; onSettled: (settled: boolean) => void; account: (authIndex: string | null) => string; scope: ActivityScope; filter: RequestFilter; days: DaySummaries; customizing: boolean; onCustomized: () => void }) {
   /** Days the user opened or closed; the rest follow the default, where only today is open. */
   const [toggled, setToggled] = persistedSignal<Record<string, boolean>>('activity.openDays', {}, isOpenMap);
   const [savedLayout, setLayout] = persistedSignal<ColumnLayout>('activity.requestColumns', DEFAULT_LAYOUT, isColumnLayout);
@@ -175,6 +175,14 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
       fetchInto(day, () => window.api.activityDay(day, failed, scope).then((events) => ({ events, more: false })));
     }
   };
+  // A view built in the background never intersects the viewport, so the first open day doesn't wait to be seen.
+  const firstOpen = createMemo(() => shownDays().find(isOpen));
+  createEffect(() => {
+    const day = firstOpen();
+    const { loaded, loading, error } = day === undefined ? { loaded: true, loading: false, error: null } : section(day);
+    if (!loaded && !loading && !error) untrack(() => loadMore(day!));
+    props.onSettled(loaded || error !== null);
+  });
   /** Loads more of a day when the end of its rows scrolls into view. */
   const watchEnd = (el: HTMLElement, day: string) => {
     const observer = new IntersectionObserver((entries) => entries.some((en) => en.isIntersecting) && loadMore(day));
@@ -187,6 +195,8 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     // oxlint-disable-next-line solid/reactivity
     onCleanup(window.api.onActivity((e) => {
       const day = localDay(Date.parse(e.at));
+      // The page refreshes open days when an inactive view is next active.
+      if (!props.active) return;
       // A day that hasn't started loading picks the request up with its first load.
       if (!sections()[day] || (failedOnly() && !e.failed) || !inScope(props.scope, e)) return;
       refreshBuffers.get(day)?.push(e);
@@ -194,7 +204,7 @@ export function ActivityRequests(props: { account: (authIndex: string | null) =>
     }));
   });
 
-  const health = createHealthReport(() => props.scope);
+  const health = createHealthReport(() => props.active, () => props.scope);
 
   return (
     <>

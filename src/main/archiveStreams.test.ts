@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { CAPTURE_BODY_LIMIT, CAPTURE_CHUNK_BYTES, DEFAULT_ARCHIVE_POLICY, type CaptureRecord } from '@shared/archive';
 import { openActivityDb, type Db } from './activityDb';
 import { queryPlan, traceActivitySql } from './activitySql.fixture';
@@ -177,6 +177,15 @@ it('removes entries indexed with other text by an earlier version', () => {
   archive.prune(Date.now() + 30 * 86_400_000, true);
   expect(db.prepare("SELECT count(*) AS n FROM archive_search WHERE archive_search MATCH 'earlier'").get()).toEqual({ n: 0 });
   db.exec("INSERT INTO archive_search(archive_search) VALUES('integrity-check')");
+});
+
+it('compiles no SQL for each further WebSocket message', () => {
+  const { archive, db } = setup(), body = randomBytes(40 * 300);
+  const records = stream(Buffer.alloc(0), body, { messages: 40 });
+  ingest(archive, records.slice(0, 8));
+  const prepare = vi.spyOn(db, 'prepare');
+  ingest(archive, records.slice(8, 40));
+  expect(prepare.mock.calls.map(([sql]) => sql)).toEqual([]);
 });
 
 it('rolls back invalid offsets, gaps and terminal digests before acknowledging the cursor', () => {

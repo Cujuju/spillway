@@ -13,7 +13,14 @@ export interface SeriesPoint {
   remaining: number;
 }
 
-const since = (samples: HistorySample[], from: number) => samples.filter((s) => Date.parse(s.at) >= from);
+const latestSince = new WeakMap<HistorySample[], { from: number; samples: HistorySample[] }>();
+
+/** Samples at or after `from`. Remembers each history's last answer: every pool line asks for the same lookback. */
+export function since(samples: HistorySample[], from: number): HistorySample[] {
+  let latest = latestSince.get(samples);
+  if (latest?.from !== from) latestSince.set(samples, latest = { from, samples: samples.filter((s) => Date.parse(s.at) >= from) });
+  return latest.samples;
+}
 
 /** Percent of `key` used across `ids` over `samples`; use after a reset counts from zero. */
 export function consumed(samples: HistorySample[], ids: string[], key: string): number {

@@ -157,6 +157,8 @@ th[aria-sort] .sort-btn {
   box-shadow: 0 0 0 var(--border-width) var(--glass-border), var(--glass-shadow);
 }
 .requests-scroll {
+  /* Hidden tooltip text is positioned; it must scroll in here, not lengthen the page. */
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;

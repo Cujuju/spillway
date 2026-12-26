@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import {
-  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -297,6 +297,46 @@ describe('createHeadlessUpdater', () => {
       expect(onInstallRestart).not.toHaveBeenCalled();
     },
   );
+
+  it('deletes old releases after an update, and nothing else', async () => {
+    const { updater, oldRelease, newRelease, currentLink } = managedUpdater();
+    const releases = path.dirname(oldRelease);
+    const outside = makeTempDir('spillway-outside-');
+    writeFileSync(path.join(outside, 'keep'), 'data');
+    for (const name of ['v0.7.0', 'v0.8.0', 'v0.9.0', 'v0.9.0-backup', 'notes', '.staging-0.9.0-abcd']) {
+      mkdirSync(path.join(releases, name));
+      writeFileSync(path.join(releases, name, 'file'), 'data');
+    }
+    createSymlink(outside, path.join(releases, 'v0.1.0'));
+    createSymlink(outside, path.join(releases, 'v0.8.0', 'link'));
+    writeFileSync(path.join(releases, 'v0.2.0'), 'a file');
+
+    await updater.check();
+    await updater.download();
+    await updater.quitAndInstall();
+    expect(readdirSync(releases).sort()).toEqual(['.staging-0.9.0-abcd', 'notes', 'v0.1.0', 'v0.2.0', 'v0.9.0-backup', 'v1.0.0', 'v1.2.0']);
+    expect(readdirSync(outside)).toEqual(['keep']);
+    expect(realpathSync(currentLink)).toBe(realpathSync(newRelease));
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('still updates when an old release cannot be deleted', async () => {
+    const { updater, oldRelease, onInstallRestart } = managedUpdater();
+    const locked = path.join(path.dirname(oldRelease), 'v0.9.0');
+    mkdirSync(locked);
+    writeFileSync(path.join(locked, 'file'), 'data');
+    chmodSync(locked, 0o500);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await updater.check();
+      await updater.download();
+      await updater.quitAndInstall();
+      expect(onInstallRestart).toHaveBeenCalledOnce();
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('could not delete old release'), expect.anything());
+    } finally {
+      logged.mockRestore();
+      chmodSync(locked, 0o700);
+    }
+  });
 
   it('rejects quitAndInstall when not running in a managed release layout', async () => {
     const { privatePem, publicPem } = makeKeyPair();

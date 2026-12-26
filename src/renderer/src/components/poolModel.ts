@@ -115,22 +115,21 @@ export function createPoolModel(
   });
   const summary = createMemo(() => (key() ? poolSummary(view().group, key()!, shares()) : null));
   const rate = createMemo(() => (key() ? drainRatePerHour(view().samples, shares(), key()!, now(), settings().dashboard.drainLookbackHours) : null));
+  // Whole-history scans stay out of the memos that read now(), which rerun every minute.
+  const recorded = createMemo(() => (key() ? pastSeries(view().samples, view().group, key()!, WHOLE_HISTORY, shares()) : []));
+  const samples = createMemo(() => view().samples);
+  const recordedResets = createMemo(() => (key() ? pastResets(samples(), shares(), key()!, WHOLE_HISTORY) : []));
   const past = createMemo(() => {
-    const k = key();
     const s = summary();
-    if (!k || !s) return [];
-    return appendLivePoint(pastSeries(view().samples, view().group, k, WHOLE_HISTORY, shares()), now(), s.remaining);
+    return s ? appendLivePoint(recorded(), now(), s.remaining) : [];
   });
   const projection = createMemo(() =>
     key() ? project(view().group, key()!, sustainedForecastRate(view().samples, view().summaries, view().group, key()!, shares(), anchorKey(), anchorShares(), now(), settings().dashboard.drainLookbackHours, rhythm()) ?? 0, now(), settings().dashboard.forecastHours, strategy(), shares(), rhythm()) : null,
   );
   /** Resets and empty stretches, recorded then projected, for the chart's provider lane. */
   const events = createMemo((): PoolEvents => {
-    const k = key();
     const p = projection();
-    if (!k || !p) return { resets: [], empty: [] };
-    const recorded = { resets: pastResets(view().samples, shares(), k, WHOLE_HISTORY), empty: emptySpans(past()) };
-    return joinEvents(recorded, p, now());
+    return p ? joinEvents({ resets: recordedResets(), empty: emptySpans(past()) }, p, now()) : { resets: [], empty: [] };
   });
   /** Computed lazily only when the Drain rate tab reads it, avoiding eager history scans on the Remaining tab. */
   const drain = () => (key() ? drainSeries(view().samples, shares(), key()!, WHOLE_HISTORY) : []);

@@ -396,3 +396,92 @@ it('repeats a merge that failed, though its facts are already stored', async () 
   expect((await history.sync({}, [])).changed).toBe(true);
   expect(history.day(day).map(e => e.requestId)).toEqual(['kept']);
 });
+
+it.each([1, 2, 3, 4, 5, 6])('skips merges that cannot change the result, and only those (seed %i)', async (seed) => {
+  const { local, history, open, fake, send } = await pair();
+  const forced = open();
+  const rebuild = vi.spyOn(history.log, 'pricesChanged');
+  let state = seed;
+  const random = (n: number) => { state = (state * 48_271) % 2_147_483_647; return state % n; };
+  // Few enough conversations that devices often hold the same request or the two halves of one.
+  const make = (n: number) => {
+    const k = random(20), transcript = random(2) === 0, known = random(3) > 0;
+    return { ...event(transcript ? `log-${k}` : `proxy-${n}`, at - k * 1000), source: transcript ? 'client-log' as const : 'proxy' as const,
+      sessionId: `session-${k}${random(4) ? '' : ':agent:x'}`, upstreamId: known ? `up-${k}` : null, inputTokens: 100 + k };
+  };
+  const tables = (h: ActivityHistory) => ({
+    ...Object.fromEntries(['extra_requests', 'extra_totals', 'replaced_clients'].map(t => [t, h.log.db.prepare(`SELECT * FROM ${t} ORDER BY key`).all()])),
+    coverage: h.coverage(), requests: h.log.db.prepare('SELECT id,event FROM requests ORDER BY id').all(),
+  });
+  for (let n = 1; n <= 30; n++) {
+    const e = make(n);
+    if (random(4) === 0) fake.addRows([row('request', n * 2, e), row('coverage', n * 2 + 1, { source: e.source, provider: e.provider, client: e.client, matched: 0, matchable: true }, identityKey(e))]);
+    else if (e.source === 'client-log') local.importEvents([e]);
+    else local.append(e);
+    // Local changes count before ClickHouse returns them, too.
+    if (random(2)) send();
+    const { buckets } = await history.sync({}, []);
+    forced.setPrices({});
+    expect(buckets).toEqual((await forced.sync({}, [])).buckets);
+    expect(tables(history)).toEqual(tables(forced));
+  }
+  expect(rebuild.mock.calls.length).toBeLessThan(25);
+});
+
+it('leaves the merged tables alone when only this device exported', async () => {
+  const { local, history, fake, send } = await pair();
+  // A device's first export, and a new oldest local day, always merge.
+  local.append(event('earlier'));
+  send();
+  fake.addRows([row('request', 1, event('remote'))]);
+  await history.sync({}, []);
+  const rebuild = vi.spyOn(history.log, 'pricesChanged');
+  local.append(event('mine'));
+  send();
+  expect((await history.sync({}, [])).changed).toBe(false);
+  expect(history.day(day).map(e => e.requestId).sort()).toEqual(['earlier', 'mine', 'remote']);
+  fake.addRows([row('conversation-title', 2, { title: 'Shared' }, 'remote')]);
+  expect((await history.sync({}, [])).changed).toBe(true);
+  expect(rebuild).not.toHaveBeenCalled();
+  // The same request, first seen on the other device, now arrives here too.
+  fake.addRows([row('request', 3, event('both'))]);
+  await history.sync({}, []);
+  local.append(event('both'));
+  send();
+  expect((await history.sync({}, [])).changed).toBe(true);
+  expect(history.day(day).map(e => e.requestId).sort()).toEqual(['both', 'earlier', 'mine', 'remote']);
+});
+
+it.each(['reprices', 'pairs'] as const)('merges again when this device %s a request that another device already completed', async (change) => {
+  const { local, history, open, fake } = await pair();
+  const log = { ...event('log'), source: 'client-log' as const, sessionId: 's', upstreamId: 'up' };
+  local.importEvents([log]);
+  fake.addRows([row('request', 1, { ...event('theirs'), sessionId: 's', upstreamId: 'up' })]);
+  await history.sync({}, []);
+  expect(history.day(day).map(e => e.requestId)).toEqual(['theirs']);
+  if (change === 'pairs') local.append({ ...event('ours'), sessionId: 's', upstreamId: 'up' });
+  else local.db.prepare("UPDATE usage_identities SET event=json_set(event,'$.costUsd',5)").run();
+  const { buckets } = await history.sync({}, []);
+  const fresh = open();
+  expect(buckets).toEqual((await fresh.sync({}, [])).buckets);
+  expect(history.day(day).map(e => e.requestId)).toEqual(fresh.day(day).map(e => e.requestId));
+  expect((await history.sync({}, [])).changed).toBe(false);
+});
+
+it('merges again when a pruned request this device paired comes back from ClickHouse', async () => {
+  const { local, history, open, fake, source, send } = await pair();
+  local.append(event('kept'));
+  // The first export always merges.
+  send();
+  local.append({ ...event('pruned'), sessionId: 's', upstreamId: 'up' });
+  local.importEvents([{ ...event('log'), source: 'client-log' as const, sessionId: 's', upstreamId: 'up' }]);
+  fake.addRows([row('request', 1, event('remote'))]);
+  await history.sync({}, []);
+  local.db.prepare("DELETE FROM requests WHERE json_extract(event,'$.requestId')='pruned'").run();
+  fake.addRows([{ ...row('request', 1_000, { ...event('pruned'), sessionId: 's', upstreamId: 'up' }), source_id: source }]);
+  await history.sync({}, []);
+  const fresh = open();
+  await fresh.sync({}, []);
+  expect(history.day(day).map(e => e.requestId).sort()).toEqual(fresh.day(day).map(e => e.requestId).sort());
+  expect(history.day(day).map(e => e.requestId)).toContain('pruned');
+});

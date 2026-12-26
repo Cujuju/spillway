@@ -8,8 +8,8 @@ import { links, mergedSamples, type PlanHistory } from './planMeasurements';
 import { HISTORY_RETENTION_MS } from './historyMerge';
 import { ActivityLog, type ActivityConfig } from './activityStore';
 import { ACTIVITY_FILES } from './activityStorage';
-import { HistoryFeed, type HistorySource } from './clickhouseHistory';
-import { combineRequests, HISTORY_REQUESTS } from './historyRequests';
+import { emptyDelta, HistoryFeed, OWN_CHECK_LIMIT, type HistorySource } from './clickhouseHistory';
+import { affectsMerge, combineRequests, HISTORY_REQUESTS } from './historyRequests';
 import { toBucket } from './activityTotals';
 import { requestDay, requestPage } from './activityRequestReads';
 import { invalidateSpend } from './retainedSpend';
@@ -18,6 +18,11 @@ import { validateAnnotation } from './evalCaseCodec';
 
 // Leave space for the renderer, report working sets and the system on small machines.
 const TEMP_BUDGET_BYTES = Math.min(totalmem() / 8, 1024 ** 3);
+
+/** The newest local identity of an empty ledger. */
+const NO_IDENTITY = { id: 0, key: '', event: '' };
+/** Merge at least this often while local data changes, in case a change was not exported. */
+const MERGE_AT_LEAST_MS = 15 * 60_000;
 
 const VIEWS = `
 CREATE TEMP VIEW request_settings AS SELECT * FROM main.request_settings UNION ALL
@@ -59,7 +64,9 @@ export class ActivityHistory {
   private mapping: ReturnType<typeof links> | undefined;
   private buckets: ReturnType<typeof toBucket>[] = [];
   private version = '';
-  private fetched = false;
+  private fetched = emptyDelta();
+  /** State of the last merge. */
+  private merged = { at: 0, watermark: null as unknown, last: NO_IDENTITY, consumed: new Map<string, unknown>() as ReadonlyMap<string, unknown> };
 
   constructor(config: ActivityConfig, private source: HistorySource) {
     this.log = new ActivityLog({ ...config, readonly: true });
@@ -86,17 +93,23 @@ export class ActivityHistory {
 
   /** Waits on the network without touching the merged tables, so reads can run meanwhile. */
   async fetch(): Promise<void> {
-    if (await this.feed.refresh()) this.fetched = true;
+    await this.feed.refresh(this.fetched);
   }
 
   merge(accounts: PlanAccounts, credentials: QuotaContext['credentials']) {
     const db = this.log.db;
     return db.transaction(() => {
-      const watermark = db.prepare("SELECT value FROM main.meta WHERE key='bucket-watermark'").get();
+      const watermark = db.prepare("SELECT value FROM main.meta WHERE key='bucket-watermark'").pluck().get();
+      const last = db.prepare('SELECT rowid AS id, key, event FROM main.usage_identities ORDER BY rowid DESC LIMIT 1').get() as typeof NO_IDENTITY | undefined ?? NO_IDENTITY;
       const oldest = db.prepare(`SELECT min(day) AS day FROM main.requests
         WHERE day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'')`).get();
-      const version = JSON.stringify([watermark, oldest, accounts, credentials.map(c => c.id)]);
-      if (!this.fetched && version === this.version) return { changed: false, buckets: this.buckets };
+      const version = JSON.stringify([oldest, accounts, credentials.map(c => c.id)]);
+      const { changed } = this.fetched;
+      if (version === this.version && !this.stale(watermark)) {
+        this.fetched = emptyDelta();
+        this.merged.last = last;
+        return { changed, buckets: this.buckets };
+      }
       // A merge that fails partway must run again.
       this.version = '';
       this.samples.from = Date.now() - HISTORY_RETENTION_MS;
@@ -108,7 +121,7 @@ export class ActivityHistory {
       this.samples.accountLinks = (maps.all(this.source.local, this.samples.from) as { origin: string; accounts: string }[])
         .map(r => ({ sourceId: r.origin, accounts: JSON.parse(r.accounts) }));
       this.mapping = links(this.samples, accounts, credentials);
-      const totals = combineRequests(db, this.source.local, (origin, provider, auth) => {
+      const { totals, consumed } = combineRequests(db, this.source.local, (origin, provider, auth) => {
         const match = this.mapping?.bySourceAuth.get(origin)?.get(JSON.stringify(['', provider, auth]));
         return match && match !== 'unrelated' ? match.authIndex : auth;
       });
@@ -116,9 +129,20 @@ export class ActivityHistory {
       invalidateSpend(db);
       this.buckets = totals.map(toBucket);
       this.version = version;
-      this.fetched = false;
+      this.fetched = emptyDelta();
+      this.merged = { at: Date.now(), watermark, last, consumed };
       return { changed: true, buckets: this.buckets };
     })();
+  }
+
+  /** Whether anything that arrived, or changed on this device, could alter the merged tables. */
+  private stale(watermark: unknown): boolean {
+    const { at, last, consumed } = this.merged, { merge, identities, totals } = this.fetched;
+    if (merge || (watermark !== this.merged.watermark && Date.now() - at >= MERGE_AT_LEAST_MS)) return true;
+    // Replacing the newest identity reuses its row id.
+    const added = this.log.db.prepare('SELECT key FROM main.usage_identities WHERE rowid>? OR (rowid=? AND (key IS NOT ? OR event IS NOT ?)) LIMIT ?')
+      .pluck().all(last.id, last.id, last.key, last.event, OWN_CHECK_LIMIT + 1) as string[];
+    return added.length > OWN_CHECK_LIMIT || affectsMerge(this.log.db, new Set([...added, ...identities]), totals, consumed);
   }
 
   compare(query: Parameters<ActivityLog['compare']>[0], quota?: QuotaContext) {

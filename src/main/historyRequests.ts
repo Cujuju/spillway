@@ -6,7 +6,7 @@ import { historyTotals, countKeys, type Account } from './historyTotals';
 import type { ActivityTotal } from './activityTotals';
 import { countedUsage, identityEvent, identityKey, identityKeySql, totalBase, type IdentityRow } from './usageLedger';
 import { PRUNING_BEFORE_KEY } from './requestPrune';
-import { fallbackKey, sameUsage } from './usageMerge';
+import { fallbackKey, normalizedSession, sameUsage } from './usageMerge';
 
 export const HISTORY_REQUESTS = `
 CREATE TEMP TABLE extra_requests(id INTEGER PRIMARY KEY, day TEXT, failed INTEGER, event TEXT, key TEXT UNIQUE);
@@ -15,6 +15,7 @@ CREATE INDEX temp.extra_session ON extra_requests(json_extract(event,'$.sessionI
 CREATE INDEX temp.extra_parent ON extra_requests(json_extract(event,'$.parentSessionId'));
 CREATE INDEX temp.extra_identity ON extra_requests (${identityKeySql('event')});
 CREATE INDEX temp.extra_trace ON extra_requests(json_extract(event,'$.traceId'));
+CREATE INDEX temp.extra_upstream ON extra_requests(json_extract(event,'$.upstreamId')) WHERE json_extract(event,'$.upstreamId') IS NOT NULL;
 CREATE INDEX temp.extra_time ON extra_requests(json_extract(event,'$.at'));
 CREATE TEMP TABLE replaced_clients(id INTEGER, key TEXT PRIMARY KEY);
 CREATE TEMP VIEW requests AS
@@ -29,17 +30,46 @@ CREATE TEMP TABLE extra_coverage(key TEXT PRIMARY KEY, source TEXT, provider TEX
 
 type Fact = { origin: string; record: string };
 
+/** The stored request behind a local identity; a null id means its row is pruned or merged into its partner. */
+const ownRequest = (db: Db) => db.prepare(`SELECT i.source, i.matched, r.id FROM main.usage_identities i LEFT JOIN main.requests r
+    ON r.id=i.row_id AND r.day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'') AND json_extract(r.event,'$.requestId')=json_extract(i.event,'$.requestId')
+      AND json_extract(r.event,'$.at')=i.at AND coalesce(json_extract(r.event,'$.source'),'proxy')=i.source
+      AND json_extract(r.event,'$.authIndex') IS json_extract(i.event,'$.authIndex')
+    WHERE i.key=?`);
+
+/** A local identity as a merge read it; other devices' requests were paired by it. */
+export const identityState = (db: Db) => db.prepare('SELECT json_array(key,matched,row_id,event) FROM main.usage_identities WHERE key=?').pluck();
+
+/** Whether new or changed local records could alter the last merge: another device holds the same request, or its counterpart. */
+export function affectsMerge(db: Db, identities: Iterable<string>, totals: Iterable<string>, consumed: ReadonlyMap<string, unknown>): boolean {
+  const state = identityState(db);
+  for (const [key, merged] of consumed) if (state.get(key) !== merged) return true;
+  const hasTotal = db.prepare('SELECT 1 FROM main.activity_totals WHERE key=?');
+  for (const key of totals) if (!hasTotal.get(key)) return true;
+  const own = ownRequest(db);
+  const identity = db.prepare('SELECT * FROM main.usage_identities WHERE key=?');
+  const extra = db.prepare('SELECT 1 FROM extra_requests WHERE key=?');
+  const byUpstream = db.prepare("SELECT event FROM extra_requests WHERE json_extract(event,'$.upstreamId')=?").pluck();
+  const bySession = db.prepare("SELECT event FROM extra_requests WHERE json_extract(event,'$.sessionId')=? OR (json_extract(event,'$.sessionId')>=? AND json_extract(event,'$.sessionId')<?)").pluck();
+  for (const key of identities) {
+    const row = own.get(key) as { source: string; matched: number; id: number | null } | undefined;
+    // The merge fills in a pruned request's details, except for a transcript its proxy request replaced.
+    if (!row || (row.id === null && !(row.matched && row.source === 'client-log')) || consumed.has(key) || extra.get(key)) return true;
+    if (row.matched) continue;
+    const e = identityEvent(identity.get(key) as IdentityRow), session = normalizedSession(e.sessionId);
+    const candidates = [...(e.upstreamId ? byUpstream.all(e.upstreamId) : []), ...(session ? bySession.all(session, `${session}:agent:`, `${session}:agent;`) : [])] as string[];
+    if (candidates.some((s) => { const other = JSON.parse(s) as ActivityEvent; return (other.source ?? 'proxy') !== e.source && sameUsage(other, e); })) return true;
+  }
+  return false;
+}
+
 export function combineRequests(db: Db, local: string, account: Account) {
   db.exec(`DELETE FROM replaced_clients; DELETE FROM extra_requests; DELETE FROM extra_totals; DELETE FROM extra_coverage;
     INSERT INTO extra_coverage
     SELECT key,json_extract(record,'$.source'),json_extract(record,'$.provider'),json_extract(record,'$.client'),
       strftime('%Y-%m-%dT%H:%M:%fZ',ms/1000.0,'unixepoch'),max(json_extract(record,'$.matched')),max(json_extract(record,'$.matchable'))
     FROM facts WHERE kind='coverage' GROUP BY key;`);
-  const own = db.prepare(`SELECT i.matched, r.id FROM main.usage_identities i LEFT JOIN main.requests r
-    ON r.id=i.row_id AND r.day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'') AND json_extract(r.event,'$.requestId')=json_extract(i.event,'$.requestId')
-      AND json_extract(r.event,'$.at')=i.at AND coalesce(json_extract(r.event,'$.source'),'proxy')=i.source
-      AND json_extract(r.event,'$.authIndex') IS json_extract(i.event,'$.authIndex')
-    WHERE i.key=?`);
+  const own = ownRequest(db);
   const insert = db.prepare('INSERT OR IGNORE INTO extra_requests VALUES(?,?,?,?,?)');
   const matched = db.prepare("SELECT 1 FROM extra_coverage WHERE key=? AND matched=1");
   const sourceMatched = db.prepare("SELECT 1 FROM facts WHERE kind='coverage' AND origin=? AND key=? AND json_extract(record,'$.matched')=1");
@@ -124,5 +154,6 @@ export function combineRequests(db: Db, local: string, account: Account) {
     insert.run(e.id, localDay(Date.parse(e.at)), Number(e.failed), JSON.stringify(e), key);
   }
 
-  return totals.finish(adjustments);
+  const state = identityState(db);
+  return { totals: totals.finish(adjustments), consumed: new Map([...consumed].map((key) => [key, state.get(key)])) };
 }

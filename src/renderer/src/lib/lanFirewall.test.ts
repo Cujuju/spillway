@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MobileLanFirewall } from '@shared/mobileCompanion';
-import { COMPUTERS, lanFirewallSummary } from './lanFirewall';
+import { COMPUTERS, firewallNeedsAction, lanFirewallSummary } from './lanFirewall';
 
 const ALL = ['domain', 'private', 'public'] as const;
 const firewall = (over: Partial<MobileLanFirewall>): MobileLanFirewall => ({
@@ -51,6 +51,14 @@ describe('lanFirewallSummary', () => {
     expect(summary({ connected: ['private', 'public'], listenerBlocked: ['public'], discoveryBlocked: [] }))
       .toBe('On private networks, other computers connect directly. Windows Firewall blocks them on public networks.');
     expect(summary({ listenerBlocked: [] })).toContain('A sign-in link still works');
+  });
+
+  it('asks for attention only when something blocks other computers and can be fixed', () => {
+    const asks = (over: Partial<MobileLanFirewall>) => firewallNeedsAction(lanFirewallSummary(firewall(over), null, true, COMPUTERS));
+    expect(asks({})).toBe(true);
+    expect(asks({ connected: ['public'], listenerBlocked: ['public'], discoveryBlocked: ['public'] })).toBe(true);
+    expect(asks({ connected: ['private', 'public'], listenerBlocked: ['public'], discoveryBlocked: ['public'] })).toBe(false);
+    expect(firewallNeedsAction(lanFirewallSummary(null, null, true, COMPUTERS))).toBe(false);
   });
 
   it('warns when the check failed', () => {

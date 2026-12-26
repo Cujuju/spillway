@@ -124,7 +124,7 @@ describe('secrets', () => {
 
   it('keeps web access and the proxy program from remote settings changes', async () => {
     const { remoteHandlers } = await import('./webAccessHandlers');
-    const saved = { ...DEFAULT_SETTINGS, webAccess: { enabled: true, lan: true, discover: true }, proxy: { ...DEFAULT_SETTINGS.proxy, executablePath: 'C:/local.exe' } };
+    const saved = { ...DEFAULT_SETTINGS, webAccess: { enabled: true }, proxy: { ...DEFAULT_SETTINGS.proxy, executablePath: 'C:/local.exe' } };
     const next = { ...DEFAULT_SETTINGS, proxy: { ...DEFAULT_SETTINGS.proxy, port: 9000, executablePath: '//elsewhere/other.exe' } };
     const current = setSettings(saved);
     const received = vi.fn();

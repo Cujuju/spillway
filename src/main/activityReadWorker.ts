@@ -2,6 +2,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { ActivityHistory } from './activityHistory';
 import type { HistorySource } from './clickhouseHistory';
 import { ActivityLog } from './activityStore';
+import { repeatedRead } from './repeatedRead';
+import { TraceStore } from './traceStore';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
 import type { Request, WorkerConfig, WorkerMessage } from './activityProtocol';
 
@@ -10,6 +12,8 @@ installCatalogPrices((workerData as WorkerConfig).catalogPrices);
 const config = workerData as WorkerConfig & { history?: HistorySource };
 const history = config.history ? new ActivityHistory(config, config.history) : undefined;
 const log = history?.log ?? new ActivityLog({ ...config, readonly: true });
+const localRead = <A extends unknown[], R>(read: (...args: A) => R, eligible?: (...args: A) => boolean) =>
+  history ? read : repeatedRead(() => log.db, read, eligible);
 
 const methods = {
   historyFetch: history && (() => {
@@ -25,17 +29,17 @@ const methods = {
   page: (q: Parameters<ActivityLog['page']>[0]) => history ? history.page(q) : log.page(q),
   day: (...args: Parameters<ActivityLog['day']>) => (history ?? log).day(...args),
   days: () => log.days(),
-  daySummaries: (scope: Parameters<ActivityLog['daySummaries']>[0]) => log.daySummaries(scope),
-  totalsList: () => log.totalsList(),
+  daySummaries: localRead(log.daySummaries.bind(log)),
+  totalsList: localRead(log.totalsList.bind(log)),
   buckets: (days: Parameters<ActivityLog['buckets']>[0]) => log.buckets(days),
   bucketSnapshot: (...args: Parameters<ActivityLog['bucketSnapshot']>) => log.bucketSnapshot(...args),
-  waste: (q: Parameters<ActivityLog['waste']>[0]) => log.waste(q),
+  waste: localRead(log.waste.bind(log), q => q?.to <= Date.now()),
   canaryResults: (q: Parameters<ActivityLog['canaryResults']>[0]) => log.canaryResults(q),
-  driftQuery: (q: Parameters<ActivityLog['driftQuery']>[0]) => log.driftQuery(q),
+  driftQuery: localRead(log.driftQuery.bind(log)),
   health: (scope: Parameters<ActivityLog['health']>[0]) => log.health(scope),
   coverage: () => history ? history.coverage() : log.coverage(),
   thinkingTests: () => log.thinkingTests(),
-  traceQuery: (q: Parameters<ActivityLog['traceQuery']>[0]) => log.traceQuery(q),
+  traceQuery: history ? log.traceQuery.bind(log) : TraceStore.localQuery(() => log.db),
   traceAttempts: (q: Parameters<ActivityLog['traceAttempts']>[0]) => log.traceAttempts(q),
   archiveStorage: () => log.archiveStorage(),
   databaseSpace: () => log.databaseSpace(),

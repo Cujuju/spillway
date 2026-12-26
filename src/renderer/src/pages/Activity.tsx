@@ -55,6 +55,10 @@ const VIEW_GROUPS = [
   { label: 'Models', tone: 'models', views: [{ value: 'drift', label: 'Drift' }, { value: 'thinking', label: 'Thinking' }, { value: 'evals', label: 'Evals' }] },
 ] as const satisfies readonly ViewTabGroup<string>[];
 type View = (typeof VIEW_GROUPS)[number]['views'][number]['value'];
+const modules = {
+  overview: ActivityOverview, plans: PlansView, waste: WasteView, totals: ActivityTotals, requests: ActivityRequests,
+  traces: SessionTraces, drift: DriftView, thinking: ThinkingView, evals: EvalCases,
+};
 const VIEWS: readonly View[] = VIEW_GROUPS.flatMap((g) => g.views.map((v) => v.value));
 const FILTERS: readonly RequestFilter[] = ['all', 'failed'];
 /** Default custom span: the last 30 days. */
@@ -152,7 +156,8 @@ export function Activity() {
   createEffect(() => holdActivityDays(daysToFetch(range(), overviewSpan(), now())));
   // Reports compute the span at emit time so live refreshes include requests after the last minute tick.
   const currentOverviewSpan = () => rangeSpan(range(), Date.now(), custom(), earliest());
-  const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state]));
+  // Until shared history answers we already query local data. An "off" answer leaves that source unchanged.
+  const baseRangeKey = createMemo(() => JSON.stringify([range(), range() === 'custom' ? custom() : null, history()?.state ?? 'off']));
   const overviewRangeKey = createMemo(() => (range() === 'all' ? `all:${earliest() ?? ''}` : baseRangeKey()));
   const efforts = createMemo(() => [...new Set([...buckets().map((r) => r.reasoningEffort ?? ''), ...(effort() === ANY_EFFORT ? [] : [effort()])])].filter(Boolean).sort(compareEfforts));
   // The page's time frame covers every figure but those of views with their own.
@@ -267,7 +272,7 @@ export function Activity() {
         </div></Show>
       }>
         <h1 class="dash-title">Activity</h1>
-        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} figure={figure} note={figureDates} />
+        <ViewTabs label="Activity views" value={view()} groups={VIEW_GROUPS} onChange={setView} preload={(v) => modules[v].preload()} figure={figure} note={figureDates} />
         <span class="header-status" ref={status}><ActivityImport /></span>
       </PageHeader>
 

@@ -52,7 +52,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 /** Page navigation. Collapsed, it is an icon rail: labels move to tooltips and badges sit on the icons. Toggles by button, shortcut, or double-clicking an item. */
-export function Sidebar() {
+export function Sidebar(props: { preload: (target: Page) => void }) {
   const accountCount = () => snapshot()?.credentials.length ?? 0;
   const collapsed = () => settings().general.sidebarCollapsed;
   const toggle = () => void updateSettings((d) => { d.general.sidebarCollapsed = !d.general.sidebarCollapsed; });
@@ -103,6 +103,8 @@ export function Sidebar() {
                   classList={{ active: page() === item.id }}
                   title={rows(item).length ? undefined : collapsed() ? item.label : undefined}
                   aria-label={item.label}
+                  onPointerEnter={() => props.preload(item.id)}
+                  onFocus={() => props.preload(item.id)}
                   onClick={() => setPage(item.id)}
                   onDblClick={toggle}
                 >

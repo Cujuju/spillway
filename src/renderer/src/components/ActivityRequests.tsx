@@ -10,7 +10,7 @@ import { dayLabel } from '../lib/format';
 import { currentLayout, DEFAULT_LAYOUT, isColumnLayout, LOCKED_COLUMN, shownColumns, type ColumnLayout } from '../lib/requestColumns';
 import { createHealthReport } from '../lib/healthReport';
 import { persistedSignal } from '../lib/persisted';
-import { mergeRefreshedRows, reconcileRows, refreshedShownCount, REQUEST_RENDER_BATCH } from '../lib/requestRows';
+import { mergeRefreshedRows, reconcileRows, refreshedShownCount, viewportRows } from '../lib/requestRows';
 import { createRequestOrder, DEFAULT_SORT, isRecordedOrder, isRequestSort, sortRequests, type RequestSort, type SortKey } from '../lib/requestSort';
 import { now } from '../store';
 import { costText } from './activityFormat';
@@ -113,9 +113,10 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
           const rows = replace ? reconcileRows(cur.rows, merged) : merged;
           const labels = { account: (id: string | null) => props.account(id), conversation: conversationLabel };
           const orderedFor = (list: readonly StoredActivityEvent[]) => (isRecordedOrder(sort()) ? list : sortRequests(list, sort(), labels));
+          const batch = viewportRows(window.innerHeight);
           const shown = replace
-            ? refreshedShownCount(orderedFor(cur.rows), cur.shown, orderedFor(rows))
-            : cur.loaded ? cur.shown + REQUEST_RENDER_BATCH : REQUEST_RENDER_BATCH;
+            ? refreshedShownCount(orderedFor(cur.rows), cur.shown, orderedFor(rows), batch)
+            : cur.loaded ? cur.shown + batch : batch;
           return { ...cur, rows, more: page.more, loaded: true, loading: false, shown };
         });
       })
@@ -162,7 +163,7 @@ export function ActivityRequests(props: { active: boolean; onSettled: (settled: 
     const s = section(day);
     if (s.loading) return;
     if (s.loaded && s.shown < s.rows.length) {
-      setSection(day, (cur) => ({ ...cur, shown: cur.shown + REQUEST_RENDER_BATCH }));
+      setSection(day, (cur) => ({ ...cur, shown: cur.shown + viewportRows(window.innerHeight) }));
       return;
     }
     // Read now, so the load matches the filters it started under.

@@ -55,6 +55,25 @@ describe('lazyRetry', () => {
   beforeEach(() => resetLazyRetryState());
   afterEach(() => resetLazyRetryState());
 
+  it('shares a speculative import without mounting or restoring scroll until navigation', async () => {
+    const render = vi.fn(() => 'rendered');
+    const loader = vi.fn(async () => ({ default: render }));
+    const onReady = vi.fn();
+    const Lazy = lazyRetry(loader, { onReady });
+    Lazy.preload();
+    Lazy.preload();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(render).not.toHaveBeenCalled();
+    expect(onReady).not.toHaveBeenCalled();
+    createRoot((dispose) => {
+      const output = Lazy() as unknown as () => unknown;
+      expect(output()).toBe('rendered');
+      dispose();
+    });
+    expect(loader).toHaveBeenCalledOnce();
+    expect(onReady).toHaveBeenCalledOnce();
+  });
+
   it('invokes onReady only after a cold import resolves, and immediately on warm mounts', async () => {
     let resolveModule!: (value: { default: () => string }) => void;
     const loader = vi.fn(() => new Promise<{ default: () => string }>((r) => { resolveModule = r; }));

@@ -59,6 +59,19 @@ describe('compareActivity', () => {
     expect(quantile([5], 0.9)).toBe(5);
   });
 
+  it('filters cached task rows by every scope dimension without rereading events', () => {
+    const sessionId = 'claude:scope';
+    for (const patch of [{}, { client: 'other' }, { authIndex: 'b' }, { reasoningEffort: null }, { source: 'client-log' as const, outputTokens: 987 }]) {
+      log.append(event(30, { sessionId, ...patch }));
+    }
+    expect(report().combos[0]!.tasks?.medianRequests).toBe(4);
+    const prepare = vi.spyOn(Database.prototype, 'prepare');
+    const scope = { accounts: ['a'], clients: ['cli'], source: 'proxy' as const, efforts: ['high'] };
+    const r = log.compare({ scope, from: now - 2 * HOUR_MS, to: now })!;
+    expect(r.combos[0]!.tasks?.medianRequests).toBe(1);
+    expect(prepare.mock.calls.some(([sql]) => /SELECT id, event FROM requests/i.test(sql))).toBe(false);
+  });
+
   it('counts subagents toward their root task and reconciles each combination\'s spend', () => {
     const root = [event(30, { sessionId: 'claude:s1', thinkingTokens: 100 }), event(20, { sessionId: 'claude:s1', failed: true })];
     const sub = event(25, { ...sonnet, sessionId: 'claude:s1:agent:x', parentSessionId: 'claude:s1', sessionKind: 'subagent', tier: 'fast' });

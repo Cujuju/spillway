@@ -19,6 +19,7 @@ const Logs = lazyPage('logs', () => import('./pages/Logs').then((m) => ({ defaul
 const Providers = lazyPage('providers', () => import('./pages/Providers').then((m) => ({ default: m.Providers })));
 const Proxy = lazyPage('proxy', () => import('./pages/Proxy').then((m) => ({ default: m.Proxy })));
 const Settings = lazyPage('settings', () => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const routes = { dashboard: Dashboard, providers: Providers, activity: Activity, proxy: Proxy, logs: Logs, settings: Settings, help: Help };
 
 /** Scroll saves wait for the scrolling to settle, so a fling writes storage once. */
 const SCROLL_SAVE_DEBOUNCE_MS = 250;
@@ -76,7 +77,7 @@ export function App() {
     <div class="shell">
       <TitleBar />
       <div class="shell-body">
-        <Sidebar />
+        <Sidebar preload={(target) => routes[target].preload()} />
         <main class="page" ref={main} onScroll={onScroll}>
           {/* These pages give their spare height to one child (log view, board, quota chart) instead of leaving it blank. */}
           <div class="page-inner" classList={{ fill: page() === 'logs' || page() === 'activity' || page() === 'dashboard' }}>

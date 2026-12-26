@@ -57,8 +57,15 @@ export function createViewScroll<V extends string>(view: Accessor<V>, scroller: 
   createEffect(on(view, (next) => { const el = scroller(); if (el) el.scrollTop = tops.get(next) ?? 0; }, { defer: true }));
 }
 
-/** `read` while the view is live, else its last value. Empty until first live, which building the view makes it. */
-export const createHeld = <T,>(live: Accessor<boolean>, read: Accessor<T>): Accessor<T> => createMemo<T>((previous) => (live() ? read() : previous as T));
+/** Follow inputs while live, then hold the last value. A cached module can mount before the live selector propagates. */
+export function createHeld<T>(live: Accessor<boolean>, read: Accessor<T>): Accessor<T> {
+  const initial = Symbol();
+  const held = createMemo<T | typeof initial>((previous) => live() ? read() : previous, initial);
+  return () => {
+    const value = held();
+    return value === initial ? read() : value;
+  };
+}
 
 /** Keeps views mounted, so opening one only reveals it. Closed ones are built and refreshed one at a time while the page is visible. */
 export function createViewPanes<V extends string>(view: Accessor<V>, sources: Record<V, PaneSource>): ViewPanes<V> {

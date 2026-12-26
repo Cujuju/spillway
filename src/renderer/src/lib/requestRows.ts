@@ -1,7 +1,8 @@
 import type { StoredActivityEvent } from '@shared/types';
 
-/** Rows mounted per reveal step so opening a busy day never blocks a paint frame. */
-export const REQUEST_RENDER_BATCH = 100;
+/** An 11px line and two 6px insets in activityTables.css. The full window also budgets for rows beyond the scrolling area. */
+const MIN_DENSE_ROW_PX = 23;
+export const viewportRows = (height: number) => Math.max(1, Math.ceil(height / MIN_DENSE_ROW_PX));
 
 /** Reuses unchanged row objects by ID so Solid `<For>` keeps mounted rows and open inspectors intact. */
 export function reconcileRows(existing: StoredActivityEvent[], incoming: StoredActivityEvent[]): StoredActivityEvent[] {
@@ -18,7 +19,7 @@ export function refreshedShownCount(
   previousOrdered: readonly StoredActivityEvent[],
   currentShown: number,
   nextOrdered: readonly StoredActivityEvent[],
-  minBatch = REQUEST_RENDER_BATCH,
+  minBatch: number,
 ): number {
   const visible = new Set(previousOrdered.slice(0, currentShown).map((r) => r.id));
   let lastIndex = -1;

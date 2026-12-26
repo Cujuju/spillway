@@ -69,11 +69,26 @@ export interface LazyRetryOptions {
 export function lazyRetry<T extends Component<any>>(
   loader: () => Promise<{ default: T }>,
   options?: LazyRetryOptions,
-): T {
+): T & { preload: () => void } {
   let loaded: T | undefined;
   let inFlight: Promise<T> | undefined;
 
-  return ((props: Parameters<T>[0]) => {
+  function load() {
+    inFlight ??= retryDynamicImport(loader).then(
+      (m) => {
+        if (documentCssPreloadError !== undefined) throw documentCssPreloadError;
+        loaded = m.default;
+        return m.default;
+      },
+      (err) => {
+        inFlight = undefined;
+        throw err;
+      },
+    );
+    return inFlight;
+  }
+
+  const component = ((props: Parameters<T>[0]) => {
     const [comp, setComp] = createSignal<T | undefined>(loaded);
     const [error, setError] = createSignal<unknown>(loaded ? undefined : documentCssPreloadError);
     let alive = true;
@@ -82,20 +97,7 @@ export function lazyRetry<T extends Component<any>>(
     if (loaded) {
       options?.onReady?.();
     } else if (documentCssPreloadError === undefined) {
-      if (!inFlight) {
-        inFlight = retryDynamicImport(loader).then(
-          (m) => {
-            if (documentCssPreloadError !== undefined) throw documentCssPreloadError;
-            loaded = m.default;
-            return m.default;
-          },
-          (err) => {
-            inFlight = undefined;
-            throw err;
-          },
-        );
-      }
-      void inFlight.then(
+      void load().then(
         (c) => {
           if (!alive) return;
           if (documentCssPreloadError !== undefined) {
@@ -118,4 +120,10 @@ export function lazyRetry<T extends Component<any>>(
       return c ? untrack(() => createComponent(c, props)) : undefined;
     }) as unknown as JSX.Element;
   }) as T;
+  return Object.assign(component, {
+    preload() {
+      // Surface failures through the mounted route's error boundary. A later mount can retry a transient failure.
+      if (!loaded && !inFlight && documentCssPreloadError === undefined) void load().catch(() => {});
+    },
+  });
 }

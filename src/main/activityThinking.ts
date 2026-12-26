@@ -1,10 +1,11 @@
 import { localDay } from '@shared/activityCounts';
 import { inScope, normalizeScope } from '@shared/activityScope';
 import { EFFORT_LEVELS } from '@shared/effort';
-import { currentRates, tokenCost } from '@shared/modelPrices';
+import { currentRates, priceTableSnapshot, tokenCost } from '@shared/modelPrices';
+import { appTimeZone } from '@shared/timeFormat';
 import { CHANGE_MAX_REQUESTS, LIGHT_THINKING_MAX, MIN_RATIO_TURNS, QUESTION_MAX_REQUESTS, THINKING_BUCKETS, TURN_KINDS, TYPICAL_THINKING_MAX, settingKey, type Alternative, type ThinkingQuery, type ThinkingReport, type ThinkingSetting, type TurnKind } from '@shared/thinking';
 import type { Db } from './activityDb';
-import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type RetainedTurns, type Request, type Turn } from './retainedTurns';
+import { loadRetainedTurns, measureTurnSteps, scopedTurnRequests, type Grouped, type RetainedTurns, type Request, type Turn } from './retainedTurns';
 
 export interface OfferedModel { id: string; provider: string; created?: number | null }
 const EFFORTS = [...EFFORT_LEVELS].reverse();
@@ -63,12 +64,26 @@ function measure(turn: Turn): Measured {
 }
 const bucket = (t: Measured) => t.thinkingTokens <= LIGHT_THINKING_MAX ? 'light' : t.thinkingTokens <= TYPICAL_THINKING_MAX ? 'typical' : 'heavy';
 
+// RetainedTurns replaces the group whenever a relevant request changes. Keep one report for that snapshot.
+const reports = new WeakMap<Grouped, { inputs: string; prices: string; to: number; next: number; report: ThinkingReport }>();
+
 /** Retained turns use their first root request's setting; scoped requests contribute their stored cost. */
 export function thinkingActivity(db: Db, raw: Partial<ThinkingQuery> | undefined, models: OfferedModel[], retained: Pick<RetainedTurns, 'get'> = { get: loadRetainedTurns }): ThinkingReport | null {
   if (typeof raw?.from !== 'number' || typeof raw.to !== 'number' || !Number.isFinite(raw.from) || !Number.isFinite(raw.to) || raw.from > raw.to) return null;
   const q = { from: raw.from, to: raw.to, scope: normalizeScope(raw.scope) };
-  const { turns: all, excluded } = retained.get(db, q.from, q.to);
-  const inTime = (e: Request) => Date.parse(e.at) >= q.from && Date.parse(e.at) <= q.to;
+  const grouped = retained.get(db, q.from, q.to);
+  const inputs = JSON.stringify([q.from, q.scope, models, appTimeZone()]);
+  const prices = priceTableSnapshot();
+  const last = reports.get(grouped);
+  if (last && last.inputs === inputs && last.prices === prices && last.to <= q.to && q.to < last.next) return structuredClone(last.report);
+  const { turns: all, excluded } = grouped;
+  // A rolling end can move until the next root turn or excluded request enters the interval.
+  let next = Infinity;
+  const inTime = (e: Request) => {
+    const at = Date.parse(e.at);
+    if (at > q.to) next = Math.min(next, at);
+    return at >= q.from && at <= q.to;
+  };
   const untracked = { requests: 0, costUsd: 0 };
   const omit = (e: Request) => { untracked.requests++; untracked.costUsd += cost(e); };
   for (const e of excluded) if (inTime(e) && inScope(q.scope, e)) omit(e);
@@ -147,5 +162,7 @@ export function thinkingActivity(db: Db, raw: Partial<ThinkingQuery> | undefined
       }), alternatives,
     };
   }).sort((a, b) => b.costUsd - a.costUsd);
-  return { coveredFrom: days[0] ?? null, coveredTo: days.at(-1) ?? null, coveredDays: days.length, settings, untracked };
+  const report = { coveredFrom: days[0] ?? null, coveredTo: days.at(-1) ?? null, coveredDays: days.length, settings, untracked };
+  reports.set(grouped, { inputs, prices, to: q.to, next, report });
+  return structuredClone(report);
 }

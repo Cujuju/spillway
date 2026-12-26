@@ -52,6 +52,18 @@ it.each([false, true])('uses only measured streams on both sides (measured basel
   }]);
 });
 
+it('matches baseline streams by effort, tier and upstream transport within each account', () => {
+  const matching = { reasoningEffort: 'high', tier: 'priority', upstreamTransport: 'websocket' };
+  add(prior, matching, 10);
+  for (const change of [{ reasoningEffort: 'low' }, { tier: null }, { upstreamTransport: 'http' }]) {
+    add(prior, { ...matching, ...change, outputTokens: 10 }, 10);
+  }
+  add(recent, { ...matching, outputTokens: 50 }, 3);
+  expect(queryRateLimitHealth(db, EVERY_REQUEST, now).models[0]).toMatchObject({
+    recentAttempts: 3, baselineDecodeCount: 10, baselineTokPerSec: 100, tpsRatio: 0.5,
+  });
+});
+
 it('separates recent and baseline attempts at UTC fractional boundaries across local midnight', () => {
   const boundary = iso(cutoff).slice(0, -5);
   const upper = iso(now).slice(0, -5);

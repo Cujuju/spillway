@@ -76,6 +76,7 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
           <div class="think-dialog-plan">
             <p>{p().replayableTurns.toLocaleString(appLocale())} of your {p().eligibleTurns.toLocaleString(appLocale())} turns on {settingName(p().setting)} have a recorded request. Each sampled one is checked before it runs.
               <Show when={sampledTotal() > 0}> The test uses {sampledTotal()}: {p().sampled.filter((k) => k.turns > 0).map((k) => `${k.turns} ${KIND_TEXT[k.kind].name.toLowerCase()}${k.turns === 1 ? '' : 's'}`).join(', ')}.</Show>
+              <Show when={p().clickhouseTurns > 0}> ClickHouse supplied {p().clickhouseTurns} of {sampledTotal()} requests.</Show>
             </p>
             <Show when={p().skipped.length}>
               <ul class="think-skipped"><For each={p().skipped}>{(r) => <li>{r.turns.toLocaleString(appLocale())} · {r.reason}</li>}</For></ul>

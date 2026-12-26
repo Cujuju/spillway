@@ -9,7 +9,7 @@ import type { ActivityEvent } from '@shared/types';
 import { openActivityDb, openKeyed, type Db } from './activityDb';
 import { ActivityLog } from './activityStore';
 import { assembleResponse, exactTools, nextMove, parseJudge, responseTokens, rewriteTestBody } from './thinkingTestCodec';
-import { group } from './retainedTurns';
+import { group, type RetainedTurns } from './retainedTurns';
 import { captureGap, capturedRequest, prepareTest, stratify, TEST_PLAN_TTL_MS, type PreparedTest } from './thinkingTestPlan';
 import { JUDGE_ARGUMENT_VALUE_CHARS, JUDGE_DATA_CHARS, ThinkingTestRunner, testResults } from './thinkingTestRunner';
 import { tokenCost } from '@shared/modelPrices';
@@ -19,7 +19,7 @@ const alternative = { ...setting, effort: 'low' };
 const tool = { type: 'tool_use', id: 'ignored', name: 'read', input: { path: 'a', options: { b: 2, a: 1 } } };
 const response = JSON.stringify({ content: [tool], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 2 } });
 const body = { model: setting.model, tools: [{ name: 'read' }], messages: [{ role: 'user', content: [{ type: 'tool_result', content: 'ok' }] }], max_tokens: 1024, thinking: { type: 'adaptive' }, output_config: { effort: 'high' }, stream: true };
-const prepared = (): PreparedTest => ({ plan: { id: crypto.randomUUID(), setting, alternatives: [alternative], sampled: [{ kind: 'question', turns: 1 }], eligibleTurns: 1, replayableTurns: 1, skipped: [], estimatedCostUsd: 0, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() }, shares: { question: 0.8, change: 0.2, long: 0 }, samples: [{ turnAt: new Date().toISOString(), traceId: 'synthetic', kind: 'question', route: '/v1/messages', body, response, event: {} as ActivityEvent }] });
+const prepared = (): PreparedTest => ({ plan: { id: crypto.randomUUID(), setting, alternatives: [alternative], sampled: [{ kind: 'question', turns: 1 }], eligibleTurns: 1, replayableTurns: 1, clickhouseTurns: 0, skipped: [], estimatedCostUsd: 0, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() }, shares: { question: 0.8, change: 0.2, long: 0 }, samples: [{ turnAt: new Date().toISOString(), traceId: 'synthetic', kind: 'question', route: '/v1/messages', body, response, event: {} as ActivityEvent }] });
 const target = { endpoint: 'http://127.0.0.1:1234', clientApiKey: 'synthetic' };
 
 it('stratifies evenly and redistributes leftovers without duplicates', () => {
@@ -191,7 +191,7 @@ it('migrates a legacy thinking test and its queued ClickHouse reference', () => 
   expect(queued).toEqual([{ record_key: firstRun.id }]);
 });
 
-it('plans from retained root turns, names each skip cause and prices cold prompts', () => {
+it('plans from retained root turns, names each skip cause and prices cold prompts', async () => {
   const log = new ActivityLog({ activityDb: path.join(dir, 'plan.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
   const at = new Date().toISOString();
   const event = (id: number): ActivityEvent => ({ at, requestId: `r${id}`, traceId: `synthetic-trace-${id}`, selectionId: null, upstreamId: null, source: 'proxy', client: null, provider: setting.provider, model: setting.model, effectiveModel: setting.model, reasoningEffort: setting.effort, authIndex: null, stream: false, failed: false, statusCode: 200, error: null, latencyMs: 1, ttftMs: null, inputTokens: 100, outputTokens: 20, cachedTokens: 200, cacheWriteTokens: 100, sessionId: `root-${id}`, turnKey: 'turn', sessionKind: 'root', movedFrom: null, userAgent: null });
@@ -200,7 +200,7 @@ it('plans from retained root turns, names each skip cause and prices cold prompt
   const pending = event(3); log.append(pending); log.archiveObserve(pending);
   log.append({ ...event(4), traceId: null, source: 'client-log' });
   log.archiveIngest({ version: 1, epoch: 'synthetic', dropped: 0, records: [{ id: 'capture', traceId: event(0).traceId!, epoch: 'synthetic', sequence: 1, startedAt: at, method: 'POST', path: '/v1/messages', status: 200, state: 'complete', reason: '', request: JSON.stringify(body), response, requestCut: null, responseCut: null, requestType: 'application/json', responseType: 'application/json', requestEncoding: '', responseEncoding: '' }] });
-  const p = log.thinkingTestPrepare({ setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at) - 1, to: Date.parse(at) + 1, scope: { accounts: null, clients: null } } });
+  const p = await log.thinkingTestPrepare({ setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at) - 1, to: Date.parse(at) + 1, scope: { accounts: null, clients: null } } });
   expect(p.plan).toMatchObject({ eligibleTurns: 5, replayableTurns: 1, sampled: [{ kind: 'question', turns: 1 }, { kind: 'change', turns: 0 }, { kind: 'long', turns: 0 }] });
   expect(p.plan.skipped).toHaveLength(3);
   expect(p.plan.skipped).toEqual(expect.arrayContaining([
@@ -222,7 +222,7 @@ it('marks judge failures as ungraded errors and cancellation aborts live calls',
   expect(canceled.status(q.plan.id)).toMatchObject({ state: 'canceled', done: 1 });
 });
 
-it('loads only sampled bodies and replaces invalid candidates within their turn and kind', () => {
+it('loads only sampled bodies and replaces invalid candidates within their turn and kind', async () => {
   const at = new Date().toISOString();
   // More retained turns than the smallest offered sample, with two candidate requests each.
   const retainedTurns = 30;
@@ -231,11 +231,11 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
     provider: setting.provider, model: setting.model, reasoningEffort: setting.effort,
     inputTokens: 100, outputTokens: 20, cachedTokens: 0, failed: false,
   } as ActivityEvent))).flat();
-  const db = {} as Db, retained = { get: () => group(events) };
+  const db = {} as Db, retained: Pick<RetainedTurns, 'snapshot'> = { snapshot: (_, run) => run(() => group(events)) };
   const detail = vi.fn(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
   const archive = { captureMetadata: vi.fn(() => ({ state: 'complete' as const, reason: '', method: 'POST', path: '/v1/messages', format: 'http' as const, bytes: 100 })), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough: null }), detail };
   const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
-  const plan = prepareTest(db, archive, req, retained);
+  const plan = await prepareTest(db, archive, req, retained);
   expect(plan.samples).toHaveLength(req.turns);
   expect(detail).toHaveBeenCalledTimes(req.turns);
   expect(plan.plan.replayableTurns).toBe(retainedTurns);
@@ -246,14 +246,14 @@ it('loads only sampled bodies and replaces invalid candidates within their turn 
     rejectedSession ??= session;
     return { state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: session === rejectedSession ? '{' : JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail;
   });
-  const replaced = prepareTest(db, archive, req, retained);
+  const replaced = await prepareTest(db, archive, req, retained);
   expect(detail).toHaveBeenCalledTimes(req.turns + 2);
   expect(replaced.samples).toHaveLength(req.turns);
   expect(replaced.plan.replayableTurns).toBe(retainedTurns - 1);
   expect(replaced.plan.skipped).toEqual([{ reason: 'body incomplete', turns: 1 }]);
   detail.mockClear();
   detail.mockImplementation(() => ({ state: 'complete', method: 'POST', path: '/v1/messages', format: 'http', request: detail.mock.calls.length === 1 ? '{' : JSON.stringify(body), response, requestEncoding: '', responseEncoding: '' } as ArchiveDetail));
-  const recovered = prepareTest(db, archive, req, retained);
+  const recovered = await prepareTest(db, archive, req, retained);
   expect(detail).toHaveBeenCalledTimes(req.turns + 1);
   expect(recovered.plan.replayableTurns).toBe(retainedTurns);
   expect(recovered.plan.skipped).toEqual([]);
@@ -272,12 +272,12 @@ it('names expired, aged-out and undelivered bodies with the policy that applied'
   expect(captureGap(e, null, { policy, trimmedThrough: '2026-11-30T11:59:59.999Z' })?.cause).toBe('not-recorded');
   expect(captureAdvice([{ reason: 'a', turns: 1, cause: 'expired' }, { reason: 'b', turns: 1, cause: 'expired' }, { reason: 'c', turns: 1, cause: 'not-recorded' }])).toHaveLength(1);
 });
-it('reads the trim cutoff after a missed lookup, since the lookup may trim the entry', () => {
+it('reads the trim cutoff after a missed lookup, since the lookup may trim the entry', async () => {
   const at = new Date().toISOString();
   let trimmedThrough: string | null = null;
   const archive = { captureMetadata: vi.fn(() => { trimmedThrough = at; return null; }), captureWindow: () => ({ policy: DEFAULT_ARCHIVE_POLICY, trimmedThrough }), detail: vi.fn(() => null) };
   const events = [{ at, sessionId: 'root-trimmed', sessionKind: 'root', turnKey: 'one', traceId: 'trace-trimmed', provider: setting.provider, model: setting.model, reasoningEffort: setting.effort, inputTokens: 100, outputTokens: 20, cachedTokens: 0, failed: false } as ActivityEvent];
   const req = { setting, alternatives: [alternative], turns: 10, query: { from: Date.parse(at), to: Date.parse(at), scope: { accounts: null, clients: null } } };
-  const plan = prepareTest({} as Db, archive, req, { get: () => group(events) });
+  const plan = await prepareTest({} as Db, archive, req, { snapshot: (_, run) => run(() => group(events)) });
   expect(plan.plan.skipped).toEqual([{ reason: "trimmed by the archive's 20,000-entry limit", turns: 1, cause: 'aged-out' }]);
 });

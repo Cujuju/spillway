@@ -77,7 +77,7 @@ export function clickhouseSessionsQuery(sinceMs: number | null) {
 }
 
 export class ActivityLog {
-  private retainedTurns = new RetainedTurns();
+  readonly retainedTurns = new RetainedTurns();
   thinkingTestPrepare(req: TestPlanRequest) { return prepareTest(this.db, this.archive, req, this.retainedTurns); }
   thinkingTestSave(test: ThinkingTest): void { this.db.prepare('INSERT OR REPLACE INTO thinking_test_runs VALUES (?,?,?)').run(test.id, settingKey(test.setting), JSON.stringify(test)); }
   thinkingTests(): Record<string, ThinkingTest> {

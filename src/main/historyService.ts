@@ -1,6 +1,6 @@
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import type { OlderBuckets, OlderRead } from '@shared/activityOlder';
-import type { ActivityMethods, EvalMethods } from './activityProtocol';
+import type { ActivityMethods, EvalMethods, TestPlanReply } from './activityProtocol';
 import type { ActivityRpc } from './activityRpc';
 import { activityLog, makeReaderRpc } from './activityService';
 import { credentialsFor } from './clickhouseService';
@@ -42,6 +42,26 @@ export function activityRead<K extends ReadMethod>(method: K, ...args: Parameter
     if (current === active) throw error;
     return activityLog.call(method, ...args);
   });
+}
+
+let planId = 0;
+/** Fetching sampled exchanges must leave the history worker available to serve other views. */
+export async function prepareThinkingTest(req: Parameters<ActivityMethods['thinkingTestPrepare']>[0]) {
+  const current = active;
+  if (!current) return activityLog.call('thinkingTestPrepare', req);
+  const id = ++planId;
+  const replies = on(current, 'test-prepared', { signal: stopped.signal });
+  try {
+    await current.call('historyTestPrepare', id, req);
+    for await (const [reply] of replies as AsyncIterable<[TestPlanReply]>) {
+      if (reply.id !== id) continue;
+      if ('error' in reply) throw new Error(reply.error);
+      return reply.prepared;
+    }
+    throw new Error('Thinking test planning canceled');
+  } finally {
+    await replies.return?.();
+  }
 }
 
 export async function historyNames(ids: string[]) {

@@ -39,6 +39,7 @@ export interface TestPlan {
   /** This setting's turns in range, and how many have a complete recorded request by archive metadata. Sampled bodies are checked; failures move to `skipped`. */
   eligibleTurns: number;
   replayableTurns: number;
+  clickhouseTurns: number;
   /** Why the other turns can't be replayed, most common first. `cause` is set when the recorded body is missing. */
   skipped: { reason: string; turns: number; cause?: CaptureGap }[];
   /** Replays plus grading, at list prices with a cold prompt cache. */

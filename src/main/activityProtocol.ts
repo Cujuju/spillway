@@ -37,16 +37,19 @@ export const PRIORITY_ACTIVITY_METHODS: ReadonlySet<Method | keyof HistoryMethod
 export interface HistoryMethods {
   /** Returns at once; `history-fetched` follows, so ClickHouse never holds the read queue. */
   historyFetch: () => void;
+  historyTestPrepare: (id: number, req: Parameters<ActivityLog['thinkingTestPrepare']>[0]) => void;
   historyMerge: import('./activityHistory').ActivityHistory['merge'];
 }
 type WorkerMethods = ActivityMethods & EvalMethods & HistoryMethods;
 export type Request = { [K in keyof WorkerMethods]: { id: number; method: K; args: Parameters<WorkerMethods[K]> } }[keyof WorkerMethods];
 export type Reply = { id: number; value?: unknown; error?: string };
+export type TestPlanReply = { id: number } & ({ prepared: Awaited<ReturnType<ActivityLog['thinkingTestPrepare']>> } | { error: string });
 export type WorkerMessage = Reply
   | { event: 'progress'; value: ActivityImportState }
   | { event: 'migration'; value: ArchiveMigrationState }
   | { event: 'compaction'; value: CompactionOutcome | { state: 'compacting'; done: number; total: number } }
   | { event: 'reset' }
+  | { event: 'test-prepared'; value: TestPlanReply }
   | { event: 'history-fetched'; value: { error?: string } }
   | { event: 'buckets'; value: ActivityBucketDelta };
 /** Each worker installs the main process's price catalog before it prices anything. */

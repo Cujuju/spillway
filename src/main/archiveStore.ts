@@ -42,7 +42,7 @@ type Row = { id: string; trace_id: string; at: string; state: ArchiveEntry['stat
 const ENTRY_COLUMNS = 'id,trace_id,at,state,reason,session_id,model,provider,client,capture_id,capture_epoch,capture_sequence,method,path,status,bytes';
 const entry = (r: Row): ArchiveEntry => ({ schemaVersion: 1, captureEpoch: r.capture_epoch, captureSequence: r.capture_sequence, id: r.id, traceId: r.trace_id, at: r.at, state: r.state, reason: r.reason, sessionId: r.session_id, model: r.model, provider: r.provider, client: r.client, captureId: r.capture_id, method: r.method, path: r.path, status: r.status, bytes: r.bytes });
 const validDate = (s: unknown): s is string => typeof s === 'string' && Number.isFinite(Date.parse(s));
-const TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
+export const ARCHIVE_TRACE = /^[a-zA-Z0-9_-]{8,128}$/;
 /** Entry limit; past it the oldest body-less entries are deleted. Bodies are bounded by retention and the byte budget instead. */
 export const MAX_METADATA = 20_000;
 /** archive_meta key: the newest t deleted by the metadata cap; requests at or before it may have lost their entry. */
@@ -72,6 +72,32 @@ export const validCaptureCut = (cut: unknown, body: string): cut is CaptureCut |
     && (c.omitted === null || Number.isSafeInteger(c.omitted) && c.omitted >= 0);
 };
 const EMPTY_DETAIL = { request: '', response: '', requestType: '', responseType: '', requestEncoding: '', responseEncoding: '', format: 'http', requestDecoded: false, responseDecoded: false, frames: [] };
+
+function readCaptureMetadata(db: Db, traceId: string) {
+  if (typeof traceId !== 'string' || !ARCHIVE_TRACE.test(traceId)) return null;
+  return db.prepare("SELECT state,reason,method,path,bytes,coalesce(json_extract(detail, '$.format'),'http') AS format FROM main.archive_entries WHERE trace_id=?").get(traceId) as ReturnType<ArchiveStore['captureMetadata']> ?? null;
+}
+function readCaptureDetail<T extends Partial<ArchiveDetail>>(db: Db, traceId: string, body: (text: string) => T) {
+  if (typeof traceId !== 'string' || !ARCHIVE_TRACE.test(traceId)) return null;
+  const r = db.prepare('SELECT * FROM main.archive_entries WHERE trace_id=?').get(traceId) as Row | undefined;
+  if (!r) return null;
+  const attempts = (db.prepare("SELECT detail FROM main.archive_attempts WHERE trace_id=? ORDER BY json_extract(detail, '$.at'),identity LIMIT 200").all(traceId) as { detail: string }[]).map((a) => {
+    const link = JSON.parse(a.detail) as ArchiveDetail['attempts'][number];
+    return { ...link, provenance: archiveProvenance(link.provenance) ?? undefined };
+  });
+  return { ...entry(r), ...EMPTY_DETAIL, ...body(r.detail), attempts };
+}
+
+/** The history reader sees the writer's archive without running migrations, settling pending entries or pruning. */
+export function localTestArchive(db: Db) {
+  const policy = normalizeArchivePolicy(readArchiveMeta(db, 'policy', {}));
+  const trimmedThrough = readArchiveMeta<string | null>(db, METADATA_TRIMMED_THROUGH, null);
+  return {
+    captureWindow: () => ({ policy, trimmedThrough }),
+    captureMetadata: (trace: string) => readCaptureMetadata(db, trace),
+    detail: (trace: string) => db.transaction(() => readCaptureDetail(db, trace, text => readBody(db, text)))(),
+  };
+}
 
 /** Sole owner is the Activity worker. Body data and FTS live inside the keyed database. */
 export class ArchiveStore {
@@ -106,7 +132,7 @@ export class ArchiveStore {
     });
   }
   observe(e: ActivityEvent): void {
-    if (e.source !== 'proxy' || !e.traceId || !TRACE.test(e.traceId)) return;
+    if (e.source !== 'proxy' || !e.traceId || !ARCHIVE_TRACE.test(e.traceId)) return;
     this.db.transaction(() => {
       this.db.prepare(`INSERT INTO archive_entries(id,trace_id,at,state,reason,session_id,model,provider,client) VALUES(?,?,?,?,?,?,?,?,?)
         ON CONFLICT(trace_id) DO UPDATE SET session_id=coalesce(excluded.session_id,session_id),model=excluded.model,provider=excluded.provider,client=coalesce(excluded.client,client)`)
@@ -166,7 +192,7 @@ export class ArchiveStore {
           }
           if (r.sequence !== sequence + 1) this.write('gaps', this.read('gaps', 0) + r.sequence - sequence - 1);
           sequence = r.sequence;
-          const valid = typeof r.traceId === 'string' && TRACE.test(r.traceId) && typeof r.id === 'string' && r.id.length <= 128 && validDate(r.startedAt) && r.epoch === page.epoch && ['complete', 'partial', 'missing', 'pending'].includes(r.state)
+          const valid = typeof r.traceId === 'string' && ARCHIVE_TRACE.test(r.traceId) && typeof r.id === 'string' && r.id.length <= 128 && validDate(r.startedAt) && r.epoch === page.epoch && ['complete', 'partial', 'missing', 'pending'].includes(r.state)
             && (['request', 'response'] as const).every((key) => typeof r[key] === 'string' && Buffer.byteLength(r[key]) <= CAPTURE_BODY_LIMIT * 4)
             && validCaptureCut(r.requestCut, r.request) && validCaptureCut(r.responseCut, r.response)
             && (['method', 'path', 'reason', 'requestType', 'responseType', 'requestEncoding', 'responseEncoding'] as const).every((key) => typeof r[key] === 'string' && Buffer.byteLength(r[key]) <= 8192)
@@ -283,8 +309,7 @@ export class ArchiveStore {
   /** Reads capture eligibility without reconstructing compressed body pieces. */
   captureMetadata(traceId: string): Pick<ArchiveDetail, 'state' | 'reason' | 'method' | 'path' | 'format' | 'bytes'> | null {
     this.pruneBounded();
-    if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
-    return this.db.prepare("SELECT state,reason,method,path,bytes,coalesce(json_extract(detail, '$.format'),'http') AS format FROM archive_entries WHERE trace_id=?").get(traceId) as ReturnType<ArchiveStore['captureMetadata']> ?? null;
+    return readCaptureMetadata(this.db, traceId);
   }
   detail(traceId: string): ArchiveDetail | null { return this.readDetail(traceId, (text) => readBody(this.db, text)); }
   /** `detail` without request, response and frames, reading no body pieces. Legacy entries only: a v2 wire entry's metadata comes from its stream. */
@@ -296,14 +321,7 @@ export class ArchiveStore {
   }
   private readDetail<T extends Partial<ArchiveDetail>>(traceId: string, body: (text: string) => T) {
     this.pruneBounded();
-    if (typeof traceId !== 'string' || !TRACE.test(traceId)) return null;
-    const r = this.db.prepare('SELECT * FROM archive_entries WHERE trace_id=?').get(traceId) as Row | undefined;
-    if (!r) return null;
-    const attempts = (this.db.prepare("SELECT detail FROM archive_attempts WHERE trace_id=? ORDER BY json_extract(detail, '$.at'),identity LIMIT 200").all(traceId) as { detail: string }[]).map((a) => {
-      const link = JSON.parse(a.detail) as ArchiveDetail['attempts'][number];
-      return { ...link, provenance: archiveProvenance(link.provenance) ?? undefined };
-    });
-    return { ...entry(r), ...EMPTY_DETAIL, ...body(r.detail), attempts };
+    return readCaptureDetail(this.db, traceId, body);
   }
   status(): ArchiveStatus { return readArchiveStatus(this.db); }
   /** What each capture poll needs, from archive_meta keys alone; `status` also aggregates every entry. */

@@ -27,7 +27,7 @@ it('runs a captured demo turn through replay, judge and persistence without real
     for (const e of events) { log.append(e); log.archiveObserve(e); }
     log.archivePolicy({ captureBodies: true, retentionDays: 7, maxBytes: 1024 * 1024 }); for (const record of captures.records) log.archiveIngest({ ...captures, records: [record] });
     const first = events[0]!, setting = { provider: first.provider, model: first.effectiveModel ?? first.model, effort: first.reasoningEffort! };
-    const prepared = log.thinkingTestPrepare({ query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }], turns: 10 });
+    const prepared = await log.thinkingTestPrepare({ query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }], turns: 10 });
     expect(prepared.samples.length).toBeGreaterThan(0);
     // The runner saves once, when the test ends: wait on that, not a poll.
     let saved!: () => void;

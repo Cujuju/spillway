@@ -98,6 +98,9 @@ export class ThinkingTestRunner {
       if (cost) test.costUsd += cost.usd;
       if (grade) grade.costUsd = cost?.usd ?? null;
       else test.gradingCostUsd = cost && test.gradingCostUsd != null ? test.gradingCostUsd + cost.usd : null;
+      if (!grade && (data.stop_reason === 'max_tokens' || data.choices?.[0]?.finish_reason === 'length')) {
+        throw new Error('Grader reached its output token limit before finishing the verdict');
+      }
       const reply = nextMove(data);
       if (reply.tools.length || !reply.text.trim()) throw new Error('Expected a text reply');
       return reply.text;

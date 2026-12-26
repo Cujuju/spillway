@@ -120,6 +120,9 @@ it.each(['claude', 'openai'])('compares %s replies independently on identical pr
     const effort = request.output_config?.effort ?? request.reasoning_effort;
     let text = 'Reply at ' + effort;
     if (system) {
+      // The longest verdict on the first live prompt used 390 tokens including reasoning.
+      const observedVerdictTokens = 390;
+      expect(request.max_tokens ?? request.max_completion_tokens).toBeGreaterThanOrEqual(observedVerdictTokens);
       expect(system).toContain('Grade one standalone reply');
       expect(system).not.toContain(prompt);
       const data = JSON.parse(request.messages.at(-1).content);
@@ -145,6 +148,18 @@ it.each(['claude', 'openai'])('compares %s replies independently on identical pr
   expect(JSON.stringify([test, save.mock.calls])).not.toMatch(/rubric|Reply at|Private reason/);
   await runner.clear();
   expect(runner.replies(test.id, 0)).toBeNull();
+});
+it('keeps replies and usage but excludes a truncated verdict even if it looks valid', async () => {
+  const p = prepared(), save = vi.fn(async () => undefined);
+  const runner = new ThinkingTestRunner(() => target, save, async (_url, init) => {
+    const judging = !!JSON.parse(String(init?.body)).system;
+    return Response.json({ stop_reason: judging ? 'max_tokens' : 'end_turn', usage: { input_tokens: 10, output_tokens: 256 },
+      content: [{ type: 'text', text: judging ? '{"verdict":"pass","reason":"Looks good."}' : 'Full answer' }] });
+  });
+  runner.prepare(p); runner.start(p.plan.id); await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  expect(runner.status(p.plan.id).results[0]).toMatchObject({ graded: 0, errors: 1 });
+  expect(runner.status(p.plan.id).gradingCostUsd).toBeGreaterThan(0);
+  expect(runner.replies(p.plan.id, 0)?.replies[settingKey(setting)]).toMatchObject({ text: 'Full answer', reason: expect.stringContaining('Grader reached') });
 });
 it('never grades excerpts or assumes free generation when usage is missing', async () => {
   const p = prepared(), text = 'x'.repeat(JUDGE_DATA_CHARS);

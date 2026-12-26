@@ -16,8 +16,10 @@ import { TEST_ROUTES } from './thinkingTestCodec';
 export const TEST_PLAN_TTL_MS = 5 * 60_000;
 // Limit the cost of each standalone reply while leaving room for high-effort reasoning.
 export const REPLY_TOKENS = 16_000;
-// One short verdict and explanation.
-export const JUDGE_OUTPUT_TOKENS = 256;
+// Opus 5.6 can exhaust 256 tokens before emitting any verdict, even with thinking disabled.
+export const JUDGE_OUTPUT_TOKENS = 4096;
+// Budget typical reasoning plus a short JSON verdict separately from the hard limit.
+const ESTIMATED_JUDGE_TOKENS = 512;
 // Allow both a substantial prompt and a full answer. Never grade an excerpt.
 export const JUDGE_DATA_CHARS = 128_000;
 const PROMPT_CHARS = JUDGE_DATA_CHARS / 2;
@@ -188,7 +190,7 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
   const estimatedCostUsd = samples.reduce((total, sample) => {
     const input = Math.ceil(sample.prompt.length / CHARS_PER_TOKEN);
     const output = Math.min(sample.outputTokens, REPLY_TOKENS);
-    const judge = coldCost(judgeSetting(req.setting), input + output + JUDGE_INSTRUCTION_TOKENS, JUDGE_OUTPUT_TOKENS);
+    const judge = coldCost(judgeSetting(req.setting), input + output + JUDGE_INSTRUCTION_TOKENS, ESTIMATED_JUDGE_TOKENS);
     return total + settings.reduce((sum, target) => sum + coldCost(target, input, output) + judge, 0);
   }, 0);
   return { samples, shares, plan: { mode: 'prompt', id: randomUUID(), setting: req.setting, alternatives: req.alternatives, sampled: TURN_KINDS.map((kind) => ({ kind, turns: samples.filter((s) => s.kind === kind).length })), eligibleTurns: turns.length, replayableTurns, clickhouseTurns, skipped: [...skipped].map(([reason, { turns, cause }]) => (cause ? { reason, turns, cause } : { reason, turns })).sort((a, b) => b.turns - a.turns), estimatedCostUsd, expiresAt: new Date(Date.now() + TEST_PLAN_TTL_MS).toISOString() } };

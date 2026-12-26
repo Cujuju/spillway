@@ -87,6 +87,17 @@ it('bounds large reads and returns explicit partial coverage while exact node qu
   expect(() => log.traceQuery({ before: '[]' })).toThrow('cursor');
 });
 
+it('accepts 90 local days across the end of daylight saving time, and pages them', () => {
+  const { log, observe } = setup();
+  // New York: from midnight at UTC-4 to a day's last millisecond at UTC-5.
+  const range = { from: '2026-09-20T04:00:00.000Z', to: '2026-12-19T04:59:59.999Z', sort: 'recent' as const };
+  for (let i = 0; i < TRACE_PAGE_SIZE + 1; i++) observe(event({ sessionId: `codex:dst-${i}`, at: '2026-11-05T12:00:00.000Z' }));
+  const first = log.traceQuery(range);
+  expect(first.nodes).toHaveLength(TRACE_PAGE_SIZE);
+  expect(log.traceQuery({ sort: 'recent', before: first.next! }).nodes).toHaveLength(1);
+  expect(() => log.traceQuery({ ...range, to: '2026-12-19T05:00:00.001Z' })).toThrow('90 days');
+});
+
 it('returns no body text and labels compaction only from the captured endpoint, with capture state intact', () => {
   const { log, observe, edit } = setup();
   const a = observe(event());

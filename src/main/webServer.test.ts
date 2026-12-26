@@ -406,7 +406,7 @@ describe('webServer', () => {
   it('compresses large replies and scripts only for clients that accept it', async () => {
     const rows = Array.from({ length: 500 }, (_, id) => ({ id, name: 'é' }));
     const { server, port, token } = await startTestServer({ handlers: {
-      usageHistory: () => rows, proxyStatus: () => 'small', getSettings: () => { throw new Error('x'.repeat(5_000)); },
+      usageHistory: () => rows, usageLatest: () => 'small', proxyKeys: () => rows, traceQuery: () => { throw new Error('x'.repeat(5_000)); },
     } });
     const raw = (method: string, url: string, encoding?: string) => new Promise<{ headers: IncomingHttpHeaders; body: Buffer; status?: number }>((resolve, reject) => {
       const req = httpRequest({ host: '127.0.0.1', port, path: url, method, headers: {
@@ -429,9 +429,9 @@ describe('webServer', () => {
       const old = await raw('POST', '/api/rpc/usageHistory', encoding);
       expect([old.headers['content-encoding'], old.body.toString()]).toEqual([undefined, plain]);
     }
-    const failed = await raw('POST', '/api/rpc/getSettings', 'gzip');
+    const failed = await raw('POST', '/api/rpc/traceQuery', 'gzip');
     expect([failed.status, JSON.parse(gunzipSync(failed.body).toString()).error.message.length]).toEqual([500, 5_000]);
-    expect((await raw('POST', '/api/rpc/proxyStatus', 'gzip')).headers['content-encoding']).toBeUndefined();
+    for (const method of ['usageLatest', 'proxyKeys']) expect((await raw('POST', `/api/rpc/${method}`, 'gzip')).headers['content-encoding']).toBeUndefined();
 
     const script = await raw('GET', '/assets/Root-abcd1234.js', 'gzip');
     expect([script.headers['content-encoding'], gunzipSync(script.body).toString()]).toEqual(['gzip', HASHED_SCRIPT]);

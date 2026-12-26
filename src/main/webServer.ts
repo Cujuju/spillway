@@ -32,6 +32,8 @@ export const SSE_HEARTBEAT_MS = 25_000;
 export const SESSION_COOKIE_NAME = 'spillway_session';
 export const MAX_RPC_BODY_BYTES = 10 * 1024 * 1024;
 const SESSION_TOKEN_BYTES = 32;
+/** Replies worth compressing. Others can hold credentials, whose compressed size would hint at their content. */
+const COMPRESSED_METHODS = /^(?:activity|archive|canary|conversationNames|drift|eval|priceCatalog|proxyLogs|thinking|trace|usage)/;
 /** Below about one network packet, compressing saves nothing. */
 const MIN_GZIP_BYTES = 1_024;
 const SPENT_CODE_ERROR = 'This sign-in link expired or was already used';
@@ -163,7 +165,7 @@ function cookieHeader(value: string, secure: boolean, maxAge?: number): string {
   return parts.join('; ');
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
+function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>, compress = false): void {
   const payload = Buffer.from(JSON.stringify(body));
   const send = (sent: Buffer, encoding?: Record<string, string>) => {
     if (res.destroyed) return;
@@ -178,7 +180,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown, extraHeade
     });
     res.end(sent);
   };
-  if (payload.length < MIN_GZIP_BYTES || !acceptsGzip(res.req.headers['accept-encoding'])) return send(payload);
+  if (!compress || payload.length < MIN_GZIP_BYTES || !acceptsGzip(res.req.headers['accept-encoding'])) return send(payload);
   gzip(payload, { level: constants.Z_BEST_SPEED }, (error, compressed) => (error ? send(payload) : send(compressed, { 'content-encoding': 'gzip' })));
 }
 
@@ -364,15 +366,16 @@ export function createWebServer(options: WebServerOptions): WebServer {
       return sendJson(res, 400, { error: { message: 'RPC args must be an array' } });
     }
     const name = method as keyof typeof INVOKE;
+    const compress = COMPRESSED_METHODS.test(name);
     const view = viewOf(caller);
     const page = String(req.headers[PAGE_HEADER] ?? '');
     if (view && page !== view.page()) return sendJson(res, 409, { error: { message: SWITCHED_ERROR } });
     const handlers = caller.link === null ? options.handlers : options.linkHandlers ?? options.handlers;
     try {
       const result = await (view?.route(name, args ?? [], page) ?? (handlers[name] as (...a: unknown[]) => unknown)(...(args ?? [])));
-      sendJson(res, 200, { result });
+      sendJson(res, 200, { result }, undefined, compress);
     } catch (err) {
-      sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } });
+      sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } }, undefined, compress);
     }
   }
 

@@ -71,7 +71,7 @@ export async function pinnedFetch(rawUrl: string, init: RequestInit | undefined,
       const headers = new Headers();
       for (const [name, value] of Object.entries(res.headers)) for (const item of [value ?? []].flat()) headers.append(name, item);
       if (BODILESS_STATUSES.has(status)) res.resume();
-      const gzipped = !BODILESS_STATUSES.has(status) && headers.get('content-encoding') === 'gzip';
+      const gzipped = !BODILESS_STATUSES.has(status) && init?.method !== 'HEAD' && headers.get('content-encoding')?.toLowerCase() === 'gzip';
       // They describe the compressed bytes, and `fetch` callers get the decoded ones.
       if (gzipped) for (const name of ['content-encoding', 'content-length']) headers.delete(name);
       const decoded = gzipped ? pipeline(res, createGunzip(), () => undefined) : res;

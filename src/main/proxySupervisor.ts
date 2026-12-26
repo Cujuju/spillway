@@ -282,11 +282,13 @@ class ProxySupervisor extends EventEmitter {
     this.setStatus({ pid: child.pid ?? null });
 
     const current = live ?? child;
-    const build = await this.waitReady(() => (this.live ?? this.spawning) === current);
-    if (build) {
+    // A proxy being stopped or handed off can still answer.
+    const active = () => this.stops === stops && !this.handingOff && (this.live ?? this.spawning) === current;
+    const build = await this.waitReady(active);
+    if (build && active()) {
       pruneProxyRuntime(staged.binaryHash, appPaths.proxyRuntimeDir);
       this.markReady(build, null);
-    } else if ((this.live ?? this.spawning) === current) {
+    } else if (active()) {
       void this.adoptWhenReady(current, staged.binaryHash);
     }
   }
@@ -319,7 +321,9 @@ class ProxySupervisor extends EventEmitter {
       }
 
       if (claimed) {
-        // If stop() raced while claim was in flight, immediately stop using the newly claimed password.
+        management.configure(target.endpoint, password);
+        const build = claimed.build ?? await management.ping() ?? parseBuildInfo(null, null, null);
+        // If stop() raced while the claim was in flight, immediately stop using the newly claimed password.
         if (this.stops !== target.stops) {
           await management.shutdownAt(target.endpoint, password);
           if (!(await waitForPidExit(state.pid, GRACEFUL_STOP_MS))) {
@@ -328,8 +332,6 @@ class ProxySupervisor extends EventEmitter {
           }
           return false;
         }
-        management.configure(target.endpoint, password);
-        const build = claimed.build ?? await management.ping() ?? parseBuildInfo(null, null, null);
         const adopted = createAdoptedProxy(state.pid, state.binaryHash, state.envHash, () => {
           this.onExit(adopted, null, null);
         });

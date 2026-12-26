@@ -394,6 +394,27 @@ describe('settings saved around a start', () => {
     expect(proxy.getStatus().state).toBe('stopped');
   });
 
+  it('does not report a proxy that answers while it is being stopped as running', async () => {
+    let answer!: () => void;
+    ping.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(parseBuildInfo('1', 'test', null)); }));
+    const ready = vi.fn();
+    proxy.on('ready', ready);
+    const starting = proxy.start();
+    await vi.waitFor(() => expect(ping).toHaveBeenCalledOnce());
+    let finishShutdown!: () => void;
+    shutdown.mockImplementationOnce(() => new Promise((resolve) => {
+      finishShutdown = () => { children[0]!.emit('exit', 0, null); resolve(true); };
+    }));
+    const stopping = proxy.stop();
+    answer();
+    await starting;
+    expect(ready).not.toHaveBeenCalled();
+    expect(proxy.getStatus().state).toBe('stopping');
+    finishShutdown();
+    await stopping;
+    expect(proxy.getStatus().state).toBe('stopped');
+  });
+
   it('lets a stop during the restart from a save win', async () => {
     await proxy.start();
     let finishShutdown!: () => void;

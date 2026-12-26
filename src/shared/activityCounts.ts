@@ -43,7 +43,6 @@ function emptyDetail() {
 export const DETAIL_KEYS = Object.keys(emptyDetail()) as (keyof ReturnType<typeof emptyDetail>)[];
 /** Detail fields that are parts of `costUsd`; they scale with it when a recorded cost replaces the repriced one. */
 export const DETAIL_COST_KEYS = ['detailCostUsd', 'fastCostUsd', 'flexCostUsd', 'failedCostUsd'] as const;
-const COUNT_KEYS = Object.keys(emptyCounts()) as (keyof ActivityCounts)[];
 
 export function emptyDecodeCounts() {
   return { decodeCount: 0, decodeMs: 0, decodeTokens: 0, measuredDecodeCount: 0, measuredDecodeMs: 0, measuredDecodeTokens: 0 };
@@ -108,8 +107,36 @@ export function scaleDetailCosts(row: ActivityCounts, costUsd: number): void {
   for (const k of DETAIL_COST_KEYS) row[k] *= scale;
 }
 
+/** One statement per field: a keyed loop is some 40 times slower, and reports sum every bucket on each live update. */
 export function addCounts(row: ActivityCounts, c: ActivityCounts): void {
-  for (const k of COUNT_KEYS) row[k] += c[k] ?? 0;
+  row.requests += c.requests ?? 0;
+  row.failed += c.failed ?? 0;
+  row.inputTokens += c.inputTokens ?? 0;
+  row.outputTokens += c.outputTokens ?? 0;
+  row.cachedTokens += c.cachedTokens ?? 0;
+  row.cacheWriteTokens += c.cacheWriteTokens ?? 0;
+  row.costUsd += c.costUsd ?? 0;
+  row.uncachedCostUsd += c.uncachedCostUsd ?? 0;
+  row.unpricedRequests += c.unpricedRequests ?? 0;
+  row.latencyCount += c.latencyCount ?? 0;
+  row.latencySumMs += c.latencySumMs ?? 0;
+  row.ttftCount += c.ttftCount ?? 0;
+  row.ttftSumMs += c.ttftSumMs ?? 0;
+  row.decodeCount += c.decodeCount ?? 0;
+  row.decodeMs += c.decodeMs ?? 0;
+  row.decodeTokens += c.decodeTokens ?? 0;
+  row.measuredDecodeCount += c.measuredDecodeCount ?? 0;
+  row.measuredDecodeMs += c.measuredDecodeMs ?? 0;
+  row.measuredDecodeTokens += c.measuredDecodeTokens ?? 0;
+  row.detailRequests += c.detailRequests ?? 0;
+  row.detailCostUsd += c.detailCostUsd ?? 0;
+  row.thinkingTokens += c.thinkingTokens ?? 0;
+  row.thinkingOutputTokens += c.thinkingOutputTokens ?? 0;
+  row.fastRequests += c.fastRequests ?? 0;
+  row.flexRequests += c.flexRequests ?? 0;
+  row.fastCostUsd += c.fastCostUsd ?? 0;
+  row.flexCostUsd += c.flexCostUsd ?? 0;
+  row.failedCostUsd += c.failedCostUsd ?? 0;
 }
 
 /** Older saved rows lack cache writes and cost; prices them as one batch at standard rates. */

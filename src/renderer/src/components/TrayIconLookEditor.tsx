@@ -32,22 +32,22 @@ export function TrayIconLookEditor(props: {
   look: TrayIconLook;
   provider: string;
   savedColors: string[];
-  onChange: (look: TrayIconLook) => void;
+  onChange: (change: Partial<TrayIconLook>) => void;
   onSavedColorsChange: (colors: string[]) => void;
 }) {
   const color = () => props.look.color ?? providerColor(props.provider);
   return (
     <div class="tray-look">
-      <Seg value={props.look.shape} options={SHAPES} onChange={(shape) => props.onChange({ ...props.look, shape })} />
+      <Seg value={props.look.shape} options={SHAPES} onChange={(shape) => props.onChange({ shape })} />
       <Show when={props.look.shape !== 'none'}>
-        <Seg value={props.look.fill} options={FILLS} onChange={(fill) => props.onChange({ ...props.look, fill })} />
+        <Seg value={props.look.fill} options={FILLS} onChange={(fill) => props.onChange({ fill })} />
       </Show>
       <ColorSwatch
         value={color()}
         onChange={(v) => {
           const hex = extractBaseHex(v).toLowerCase();
           // Cancel re-sends the colour the picker opened with; unchanged, it is no edit.
-          if (hex !== color().toLowerCase()) props.onChange({ ...props.look, color: hex });
+          if (hex !== color().toLowerCase()) props.onChange({ color: hex });
         }}
         savedColors={props.savedColors}
         onSavedColorsChange={props.onSavedColorsChange}
@@ -56,7 +56,7 @@ export function TrayIconLookEditor(props: {
         alpha={false}
       />
       <Show when={props.look.color !== null}>
-        <button class="btn ghost" onClick={() => props.onChange({ ...props.look, color: null })}>Use provider colour</button>
+        <button class="btn ghost" onClick={() => props.onChange({ color: null })}>Use provider colour</button>
       </Show>
     </div>
   );

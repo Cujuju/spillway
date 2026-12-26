@@ -85,7 +85,7 @@ it('bounds outages, drops the oldest append, and reports the cumulative loss', a
   const port = new Port();
   const rpc = new ActivityRpc(() => port);
   const failure = vi.fn();
-  rpc.on('failure', failure);
+  rpc.on('overflow', failure);
   const writes = Array.from({ length: 4_002 }, (_, i) =>
     rpc.call('append', { requestId: String(i) } as import('@shared/types').ActivityEvent).catch(() => null));
   expect(rpc.droppedEvents).toBe(2);

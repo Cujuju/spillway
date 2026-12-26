@@ -57,7 +57,7 @@ export function Overview(props: { snapshot: MobileSnapshot; theme: Theme }) {
         <div class="chart-heading"><h2>Token rhythm</h2></div>
         <div class="rhythm-body">
           <ActivityRhythm rows={props.snapshot.buckets} span={props.snapshot.span} now={props.snapshot.fetchedAt}
-            zipCode={props.snapshot.zipCode} theme={props.theme} metric="tokens" format={tokens} tooltip={countRows}
+            coordinates={props.snapshot.coordinates} theme={props.theme} metric="tokens" format={tokens} tooltip={countRows}
             onSelect={(title, summary) => setRhythm(chartDetail(title, summary))} />
         </div>
         <Show when={rhythm()}><p class="chart-detail" role="status">{rhythm()}</p></Show>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createComputed, createRoot } from 'solid-js';
 import { emptyCounts } from '@shared/activityCounts';
 import type { ActivityBucket, ActivityBucketSnapshot } from '@shared/types';
+import { alignPoolWindows } from './lib/poolAlignment';
 import { summariesOf } from './lib/sessionValues.fixture';
 import { api, cred, snap, store } from './store.fixture';
 
@@ -18,6 +19,7 @@ describe('forecast activity evidence', () => {
     // b's window holds three times a's dollars.
     api.activityPlanWindows.mockResolvedValue(summariesOf([['a', '5h', 2], ['b', '5h', 6]]));
     const credentials = [cred('a', 20), cred('b', 80)];
+    const view = () => alignPoolWindows(credentials, history(), [], false);
     for (const c of credentials) c.windows[0]!.durationMs = 5 * 3_600_000;
     const previousHistory = history();
     const previousNow = now();
@@ -38,7 +40,7 @@ describe('forecast activity evidence', () => {
         expect(activityBuckets()).toEqual(pageBuckets);
         expect(forecastBuckets()).toEqual(forecast);
         createRoot((dispose) => {
-          const model = createPoolModel(() => ({ provider: 'claude', credentials }), () => '5h', () => 'round-robin');
+          const model = createPoolModel(() => ({ provider: 'claude', credentials }), () => '5h', () => 'round-robin', view);
           expect(poolRemaining(credentials, '5h')).toBeCloseTo(35);
           expect(model.summary()!.remaining).toBeCloseTo(35);
           expectedProjection ??= model.projection();

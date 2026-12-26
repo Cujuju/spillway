@@ -1,8 +1,14 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashFileSha256, pruneProxyRuntime, stageProxyBinary } from './proxyRuntime';
+
+const createHash = vi.hoisted(() => vi.fn());
+vi.mock('node:crypto', async (importOriginal) => {
+  const crypto = await importOriginal<typeof import('node:crypto')>();
+  return { ...crypto, createHash: createHash.mockImplementation(crypto.createHash) };
+});
 
 const dirs: string[] = [];
 const makeDir = () => {
@@ -35,6 +41,42 @@ describe('proxyRuntime', () => {
     const second = await stageProxyBinary(source, runtimeDir);
     expect(second).toEqual(first);
     expect(statSync(second.stagedPath).ino).toBe(beforeIno);
+  });
+
+  it('recognises an unchanged binary without hashing it', async () => {
+    const root = makeDir();
+    const source = path.join(root, 'cli-proxy-api');
+    const runtimeDir = path.join(root, 'runtime');
+    writeFileSync(source, 'proxy');
+    const first = await stageProxyBinary(source, runtimeDir);
+    createHash.mockClear();
+    expect(await stageProxyBinary(source, runtimeDir)).toEqual(first);
+    expect(createHash).not.toHaveBeenCalled();
+  });
+
+  it('restages when the source or the staged copy changed', async () => {
+    const root = makeDir();
+    const source = path.join(root, 'cli-proxy-api');
+    const runtimeDir = path.join(root, 'runtime');
+    // Over one compare chunk, differing only in the last byte.
+    const original = Buffer.alloc(1024 * 1024 + 10, 1);
+    const updated = Buffer.from(original);
+    updated[updated.length - 1] = 2;
+
+    writeFileSync(source, original);
+    const first = await stageProxyBinary(source, runtimeDir);
+    writeFileSync(source, updated);
+    const second = await stageProxyBinary(source, runtimeDir);
+    expect(second.binaryHash).toBe(await hashFileSha256(source));
+    expect(second.binaryHash).not.toBe(first.binaryHash);
+    expect(readFileSync(second.stagedPath).equals(updated)).toBe(true);
+
+    for (const damaged of [updated.subarray(0, 100), original]) {
+      writeFileSync(second.stagedPath, damaged);
+      rmSync(path.dirname(first.stagedPath), { recursive: true, force: true });
+      expect(await stageProxyBinary(source, runtimeDir)).toEqual(second);
+      expect(readFileSync(second.stagedPath).equals(updated)).toBe(true);
+    }
   });
 
   it('prunes unused hash directories while keeping the active hash and unrelated entries', () => {

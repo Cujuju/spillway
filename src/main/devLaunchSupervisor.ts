@@ -5,10 +5,11 @@ import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { QUIT_DEADLINE_MS } from './activityShutdown.ts';
 
 const HANDOFF_TOKEN_BYTES = 32;
-/** Covers graceful Electron + proxy shutdown before a signal escalates to a hard kill. */
-export const DEV_SHUTDOWN_GRACE_MS = 15_000;
+/** Covers the app's own quit deadline, plus its exit, before a handoff fails or a signal escalates to a hard kill. */
+export const DEV_SHUTDOWN_GRACE_MS = QUIT_DEADLINE_MS + 2_000;
 /** Caps devSplash lifetime after electron-vite starts if the app never sends /splash-shown. */
 export const DEV_SPLASH_MAX_AFTER_VITE_MS = 30_000;
 /** Prefix for per-launch devSplash Chromium profiles under tmpdir. */

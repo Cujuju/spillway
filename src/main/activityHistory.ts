@@ -87,6 +87,8 @@ export class ActivityHistory {
         WHERE day>=coalesce((SELECT value FROM main.meta WHERE key='${PRUNING_BEFORE_KEY}'),'')`).get();
       const version = JSON.stringify([watermark, oldest, accounts, credentials.map(c => c.id)]);
       if (!changed && version === this.version) return { changed: false, buckets: this.buckets };
+      // A merge that fails must run again.
+      this.version = '';
       this.samples.from = Date.now() - HISTORY_RETENTION_MS;
       const samples = db.prepare("SELECT origin,record FROM facts WHERE kind='usage-sample' AND origin!=? AND ms>=?");
       this.samples.samples = (samples.all(this.source.local, this.samples.from) as { origin: string; record: string }[])

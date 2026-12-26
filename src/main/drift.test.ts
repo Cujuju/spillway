@@ -198,6 +198,19 @@ it.each([false, true])('relinks transcript-first metadata replays (historical re
   } finally { log.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+it('keeps the canary schedule anchor across a restart and a history clear', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'spillway-canary-anchor-'));
+  const config = { activityDb: path.join(dir, 'a.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 365 };
+  let log = new ActivityLog(config);
+  try {
+    expect(log.canaryAnchor()).toBeNull();
+    log.setCanaryAnchor('2026-11-01T00:00:00.000Z'); log.setCanaryAnchor('2026-11-02T00:00:00.000Z');
+    log.clear(); log.close(); log = new ActivityLog(config);
+    expect(log.canaryAnchor()).toBe('2026-11-02T00:00:00.000Z');
+    log.setCanaryAnchor(null); expect(log.canaryAnchor()).toBeNull();
+  } finally { log.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 it.each([false, true])('keeps reused request IDs untouched on transcript replay (matched: %s)', (matched) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'spillway-reused-replay-'));
   const config = { activityDb: path.join(dir, 'a.db'), legacyActivityDir: path.join(dir, 'legacy'), databaseKey: 'ab'.repeat(32), retentionDays: 365 };

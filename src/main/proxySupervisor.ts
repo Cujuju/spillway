@@ -528,6 +528,11 @@ class ProxySupervisor extends EventEmitter {
     this.setStatus({ state: 'stopping' });
     const accepted = await management.shutdown();
     this.log('app', `stopping proxy (graceful request ${accepted ? 'accepted' : 'unavailable'})`);
+    if (!accepted && this.live === live) {
+      // The proxy shuts down cleanly on SIGTERM; Windows would kill it outright, so ask again until it listens.
+      if (process.platform === 'win32') void this.retryShutdown(live);
+      else live.kill('SIGTERM');
+    }
     if (live.child === null) {
       if (await waitForPidExit(live.pid, GRACEFUL_STOP_MS)) {
         this.onExit(live, 0, null);
@@ -551,6 +556,14 @@ class ProxySupervisor extends EventEmitter {
     const lastError = `Proxy (pid ${live.pid}) did not exit after ${signalled ? 'SIGKILL' : 'a failed kill'}`;
     this.log('app', lastError);
     this.setStatus({ lastError });
+  }
+
+  private async retryShutdown(live: LiveProxy): Promise<void> {
+    const deadline = Date.now() + GRACEFUL_STOP_MS;
+    while (Date.now() < deadline) {
+      await sleep(READY_POLL_MS);
+      if (this.live !== live || await management.shutdown()) return;
+    }
   }
 
   async restart(options?: StartOptions): Promise<void> {

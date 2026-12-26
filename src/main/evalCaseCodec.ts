@@ -107,7 +107,7 @@ const secretKey = (key: string, value: unknown, embedded: boolean): boolean => C
 const FIELDS = [
   /(?:api[_-]?key|password|secret|authorization|access[_-]?token)\s*(?:["']\s*)?[:=]\s*["']?(?<secret>[^\s,"'\\}]+)/dgi,
   ...credentialPatterns(CREDENTIAL_NAMES),
-];
+].map((pattern) => ({ pattern, label: '[REDACTED]' }));
 
 /** Redacts common credential forms; arbitrary private prose still requires user review. */
 export function redactExport(c: EvalCase, includeBodies: boolean, secrets: string[] = []): EvalCase {
@@ -115,7 +115,7 @@ export function redactExport(c: EvalCase, includeBodies: boolean, secrets: strin
     for (const secret of secrets) if (secret.length >= 8) text = text.split(secret).join('[REDACTED]');
     return text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, '[REDACTED]').replace(/\bBearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
   };
-  const plain = (text: string): string => redactMarked(tokens(text), FIELDS, '[REDACTED]');
+  const plain = (text: string): string => redactMarked(tokens(text), FIELDS);
   const scrub = (text: string, depth: number): string => {
     const whole = structured(text, depth);
     if (whole !== null) return whole;

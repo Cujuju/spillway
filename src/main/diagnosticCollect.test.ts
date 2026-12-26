@@ -128,6 +128,10 @@ it.each([
   ['cut {\\"password\\":\\"two words\\",\\"status\\":200', 'cut {\\"password\\":\\"[redacted]\\",\\"status\\":200'],
   ['Cookie: a=1; session=s3cr3t\nnext', '[redacted]\nnext'],
   ['openaiApiKey=abc next', 'openaiApiKey=[redacted] next'],
+  [String.raw`private_key=C:\Users\alice\.ssh\id_rsa next`, 'private_key=[redacted] next'],
+  ['private_key=/Users/alice/a,b/id_rsa next', 'private_key=[redacted] next'],
+  ['client_secret=https://host.example/api?scopes=a,b&user=alice next', 'client_secret=[redacted] next'],
+  ['see https://host.example/a in /home/alice/b, client_secret=abc', 'see [url omitted] in [path omitted] client_secret=[redacted]'],
 ])('leaves the text around a credential in %s', (raw, expected) => {
   expect(new DiagnosticSanitizer().text(raw)).toBe(expected);
 });

@@ -1,16 +1,18 @@
-import { CREDENTIAL_NAMES, credentialPatterns, parseJson, redactMarked } from './credentialText';
+import { CREDENTIAL_NAMES, credentialPatterns, parseJson, redactMarked, type Rule } from './credentialText';
 
 const REDACTED = '[redacted]';
 const secretField = (key: string) => /(?:authorization|authentication|credential|password|passwd|secret|cookie|headers?|apikey|token$|privatekey|clientkey|managementkey|databasekey|authfile)/i.test(key.replace(/[^a-z0-9]/gi, '')) || /^(?:auth|key)$/i.test(key);
-const FIELDS = [
-  /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/dgi,
-  ...credentialPatterns(`${CREDENTIAL_NAMES}|token`),
+const RULES: Rule[] = [
+  ...[
+    /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|secret|authorization|cookie)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/dgi,
+    ...credentialPatterns(`${CREDENTIAL_NAMES}|token`),
+  ].map((pattern) => ({ pattern, label: REDACTED })),
+  { pattern: /https?:\/\/[^\s<>"']+/dgi, label: '[url omitted]' },
+  { pattern: /\b[A-Z]:[\\/][^\s<>"']+|\/(?:Users|home|root|etc|var|tmp)\/[^\s<>"']+/dg, label: '[path omitted]' },
+  // Emails: tokenize once, then inspect the @-containing tokens without repeated prefix matching.
+  { pattern: /[^\s<>"'()\[\]{};,]+/dg, label: REDACTED, accept: (token) => token.includes('@') && /@[^@]+\.[a-z]{2,63}/i.test(token) },
 ];
 const normalizeText = (value: string) => value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '');
-function redactEmails(value: string): string {
-  // Tokenize once, then inspect the @-containing tokens without repeated prefix matching.
-  return value.replace(/[^\s<>"'()\[\]{};,]+/g, (token) => token.includes('@') && /@[^@]+\.[a-z]{2,63}/i.test(token) ? REDACTED : token);
-}
 
 export class DiagnosticSanitizer {
   changes = 0;
@@ -37,10 +39,7 @@ export class DiagnosticSanitizer {
     result = redactMarked(result
       .replace(/-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?(?:-----END [^-]+-----|$)/g, REDACTED)
       .replace(/(?:Bearer|Basic)\s+[a-z0-9._~+\/-]+=*/gi, REDACTED)
-      .replace(/(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)/gi, REDACTED), FIELDS, REDACTED)
-      .replace(/https?:\/\/[^\s<>"']+/gi, '[url omitted]')
-      .replace(/\b[A-Z]:[\\/][^\s<>"']+|\/(?:Users|home|root|etc|var|tmp)\/[^\s<>"']+/g, '[path omitted]');
-    result = redactEmails(result);
+      .replace(/(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)/gi, REDACTED), RULES);
     if (bounded || result.length > limit) { result = `${result.slice(0, limit)}[truncated]`; this.truncations++; }
     if (result !== value) this.changes++;
     return result;

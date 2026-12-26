@@ -14,17 +14,19 @@ export function credentialPatterns(names: string): RegExp[] {
   ].map((source) => new RegExp(source, 'dgi'));
 }
 
-/** Replaces whatever any pattern marks (its `secret` group, or the whole match), so another pattern can only hide more. */
-export function redactMarked(text: string, patterns: RegExp[], label: string): string {
-  const spans = patterns.flatMap((pattern) => Array.from(text.matchAll(pattern), (match) => {
+export interface Rule { pattern: RegExp; label: string; accept?: (match: string) => boolean }
+
+/** Hides whatever any rule matches (its `secret` group, or the whole match). All rules read the original text, so another rule can only hide more. */
+export function redactMarked(text: string, rules: Rule[]): string {
+  const marks = rules.flatMap(({ pattern, label, accept }) => Array.from(text.matchAll(pattern), (match) => {
     const secret = match.indices!.groups?.secret;
     let [start, end] = secret ?? match.indices![0]!;
     // They escape the closing quote.
     if (secret) while (end > start && text[end - 1] === '\\') end--;
-    return { start, end };
+    return { start, end: accept && !accept(match[0]) ? start : end, label };
   })).filter(({ start, end }) => end > start).sort((a, b) => a.start - b.start);
   let out = '', rest = 0;
-  for (const { start, end } of spans) {
+  for (const { start, end, label } of marks) {
     if (!out || start > rest) out += text.slice(rest, start) + label;
     rest = Math.max(rest, end);
   }

@@ -61,6 +61,18 @@ it('omits the older activity delay when the last reading was off', async () => {
   await expect(snapshot).resolves.not.toHaveProperty('delayed.olderActivity');
 });
 
+it.each([
+  ['99723', { zipCode: '99723', coordinates: { latitude: 71.2644, longitude: -156.7537 } }],
+  ['00000', { zipCode: '00000' }],
+  ['', { zipCode: '' }],
+])('sends the ZIP and only its Census point (%j)', async (zipCode, sent) => {
+  const settings = vi.spyOn(await import('./settingsStore'), 'getSettings').mockReturnValue(normalizeSettings({ activity: { zipCode } }));
+  try {
+    const snapshot = await mobileOverview('7d');
+    expect(Object.fromEntries(Object.entries(snapshot).filter(([key]) => key === 'zipCode' || key === 'coordinates'))).toEqual(sent);
+  } finally { settings.mockRestore(); }
+});
+
 it('returns empty buckets at the deadline when local activity stalls', async () => {
   reads.bucketSnapshot.mockReturnValue(stalled);
   const snapshot = mobileOverview('7d');

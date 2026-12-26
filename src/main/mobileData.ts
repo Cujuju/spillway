@@ -9,6 +9,7 @@ import { MOBILE_INPUT_DEADLINE_MS, type MobileAccount, type MobileRange, type Mo
 import { rangeSpan, daysToFetch, floorTo } from '../renderer/src/lib/activityRange';
 import { localHourStart } from '../renderer/src/lib/rhythmProfile';
 import { NO_SESSION_VALUES, sessionValues, type SessionValues } from '../renderer/src/lib/poolCapacity';
+import { zipCoordinates } from '../renderer/src/lib/zipCoordinates';
 import type { ActivityBucket, ActivityBucketSnapshot, UsageSnapshot } from '@shared/types';
 import { LastKnownReads } from './lastKnownRead';
 import { history } from './historyStore';
@@ -96,6 +97,15 @@ export async function mobileQuotaSnapshot() {
   return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), values) };
 }
 
+/** The ZIP's point, so phones needn't carry the Census table. */
+async function zipPoint(zip: string): Promise<Pick<MobileSnapshot, 'coordinates'>> {
+  const coordinates = await zipCoordinates(zip).catch((e: unknown) => {
+    console.error('[mobile] ZIP lookup failed:', e);
+    return null;
+  });
+  return coordinates ? { coordinates } : {};
+}
+
 export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot> {
   const fetchedAt = Date.now();
   const span = rangeSpan(range, fetchedAt, { from: '', to: '' }, null);
@@ -138,6 +148,7 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
     ...(quotaGraphs ? { quotaGraphs } : {}),
     theme: settings.general.theme,
     zipCode: settings.activity.zipCode,
+    ...await zipPoint(settings.activity.zipCode),
     timeZone: appTimeZone(),
     buckets: mobileBuckets([...local, ...archive], span),
     activityAccounts: (snapshot?.credentials ?? []).map((c) => ({

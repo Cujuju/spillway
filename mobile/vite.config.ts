@@ -1,12 +1,22 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import solid from 'vite-plugin-solid';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
+/** Phones download this bundle again on every UI change; the desktop looks ZIPs up for them. */
+const noZipTable: Plugin = {
+  name: 'no-zip-table',
+  generateBundle(_options, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type === 'chunk' && file.moduleIds.some((id) => id.endsWith('/zcta.json'))) this.error('The phone UI bundles the ZIP table (zcta.json)');
+    }
+  },
+};
+
 export default defineConfig({
   root: path('./'),
-  plugins: [solid()],
+  plugins: [solid(), noZipTable],
   resolve: {
     alias: [
       { find: '@shared', replacement: path('../src/shared/') },

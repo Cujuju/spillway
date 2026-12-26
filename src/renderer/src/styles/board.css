@@ -53,7 +53,7 @@
   cursor: grab;
   user-select: none;
 }
-/* A narrow tile truncates its title and note; the remove button keeps its size. */
+/* A narrow tile truncates its title and note; the buttons keep their size. */
 .board-tile-head > .section-label,
 .board-tile-head > .chart-head-note {
   min-width: 0;
@@ -85,7 +85,7 @@
 .board-tile-head > .chart-head-note.title-switch.select-flyout:is(:hover, :focus-visible, .cujuju-select-flyout-trigger-open) {
   color: var(--color-text);
 }
-/* A small remove button, so the header is only as tall as its title. */
+/* Small buttons, so the header is only as tall as its title. */
 .board-tile-head > .icon-btn {
   --icon-btn-size: var(--spacing-5);
   flex-shrink: 0;
@@ -109,14 +109,14 @@
   pointer-events: none;
   opacity: 1;
 }
-/* Folded in a row: the header runs down the strip; title and remove button only. */
+/* Folded in a row: the header runs down the strip; title and buttons only. */
 .twm-tile:is([data-collapsed='left'], [data-collapsed='right']) .board-tile-head {
   writing-mode: vertical-rl;
 }
 .twm-tile:is([data-collapsed='left'], [data-collapsed='right']) .board-tile-head > :not(.section-label, .spacer, .icon-btn) {
   display: none;
 }
-/* Title and note on the left; a spacer pushes the remove button right. */
+/* Title and note on the left; a spacer pushes the buttons right. */
 .board-tile-head > .chart-head-note {
   margin-left: 0;
 }

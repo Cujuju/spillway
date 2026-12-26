@@ -92,7 +92,35 @@ it('acknowledges writes immediately and publishes only the latest replacement pe
   state.buckets = [{ start: 0 } as ActivityBucket];
   await append();
   vi.runOnlyPendingTimers();
-  expect(state.postMessage.mock.calls).toEqual([[{ event: 'reset' }], [{ id: 1, value: stored }]]);
+  expect(state.postMessage.mock.calls).toEqual([[{ id: 1, value: stored }], [{ event: 'reset' }]]);
+});
+
+it('sends one reset for a replayed batch that replaces client-log copies, and no buckets before it', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  vi.resetModules();
+  await import('./activityWorker');
+  const { parentPort } = await import('node:worker_threads');
+  const send = async (id: number, method: string, args: unknown[]) => {
+    parentPort!.emit('message', { id, method, args });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const events = () => state.postMessage.mock.calls.map(([m]) => m.event).filter(Boolean);
+  state.buckets = [{ start: 0, requests: 1 } as ActivityBucket];
+  state.append.mockReset().mockImplementation((e: { replaces?: boolean }) => { if (e.replaces) state.revision++; return { id: 1 }; });
+  state.postMessage.mockClear();
+  await send(1, 'appendBatch', [Array.from({ length: 64 }, () => ({ replaces: true }))]);
+  await send(2, 'append', [{}]);
+  expect(events()).toEqual([]);
+  vi.runOnlyPendingTimers();
+  expect(events()).toEqual(['reset']);
+  await send(3, 'append', [{}]);
+  vi.runOnlyPendingTimers();
+  expect(events()).toEqual(['reset', 'buckets']);
+  await send(4, 'append', [{ replaces: true }]);
+  await send(5, 'close', []);
+  vi.runOnlyPendingTimers();
+  expect(events()).toEqual(['reset', 'buckets']);
 });
 
 it('stores an append batch in order and ends it at the first failed append', async () => {

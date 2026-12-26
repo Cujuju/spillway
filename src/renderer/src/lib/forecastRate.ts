@@ -1,7 +1,7 @@
 import type { Credential, HistorySample, WindowSummary } from '@shared/types';
 import { sameReset, windowEnd } from '@shared/usageWindows';
 import type { AccountShare } from './poolCapacity';
-import { consumed } from './poolHistory';
+import { consumed, since } from './poolHistory';
 import { FLAT_RHYTHM, localOffset, weightedHours, type RhythmProfile, type TimezoneOffset } from './rhythmProfile';
 
 const HOUR_MS = 3_600_000;
@@ -62,6 +62,7 @@ export function forecastRate(
 ): number | null {
   let total = 0;
   let observed = false;
+  const recent = since(samples, now - lookbackHours * HOUR_MS).filter((s) => Date.parse(s.at) <= now);
   for (const c of credentials) {
     const share = shares.get(c.id);
     if (!share) continue;
@@ -69,8 +70,7 @@ export function forecastRate(
     const duration = window?.durationMs ?? 0;
     const finished = summaries.filter((s) => s.credentialId === c.id && s.key === key && windowEnd(s) <= now)
       .sort((a, b) => windowEnd(b) - windowEnd(a)).slice(0, PRIOR_WINDOWS);
-    const history = samples.filter((s) => Date.parse(s.at) >= now - lookbackHours * HOUR_MS
-      && Date.parse(s.at) <= now && s.used[c.id]?.[key] !== undefined);
+    const history = recent.filter((s) => s.used[c.id]?.[key] !== undefined);
     const resetAt = window?.resetsAt ? Date.parse(window.resetsAt) : NaN;
     const start = resetAt - duration;
     const elapsed = duration > 0 && Number.isFinite(resetAt) ? weightedHours(start, now, profile, offset) : 0;

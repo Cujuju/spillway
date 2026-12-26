@@ -1,6 +1,6 @@
-import { createResource, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { REMOTE_LABEL_MAX, type NearbySpillway, type RemoteInstanceDraft, type RemoteInstanceInfo } from '@shared/remoteInstances';
-import { parseWebLoginUrl, webLanId } from '@shared/webAccess';
+import { PAIRING_CODE_DIGITS, PAIRING_TTL_MINUTES, pairingDigits } from '@shared/webAccess';
 import { activeInstance, CONNECTION_LABELS, instances, instancesSupported, LOCAL_INSTANCE_LABEL, showInstance } from '../lib/instances';
 import { COMPUTERS, lanFirewallSummary, privateBlocked } from '../lib/lanFirewall';
 import { settings, updateSettings } from '../store';
@@ -18,18 +18,23 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Settings → Instances: the instances linked to this app, and how others reach the shown one. */
 export function InstancesSettings() {
   return <>
+    <Show when={instancesSupported() && !activeInstance()}><Nearby /></Show>
     <Show when={instancesSupported()}><LinkedInstances /></Show>
-    <Show when={!window.api.isWeb && !activeInstance()}><Nearby /><ThisComputer /></Show>
+    <Show when={!window.api.isWeb && !activeInstance()}><ThisComputer /></Show>
     <WebAccessSettings name={activeInstance()?.label ?? 'this Spillway'} />
   </>;
 }
 
-/** Spillways discovery finds on the local network. Being found grants nothing: linking still takes a sign-in link from that computer. */
+/** Whether this desktop is set up to be found and linked. Headless always is, unless started otherwise. */
+const linkingReady = () => { const { enabled, lan, discover } = settings().webAccess; return enabled && lan && discover; };
+const turnOnLinking = () => updateSettings((d) => { d.webAccess.enabled = true; d.webAccess.lan = true; d.webAccess.discover = true; });
+
+/** Spillways discovery finds on the local network. Being found grants nothing: linking takes the code that computer shows. */
 function Nearby() {
   const [linking, setLinking] = createSignal<NearbySpillway | null>(null);
   const [searching, setSearching] = createSignal(false);
   const [error, setError] = createSignal('');
-  const web = () => settings().webAccess;
+  const searches = () => window.api.isWeb || settings().webAccess.discover;
   let searched: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(searched));
   const search = async () => {
@@ -41,53 +46,97 @@ function Nearby() {
   };
   return <>
     <SettingsGroup title="On the local network">
-      <SettingRow label="Find other Spillways" help="Lists the ones that can be found. While “Also on the local network” is on below, others on this network can find this computer too, and see its name.">
-        <Show when={web().discover}><button type="button" class="btn" disabled={searching()} onClick={() => void search()}>{searching() ? 'Searching…' : 'Search again'}</button></Show>
-        <Toggle value={web().discover} onChange={(v) => void updateSettings((d) => void (d.webAccess.discover = v))} />
+      <Show when={!window.api.isWeb && !linkingReady()}>
+        <SettingRow label="Set up this computer for linking" help="Turns on finding other Spillways, and lets linked ones control this computer over Tailscale and the local network. Do this on each computer.">
+          <button type="button" class="btn primary" onClick={() => void turnOnLinking()}>Turn on</button>
+        </SettingRow>
+      </Show>
+      <SettingRow label="Find other Spillways" help="Select Link beside one, then type the 8-digit code that appears on its screen.">
+        <Show when={searches()}><button type="button" class="btn" disabled={searching()} onClick={() => void search()}>{searching() ? 'Searching…' : 'Search again'}</button></Show>
+        <Show when={!window.api.isWeb}><Toggle value={settings().webAccess.discover} onChange={(v) => void updateSettings((d) => void (d.webAccess.discover = v))} /></Show>
       </SettingRow>
-      <Show when={web().discover}>
+      <Show when={searches()}>
         <Show when={error()}><Notice tone="error" role="alert">{error()}</Notice></Show>
         <Show when={instances().nearbyError}>{(reason) => <Notice tone="error" role="alert">{reason()}</Notice>}</Show>
-        <For each={instances().nearby} fallback={<p class="secondary" role="status">None found yet. The other computer needs “Find other Spillways” and “Also on the local network” on.</p>}>{(found) => (
+        <For each={instances().nearby} fallback={<p class="secondary" role="status">None found yet. On the other computer, open Settings → Instances and turn on linking. Headless ones need nothing.</p>}>{(found) => (
           <SettingRow label={found.name} help={found.linkedAs === null ? found.address : `${found.address} · Linked as “${found.linkedAs}”`}>
-            <Show when={found.linkedAs === null}><button type="button" class="btn" onClick={() => setLinking(found)}>Link</button></Show>
+            <OpenWebPage found={found} />
+            <Show when={found.linkedAs === null}><button type="button" class="btn primary" onClick={() => setLinking(found)}>Link</button></Show>
           </SettingRow>
         )}</For>
       </Show>
     </SettingsGroup>
-    <Show when={linking()}>{(found) => <LinkNearby found={found()} onClose={() => setLinking(null)} />}</Show>
+    <Show when={linking()} keyed>{(found) => <LinkNearby found={found} onClose={() => setLinking(null)} />}</Show>
   </>;
 }
 
+/** Anyone on the network can announce any name, so an address only discovery vouches for opens after a warning. */
+function OpenWebPage(props: { found: NearbySpillway }) {
+  const [asking, setAsking] = createSignal(false);
+  const open = (url: string) => { setAsking(false); void window.api.openExternal(url); };
+  return <>
+    <button type="button" class="btn" onClick={() => (props.found.trustedUrl ? open(props.found.trustedUrl) : setAsking(true))}>Open web page</button>
+    <Show when={asking()}>
+      <Dialog title={`Open ${props.found.name}'s web page?`} onClose={() => setAsking(false)} actions={<>
+        <button type="button" class="btn" onClick={() => setAsking(false)}>Cancel</button>
+        <button type="button" class="btn primary" onClick={() => open(`https://${props.found.address}`)}>Open {props.found.address}</button>
+      </>}>
+        <p>Your browser warns about its certificate, because Spillway makes its own. Continue only on a network you trust.</p>
+        <p class="secondary">A fake page there could steal the access token or sign-in link you enter. If you can, use the computer's Tailscale address, or run <code>spillway-headless --link-code</code> on a headless one.</p>
+      </Dialog>
+    </Show>
+  </>;
+}
+
+/** Has the found computer show a code, and links it once that code is typed here. */
 function LinkNearby(props: { found: NearbySpillway; onClose: () => void }) {
-  const [link, setLink] = createSignal('');
-  const [busy, setBusy] = createSignal(false);
+  const [code, setCode] = createSignal('');
+  const [step, setStep] = createSignal<'asking' | 'shown' | 'linking' | 'failed'>('asking');
   const [error, setError] = createSignal('');
   const [problems, setProblems] = createSignal<string[] | null>(null);
-  const submit = async () => {
-    const invite = parseWebLoginUrl(link());
-    if (!invite) return setError('Paste a sign-in link, not an address or access token');
-    // Names are only claims; the link says which computer it is for.
-    if (invite.pinned && webLanId(invite.pinned.pin) !== props.found.id) return setError(`That sign-in link is for a different computer than ${props.found.address}`);
-    setBusy(true); setError('');
+  let input: HTMLInputElement | undefined;
+  let closed = false;
+  const ask = async () => {
+    setStep('asking'); setError(''); setCode('');
     try {
-      const result = await window.api.linkInstance(link());
+      await window.api.askNearby(props.found.id);
+      if (closed) return;
+      setStep('shown');
+      input?.focus();
+    } catch (e) { if (!closed) { setError(errorText(e)); setStep('failed'); } }
+  };
+  const submit = async () => {
+    if (step() !== 'shown' || !pairingDigits(code())) return;
+    setStep('linking'); setError('');
+    try {
+      const result = await window.api.linkNearby(code());
       if (result.problems.length === 0) props.onClose();
       else setProblems(result.problems);
-    }
-    catch (e) { setError(errorText(e)); }
-    finally { setBusy(false); }
+    } catch (e) { setError(errorText(e)); setCode(''); setStep('shown'); input?.focus(); }
   };
+  onMount(() => void ask());
+  onCleanup(() => {
+    closed = true;
+    void window.api.cancelNearby().catch(() => undefined);
+  });
   return (
     <Dialog title={`Link ${props.found.name}`} onClose={props.onClose} actions={
       <Show when={!problems()} fallback={<button type="button" class="btn" onClick={() => props.onClose()}>Done</button>}>
+        <OpenWebPage found={props.found} />
+        <button type="button" class="btn" disabled={step() === 'asking' || step() === 'linking'} onClick={() => void ask()}>New code</button>
         <button type="button" class="btn" onClick={() => props.onClose()}>Cancel</button>
-        <button type="button" class="btn primary" disabled={busy() || !link().trim()} onClick={() => void submit()}>Link</button>
+        <button type="button" class="btn primary" disabled={step() !== 'shown' || !pairingDigits(code())} onClick={() => void submit()}>{step() === 'linking' ? 'Linking…' : 'Link'}</button>
       </Show>
     }>
       <Show when={!problems()} fallback={<p>Linked, except for some of the other instances:</p>}>
-        <p>On that computer, open Settings → Instances, select the QR button beside its network address and copy the sign-in link. On a headless one, run <code>spillway-headless --login-url</code>.</p>
-        <input class="input" aria-label="Sign-in link" type="password" autocomplete="off" value={link()} onInput={(e) => setLink(e.currentTarget.value)} />
+        <Show when={step() !== 'asking'} fallback={<p role="status">Asking {props.found.name} for a code…</p>}>
+          <Show when={step() !== 'failed'}>
+            <p>{props.found.name} now shows an 8-digit code in its Spillway window. Type it here within {PAIRING_TTL_MINUTES} minutes.</p>
+            <input class="input pairing-input" ref={input} aria-label="8-digit code" inputmode="numeric" autocomplete="off" placeholder="1234 5678" maxLength={PAIRING_CODE_DIGITS + 1} disabled={step() === 'linking'} value={code()}
+              onInput={(e) => setCode(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }} />
+            <p class="secondary">No screen there? Run <code>spillway-headless --link-code</code> on it, or sign in to its web page.</p>
+          </Show>
+        </Show>
       </Show>
       <Show when={error()}><Notice tone="error" role="alert">{error()}</Notice></Show>
       <For each={problems()}>{(problem) => <Notice tone="error" role="alert">{problem}</Notice>}</For>

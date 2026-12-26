@@ -1,3 +1,4 @@
+import { utimesSync } from 'node:fs';
 import Database from 'better-sqlite3-multiple-ciphers';
 
 /*
@@ -39,6 +40,9 @@ CREATE TABLE trajectory_metadata_blob (id text DEFAULT "main", data blob, PRIMAR
 
 export interface FixtureStep { idx: number; blob: StepBlob; status?: number; metadata?: Buffer | null }
 
+/** Quick rewrites can share a file timestamp, which reads as unchanged; each database gets its own. */
+let lastWritten = 0;
+
 /** Writes a conversation database with the given steps (status and metadata overridable). */
 export function writeConversationDb(file: string, steps: FixtureStep[], { executor = EXECUTOR_BLOB, trajectory = TRAJECTORY_BLOB as string | null } = {}): void {
   const db = new Database(file);
@@ -53,6 +57,8 @@ export function writeConversationDb(file: string, steps: FixtureStep[], { execut
     db.prepare('INSERT INTO executor_metadata VALUES (0, ?)').run(Buffer.from(executor, 'hex'));
     if (trajectory) db.prepare("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)").run(Buffer.from(trajectory, 'hex'));
   } finally { db.close(); }
+  lastWritten = Math.max(Date.now(), lastWritten + 1);
+  utimesSync(file, new Date(lastWritten), new Date(lastWritten));
 }
 
 /** The fixture conversation: a turn with a response, three tool calls (one failed, one unknown), a canceled response, a response named only by code, and a compaction. */

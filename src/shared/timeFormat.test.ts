@@ -90,6 +90,7 @@ it('invalidates cached date formatters when the effective time zone changes, eve
     expect(cairoFmt.format(octInstant)).toBe(octInstant.toLocaleTimeString(appLocale(), opts));
     // Cairo and Beirut share Jan/Jul offsets and summer name, differing on late-October DST end.
     realProcess.env.TZ = 'Asia/Beirut';
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 1_000);
     const beirutFmt = dateTimeFormat(opts);
     expect(beirutFmt).not.toBe(cairoFmt);
     expect(beirutFmt.format(octInstant)).toBe(octInstant.toLocaleTimeString(appLocale(), opts));
@@ -98,6 +99,18 @@ it('invalidates cached date formatters when the effective time zone changes, eve
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
+});
+
+it('checks the time zone at most once a second', () => {
+  // Past the clock of the test above, so the first call checks.
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5_000);
+  const formatter = dateTimeFormat(TIME_OPTIONS);
+  const constructor = vi.spyOn(Intl, 'DateTimeFormat');
+  for (let i = 0; i < 5; i++) expect(dateTimeFormat(TIME_OPTIONS)).toBe(formatter);
+  expect(constructor).not.toHaveBeenCalled();
+  clock.mockReturnValue(performance.now() + 1_000);
+  for (let i = 0; i < 5; i++) expect(dateTimeFormat(TIME_OPTIONS)).toBe(formatter);
+  expect(constructor).toHaveBeenCalledOnce();
 });
 
 it('invalidates both formatter caches on each hour-cycle change', () => {

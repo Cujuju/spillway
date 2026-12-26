@@ -25,6 +25,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts', 'mobile/src/**/*.test.ts', 'scripts/**/*.test.mts', 'appVersion.test.ts'], environment: 'node',
     env: HERMETIC_GIT_ENV,
+    setupFiles: ['src/main/vitest.setup.ts'],
     ...(process.env.CI ? { testTimeout: CI_TEST_TIMEOUT_MS } : {}),
     ...(process.env.CI && process.platform === 'win32' ? { maxWorkers: WINDOWS_CI_WORKERS } : {}),
   },

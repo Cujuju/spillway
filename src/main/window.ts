@@ -73,7 +73,7 @@ function saveState(): void {
   const w = mainWindow();
   if (!w) return;
   const b = w.getNormalBounds();
-  writeFileAtomic(appPaths.windowStateFile, JSON.stringify({ ...b, maximized: w.isMaximized() }));
+  writeFileAtomic(appPaths.windowStateFile, JSON.stringify({ ...b, maximized: pendingMaximize || w.isMaximized() }));
 }
 
 function scheduleSave(): void {

@@ -15,16 +15,24 @@ async function withoutCredentials(method: Method, reply: Promise<unknown>): Prom
   return (method === 'webAccess' || method === 'rotateWebToken') && result ? { ...result, token: '' } : result;
 }
 
+interface HeadlessLinksOptions extends RemoteHubOptions {
+  self: GroupMember;
+  searchNearby(): void;
+  /** Refuses the computer asking to link to this one. */
+  dismissPairing(): void;
+}
+
 /** Headless's links to other Spillways, and the view each signed-in browser has of them. */
-export function createHeadlessLinks(options: RemoteHubOptions & { self: GroupMember }) {
+export function createHeadlessLinks(options: HeadlessLinksOptions) {
   const hub = createRemoteHub(options);
-  const { self } = options;
+  const { self, searchNearby, dismissPairing } = options;
 
   function openView(client: WebViewClient): WebView {
     const view = createRemoteView(hub, { ...client, watching: false });
     // Linking takes a while and queues; what a session asked for stops when it ends.
     const ended = new AbortController();
     const { signal } = ended;
+    const request = hub.nearbyRequest(self, signal);
     // Only a signed-in browser gets these: the handlers other callers use have no access to the links.
     const own: Partial<Record<Method, (...args: never[]) => unknown>> = {
       remoteInstances: () => view.state(),
@@ -34,12 +42,18 @@ export function createHeadlessLinks(options: RemoteHubOptions & { self: GroupMem
       selectRemoteInstance: view.select,
       linkInstance: (link: string) => hub.linkPasted(link, self, signal),
       introduceInstances: (id: string | null) => hub.introduce(id, self, signal),
+      askNearby: request.ask,
+      linkNearby: request.link,
+      cancelNearby: request.cancel,
+      searchNearby,
+      dismissPairing,
     };
     return {
       page: view.generation,
       shown: view.activeId,
       watch: view.watch,
       dispose() {
+        void request.cancel();
         ended.abort(new Error(SIGNED_OUT_ERROR));
         view.dispose();
       },
@@ -54,5 +68,5 @@ export function createHeadlessLinks(options: RemoteHubOptions & { self: GroupMem
     };
   }
 
-  return { openView, accept: hub.accept, start: hub.start, dispose: hub.dispose };
+  return { openView, accept: hub.accept, setNearby: hub.setNearby, setPairing: hub.setPairing, start: hub.start, dispose: hub.dispose };
 }

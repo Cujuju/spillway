@@ -14,6 +14,7 @@ import path from 'node:path';
 import { localNoon, withCountsFilled } from '@shared/activityCounts';
 import { NO_ACCOUNT_KEY, NO_CLIENT_KEY } from '@shared/activityScope';
 import type { ActivityDayTotal, ActivityEvent } from '@shared/types';
+import { ACTIVITY_CHANGES_SCHEMA } from './activityChanges';
 import { backfillRetainedDecodeTotals, rebuildRetainedTotals } from './activityMigration';
 import { invalidateActivityPrices } from './activityReprice';
 import { totalKey } from './activityTotals';
@@ -254,6 +255,8 @@ export function openActivityDb(file: string, hexKey: string): Db {
         backfillRetainedDecodeTotals(db);
         db.prepare('INSERT INTO meta VALUES (?, ?)').run(DECODE_TOTALS_BACKFILLED, '1');
       }
+      // After the migrations, whose rewrites no reader has seen the start of.
+      db.exec(ACTIVITY_CHANGES_SCHEMA);
     })();
     if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(COMPACT_IDENTITIES)) {
       db.transaction(() => {

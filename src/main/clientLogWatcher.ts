@@ -74,7 +74,9 @@ export class ClientLogWatcher {
   }
 
   private watchRoot(): void {
+    // Node's Linux watcher walks and watches every folder this doesn't exclude.
     const ignore = (relative: string) => {
+      if (this.skip?.(path.resolve(this.dir, relative))) return true;
       for (const folder of this.unreadable) {
         if (relative === folder || relative.startsWith(`${folder}${path.sep}`)) return true;
       }
@@ -82,7 +84,7 @@ export class ClientLogWatcher {
     };
     while (true) {
       try {
-        this.add(watch(this.dir, { recursive: true, ignore: this.unreadable.size ? ignore : undefined }, (event, filename) => {
+        this.add(watch(this.dir, { recursive: true, ignore }, (event, filename) => {
           if (filename === null || filename.toString() === path.basename(this.dir)) { this.reconcile(); return; }
           const file = path.resolve(this.dir, filename.toString());
           // A rename may be a new file or a populated directory; the poll stats it to tell.

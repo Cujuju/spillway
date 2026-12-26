@@ -26,6 +26,7 @@ const BUCKET_PUBLISH_MS = 250;
 const pendingBuckets = new Map<string, ActivityBucket>();
 let bucketTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingWatermark = 0;
+let resetTimer: ReturnType<typeof setTimeout> | undefined;
 
 function discardBuckets(): void {
   clearTimeout(bucketTimer);
@@ -34,6 +35,8 @@ function discardBuckets(): void {
 }
 
 function queueBuckets(buckets: readonly ActivityBucket[], watermark: number): void {
+  // The coming reset makes readers load the stored totals, these included.
+  if (resetTimer) return;
   // Each row replaces the full bucket. A snapshot can skip the batch only if it covers the last write.
   for (const bucket of buckets) pendingBuckets.set(bucketKey(bucket), bucket);
   pendingWatermark = watermark;
@@ -44,9 +47,16 @@ function queueBuckets(buckets: readonly ActivityBucket[], watermark: number): vo
 }
 
 const reset = () => {
+  clearTimeout(resetTimer);
+  resetTimer = undefined;
   discardBuckets();
   port.postMessage({ event: 'reset' });
 };
+/** Each proxy record that replaces its client-log copy needs a reset, and a replay brings hundreds; every reset reloads the page. */
+function queueReset(): void {
+  discardBuckets();
+  resetTimer ??= setTimeout(reset, BUCKET_PUBLISH_MS);
+}
 void log.prune();
 try { log.archiveExportReset(); }
 catch (error) { log.archiveExportStartupError(`Portable export startup cleanup failed: ${String(error)}`); }
@@ -102,7 +112,7 @@ function appendOne(e: AccountedActivityEvent, committed: (() => void)[]): Stored
   try { log.archiveObserve(e); }
   finally {
     const { lastAppendBuckets: buckets, lastAppendWatermark: watermark } = log;
-    if (revision !== log.revision) committed.push(reset);
+    if (revision !== log.revision) committed.push(queueReset);
     else if (stored && buckets.length) committed.push(() => queueBuckets(buckets, watermark));
   }
   return stored;
@@ -112,7 +122,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   priceSnapshot: () => log.priceSnapshot(),
   pricesChanged: () => { log.pricesChanged(); reset(); },
   setPrices: (prices) => log.setPrices(prices),
-  canaryLastRunAt: () => log.canaryLastRunAt(),
+  canaryLastRunAt: () => log.canaryLastRunAt(), canaryAnchor: () => log.canaryAnchor(), setCanaryAnchor: (at) => log.setCanaryAnchor(at),
   driftQuery: (q) => log.driftQuery(q), canarySave: (r) => log.canarySave(r), canaryResults: (q) => log.canaryResults(q),
   health: (scope) => log.health(scope),
   saveReplay: (outcome) => log.saveReplay(outcome),
@@ -167,6 +177,7 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   traceQuery: (q) => log.traceQuery(q), traceAttempts: (q) => log.traceAttempts(q),
   close: async () => {
     closing = true;
+    clearTimeout(resetTimer);
     discardBuckets();
     clearImmediate(startupMaintenance);
     clearInterval(archiveMaintenance);

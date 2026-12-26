@@ -1,8 +1,9 @@
-import { createMemo, createResource, createSignal, onCleanup } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, onCleanup } from 'solid-js';
 import { dateTime, pct } from '../lib/format';
 import { InfoTip, type TipRow } from './ChartTip';
 import { appLocale } from '@shared/timeFormat';
 import { priceCatalogInfo } from '../store';
+import { useViewShown } from './ViewPane';
 
 /** Date the bundled price table in src/shared/modelPrices.ts was checked. */
 const PRICES_CHECKED = 'Nov 24, 2026';
@@ -15,9 +16,13 @@ const COVERAGE_NOTE = 'Coverage matches Claude Code and Codex logs to proxy requ
 export function ActivityInfo(props: { unpriced: string[] }) {
   const [revision, setRevision] = createSignal(0);
   onCleanup(window.api.onActivityReset(() => setRevision((n) => n + 1)));
-  const [coverage, { refetch }] = createResource(revision, () => window.api.activityCoverage());
-  const timer = setInterval(() => void refetch(), COVERAGE_REFRESH_MS);
-  onCleanup(() => clearInterval(timer));
+  const shown = useViewShown();
+  const [coverage, { refetch }] = createResource(() => shown() && { revision: revision() }, () => window.api.activityCoverage());
+  createEffect(() => {
+    if (!shown()) return;
+    const timer = setInterval(() => void refetch(), COVERAGE_REFRESH_MS);
+    onCleanup(() => clearInterval(timer));
+  });
 
   const clients = createMemo(() => (coverage()?.clients ?? []).filter((c) => c.requests > 0));
   const catalogLine = () => {

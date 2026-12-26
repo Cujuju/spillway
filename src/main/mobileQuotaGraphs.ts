@@ -8,6 +8,7 @@ import { poolSummary, poolWindowKey, project } from '../renderer/src/lib/forecas
 import { sustainedForecastRate } from '../renderer/src/lib/forecastRate';
 import { pastTimeline, windowStart, type PastEntry } from '../renderer/src/lib/pastTimeline';
 import { poolShares, preparePoolEvidence, type SessionValues } from '../renderer/src/lib/poolCapacity';
+import { alignPoolWindows, durationWindow, hasReading } from '../renderer/src/lib/poolAlignment';
 import { drainSeries, pastSeries, type SeriesPoint } from '../renderer/src/lib/poolHistory';
 import { appendLivePoint, dashboardProviders, durationChoices, lengthLineId, scopedChoices, scopedLineId } from '../renderer/src/lib/poolWindows';
 import { localHourStart, rhythmProfile } from '../renderer/src/lib/rhythmProfile';
@@ -31,47 +32,6 @@ function antigravityGroupPrefix(key: string): string | undefined {
 function seriesTuples(points: SeriesPoint[]): MobileSeriesTuple[] {
   const rounded = points.map(({ t, remaining }): MobileSeriesTuple => [t, Math.round(remaining * TENTHS_PER_UNIT) / TENTHS_PER_UNIT]);
   return rounded.filter(([, value], i) => value !== rounded[i - 1]?.[1] || value !== rounded[i + 1]?.[1]);
-}
-
-const hasReading = (w: LimitWindow) => w.key !== '' && w.usedPercent !== null;
-const durationWindow = (windows: LimitWindow[], durationMs: number | null) =>
-  windows.find((w) => !w.scoped && w.durationMs === durationMs && hasReading(w));
-
-/** Align forecast inputs by duration when a provider's window keys differ across accounts. */
-function alignPoolWindows(group: Credential[], samples: HistorySample[], summaries: WindowSummary[], scoped: boolean) {
-  const originalByAlias = new Map<string, string>();
-  const aliasByOriginal = new Map<string, string>();
-  let mixed = false;
-  const aliases = new Map((scoped ? [] : group).map((c) => {
-    const durations = new Set<number>();
-    const windows = new Map<string, string>();
-    for (const w of c.windows) {
-      let name = `window:${w.key}`;
-      if (!w.scoped && w.durationMs !== null && hasReading(w) && !durations.has(w.durationMs)) {
-        name = lengthLineId(String(w.durationMs));
-        durations.add(w.durationMs);
-      }
-      mixed ||= (originalByAlias.get(name) ?? w.key) !== w.key || (aliasByOriginal.get(w.key) ?? name) !== name;
-      originalByAlias.set(name, w.key);
-      aliasByOriginal.set(w.key, name);
-      windows.set(w.key, name);
-    }
-    return [c.id, windows] as const;
-  }));
-  const rename = (id: string, key: string) => mixed && aliases.has(id) ? (aliases.get(id)!.get(key) ?? `window:${key}`) : key;
-  const renameValues = (id: string, values: Record<string, number>) =>
-    mixed ? Object.fromEntries(Object.entries(values).map(([key, value]) => [rename(id, key), value])) : values;
-  if (!mixed) return { group, samples, summaries, rename, renameValues };
-  const readings = (field: HistorySample['used']) =>
-    Object.fromEntries(Object.entries(field).map(([id, values]) => [id, renameValues(id, values)]));
-  return {
-    group: group.map((c) => ({ ...c, windows: c.windows.map((w) => ({ ...w, key: rename(c.id, w.key) })) })),
-    samples: samples.map(({ at, used, resets, observed }) => ({
-      at, used: readings(used), ...(resets && { resets: readings(resets) }), ...(observed && { observed: readings(observed) }),
-    })),
-    summaries: summaries.map((s) => ({ ...s, key: rename(s.credentialId, s.key) })),
-    rename, renameValues,
-  };
 }
 
 function timelineEntry(entry: PastEntry, durationMs: number | null): MobilePastTimelineEntry {

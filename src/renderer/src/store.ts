@@ -149,26 +149,27 @@ async function saveSettings(next: AppSettings): Promise<void> {
 /** Why the last settings save failed; cleared by the next one that succeeds. The app shell shows it. */
 export const [settingsError, setSettingsError] = createSignal<string | null>(null);
 
-/** Applies `fn` to a copy of the current settings and saves it. Never rejects: a failure lands in `settingsError`. */
-export async function updateSettings(fn: (draft: AppSettings) => void): Promise<void> {
-  try {
-    const draft = structuredClone(unwrap(settings()));
-    fn(draft);
-    await saveSettings(draft);
-    setSettingsError(null);
-  } catch (e) {
-    setSettingsError(e instanceof Error ? e.message : String(e));
-  }
+let pendingSave = Promise.resolve();
+
+/** Applies `fn` to the settings and saves them all, after earlier edits so none is undone. Never rejects: a failure lands in `settingsError`. */
+export function updateSettings(fn: (draft: AppSettings) => void): Promise<void> {
+  pendingSave = pendingSave.then(async () => {
+    try {
+      const draft = structuredClone(unwrap(settings()));
+      fn(draft);
+      await saveSettings(draft);
+      setSettingsError(null);
+    } catch (e) {
+      setSettingsError(e instanceof Error ? e.message : String(e));
+    }
+  });
+  return pendingSave;
 }
 
 type TrayIconOptions = Omit<AppSettings['trayIcons'], 'items' | 'savedColors'>;
-let pendingTrayOptions = Promise.resolve();
 
-/** A field blur and the next option click can save before either gets an IPC response. */
-export function updateTrayIconOptions(edit: (options: TrayIconOptions) => void): Promise<void> {
-  pendingTrayOptions = pendingTrayOptions.then(() => updateSettings((draft) => edit(draft.trayIcons)));
-  return pendingTrayOptions;
-}
+export const updateTrayIconOptions = (edit: (options: TrayIconOptions) => void): Promise<void> =>
+  updateSettings((draft) => edit(draft.trayIcons));
 
 const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
 /** The applied theme, resolved from the setting and the OS preference. */

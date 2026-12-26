@@ -120,28 +120,111 @@ it('loads compaction progress at startup while the writer cannot answer space qu
   }
 });
 
-it('retries a failed startup read without registering the pre-read listeners again', async () => {
+describe('events that arrive while startup still reads', () => {
+  const status = (state: string) => ({ state }) as unknown as ProxyStatus;
+  const line = (text: string): LogLine => ({ at: '', stream: 'stdout', text });
+
+  /** Startup with every read answered except the usage history. */
+  async function startHeld(reads: Record<string, unknown>) {
+    vi.useFakeTimers();
+    const { log } = mockActivityEvents();
+    const listeners: Record<string, (payload: unknown) => void> = {};
+    for (const name of ['onSnapshot', 'onUsageError', 'onProxyStatus', 'onTaskbarDark', 'onSettings']) {
+      Object.assign(api, { [name]: (cb: (payload: unknown) => void) => { listeners[name] = cb; return () => {}; } });
+    }
+    for (const [name, value] of Object.entries(reads)) Object.assign(api, { [name]: async () => value });
+    let release!: () => void;
+    Object.assign(api, { usageHistory: () => new Promise((resolve) => { release = () => resolve([]); }) });
+    const started = initStore();
+    await vi.advanceTimersByTimeAsync(0);
+    return { log, emit: (name: string, payload: unknown) => listeners[name]?.(payload), finish: () => { release(); return started; } };
+  }
+
+  afterEach(() => {
+    setLogs([]);
+    setSnapshot(null);
+    store.setUsageError(null);
+    store.setProxyStatus(null);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    stubWindow();
+  });
+
+  it('keeps them over the older reads, and each log line once', async () => {
+    const before = structuredClone(unwrap(settings()));
+    const newer = structuredClone(before);
+    newer.general.sidebarCollapsed = !before.general.sidebarCollapsed;
+    const { log, emit, finish } = await startHeld({
+      proxyStatus: status('starting'), usageLatest: { snapshot: null, error: 'not polled yet' }, taskbarDark: true,
+      getSettings: before, proxyLogs: [line('before'), line('both')],
+    });
+    emit('onProxyStatus', status('running'));
+    emit('onSnapshot', snap(cred('late', 10)));
+    emit('onTaskbarDark', false);
+    emit('onSettings', newer);
+    log(line('both'));
+    log(line('after'));
+    await finish();
+
+    expect(storeStartup()).toEqual({ status: 'ready' });
+    expect(store.proxyStatus()).toEqual(status('running'));
+    expect(snapshot()?.credentials.map((c) => c.id)).toEqual(['late']);
+    expect(store.usageError()).toBeNull();
+    expect(store.taskbarDark()).toBe(false);
+    expect(settings().general.sidebarCollapsed).toBe(newer.general.sidebarCollapsed);
+    expect(logs().map((l) => l.text)).toEqual(['before', 'both', 'after']);
+    store.setSettingsSignal(before);
+  });
+
+  it('repeats no log line when the read is ahead of the events', async () => {
+    const { log, finish } = await startHeld({ proxyLogs: [line('before'), line('both'), line('not sent yet')] });
+    log(line('both'));
+    await finish();
+    expect(logs().map((l) => l.text)).toEqual(['before', 'both', 'not sent yet']);
+  });
+
+  it('shows a usage error beside the snapshot that was read', async () => {
+    const { emit, finish } = await startHeld({ usageLatest: { snapshot: snap(cred('read', 10)), error: null } });
+    emit('onUsageError', 'offline');
+    await finish();
+    expect(store.usageError()).toBe('offline');
+    expect(snapshot()?.credentials.map((c) => c.id)).toEqual(['read']);
+  });
+});
+
+it('retries a failed startup read without registering the listeners again', async () => {
   vi.useFakeTimers();
   mockActivityEvents();
   const failure = new Error('settings unavailable');
   const getSettings = vi.spyOn(window.api, 'getSettings').mockRejectedValueOnce(failure);
+  const usageLatest = vi.spyOn(window.api, 'usageLatest');
   const onOpenSettings = vi.spyOn(window.api, 'onOpenSettings');
   const onSnapshot = vi.spyOn(window.api, 'onSnapshot');
+  const onProxyLog = vi.spyOn(window.api, 'onProxyLog');
   const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     await expect(initStore()).resolves.toBeUndefined();
     expect(storeStartup()).toEqual({ status: 'error', message: failure.message });
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
-    expect(onSnapshot).not.toHaveBeenCalled();
+    expect(onSnapshot).toHaveBeenCalledTimes(1);
+    expect(onProxyLog).toHaveBeenCalledTimes(1);
 
+    // An event before the retry is older than what the retry reads.
+    onSnapshot.mock.calls[0]![0](snap(cred('older', 10)));
+    usageLatest.mockResolvedValueOnce({ snapshot: snap(cred('newer', 10)), error: null });
     await retryStartup();
     expect(storeStartup()).toEqual({ status: 'ready' });
+    expect(snapshot()?.credentials.map((c) => c.id)).toEqual(['newer']);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     expect(onSnapshot).toHaveBeenCalledTimes(1);
+    expect(onProxyLog).toHaveBeenCalledTimes(1);
   } finally {
     getSettings.mockRestore();
+    usageLatest.mockRestore();
     onOpenSettings.mockRestore();
     onSnapshot.mockRestore();
+    onProxyLog.mockRestore();
     logError.mockRestore();
     vi.clearAllTimers();
     vi.useRealTimers();

@@ -1,3 +1,4 @@
+import { byteUnits } from '@shared/byteSize';
 import { dateTimeFormat, formatDate, numberFormat } from '@shared/timeFormat';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -96,11 +97,7 @@ export function compactNumber(v: number): string {
   return numberFormat({ notation: 'compact', maximumFractionDigits: 1 }).format(v);
 }
 
-const KIB = 1024;
-const MIB = KIB * KIB;
-const GIB = MIB * KIB;
-/** Stored sizes: KiB below a mebibyte, so small stores never read as 0 MiB. */
 export function byteSize(bytes: number): string {
-  const [value, unit] = bytes < MIB ? [bytes / KIB, 'KiB'] : bytes < GIB ? [bytes / MIB, 'MiB'] : [bytes / GIB, 'GiB'];
+  const [value, unit] = byteUnits(bytes);
   return `${numberFormat({ maximumFractionDigits: 1 }).format(value)} ${unit}`;
 }

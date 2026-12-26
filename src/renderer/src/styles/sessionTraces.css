@@ -30,6 +30,7 @@
 /* ── Branch list ── */
 .trace-branches .record-list {
   --record-list-max: 760px;
+  position: relative;
   display: grid;
   align-content: start;
   flex: 1;

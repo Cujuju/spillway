@@ -26,6 +26,10 @@ export function CanarySetup(props: { models: string[] }) {
     set((d) => void d.canary.targets.push({ model: models.find((m) => !d.canary.targets.some((t) => t.model === m)) ?? models[0] ?? '', effort: DEFAULT_EFFORT }));
   };
 
+  // By value, which is unique: a save still pending can shift the rows.
+  const remove = ({ model, effort }: CanaryTarget) =>
+    set((d) => void (d.canary.targets = d.canary.targets.filter((t) => t.model !== model || t.effort !== effort)));
+
   return (
     <div class="canary-setup">
       <div class="canary-setup-row">
@@ -46,7 +50,7 @@ export function CanarySetup(props: { models: string[] }) {
               <span class="canary-swatch" style={{ background: CANARY_COLORS[i() % CANARY_COLORS.length] }} />
               <Select label="Model" value={t.model} options={modelOptions(t.model)} onChange={(model) => update(i(), { model })} />
               <Select label="Effort" value={t.effort} options={EFFORTS.map((e) => ({ value: e, label: e }))} onChange={(effort) => update(i(), { effort })} />
-              <button class="btn icon-btn ghost" type="button" title="Remove target" aria-label={`Remove ${t.model} ${t.effort}`} onClick={() => set((d) => void d.canary.targets.splice(i(), 1))}><X size={ICON_PX} /></button>
+              <button class="btn icon-btn ghost" type="button" title="Remove target" aria-label={`Remove ${t.model} ${t.effort}`} onClick={() => remove(t)}><X size={ICON_PX} /></button>
             </div>
           )}
         </For>

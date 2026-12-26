@@ -75,6 +75,12 @@ activityLog.on('failure', (error: string) => {
   console.error('[activity]', error);
   activityLog.emit('progress', progress);
 });
+// The worker is only slow, not stopped: a running import or compaction carries on.
+activityLog.on('overflow', (error: string) => {
+  progress = { ...progress, error };
+  console.error('[activity]', error);
+  activityLog.emit('progress', progress);
+});
 export const activityImportState = () => progress;
 export const archiveMigrationState = () => migration;
 

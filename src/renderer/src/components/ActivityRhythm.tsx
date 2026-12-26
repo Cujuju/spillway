@@ -8,7 +8,8 @@ import { calendarDays, spanDays, type Span } from '../lib/activityRange';
 import { hourLabel, metricValue, type Metric, type Summary } from '../lib/activityStats';
 import { rhythmScene } from '../lib/rhythmScene';
 import { dayWeight, HORIZON_Y, moonPhase, skyGeometry } from '../lib/sky';
-import { createZipCoordinates, fallbackCoordinates, solarTimes } from '../lib/solarTimes';
+import { fallbackCoordinates, solarTimes } from '../lib/solarTimes';
+import type { Coordinates } from '../lib/zipCoordinates';
 import { ChartTip, HoverTip, type TipRow } from './ChartTip';
 import { RhythmSkyBack, RhythmSkyFront } from './RhythmSky';
 import '../styles/rhythm.css';
@@ -29,7 +30,8 @@ const timeLabel = (hour: number) => new Date(2000, 0, 1, 0, Math.round(hour * MI
 
 export function ActivityRhythm(props: {
   rows: ActivityBucket[];
-  zipCode?: string;
+  /** Without them, the sun follows the local clock. */
+  coordinates?: Coordinates | null;
   span: Span;
   now: number;
   metric: Metric;
@@ -45,8 +47,7 @@ export function ActivityRhythm(props: {
     ro.observe(skyEl);
     onCleanup(() => ro.disconnect());
   });
-  const zipCoordinates = createZipCoordinates(() => props.zipCode ?? '');
-  const coordinates = () => zipCoordinates() ?? fallbackCoordinates(props.now);
+  const coordinates = () => props.coordinates ?? fallbackCoordinates(props.now);
   const times = createMemo(() => solarTimes(new Date(props.now), coordinates()));
   const polar = () => times().sunset - times().sunrise === HOURS_PER_DAY || times().sunset === times().sunrise;
   const sky = createMemo(() => skyGeometry(times()));

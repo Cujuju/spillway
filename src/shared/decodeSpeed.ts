@@ -10,7 +10,7 @@ export interface DecodeTimingInput {
   outputTokens?: number | null;
   latencyMs: number | null;
   ttftMs: number | null;
-  outputTiming?: OutputTiming | null;
+  outputTiming?: Pick<OutputTiming, 'sampleTokens' | 'sampleMs'> | null;
 }
 
 export interface DecodeSample { tokens: number; ms: number; basis: 'measured' | 'estimated' }

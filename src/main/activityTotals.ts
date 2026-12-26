@@ -30,15 +30,25 @@ export function normalizeTotal(t: ActivityTotal): ActivityTotal {
   return { ...emptyCounts(), ...t, client: t.client ?? null, source: t.source ?? 'proxy' };
 }
 
-export function readTotalRows(db: Db, day?: string): { key: string; total: ActivityTotal }[] {
-  const rows = db.prepare(`SELECT key, total FROM activity_totals${day === undefined ? "" : " WHERE json_extract(total, '$.day') = ?"}`).all(...(day === undefined ? [] : [day])) as { key: string; total: string }[];
-  return rows.map((r) => ({ key: r.key, total: normalizeTotal(JSON.parse(r.total) as ActivityTotal) }));
+export interface TotalRow { key: string; total: ActivityTotal }
+const parseRows = (rows: unknown[]): TotalRow[] =>
+  (rows as { key: string; total: string }[]).map((r) => ({ key: r.key, total: normalizeTotal(JSON.parse(r.total) as ActivityTotal) }));
+
+export function readTotalRows(db: Db, day?: string): TotalRow[] {
+  return parseRows(db.prepare(`SELECT key, total FROM activity_totals${day === undefined ? "" : " WHERE json_extract(total, '$.day') = ?"}`).all(...(day === undefined ? [] : [day])));
 }
 
-export function readTotals(db: Db): Map<string, ActivityTotal> {
+export function readTotalRowsByKey(db: Db, keys: readonly string[]): TotalRow[] {
+  return parseRows(db.prepare('SELECT key, total FROM activity_totals WHERE key IN (SELECT value FROM json_each(?))').all(JSON.stringify(keys)));
+}
+
+/** `keyed` when every row is stored under its own total's key; a legacy row may not be. */
+export function mergeTotals(rows: readonly TotalRow[]): { totals: Map<string, ActivityTotal>; keyed: boolean } {
   const totals = new Map<string, ActivityTotal>();
-  for (const { total } of readTotalRows(db)) {
+  let keyed = true;
+  for (const { key: stored, total } of rows) {
     const key = storedTotalKey(total);
+    if (key !== stored) keyed = false;
     const previous = totals.get(key);
     if (previous) {
       addCounts(previous, total);
@@ -46,8 +56,10 @@ export function readTotals(db: Db): Map<string, ActivityTotal> {
       if (previous.requests <= 0) totals.delete(key);
     } else totals.set(key, total);
   }
-  return totals;
+  return { totals, keyed };
 }
+
+export const readTotals = (db: Db): Map<string, ActivityTotal> => mergeTotals(readTotalRows(db)).totals;
 
 /** Daily consumers sum disjoint legacy baselines and newly recorded hours. */
 export function dailyTotals(totals: Iterable<ActivityTotal>): ActivityDayTotal[] {

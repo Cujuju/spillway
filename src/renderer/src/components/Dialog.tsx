@@ -39,24 +39,27 @@ function restoreFocus(opener: Element | null) {
 }
 
 // Dialogs and their pickers portal to <body>, outside the app root, so they stay live while it's inert.
-let openDialogs = 0;
+const openDialogs: symbol[] = [];
 const appRoot = () => document.getElementById('root');
 
 /** Modal rendered on <body>, so it never inherits styles from where it's opened (e.g. a right-aligned table cell). */
 export function Dialog(props: { title: string; onClose: () => void; children: JSX.Element; actions?: JSX.Element; class?: string }) {
   let panel!: HTMLDivElement;
   const opener = document.activeElement;
-  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+  const self = Symbol('dialog');
+  // One opened from another closes first.
+  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialogs.at(-1) === self && props.onClose();
   onMount(() => {
     window.addEventListener('keydown', onKey);
     // An inert app keeps keyboard focus out of the page, so it can't switch pages and unmount the dialog.
-    openDialogs++;
+    openDialogs.push(self);
     appRoot()?.setAttribute('inert', '');
     panel.focus();
   });
   onCleanup(() => {
     window.removeEventListener('keydown', onKey);
-    if (--openDialogs === 0) appRoot()?.removeAttribute('inert');
+    openDialogs.splice(openDialogs.indexOf(self), 1);
+    if (openDialogs.length === 0) appRoot()?.removeAttribute('inert');
     restoreFocus(opener);
   });
   return (

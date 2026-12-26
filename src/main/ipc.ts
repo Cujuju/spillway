@@ -4,7 +4,7 @@ import { activityLog } from './activityService';
 import { exportLoginFile, importLoginFiles } from './credentialFiles';
 import { diagnosticExporter } from './diagnosticService';
 import { importEvalFile, prepareEvalExportSave } from './evalService';
-import { introduceInstances, linkInstance, thisDesktop } from './instanceLinks';
+import { introduceInstances, linkInstance, nearbyRequest, thisDesktop } from './instanceLinks';
 import { compactActivityStorage, moveActivityStorage, requestedStorageDestination } from './ipcStorage';
 import { allowMobileLanFirewall } from './mobileService';
 import { previewNotice } from './notifier';
@@ -99,6 +99,10 @@ const uiHandlers: UiHandlers = {
   selectRemoteInstance: (id) => remoteSession.select(id),
   linkInstance,
   introduceInstances,
+  askNearby: nearbyRequest.ask,
+  linkNearby: nearbyRequest.link,
+  cancelNearby: nearbyRequest.cancel,
+  dismissPairing: async () => webService.dismissPairing(),
   searchNearby: () => webService.searchNearby(),
   webFirewall: () => webService.firewall(),
   allowWebFirewall: () => webService.allowFirewall(),

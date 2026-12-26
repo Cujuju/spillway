@@ -6,7 +6,7 @@ import { antigravityConversationDbPath, antigravityLogContext, antigravityOAuthT
 import { fileStamp, readAntigravityParents } from './antigravityParents';
 import { ARCHIVE_SUFFIX, archiveChunks, CHECKPOINT_ANCHOR_BYTES, PredecessorMismatch, verifyArchivePrefix } from './clientLogArchive';
 import { readAntigravityConversation } from './antigravityConversation';
-import { awaitsConversation, conversationOnlyRecords } from './clientLogAntigravity';
+import { awaitsConversation, conversationOnlyRecords, expectsResponse } from './clientLogAntigravity';
 import { parseClientRecord, parseLogRecord, type LogContext } from './clientLogParser';
 import { projectWorkspace } from './projectFolder';
 import type { ActivityEvent } from '@shared/types';
@@ -14,13 +14,15 @@ import type { ActivityEvent } from '@shared/types';
 const READ_CHUNK_BYTES = 256 * 1024;
 /** Small usage-only lines must not turn a byte-sized read into an unbounded synchronous transaction. */
 const MAX_BATCH_LINES = 128;
+/** Longer than one request takes; an abandoned conversation's database is not polled past it. */
+const OPEN_TURN_MS = 30 * 60_000;
 /** Identity-aware checkpoints; unchanged legacy files adopt identity without replay. */
 const CHECKPOINT_VERSION = 2;
 /** First Antigravity model line read before agy's database finished its step: offset, prior context, database stamp. Re-read when the stamp changes. */
 export interface Recheck { offset: number; context: LogContext; conversation: string | null }
-/** `conversation`: stamp of agy's conversation database (null when absent) last read; a change re-imports.
- * `refill`: how far it was read before a migration rewound it; what was cleared stays cleared. */
-export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck; refill?: Pick<Checkpoint, 'offset' | 'anchor' | 'conversation'> }
+/** `conversation`: stamp of agy's conversation database last read. `open`: an Antigravity log whose last line expects a response.
+ * `refill`: how far it was read before a migration rewound it. */
+export interface Checkpoint { size: number; mtime: number; offset: number; context: LogContext; birthtime: number; dev: string; ino: string; anchor: string; complete?: boolean; version?: number; conversation?: string | null; recheck?: Recheck; open?: boolean; refill?: Pick<Checkpoint, 'offset' | 'anchor' | 'conversation'> }
 /** `refill`: read from a log's already imported part, so it only fills in a request still known. */
 export type ImportedEvent = ActivityEvent & { refill?: boolean };
 export interface ImportSink {
@@ -135,10 +137,12 @@ async function upToDate({ cp, info }: FileCheckpoint, file: string): Promise<boo
   return stamp === undefined || stamp === cp.conversation;
 }
 
-/** An Antigravity log with lines awaiting its existing conversation database, which the watcher doesn't see; scans re-check it each poll. */
+/** An Antigravity log whose existing conversation database, which the watcher doesn't see, may still add to it; scans re-check it each poll. */
 export async function awaitingConversation(file: string, sink: ImportSink): Promise<boolean> {
   const saved = sink.checkpoint(clientLogKey(file));
-  if (!saved || !(JSON.parse(saved) as Checkpoint).recheck) return false;
+  if (!saved) return false;
+  const { recheck, open: openTurn, mtime } = JSON.parse(saved) as Checkpoint;
+  if (!recheck && !(openTurn && Date.now() - mtime < OPEN_TURN_MS)) return false;
   try { await stat(file); } catch (e) { if (missing(e)) return false; throw e; }
   return !!(await conversationStamp(file, 'antigravity'));
 }
@@ -194,6 +198,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     const context: LogContext = recheck ? structuredClone(recheck.context) : cp?.context ?? {};
     /** The first line awaiting the database; a read that starts at the checkpoint keeps the saved one, which precedes it. */
     let awaiting: Recheck | undefined = recheck ? undefined : cp?.recheck;
+    let openTurn = cp?.open;
     let antigravityEmail: string | null = null;
     if (provider === 'antigravity') {
       const derived = antigravityLogContext(file);
@@ -238,7 +243,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
     let changed = false;
     const checkpointState = (complete: boolean): Checkpoint => ({ version: CHECKPOINT_VERSION, size: info.size, mtime: info.mtimeMs, offset, context,
       birthtime: info.birthtimeMs, ...identity, anchor: archived ? '' : hash('sha256', anchorTail),
-      ...(awaiting ? { recheck: awaiting } : {}), ...(complete ? { complete, ...finishedConversation } : {}), ...(refill ? { refill } : {}) });
+      ...(awaiting ? { recheck: awaiting } : {}), ...(openTurn ? { open: openTurn } : {}), ...(complete ? { complete, ...finishedConversation } : {}), ...(refill ? { refill } : {}) });
     async function* chunks(): AsyncGenerator<Buffer> {
       if (archived) { yield* archiveChunks(file, offset, predecessor?.anchor); return; }
       while (position < info.size && !stopped()) {
@@ -269,6 +274,7 @@ export async function importClientFile(file: string, provider: ClientLogProvider
             if (r && !awaiting && provider === 'antigravity' && awaitsConversation(r, conversation)) {
               awaiting = { offset: offset + at, context: structuredClone(context), conversation: conversationState ?? null };
             }
+            if (r && provider === 'antigravity') openTurn = expectsResponse(r);
             const e = r && parseRecord(r);
             if (e) events.push(refill && offset + at < refill.offset ? { ...e, refill: true } : e);
             at = next + 1;

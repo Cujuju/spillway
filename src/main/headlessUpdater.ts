@@ -187,6 +187,17 @@ function swapCurrentSymlink(layout: ManagedInstallLayout, version: string): void
   }
 }
 
+/** Deletes old releases, keeping the current one and the running one, which still loads its files and serves as the rollback. */
+async function pruneReleases(layout: ManagedInstallLayout): Promise<void> {
+  const keep = [layout.currentReleaseDir, realpathSync(layout.currentLink)];
+  for (const entry of readdirSync(layout.releasesDir, { withFileTypes: true })) {
+    const dir = path.join(layout.releasesDir, entry.name);
+    // isDirectory() is false for a symlink, so nothing outside the releases folder is reached.
+    if (!entry.isDirectory() || !tagVersion(entry.name) || keep.includes(dir)) continue;
+    await rm(dir, { recursive: true, force: true }).catch((err) => console.error(`[updates] could not delete old release ${dir}:`, err));
+  }
+}
+
 /** Pure-Node signed tarball updater for packaged headless Linux Spillway installs. */
 export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
   const events = new EventEmitter<{ status: [UpdateStatus]; found: [string] }>();
@@ -318,6 +329,7 @@ export function createHeadlessUpdater(deps: HeadlessUpdaterDeps) {
     }
     await extractTarballSafely(tarball, layout.releasesDir, version);
     swapCurrentSymlink(layout, version);
+    await pruneReleases(layout).catch((err) => console.error('[updates] could not delete old releases:', err));
   }
 
   function startInstall(): Promise<void> | null {

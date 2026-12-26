@@ -1,3 +1,4 @@
+import type { Statement } from 'better-sqlite3-multiple-ciphers';
 import { validateClickHouseConfig, type ClickHouseConfig, type ClickHouseStoreName } from '@shared/clickhouse';
 import { PRUNING_BEFORE_KEY } from './requestPrune';
 import type { Db } from './activityDb';
@@ -124,13 +125,23 @@ export function backfillRecords(db: Db, config: ClickHouseConfig): boolean {
 /** WHERE clause finding one queued record by key; each is a primary-key search (clickhouseRecords.test.ts). */
 export const recordLookup = (spec: RecordSpec): string => `${sql(spec.lookup?.where ?? `${spec.key}=?`, 't')} AND ${kindFilter(spec, 't')}`;
 export interface ResolvedRecord { record: string; trace: string; at: string; content: boolean }
+/** A batch resolves up to a thousand records; compiling one costs more than reading it. */
+const recordStatements = new WeakMap<Db, Map<string, Statement<unknown[]>>>();
 /** Current value of a queued record, or null once the row is gone (pruned, cleared or replaced). */
 export function resolveRecord(db: Db, kind: string, key: string, includeContent: boolean): ResolvedRecord | null {
   const spec = recordSpec(kind);
   if (!spec) return null;
   const content = includeContent && !!spec.withContent;
-  const row = db.prepare(`SELECT ${sql(content ? spec.withContent! : spec.record, 't')} AS record, ${sql(spec.trace, 't')} AS trace, coalesce(${sql(spec.at, 't')},${NOW}) AS at
-    FROM ${spec.table} t WHERE ${recordLookup(spec)} LIMIT 1`).get(...(spec.lookup?.params(key) ?? [key])) as Omit<ResolvedRecord, 'content'> | undefined;
+  let statements = recordStatements.get(db);
+  if (!statements) recordStatements.set(db, statements = new Map());
+  const cached = `${kind}:${content}`;
+  let statement = statements.get(cached);
+  if (!statement) {
+    statement = db.prepare(`SELECT ${sql(content ? spec.withContent! : spec.record, 't')} AS record, ${sql(spec.trace, 't')} AS trace, coalesce(${sql(spec.at, 't')},${NOW}) AS at
+      FROM ${spec.table} t WHERE ${recordLookup(spec)} LIMIT 1`);
+    statements.set(cached, statement);
+  }
+  const row = statement.get(...(spec.lookup?.params(key) ?? [key])) as Omit<ResolvedRecord, 'content'> | undefined;
   return row ? { ...row, content } : null;
 }
 

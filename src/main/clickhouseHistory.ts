@@ -7,11 +7,15 @@ import { openKeyed, type Db } from './activityDb';
 
 // Allow a full upload batch plus JSON escaping. Split pages containing several large eval snapshots.
 const MAX_PAGE_BYTES = 32 * 1024 * 1024;
+/** Larger pages mean fewer round trips, and fewer commits of scattered keys into the cache. */
+const HISTORY_PAGE_ROWS = 20_000;
 const TRACE_KINDS = ['attempt', 'snapshot', 'capture', 'capture-end', 'finalized'];
 const KINDS = [...RECORD_SPECS.map(s => s.kind), ...TRACE_KINDS].filter(k => !['usage-window', 'usage-span'].includes(k));
 interface Fact { source_id: string; seq: string; kind: string; record_key: string; trace_id: string; ms: string; payload: string }
 interface Head { source_id: string; high: string | number; count: string | number }
-export interface HistorySource { config: ClickHouseConfig; credentials?: ClickHouseCredentials; local: string }
+/** A source's first load: its target, and how far its stored pages reach. */
+interface Fill { source_id: string; high: number; count: number; ms: number; seq: number; loaded: number }
+export interface HistorySource { config: ClickHouseConfig; credentials?: ClickHouseCredentials; local: string; pageRows?: number }
 
 const natural = (v: unknown) => {
   const n = Number(v);
@@ -43,9 +47,10 @@ export class HistoryFeed {
           PRIMARY KEY(kind,origin,key));
           CREATE INDEX IF NOT EXISTS fact_trace ON facts(trace,kind);
           CREATE TABLE IF NOT EXISTS heads (source_id TEXT PRIMARY KEY, high INTEGER, count INTEGER);
+          CREATE TABLE IF NOT EXISTS fills (source_id TEXT PRIMARY KEY, high INTEGER, count INTEGER, ms INTEGER, seq INTEGER, loaded INTEGER);
           CREATE TABLE IF NOT EXISTS destination (identity TEXT);`);
         if (db.prepare('SELECT identity FROM destination').pluck().get() !== identity) {
-          db.exec('DELETE FROM facts; DELETE FROM heads; DELETE FROM destination');
+          db.exec('DELETE FROM facts; DELETE FROM heads; DELETE FROM fills; DELETE FROM destination');
           db.prepare('INSERT INTO destination VALUES (?)').run(identity);
         }
       })();
@@ -81,25 +86,41 @@ WHERE ${filter} GROUP BY source_id`, {});
       next.add(source);
       const high = natural(head.high), count = natural(head.count);
       const old = previousHeads.get(source);
-      const previous = old ? natural(old.high) : 0;
-      const previousCount = old ? natural(old.count) : 0;
+      let previous = old ? natural(old.high) : 0;
+      let previousCount = old ? natural(old.count) : 0;
       if (previousCount > 0 && previous === high && previousCount === count) continue;
       changed = true;
+      // An interrupted first load continues to its own target, so its count check still holds; newer rows follow as a delta.
+      const pending = previousCount === 0 ? this.db.prepare('SELECT * FROM fills WHERE source_id=?').get(source) as Fill | undefined : undefined;
+      if (pending && await this.load(source, table, filter, 0, pending.high, pending) === pending.count) {
+        ({ high: previous, count: previousCount } = pending);
+        this.finish(source, previous, previousCount);
+        if (previous === high && previousCount === count) continue;
+      }
       if (previousCount === 0 || high <= previous || count <= previousCount ||
         await this.load(source, table, filter, previous, high) !== count - previousCount) {
-        // A zero count marks a pending load so interrupted pages can be discarded on restart.
+        // A zero count marks a pending load.
         this.drop(source, 'rebuild');
-        if (await this.load(source, table, filter, 0, high) !== count) throw new Error('Incomplete ClickHouse history');
+        const fill = { source_id: source, high, count, ms: 0, seq: 0, loaded: 0 };
+        if (await this.load(source, table, filter, 0, high, fill) !== count) throw new Error('Incomplete ClickHouse history');
       }
-      this.db.prepare('INSERT OR REPLACE INTO heads VALUES (?,?,?)').run(source, high, count);
+      this.finish(source, high, count);
     }
     for (const source of previousHeads.keys()) if (!next.has(source)) { changed = true; this.drop(source, 'remove'); }
     return changed;
   }
 
-  private async load(source: string, table: string, filter: string, after: number, high: number) {
-    let limit = CLICKHOUSE_BATCH_ROWS;
-    let ms = 0, seq = 0, count = 0;
+  private finish(source: string, high: number, count: number): void {
+    this.db.transaction(() => {
+      this.db.prepare('INSERT OR REPLACE INTO heads VALUES (?,?,?)').run(source, high, count);
+      this.db.prepare('DELETE FROM fills WHERE source_id=?').run(source);
+    })();
+  }
+
+  /** Returns how many rows the load holds; with `fill`, that includes the pages stored before it resumed. */
+  private async load(source: string, table: string, filter: string, after: number, high: number, fill?: Fill) {
+    let max = this.source.pageRows ?? HISTORY_PAGE_ROWS, limit = max;
+    let { ms, seq, loaded: count } = fill ?? { ms: 0, seq: 0, loaded: 0 };
     // Follow the table's sort key. Project annotations server-side so even included captures stay off this path.
     const sql = `SELECT source_id, seq, kind, record_key, trace_id, toUnixTimestamp64Milli(at) AS ms,
   if(kind='eval-case', concat('{"id":',JSONExtractRaw(record_json,'id'),',"revision":',JSONExtractRaw(record_json,'revision'),
@@ -112,23 +133,31 @@ ORDER BY source_id, at, seq LIMIT {limit:UInt64}`;
       let rows: Fact[];
       try { rows = await this.query<Fact>(sql, { origin: source, after, high, limit, ms, cursor: seq }); }
       catch (error) {
-        if (limit === 1 || !(error instanceof Error) || !error.message.includes('response exceeded limit')) throw error;
-        limit = Math.ceil(limit / 2);
+        if (!(error instanceof Error)) throw error;
+        if (limit > 1 && error.message.includes('response exceeded limit')) limit = Math.ceil(limit / 2);
+        // A slow link can miss the time limit on a large page yet manage a small one.
+        else if (limit > CLICKHOUSE_BATCH_ROWS && error.message.includes('timed out')) limit = CLICKHOUSE_BATCH_ROWS;
+        else throw error;
+        // Later pages hold similar rows: do not grow back to a size that just failed.
+        max = Math.max(CLICKHOUSE_BATCH_ROWS, limit);
         continue;
       }
-      this.store(rows, source, after, high, ms, seq);
+      const last = rows.at(-1), start = { ms, seq };
+      if (last) { ms = natural(last.ms); seq = natural(last.seq); }
       count += rows.length;
+      this.db.transaction(() => {
+        this.store(rows, source, after, high, start.ms, start.seq);
+        if (fill) this.db.prepare('INSERT OR REPLACE INTO fills VALUES (?,?,?,?,?,?)').run(source, high, fill.count, ms, seq, count);
+      })();
       if (rows.length < limit) return count;
-      const last = rows[rows.length - 1]!;
-      ms = natural(last.ms);
-      seq = natural(last.seq);
-      limit = Math.min(CLICKHOUSE_BATCH_ROWS, limit * 2);
+      limit = Math.min(max, limit * 2);
     }
   }
 
   private drop(source: string, mode: 'rebuild' | 'remove') {
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM facts WHERE origin=?').run(source);
+      this.db.prepare('DELETE FROM fills WHERE source_id=?').run(source);
       if (mode === 'rebuild') this.db.prepare('INSERT OR REPLACE INTO heads VALUES (?,0,0)').run(source);
       else this.db.prepare('DELETE FROM heads WHERE source_id=?').run(source);
     })();

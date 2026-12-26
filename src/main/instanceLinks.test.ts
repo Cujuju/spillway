@@ -5,7 +5,7 @@ import { linkInstanceForPhone } from './instanceLinks';
 const session = vi.hoisted(() => ({ accept: vi.fn(), introduce: vi.fn() }));
 // Fake timers replace only the global timers.
 vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number, value: unknown) => after(ms, value) }));
-vi.mock('./remoteService', () => ({ remoteSession: session }));
+vi.mock('./remoteService', () => ({ remoteSession: { ...session, nearbyRequest: () => ({}) } }));
 vi.mock('./webService', () => ({ webService: { handlers: { webInvite: vi.fn() } } }));
 vi.mock('./mobilePairing', () => ({ desktopMachineName: () => 'desk' }));
 

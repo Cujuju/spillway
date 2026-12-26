@@ -1,0 +1,43 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const mock = vi.hoisted(() => ({ readers: [] as { cancel: ReturnType<typeof vi.fn> }[], sync: vi.fn(), emit: vi.fn() }));
+vi.mock('./clickhouseService', () => ({ credentialsFor: () => undefined }));
+vi.mock('./activityService', () => ({
+  activityLog: { call: async (method: string) => (method === 'clickhouseStatus' ? { config: { enabled: true } } : { sourceId: 'local' }), emit: mock.emit },
+  makeReaderRpc: () => {
+    const reader = { cancel: vi.fn(), on: vi.fn(), start: vi.fn(), call: (_: string, ...args: unknown[]) => mock.sync(...args) };
+    mock.readers.push(reader);
+    return reader;
+  },
+}));
+const { stopHistory, syncHistory } = await import('./historyService');
+const MINUTE = 60_000;
+const ok = { changed: false, buckets: [] };
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { stopHistory(); mock.readers.length = 0; vi.resetAllMocks(); vi.useRealTimers(); });
+
+it('lets a first fill run past the idle limit, then idles from its end', async () => {
+  mock.sync.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve(ok), 11 * MINUTE); }));
+  const sync = syncHistory({}, []);
+  await vi.advanceTimersByTimeAsync(10 * MINUTE);
+  expect(mock.readers[0]!.cancel).not.toHaveBeenCalled();
+  expect(syncHistory({}, [])).toBe(sync);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(await sync).toMatchObject({ state: 'ok' });
+  await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+  expect(mock.readers[0]!.cancel).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mock.readers[0]!.cancel).toHaveBeenCalledOnce();
+});
+
+it('keeps the merged reader after a failed poll and shows local data until the next one', async () => {
+  mock.sync.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error('HTTP 503')).mockResolvedValueOnce(ok);
+  expect(await syncHistory({}, [])).toMatchObject({ state: 'ok' });
+  expect(await syncHistory({}, [])).toMatchObject({ state: 'unavailable' });
+  expect(mock.emit).toHaveBeenCalledTimes(2);
+  expect(await syncHistory({}, [])).toMatchObject({ state: 'ok' });
+  expect(mock.emit).toHaveBeenCalledTimes(3);
+  expect(mock.readers).toHaveLength(1);
+  expect(mock.readers[0]!.cancel).not.toHaveBeenCalled();
+});

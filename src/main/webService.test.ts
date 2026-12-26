@@ -28,7 +28,8 @@ vi.mock('./webLan', () => ({
     return run;
   },
 }));
-vi.mock('./remoteService', () => ({ remoteSession: { setNearby: mocks.setNearby } }));
+vi.mock('./remoteService', () => ({ remoteSession: { setNearby: mocks.setNearby, setPairing: vi.fn() } }));
+vi.mock('./window', () => ({ showMainWindow: vi.fn() }));
 vi.mock('./rpcHandlers', () => ({ createRpcHandlers: () => ({}) }));
 vi.mock('./runtime', () => ({ hostRuntime: () => ({ appPath: () => '' }) }));
 vi.mock('./hourCycle', () => ({ systemHourCycle: () => 'h23' }));

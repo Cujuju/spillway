@@ -35,6 +35,12 @@ export function mergePaths(fresh: string, inherited: string, platform = process.
   return out.join(sep);
 }
 
+/** An AppImage mounts at a new random path each launch and its launcher puts that on PATH; a restart inherits the old one too. */
+function withoutAppImageMounts(value: string, { APPIMAGE, APPDIR }: NodeJS.ProcessEnv): string {
+  if (!APPIMAGE || !APPDIR) return value;
+  return value.split(':').filter((entry) => entry !== APPDIR && !entry.startsWith(`${APPDIR}/`) && !/\/\.mount_[^/]+(\/|$)/.test(entry)).join(':');
+}
+
 /** PATH between the markers, or null when the shell printed none. */
 export function parseShellPath(stdout: string): string | null {
   const start = stdout.indexOf(MARKER);
@@ -55,11 +61,11 @@ async function freshPath(): Promise<string | null> {
 
 /** A new terminal's PATH merged with the inherited one, which can miss directories CLIs (agy) added since logon. Inherited PATH on failure. */
 export async function userPath(env: NodeJS.ProcessEnv = process.env): Promise<{ value: string; error?: string }> {
-  const inherited = Object.entries(env).find(([key]) => isPathKey(key, process.platform))?.[1] ?? '';
+  const inherited = withoutAppImageMounts(Object.entries(env).find(([key]) => isPathKey(key, process.platform))?.[1] ?? '', env);
   try {
     const fresh = await freshPath();
     if (!fresh) return { value: inherited, error: 'lookup printed no PATH' };
-    return { value: mergePaths(fresh, inherited) };
+    return { value: mergePaths(withoutAppImageMounts(fresh, env), inherited) };
   } catch (error) {
     return { value: inherited, error: error instanceof Error ? error.message : String(error) };
   }

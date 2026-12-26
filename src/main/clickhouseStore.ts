@@ -150,6 +150,7 @@ export class ClickHouseStore implements ArchiveFactSink {
   configure(raw: ClickHouseConfig): void {
     const next = validateClickHouseConfig(raw), prev = this.config();
     let freed = false;
+    // Takes the write lock before reading: the price worker also writes, and a commit in between would fail this save.
     this.db.transaction(() => {
       const destination = clickhouseDestination(next);
       const changed = destination !== clickhouseDestination(prev);
@@ -169,7 +170,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       if (next.enabled && next.stores.traces && (everything || !prev.stores.traces || !prev.includeBodies && next.includeBodies)) this.db.prepare('UPDATE clickhouse_export SET backfill_cursor=?').run(JSON.stringify(['', '']));
       if (next.enabled) restartRecordCursors(this.db, prev, next, everything);
       syncRecordTriggers(this.db, next);
-    })();
+    }).immediate();
     if (freed) void requestVacuum(this.db);
   }
   append(fact: ArchiveFact): void {

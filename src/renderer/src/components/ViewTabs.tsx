@@ -1,6 +1,6 @@
 import '../styles/viewTabs.css';
 import { For, Show } from 'solid-js';
-import type { ShownFigure } from '../lib/viewFigureLoader';
+import type { ShownFigure } from '../lib/viewPanes';
 
 /** `tone` picks the group's colour in viewTabs.css. */
 export interface ViewTabGroup<V extends string> {

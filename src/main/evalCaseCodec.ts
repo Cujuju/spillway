@@ -36,18 +36,18 @@ export function validateCapture(v: unknown): PortableCapture {
     requireValid(portableCapture({ ...e, bytes: 1 }, JSON.stringify(p.data), '[]', true).payload.state === 'included', 'protocol payload');
   } else requireValid(p.data === null && p.sha256 === null, 'absent payload');
   requireValid(Buffer.byteLength(JSON.stringify(c)) <= EVAL_LIMITS.snapshotBytes - 32 * 1024, 'capture size');
-  return c;
+  return { ...c, attempts: normalized.attempts };
 }
 
 export function validateCase(v: unknown): EvalCase {
   requireValid(object(v), 'case'); const c = v as EvalCase;
   requireValid(c.type === 'eval-case' && c.schemaVersion === 1 && str(c.id, 64) && /^case:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(c.id) && integer(c.revision, EVAL_LIMITS.revisions) && c.revision >= 1 && c.parentRevision === (c.revision === 1 ? null : c.revision - 1) && date(c.createdAt) && c.taskOutcome === 'unknown', 'case identity/version');
-  validateAnnotation(c.annotation); validateCapture(c.capture);
+  validateAnnotation(c.annotation); const capture = validateCapture(c.capture);
   requireValid(object(c.provenance) && ['local-archive', 'portable-import'].includes(c.provenance.source) && c.provenance.archiveId === c.capture.entry.id && (c.provenance.importedFrom === null || str(c.provenance.importedFrom, 128)), 'case provenance');
   requireValid(Array.isArray(c.missingContext) && c.missingContext.length <= 32 && c.missingContext.every((x) => str(x, 2048)), 'missing context');
   if (c.portability !== undefined) requireValid(object(c.portability) && c.portability.policy === 'credential-redaction-v1' && ['omitted', 'redacted', 'included'].includes(c.portability.protocol) && c.portability.replayFidelity === 'not-guaranteed' && (c.portability.originalPayloadSha256 === null || /^[a-f0-9]{64}$/.test(c.portability.originalPayloadSha256)), 'export transformation disclosure');
   requireValid(Buffer.byteLength(JSON.stringify(c)) <= EVAL_LIMITS.snapshotBytes, 'case size');
-  return c;
+  return { ...c, capture };
 }
 
 export function missingContext(c: PortableCapture): string[] {

@@ -1,5 +1,6 @@
 import { closeSync, existsSync, fsyncSync, openSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { byteUnits } from '@shared/byteSize';
 import type { ActivityCompactionState } from '@shared/ipc';
 import { openKeyed, WAL_SIZE_LIMIT_BYTES, type Db } from './activityDb';
 
@@ -24,12 +25,14 @@ export function compactionState(outcome: CompactionOutcome | { state: 'compactin
   }
 }
 
-const GIB = 1024 ** 3;
-const GIB_DECIMALS = 1;
-export const formatGiB = (bytes: number) => `${(bytes / GIB).toFixed(GIB_DECIMALS)} GiB`;
+const SIZE_DECIMALS = 1;
+export function formatSize(bytes: number): string {
+  const [value, unit] = byteUnits(bytes);
+  return `${value.toFixed(SIZE_DECIMALS)} ${unit}`;
+}
 
 export function compactionSpaceWarning(required: number, available: number): string {
-  return `Compaction needs ${formatGiB(required)} of free disk space. Only ${formatGiB(available)} is available.`;
+  return `Compaction needs ${formatSize(required)} of free disk space. Only ${formatSize(available)} is available.`;
 }
 
 export function databaseSpace(db: Db): DatabaseSpace {

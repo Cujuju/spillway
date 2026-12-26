@@ -14,6 +14,7 @@ import { ACTIVITY_BUSY_TIMEOUT_MS, openActivityDb } from './activityDb';
 import { ActivityLog } from './activityStore';
 import { addToTotals, readTotalRows, storedTotalKey } from './activityTotals';
 import { rememberUsage } from './usageLedger';
+import { FAST_KEY_PRAGMA } from './vitest.setup';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-background-'));
 const key = 'ab'.repeat(32);
@@ -109,7 +110,7 @@ it('a second writer attempting an append during repricing retains both costs', a
     const Database = require(d.module);
     const db = new Database(d.file);
     db.pragma('busy_timeout = ' + d.timeout);
-    db.pragma("cipher='chacha20'"); db.pragma("hexkey='" + d.key + "'");
+    db.pragma("cipher='chacha20'"); db.pragma(d.fastKey); db.pragma("hexkey='" + d.key + "'");
     parentPort.postMessage('ready');
     const signal = new Int32Array(d.signal);
     Atomics.wait(signal, 0, 0);
@@ -122,7 +123,7 @@ it('a second writer attempting an append during repricing retains both costs', a
     }).immediate();
     db.close();
   `, { eval: true, workerData: { module: createRequire(import.meta.url).resolve('better-sqlite3-multiple-ciphers'),
-    file, key, timeout: ACTIVITY_BUSY_TIMEOUT_MS, signal: signal.buffer, totalKey: storedTotalKey(total), counts, day: localDay(Date.parse(e.at)), event: appended } });
+    file, key, fastKey: FAST_KEY_PRAGMA, timeout: ACTIVITY_BUSY_TIMEOUT_MS, signal: signal.buffer, totalKey: storedTotalKey(total), counts, day: localDay(Date.parse(e.at)), event: appended } });
   const exited = new Promise<void>((resolve, reject) => { worker.on('error', reject); worker.on('exit', (code) => code ? reject(new Error(`exit ${code}`)) : resolve()); });
   try {
     await new Promise<void>((resolve) => worker.once('message', () => resolve()));

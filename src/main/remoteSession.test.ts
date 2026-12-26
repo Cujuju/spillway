@@ -44,7 +44,8 @@ function startSession(list: StoredRemoteInstance[], remoteFetch: RemoteFetch = f
   return { session: open(), open, emitted, reload, store };
 }
 
-const OWN_EVENTS: ReadonlySet<string> = new Set([EVENTS.onRemoteInstances, EVENTS.onResync]);
+/** The session's own: its state, and catching up after a reconnect. */
+const OWN_EVENTS: ReadonlySet<string> = new Set([EVENTS.onRemoteInstances, EVENTS.onResync, EVENTS.onActivityReset]);
 const instanceEvents = (emitted: { channel: string; payload: unknown }[]) => emitted.filter((e) => !OWN_EVENTS.has(e.channel));
 const connection = (session: RemoteSession, id: string) => session.state().instances.find((i) => i.id === id)?.connection;
 const waitLinked = (store: { list(): StoredRemoteInstance[] }, id: string) =>
@@ -86,7 +87,11 @@ describe('remote session against real web servers', () => {
   it('tells the page to catch up each time the event stream reopens, but not when it first opens', async () => {
     const a = await startInstance('a', 'token-a', { keepsLinks: false });
     const { session, emitted } = startSession([a.stored]);
-    const resyncs = () => emitted.filter((e) => e.channel === EVENTS.onResync).length;
+    const resyncs = () => {
+      const count = (channel: string) => emitted.filter((e) => e.channel === channel).length;
+      expect(count(EVENTS.onActivityReset)).toBe(count(EVENTS.onResync));
+      return count(EVENTS.onResync);
+    };
     session.select('a');
     await waitOnline(session, 'a');
     expect(resyncs()).toBe(0);

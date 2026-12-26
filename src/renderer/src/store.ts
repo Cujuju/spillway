@@ -254,10 +254,9 @@ function resync(): void {
   resyncs++;
   settingsStale = true;
   settingsReread = reread([api.onSettings], api.getSettings, receiveSettings);
-  void reread([api.onSnapshot, api.onUsageError], api.usageLatest, (latest) => {
-    setSnapshot(latest.snapshot);
-    setUsageError(latest.error);
-  });
+  const usage = api.usageLatest();
+  void reread([api.onSnapshot], () => usage, (latest) => { setSnapshot(latest.snapshot); });
+  void reread([api.onSnapshot, api.onUsageError], () => usage, (latest) => { setUsageError(latest.error); });
   void reread([api.onProxyStatus], api.proxyStatus, setProxyStatus);
   void reread([api.onActivityImport], api.activityImportState, setActivityImport);
   void reread([api.onArchiveMigration], api.archiveMigrationState, setArchiveMigration);
@@ -267,7 +266,6 @@ function resync(): void {
   void reread([], api.usageWindowSummaries, setWindowSummaries);
   void reread([], api.usageObservedSpans, setObservedSpans);
   void rereadLogs();
-  bucketStore.reset();
 }
 
 export async function initStore(): Promise<void> {

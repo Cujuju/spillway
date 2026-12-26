@@ -77,7 +77,8 @@ export function createWebApi(status: { platform: string; hourCycle: HourCycle; v
   let dropped = false;
   events.onerror = () => { dropped = true; };
   events.onopen = () => {
-    if (dropped) dispatch(EVENTS.onResync, undefined);
+    // Open Activity reports follow resets, not the store's catching up.
+    if (dropped) for (const channel of [EVENTS.onResync, EVENTS.onActivityReset]) dispatch(channel, undefined);
     dropped = false;
   };
   events.onmessage = (event) => {

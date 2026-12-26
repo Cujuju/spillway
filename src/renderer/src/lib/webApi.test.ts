@@ -26,6 +26,8 @@ it('reports a resync only when the event stream reopens after a drop', () => {
   const api = createWebApi({ platform: 'linux', hourCycle: 'h23' });
   const resynced = vi.fn();
   api.onResync(resynced);
+  const reset = vi.fn();
+  api.onActivityReset(reset);
 
   source.onopen();
   expect(resynced).not.toHaveBeenCalled();
@@ -34,4 +36,5 @@ it('reports a resync only when the event stream reopens after a drop', () => {
   expect(resynced).not.toHaveBeenCalled();
   source.onopen();
   expect(resynced).toHaveBeenCalledOnce();
+  expect(reset).toHaveBeenCalledOnce();
 });

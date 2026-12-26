@@ -17,7 +17,7 @@ const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
 const TRAY_METHODS: ReadonlySet<Method> = new Set<Method>(['setLimitTrays', 'setAppTooltip']);
 /** This window's and OS's own events. Every other channel comes from the shown instance only. */
 const LOCAL_EVENTS: ReadonlySet<string> = new Set<string>([
-  EVENTS.onMaximized, EVENTS.onOpenSettings, EVENTS.onOpenProxy, EVENTS.onTaskbarDark, EVENTS.onRemoteInstances,
+  EVENTS.onMaximized, EVENTS.onOpenSettings, EVENTS.onOpenProxy, EVENTS.onTaskbarDark, EVENTS.onRemoteInstances, EVENTS.onResync,
 ]);
 const INSTANCE_EVENTS: ReadonlySet<string> = new Set<string>(Object.values(EVENTS).filter((channel) => !LOCAL_EVENTS.has(channel)));
 
@@ -53,6 +53,8 @@ export function createRemoteView(hub: RemoteHub, options: RemoteViewOptions) {
     events?.close();
     events = null;
     const target = activeId === null ? undefined : hub.find(activeId);
+    // The next page to open reads everything.
+    if (!watching) connects = 0;
     if (!watching || !target) return;
     let current = true;
     const stream = followRemoteEvents(hub.fetch, () => hub.find(target.id) ?? target,
@@ -60,7 +62,8 @@ export function createRemoteView(hub: RemoteHub, options: RemoteViewOptions) {
       (connection, error) => {
         if (!current) return;
         if (connection === 'connecting') connects++;
-        if (connection === 'online' && connects > 1) options.emit(EVENTS.onResync, undefined);
+        // Open Activity reports follow resets, not the store's catching up.
+        if (connection === 'online' && connects > 1) for (const channel of [EVENTS.onResync, EVENTS.onActivityReset]) options.emit(channel, undefined);
         hub.streamState(target.id, connection, error);
       });
     events = { close: () => { current = false; stream.close(); } };

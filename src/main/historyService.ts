@@ -70,18 +70,23 @@ async function refresh(accounts: PlanAccounts, credentials: QuotaContext['creden
     if (reset) activityLog.emit('reset');
     return { state: 'ok', buckets: result.buckets, truncated: false };
   } catch {
-    if (current === generation) {
-      const reset = !!active;
-      stopHistory();
-      if (reset) activityLog.emit('reset');
+    // The reader keeps its merged tables for the next poll; a dead worker's `failure` replaces it.
+    if (current === generation && active) {
+      active = undefined;
+      activityLog.emit('reset');
     }
     return { state: 'unavailable', error: 'ClickHouse history is unavailable. Showing this device only.' };
   }
 }
 
 export function syncHistory(accounts: PlanAccounts, credentials: QuotaContext['credentials']) {
+  if (pending) return pending;
+  // A first fill can outlast the idle limit, so idling starts when the sync ends.
   clearTimeout(idle);
-  idle = setTimeout(stopHistory, IDLE_MS).unref();
   const current = generation;
-  return pending ??= refresh(accounts, credentials, current).finally(() => { if (current === generation) pending = undefined; });
+  return pending = refresh(accounts, credentials, current).finally(() => {
+    if (current !== generation) return;
+    pending = undefined;
+    idle = setTimeout(stopHistory, IDLE_MS).unref();
+  });
 }

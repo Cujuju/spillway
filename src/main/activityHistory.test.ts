@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { localDay } from '@shared/activityCounts';
 import { EVERY_REQUEST as scope } from '@shared/activityScope';
 import { CLICKHOUSE_BATCH_ROWS } from '@shared/clickhouse';
@@ -385,4 +385,14 @@ it('aggregates shared daySummaries across local and remote rows without temp B-t
   } finally { db.prepare = origPrepare; }
   expect(plans).toHaveLength(2);
   for (const plan of plans) expect(plan).not.toContain('TEMP B-TREE');
+});
+
+it('repeats a merge that failed, though its facts are already stored', async () => {
+  const { history, fake } = await pair();
+  await history.sync({}, []);
+  fake.addRows([row('request', 7, event('kept'))]);
+  vi.spyOn(history.log, 'pricesChanged').mockImplementationOnce(() => { throw new Error('merge failed'); });
+  await expect(history.sync({}, [])).rejects.toThrow('merge failed');
+  expect((await history.sync({}, [])).changed).toBe(true);
+  expect(history.day(day).map(e => e.requestId)).toEqual(['kept']);
 });

@@ -1,5 +1,5 @@
 import { addCounts, addEvent, emptyCounts, localDay, localHourStart } from '@shared/activityCounts';
-import type { ActivityBucket, ActivityDayTotal, ActivityEvent } from '@shared/types';
+import type { ActivityBucket, ActivityCounts, ActivityDayTotal, ActivityEvent } from '@shared/types';
 import type { Db } from './activityDb';
 
 /** Legacy keys omit the client segment when no client was recorded. */
@@ -61,14 +61,22 @@ export function mergeTotals(rows: readonly TotalRow[]): { totals: Map<string, Ac
 
 export const readTotals = (db: Db): Map<string, ActivityTotal> => mergeTotals(readTotalRows(db)).totals;
 
+const countFields = Object.keys(emptyCounts()) as (keyof ActivityCounts)[];
+
 /** Daily consumers sum disjoint legacy baselines and newly recorded hours. */
 export function dailyTotals(totals: Iterable<ActivityTotal>): ActivityDayTotal[] {
   const days = new Map<string, ActivityDayTotal>();
-  for (const { start: _, ...t } of totals) {
+  for (const t of totals) {
     const key = totalKey(t);
-    const row = days.get(key) ?? { ...t, ...emptyCounts() };
-    addCounts(row, t);
-    days.set(key, row);
+    const row = days.get(key);
+    if (row) {
+      addCounts(row, t);
+      continue;
+    }
+    // Keep the first contribution and fill only the counters absent from legacy totals.
+    const { start: _, ...day } = t;
+    for (const field of countFields) day[field] ??= 0;
+    days.set(key, day);
   }
   return [...days.values()];
 }

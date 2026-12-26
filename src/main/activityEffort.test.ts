@@ -7,7 +7,7 @@ import { EVERY_REQUEST, inScope } from '@shared/activityScope';
 import type { ActivityEvent } from '@shared/types';
 import { ActivityLog } from './activityStore';
 import { openActivityDb } from './activityDb';
-import { storedTotalKey, totalKey } from './activityTotals';
+import { dailyTotals, storedTotalKey, totalKey, type ActivityTotal } from './activityTotals';
 import { parseActivityEvent } from './sse';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-effort-'));
@@ -28,6 +28,17 @@ function base(): ActivityEvent {
 }
 const sum = (log: ActivityLog) => log.totalsList().reduce((c, t) => (addCounts(c, t), c), emptyCounts());
 afterEach(() => { for (const log of logs.splice(0)) log.close(); });
+
+it('combines legacy and hourly counters without modifying the first contribution or mixing efforts', () => {
+  const dimensions = { day: '2026-10-25', provider: 'claude', model: 'opus', client: null, authIndex: 'a', reasoningEffort: 'high' };
+  const legacy = Object.freeze({ ...dimensions, requests: 2, costUsd: 1 }) as ActivityTotal;
+  const hour = Object.freeze({ ...dimensions, ...emptyCounts(), start: Date.parse('2026-10-25T12:00Z'), requests: 1, detailRequests: 1 });
+  const low = { ...hour, reasoningEffort: 'low' };
+  expect(dailyTotals([legacy, low, hour])).toStrictEqual([
+    { ...dimensions, ...emptyCounts(), requests: 3, costUsd: 1, detailRequests: 1 },
+    { ...dimensions, ...emptyCounts(), reasoningEffort: 'low', requests: 1, detailRequests: 1 },
+  ]);
+});
 
 it('persists effective effort and model separately and applies effort filters to pages, days and totals', () => {
   const { log } = createLog();

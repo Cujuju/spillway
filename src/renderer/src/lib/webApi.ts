@@ -8,12 +8,32 @@ export type WebAuthStatus =
 /** Which Spillway this page is bound to, when the one serving it can show others. */
 interface WebPageView { page: string; shown: string | null }
 
+const HTTP_UNAUTHORIZED = 401;
 const HTTP_CONFLICT = 409;
+/** How often a server that isn't answering is asked whether it still knows this browser. */
+const SESSION_CHECK_MS = 5_000;
 
 export async function fetchAuthStatus(): Promise<WebAuthStatus> {
   const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
   if (!res.ok) throw new Error(`Auth status failed (${res.status})`);
   return res.json() as Promise<WebAuthStatus>;
+}
+
+let checkingSession: Promise<void> | undefined;
+/** Resolves once the server confirms it knows this browser. It forgets its sessions when it restarts; loading the page again then asks to sign in. */
+function checkSession(): Promise<void> {
+  return checkingSession ??= (async () => {
+    for (;;) {
+      const status = await fetchAuthStatus().catch(() => null);
+      if (status && !status.authenticated) {
+        location.reload();
+        // The page is going away.
+        return new Promise<void>(() => {});
+      }
+      if (status) return;
+      await new Promise((resolve) => { setTimeout(resolve, SESSION_CHECK_MS); });
+    }
+  })().finally(() => { checkingSession = undefined; });
 }
 
 /** A one-time code comes from a `--login-url` link. */
@@ -63,6 +83,7 @@ async function rpcCall(method: string, args: unknown[], page: string | undefined
   if (!res.ok) {
     // Another tab of this browser switched instances, and this one missed the event.
     if (res.status === HTTP_CONFLICT) location.reload();
+    if (res.status === HTTP_UNAUTHORIZED) void checkSession();
     throw new Error(body?.error?.message ?? `RPC ${method} failed (${res.status})`);
   }
   return body?.result;
@@ -72,25 +93,33 @@ async function rpcCall(method: string, args: unknown[], page: string | undefined
 export function createWebApi(status: { platform: string; hourCycle: HourCycle; view?: WebPageView }): DesktopApi {
   const { view } = status;
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const events = new EventSource(view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events', { withCredentials: true });
   const dispatch = (channel: string, payload: unknown) => { for (const cb of listeners.get(channel) ?? []) cb(payload); };
+  const eventsUrl = view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events';
   let dropped = false;
-  events.onerror = () => { dropped = true; };
-  events.onopen = () => {
-    // Open Activity reports follow resets, not the store's catching up.
-    if (dropped) for (const channel of [EVENTS.onResync, EVENTS.onActivityReset]) dispatch(channel, undefined);
-    dropped = false;
-  };
-  events.onmessage = (event) => {
-    try {
-      const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };
-      if (typeof parsed.channel !== 'string') return;
-      if (parsed.channel === PAGE_RELOAD) return location.reload();
-      dispatch(parsed.channel, parsed.payload);
-    } catch (err) {
-      console.error('[webApi] invalid SSE payload:', err);
-    }
-  };
+  function connect(): void {
+    const events = new EventSource(eventsUrl, { withCredentials: true });
+    // It retries a dropped connection itself, but closes for good on an error reply, such as a proxy's while the server restarts.
+    events.onerror = () => {
+      dropped = true;
+      if (events.readyState === EventSource.CLOSED) void checkSession().then(() => { setTimeout(connect, SESSION_CHECK_MS); });
+    };
+    events.onopen = () => {
+      // Open Activity reports follow resets, not the store's catching up.
+      if (dropped) for (const channel of [EVENTS.onResync, EVENTS.onActivityReset]) dispatch(channel, undefined);
+      dropped = false;
+    };
+    events.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };
+        if (typeof parsed.channel !== 'string') return;
+        if (parsed.channel === PAGE_RELOAD) return location.reload();
+        dispatch(parsed.channel, parsed.payload);
+      } catch (err) {
+        console.error('[webApi] invalid SSE payload:', err);
+      }
+    };
+  }
+  connect();
 
   const api: Record<string, unknown> = {
     platform: status.platform,

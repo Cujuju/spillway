@@ -102,6 +102,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
   let at: string | null = text(r.timestamp);
   let explicitHasThinking: boolean | null = null;
   let agy: AntigravityRecord | null = null;
+  let copiedRecord = false;
   if (provider === 'claude') {
     if (r.type === 'api-request') {
       const value = parseRequestSettings(r.params);
@@ -157,8 +158,9 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
     if (r.type === 'session_meta') {
       context.hashSession = text(p.session_id) ?? text(p.id) ?? undefined;
       // Only the first describes this rollout; later ones arrive with copied history.
-      if (context.sessionKind) context.copied = codexOwner(p);
-      else Object.assign(context, codexOwner(p));
+      const owner = codexOwner(p);
+      if (!context.sessionKind) Object.assign(context, owner);
+      else if (owner.session !== context.session) context.copied = owner;
     }
     if (r.type === 'turn_context') {
       context.effort = text(p.effort) ?? undefined;
@@ -172,7 +174,9 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
       context.hashSession = recordSession ?? context.hashSession;
       context.turn = text(p.turn_id) ?? context.turn;
       // Subagent and copied records carry the parent's session_id; keep the rollout's own thread id.
-      if (!context.session || (context.sessionKind !== 'subagent' && !inCopiedTurn(context))) context.session = recordSession ?? context.session;
+      if (!context.session || (context.sessionKind === 'root' && !inCopiedTurn(context))) context.session = recordSession ?? context.session;
+      // A fork's own records name the fork, so this also finds copied ones whose turn ids have no time order.
+      copiedRecord = context.sessionKind === 'fork' && !!recordSession && recordSession !== context.session && recordSession === context.copied?.session;
       const signature = usageTotal(usage)!;
       const previous = context.pendingSnapshot;
       const paired = previous?.usage === signature && Date.parse(r.timestamp) <= Date.parse(previous.at);
@@ -205,7 +209,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
   const hasThinking = thinkingTokens !== null ? thinkingTokens > 0 || explicitHasThinking === true : explicitHasThinking;
   const write1h = provider === 'claude' ? usage.cache_creation?.ephemeral_1h_input_tokens : undefined;
   const sessionPrefix = provider === 'antigravity' ? 'agy' : provider;
-  const owner = inCopiedTurn(context) ? context.copied! : context;
+  const owner = copiedRecord || inCopiedTurn(context) ? context.copied! : context;
   const session = agy?.session?.id ?? owner.session;
   const parentSession = agy?.session?.parent ?? owner.parentSession;
   const parentSessionId = parentSession && parentSession !== session ? `${sessionPrefix}:${parentSession}` : null;

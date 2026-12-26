@@ -58,3 +58,10 @@ it.each(cases)('credits a $kind with copied parent history to itself (record: $r
     sessionId: `codex:${PARENT}`, parentSessionId: null, sessionKind: 'root', clientVersion: '0.1.0',
   });
 });
+
+it('keeps a fork apart from its parent when the copied turn ids are not time-ordered', async () => {
+  await importLog('child.jsonl', [childMeta.fork, parentMeta, ...turn('turn-1', PARENT, 10, true), childMeta.fork, ...turn('turn-2', CHILD, 20, false)]);
+  const events = log.day(localDay(Date.parse(at)));
+  expect(events.find((e) => e.inputTokens === 10)).toMatchObject({ sessionId: `codex:${PARENT}`, sessionKind: 'root', clientVersion: '0.1.0' });
+  expect(events.find((e) => e.inputTokens === 20)).toMatchObject({ sessionId: `codex:${CHILD}`, parentSessionId: `codex:${PARENT}`, sessionKind: 'fork', clientVersion: '0.2.0' });
+});

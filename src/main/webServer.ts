@@ -4,11 +4,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createSecureServer } from 'node:https';
 import type { Socket } from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { TLSSocket } from 'node:tls';
+import { constants, createGzip, gzip } from 'node:zlib';
 import { INVOKE, PAGE_HEADER, PAGE_PARAMETER, PAGE_RELOAD, SEND } from '@shared/ipcChannels';
 import type { HourCycle } from '@shared/timeFormat';
 import { WEB_LINK_PATH, WEB_PAIR_PATH, type WebInstance } from '@shared/webAccess';
 import type { Handlers } from './ipcHandlers';
+import { acceptsGzip } from './mobileServer';
 import { linkForToken, parseLinkRequest, storedLink, type WebLinkStore } from './webLinks';
 import type { LoginCodeUse } from './webLoginCodes';
 import type { PairingHost } from './webPairing';
@@ -29,6 +32,10 @@ export const SSE_HEARTBEAT_MS = 25_000;
 export const SESSION_COOKIE_NAME = 'spillway_session';
 export const MAX_RPC_BODY_BYTES = 10 * 1024 * 1024;
 const SESSION_TOKEN_BYTES = 32;
+/** Replies worth compressing. Others can hold credentials, whose compressed size would hint at their content. */
+const COMPRESSED_METHODS = /^(?:activity|archive|canary|conversationNames|drift|eval|priceCatalog|proxyLogs|thinking|trace|usage)/;
+/** Below about one network packet, compressing saves nothing. */
+const MIN_GZIP_BYTES = 1_024;
 const SPENT_CODE_ERROR = 'This sign-in link expired or was already used';
 const SWITCHED_ERROR = 'This browser switched to another Spillway; the page is reloading';
 
@@ -49,6 +56,7 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
 };
+const TEXT_MIME = /^(?:text\/|application\/json|image\/svg)/;
 
 /** The open pages of one browser session, as its view reaches them. */
 export interface WebViewClient {
@@ -157,16 +165,23 @@ function cookieHeader(value: string, secure: boolean, maxAge?: number): string {
   return parts.join('; ');
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(payload),
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-    ...extraHeaders,
-  });
-  res.end(payload);
+function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>, compress = false): void {
+  const payload = Buffer.from(JSON.stringify(body));
+  const send = (sent: Buffer, encoding?: Record<string, string>) => {
+    if (res.destroyed) return;
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': sent.length,
+      'cache-control': 'no-store',
+      vary: 'Accept-Encoding',
+      'x-content-type-options': 'nosniff',
+      ...encoding,
+      ...extraHeaders,
+    });
+    res.end(sent);
+  };
+  if (!compress || payload.length < MIN_GZIP_BYTES || !acceptsGzip(res.req.headers['accept-encoding'])) return send(payload);
+  gzip(payload, { level: constants.Z_BEST_SPEED }, (error, compressed) => (error ? send(payload) : send(compressed, { 'content-encoding': 'gzip' })));
 }
 
 function readJsonBody(req: IncomingMessage): Promise<unknown> {
@@ -228,13 +243,22 @@ export function createWebServer(options: WebServerOptions): WebServer {
       return sendJson(res, 403, { error: { message: 'Forbidden' } });
     }
 
-    let file = isRegularFile(candidate) ? candidate : path.join(rootDir, 'index.html');
+    const file = isRegularFile(candidate) ? candidate : path.join(rootDir, 'index.html');
     if (!isRegularFile(file)) return sendJson(res, 404, { error: { message: 'Not found' } });
 
     const mime = MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-    res.writeHead(200, { 'content-type': mime, 'x-content-type-options': 'nosniff' });
+    const compress = TEXT_MIME.test(mime) && acceptsGzip(req.headers['accept-encoding']);
+    res.writeHead(200, {
+      'content-type': mime,
+      // Vite puts a content hash in these names; index.html answering for a missing one must not be kept.
+      'cache-control': file.startsWith(path.join(rootDir, 'assets') + path.sep) ? 'public, max-age=31536000, immutable' : 'no-cache',
+      vary: 'Accept-Encoding',
+      'x-content-type-options': 'nosniff',
+      ...(compress ? { 'content-encoding': 'gzip' } : {}),
+    });
     if (req.method === 'HEAD') { res.end(); return; }
-    createReadStream(file).on('error', () => { if (!res.headersSent) res.writeHead(500); res.end(); }).pipe(res);
+    // A failed read cuts the connection, so a truncated file is never kept as complete.
+    pipeline([createReadStream(file), ...(compress ? [createGzip()] : []), res], () => undefined);
   }
 
   async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -342,15 +366,16 @@ export function createWebServer(options: WebServerOptions): WebServer {
       return sendJson(res, 400, { error: { message: 'RPC args must be an array' } });
     }
     const name = method as keyof typeof INVOKE;
+    const compress = COMPRESSED_METHODS.test(name);
     const view = viewOf(caller);
     const page = String(req.headers[PAGE_HEADER] ?? '');
     if (view && page !== view.page()) return sendJson(res, 409, { error: { message: SWITCHED_ERROR } });
     const handlers = caller.link === null ? options.handlers : options.linkHandlers ?? options.handlers;
     try {
       const result = await (view?.route(name, args ?? [], page) ?? (handlers[name] as (...a: unknown[]) => unknown)(...(args ?? [])));
-      sendJson(res, 200, { result });
+      sendJson(res, 200, { result }, undefined, compress);
     } catch (err) {
-      sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } });
+      sendJson(res, 500, { error: { message: err instanceof Error ? err.message : String(err) } }, undefined, compress);
     }
   }
 

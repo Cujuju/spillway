@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { describe, expect, it, vi } from 'vitest';
 import { claudeTranscriptTitle, codexIndexTitles, conversationNames, nativeConversationId, t3ThreadSessions } from './conversationNames';
+
+vi.mock('node:fs/promises', { spy: true });
 
 describe('nativeConversationId', () => {
   it("takes the client's own ID, without a subagent suffix", () => {
@@ -73,6 +75,34 @@ describe('names', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it('stats only the transcripts that exist, and finds a new one after the list refreshes', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'spillway-claude-lookup-'));
+  const uuid = (n: number) => `0f8fad5b-d9cb-469f-a165-${String(n).padStart(12, '0')}`;
+  vi.stubEnv('T3_USERDATA_DIR', path.join(dir, 't3'));
+  vi.stubEnv('GEMINI_HOME', path.join(dir, 'gemini'));
+  vi.stubEnv('CODEX_HOME', path.join(dir, 'codex'));
+  vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(dir, 'claude'));
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+  const transcript = async (project: string, id: string, title: string) => {
+    await mkdir(path.join(dir, 'claude', 'projects', project), { recursive: true });
+    await writeFile(path.join(dir, 'claude', 'projects', project, `${id}.jsonl`), `{"type":"custom-title","customTitle":"${title}"}\n`);
+  };
+  try {
+    for (let n = 0; n < 5; n++) await transcript(`p${n}`, uuid(n), `Title ${n}`);
+    const ids = [`claude:${uuid(4)}`, `claude:${uuid(4)}:agent:a1`, ...Array.from({ length: 20 }, (_, n) => `claude:${uuid(100 + n)}`)];
+    vi.mocked(stat).mockClear();
+    expect(await conversationNames.names(ids)).toEqual({ [ids[0]!]: 'Title 4', [ids[1]!]: 'Title 4' });
+    expect(stat).toHaveBeenCalledTimes(2);
+    await transcript('p1', uuid(100), 'Started later');
+    vi.setSystemTime(Date.now() + 30_000);
+    expect(await conversationNames.names([ids[2]])).toEqual({ [ids[2]!]: 'Started later' });
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 describe('t3ThreadSessions', () => {

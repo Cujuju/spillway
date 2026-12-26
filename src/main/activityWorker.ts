@@ -2,13 +2,15 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { compactIfRequested } from './activityCompaction';
 import { bucketKey } from '@shared/activityCounts';
-import type { ActivityBucket } from '@shared/types';
+import type { ActivityBucket, StoredActivityEvent } from '@shared/types';
+import type { AccountedActivityEvent } from './usageLedger';
 import { ActivityLog } from './activityStore';
 import { installCatalogPrices } from '@shared/modelPrices';
 import { startClientLogSync } from './clientLogSync';
 import { startTitleExport } from './titleExport';
 import type { ActivityMethods, AppendBatchResult, EvalMethods, Request, WorkerConfig } from './activityProtocol';
 const port = parentPort!;
+const errorText = (e: unknown): string => e instanceof Error ? e.message : String(e);
 const config = workerData as WorkerConfig;
 installCatalogPrices(config.catalogPrices);
 const outcome = compactIfRequested(config.activityDb, config.databaseKey, {
@@ -32,12 +34,12 @@ function discardBuckets(): void {
   pendingBuckets.clear();
 }
 
-function queueBuckets(): void {
+function queueBuckets(buckets: readonly ActivityBucket[], watermark: number): void {
   // The coming reset makes readers load the stored totals, these included.
   if (resetTimer) return;
   // Each row replaces the full bucket. A snapshot can skip the batch only if it covers the last write.
-  for (const bucket of log.lastAppendBuckets) pendingBuckets.set(bucketKey(bucket), bucket);
-  pendingWatermark = log.lastAppendWatermark;
+  for (const bucket of buckets) pendingBuckets.set(bucketKey(bucket), bucket);
+  pendingWatermark = watermark;
   bucketTimer ??= setTimeout(() => {
     port.postMessage({ event: 'buckets', value: { watermark: pendingWatermark, buckets: [...pendingBuckets.values()] } });
     discardBuckets();
@@ -103,6 +105,18 @@ const archiveMaintenance = setInterval(() => {
   runArchiveMaintenance();
   void pruneCdcChunks();
 }, ARCHIVE_PRUNE_INTERVAL_MS).unref();
+/** Stores one event. What it changed is announced through `committed`, which the caller runs once other connections can read it. */
+function appendOne(e: AccountedActivityEvent, committed: (() => void)[]): StoredActivityEvent | null {
+  const revision = log.revision;
+  const stored = log.append(e);
+  try { log.archiveObserve(e); }
+  finally {
+    const { lastAppendBuckets: buckets, lastAppendWatermark: watermark } = log;
+    if (revision !== log.revision) committed.push(queueReset);
+    else if (stored && buckets.length) committed.push(() => queueBuckets(buckets, watermark));
+  }
+  return stored;
+}
 const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(): Promise<void> } = {
   thinkingTestPrepare: (req) => log.thinkingTestPrepare(req), thinkingTestSave: (test) => log.thinkingTestSave(test), thinkingTests: () => log.thinkingTests(),
   priceSnapshot: () => log.priceSnapshot(),
@@ -116,22 +130,24 @@ const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(
   evalCreate: (...args) => log.evalCreate(...args), evalRevise: (...args) => log.evalRevise(...args),
   evalDelete: (id) => log.evalDelete(id), evalExport: (...args) => log.evalExport(...args), evalImport: (file) => log.evalImport(file),
   append: (e) => {
-    const revision = log.revision;
-    const stored = log.append(e);
-    try { log.archiveObserve(e); }
-    finally {
-      if (revision !== log.revision) queueReset();
-      else if (stored && log.lastAppendBuckets.length) queueBuckets();
-    }
-    return stored;
+    const committed: (() => void)[] = [];
+    try { return appendOne(e, committed); }
+    finally { for (const announce of committed) announce(); }
   },
   appendBatch: (events) => {
-    const stored: AppendBatchResult['stored'] = [];
-    for (const e of events) {
-      try { stored.push(methods.append(e)); }
-      catch (error) { return { stored, error: error instanceof Error ? error.message : String(error) }; }
-    }
-    return { stored };
+    const committed: (() => void)[] = [];
+    try {
+      const result = log.appendTogether((): AppendBatchResult => {
+        const stored: AppendBatchResult['stored'] = [];
+        for (const e of events) {
+          try { stored.push(appendOne(e, committed)); }
+          catch (error) { return { stored, error: errorText(error) }; }
+        }
+        return { stored };
+      });
+      for (const announce of committed) announce();
+      return result;
+    } catch (error) { return { stored: [], error: errorText(error) }; }
   },
   page: (q) => log.page(q), day: (...args) => log.day(...args), days: () => log.days(),
   daySummaries: (scope) => log.daySummaries(scope), totalsList: () => log.totalsList(), thinking: (q, models) => log.thinking(q, models), compare: (q, quota) => log.compare(q, quota),
@@ -180,6 +196,6 @@ port.on('message', (request: Request) => {
       const value = await fn(...request.args);
       port.postMessage({ id: request.id, value });
       if (request.method === 'close') port.close();
-    } catch (e) { port.postMessage({ id: request.id, error: e instanceof Error ? e.message : String(e) }); }
+    } catch (e) { port.postMessage({ id: request.id, error: errorText(e) }); }
   });
 });

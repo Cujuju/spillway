@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { INVOKE } from '@shared/ipc';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
 
-let settings: AppSettings;
+let settings: AppSettings = normalizeSettings({});
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const restart = vi.fn<() => Promise<void>>();
 const applyConfig = vi.fn<() => Promise<void>>();
@@ -17,7 +17,10 @@ vi.mock('electron', () => ({ ipcMain: {
 } }));
 vi.mock('./remoteService', () => ({ remoteSession: { start: vi.fn(), generation: () => PAGE_GENERATION, route: () => undefined, nearbyRequest: () => ({}) } }));
 vi.mock('./settingsStore', () => ({ getSettings: () => settings, setSettings: (next: AppSettings) => (settings = normalizeSettings(next)) }));
-vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true, restart, applyConfig } }));
+vi.mock('./proxySupervisor', async (original) => {
+  const { proxy } = await original<typeof import('./proxySupervisor')>();
+  return { proxy: Object.assign(proxy, { isRunning: () => true, restart, applyConfig }) };
+});
 const thinkingMocks = vi.hoisted(() => ({ latest: vi.fn(), credentialModels: vi.fn(), useResetCredit: vi.fn() }));
 vi.mock('./usagePoller', () => ({ usage: { start: startUsage, latest: thinkingMocks.latest, useResetCredit: thinkingMocks.useResetCredit } }));
 vi.mock('./activityService', () => ({ activityLog: { call: archiveMocks.call, on: vi.fn() } }));

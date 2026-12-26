@@ -248,8 +248,7 @@ export function storeBody(db: Db, id: string, body: Body, bases?: Map<string, { 
   statements.linkSearchKey.run(id, id);
   const key = (statements.searchKey.get(id) as { search_key: number }).search_key;
   statements.deleteSearch.run(key);
-  const decoded = indexRequest.toString().replace(/\\(?:u[\da-fA-F]{4}|[nrt"\\/bf])/g, (s) => JSON.parse(`"${s}"`));
-  statements.insertSearch.run(key, archiveSearchText(decoded, body.response, body.frames));
+  statements.insertSearch.run(key, archiveSearchText(indexRequest.toString(), body.response, body.frames));
   bases?.clear();
   bases?.set(thread, { detail, request });
   return refs;

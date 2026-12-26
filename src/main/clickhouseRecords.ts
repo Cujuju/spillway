@@ -10,6 +10,8 @@ interface RecordSpec {
   withContent?: string;
   /** Primary-key lookup for a queued key; the default compares `key`, which only some tables index. */
   lookup?: { where: string; params(key: string): unknown[] };
+  /** Rows are also updated in columns the record leaves out; those updates queue nothing. */
+  partial?: true;
 }
 const splitRevision = (key: string) => { const at = key.lastIndexOf(':'); return [key.slice(0, at), Number(key.slice(at + 1))]; };
 const jsonOrText = (column: string) => `CASE WHEN json_valid(${column}) THEN json(${column}) ELSE ${column} END`;
@@ -17,7 +19,7 @@ const jsonOrText = (column: string) => `CASE WHEN json_valid(${column}) THEN jso
 const TOTAL_AT = "coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', json_extract({r}.total,'$.start')/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ', json_extract({r}.total,'$.day'),'utc'))";
 export const RECORD_SPECS: readonly RecordSpec[] = [
   { kind: 'request', store: 'requests', table: 'requests', key: 'CAST({r}.id AS TEXT)', at: "json_extract({r}.event,'$.at')", trace: "coalesce(json_extract({r}.event,'$.traceId'),'')", record: '{r}.event', lookup: { where: '{r}.id=?', params: (key) => [Number(key)] } },
-  { kind: 'coverage', store: 'requests', table: 'usage_identities', key: '{r}.key', at: '{r}.at', trace: "''",
+  { kind: 'coverage', store: 'requests', table: 'usage_identities', partial: true, key: '{r}.key', at: '{r}.at', trace: "''",
     record: "json_object('source',{r}.source,'provider',{r}.provider,'client',{r}.client,'matched',{r}.matched,'matchable',json_extract({r}.event,'$.sessionId') IS NOT NULL OR {r}.upstream_id IS NOT NULL)" },
   { kind: 'eval-replay', store: 'evals', table: 'eval_replays', key: '{r}.id', at: '{r}.at', trace: "''", record: '{r}.summary' },
   { kind: 'request-settings', store: 'requests', table: 'request_settings', key: '{r}.hash', at: '{r}.first_at', trace: "''", record: `json_object('hash',{r}.hash,'firstAt',{r}.first_at,'settings',${jsonOrText('{r}.settings')})` },
@@ -81,7 +83,9 @@ export function syncRecordTriggers(db: Db, config: ClickHouseConfig): void {
     END`);
   for (const spec of RECORD_SPECS) if (config.stores[spec.store]) for (const op of ['INSERT', 'UPDATE']) {
     const name = `clickhouse_record_${spec.kind.replaceAll('-', '_')}_${op.toLowerCase()}`;
-    db.exec(`CREATE TRIGGER ${name} AFTER ${op} ON ${spec.table} WHEN ${kindFilter(spec, 'NEW')} BEGIN
+    const changed = spec.partial && op === 'UPDATE'
+      ? ` AND (${[spec.key, spec.at, spec.record].map((e) => `${sql(e, 'OLD')} IS NOT ${sql(e, 'NEW')}`).join(' OR ')})` : '';
+    db.exec(`CREATE TRIGGER ${name} AFTER ${op} ON ${spec.table} WHEN ${kindFilter(spec, 'NEW')}${changed} BEGIN
  DELETE FROM clickhouse_outbox WHERE kind='${spec.kind}' AND record_key=${sql(spec.key, 'NEW')} AND record='';
  INSERT INTO clickhouse_outbox(${OUTBOX_COLUMNS}) VALUES(${reference(spec, 'NEW')});
 END`);
@@ -162,5 +166,5 @@ export function mirrorRecords(db: Db, config: ClickHouseConfig, store: ClickHous
       : db.prepare(`SELECT kind,key FROM clickhouse_mirror WHERE ${ofKinds} AND at<?`).all(...kinds, prune.before);
     const remove = db.prepare('DELETE FROM clickhouse_mirror WHERE kind=? AND key=?');
     for (const row of candidates as { kind: string; key: string }[]) if (!pushed.has(id(row.kind, row.key))) remove.run(row.kind, row.key);
-  })();
+  }).immediate();
 }

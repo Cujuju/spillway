@@ -71,7 +71,7 @@ function startNormalApp(): void {
       { installAppMenu },
       { createCoreServices },
       { registerIpc, requestedStorageDestination },
-      { remoteSession },
+      { remoteSession, showLocalAndSend },
       { startDevControl, stopDevControl },
       { stopDiagnosticExport },
       { invalidateEval },
@@ -79,7 +79,7 @@ function startNormalApp(): void {
       { destroyTrays, startTrays, taskbarDark },
       { updates },
       { startUpdateInstaller },
-      { createMainWindow, isQuitting, mainWindow, markQuitting, onRendererCrashCap, showMainWindow, showWindowAndSend, syncWindowBackground },
+      { createMainWindow, isQuitting, mainWindow, markQuitting, onRendererCrashCap, showMainWindow, syncWindowBackground },
       { notify, noticeOverlay, startNotices },
       { webService },
       { linkInstanceForPhone },
@@ -105,7 +105,7 @@ function startNormalApp(): void {
 
     // While a linked instance is shown, its events replace this app's own (remoteSession.ts).
     const send = (channel: string, payload: unknown) => { if (remoteSession.passesLocalEvent(channel)) mainWindow()?.webContents.send(channel, payload); };
-    const openSettingsSection = (section: string) => showWindowAndSend(EVENTS.onOpenSettings, section);
+    const openSettingsSection = (section: string) => showLocalAndSend(EVENTS.onOpenSettings, section);
 
     // Linked Spillways showing this app follow it whichever instance its own window shows.
     const emit = (channel: string, payload: unknown) => { send(channel, payload); webService.broadcast(channel, payload); };

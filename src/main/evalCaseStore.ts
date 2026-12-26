@@ -79,7 +79,7 @@ export class EvalCaseStore {
       const capture = portableCapture(entry, JSON.stringify({ requestCut, responseCut, request, response, requestType, responseType, requestEncoding, responseEncoding, format, requestDecoded, responseDecoded, frames }), JSON.stringify(attempts), includeBodies === true);
       const c = this.fromCapture(capture, validateAnnotation(annotation), null, `case:${operation}`);
       this.insert(c, operation); return c;
-    })();
+    }).immediate();
   }
   private fromCapture(capture: PortableCapture, annotation: EvalAnnotation, source: string | null, id = `case:${randomUUID()}`): EvalCase {
     return { type: 'eval-case', schemaVersion: 1, id, revision: 1, parentRevision: null, createdAt: source ? capture.entry.at : new Date().toISOString(), annotation, capture,
@@ -91,7 +91,7 @@ export class EvalCaseStore {
       const old = this.get(id); if (old.revision !== expectedRevision) throw new Error('Case changed; reload before creating a revision');
       const c: EvalCase = { ...old, revision: old.revision + 1, parentRevision: old.revision, createdAt: new Date().toISOString(), annotation: validateAnnotation(annotation) };
       this.insert(c, operation); return c;
-    })();
+    }).immediate();
   }
   delete(id: string): void { this.db.transaction(() => { this.db.prepare("DELETE FROM eval_replays WHERE json_extract(summary,'$.caseId')=?").run(id); this.db.prepare('DELETE FROM eval_cases WHERE id=?').run(id); this.db.prepare('DELETE FROM archive_pins WHERE case_id=?').run(id); collectPieces(this.db); })(); }
   clear(): void { this.db.transaction(() => { this.db.exec('DELETE FROM eval_cases; DELETE FROM eval_replays; DELETE FROM archive_pins'); collectPieces(this.db); })(); }
@@ -100,7 +100,7 @@ export class EvalCaseStore {
     const parsed = decodeCaseFile(bytes);
     const imported = parsed.cases.length ? parsed.cases.map((c): EvalCase => ({ ...c, provenance: { ...c.provenance, source: 'portable-import', archiveId: c.capture.entry.id, importedFrom: c.provenance.importedFrom ?? parsed.source } })) : parsed.captures.map((capture) => this.fromCapture(capture, { title: `Imported ${capture.entry.traceId}`, notes: '', expectedOutcome: '', assertions: [], context: { repository: '', revision: '', workspace: 'unknown', notes: '' } }, parsed.source,
       `case:${parsed.source.slice(0, 8)}-${parsed.source.slice(8, 12)}-${parsed.source.slice(12, 16)}-${parsed.source.slice(16, 20)}-${createStableSuffix(parsed.source, capture.entry.id)}`));
-    this.db.transaction(() => { for (const c of [...imported].sort((a, b) => a.id.localeCompare(b.id) || a.revision - b.revision)) this.insert(c, null); })();
+    this.db.transaction(() => { for (const c of [...imported].sort((a, b) => a.id.localeCompare(b.id) || a.revision - b.revision)) this.insert(c, null); }).immediate();
     return imported.map((c) => ({ id: c.id, revision: c.revision, title: c.annotation.title, createdAt: c.createdAt, bytes: Buffer.byteLength(JSON.stringify(c)) }));
   }
   async importFile(file: string): Promise<EvalCaseSummary[]> {

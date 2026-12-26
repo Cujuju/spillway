@@ -6,7 +6,7 @@ import { resetText } from '@shared/resetTime';
 import type { ResetCreditOutcome, UsageSnapshot } from '@shared/types';
 import { rollPastResets } from '@shared/usageWindows';
 import { history } from './historyStore';
-import { management, UsageRefreshError } from './managementClient';
+import { management, ManagementError, UsageRefreshError } from './managementClient';
 import { proxy } from './proxySupervisor';
 import { resetCreditLog } from './resetCreditLog';
 import { getSettings } from './settingsStore';
@@ -24,19 +24,22 @@ export function usageNotice(event: UsageEvent): NoticeInput | null {
   // Notifications show on screen, so they honour "Show emails" like the window does.
   const name = (c: { label: string }) => (dashboard.showEmails ? c.label : maskEmails(c.label));
   if (event.kind === 'limitHit' && n.limitHit) {
-    return spillwayNotice('limitHit', { target: 'window', title: `${name(event.credential)}: ${event.windowLabel} limit reached`,
+    return spillwayNotice('limitHit', { target: 'usage', title: `${name(event.credential)}: ${event.windowLabel} limit reached`,
       body: event.resetsAt ? resetText(event.resetsAt, Date.now()) : limitHitBody(event.scoped), short: `${event.windowLabel} limit reached` });
   }
   if (event.kind === 'limitReset' && n.limitReset) {
-    return spillwayNotice('limitReset', { target: 'window', title: `${name(event.credential)}: ${event.windowLabel} limit reset`,
+    return spillwayNotice('limitReset', { target: 'usage', title: `${name(event.credential)}: ${event.windowLabel} limit reset`,
       body: limitResetBody(event.scoped), short: `${event.windowLabel} limit reset` });
   }
   if (event.kind === 'accountSwitched' && n.accountSwitched) {
-    return spillwayNotice('accountSwitched', { target: 'window', title: `${event.provider}: now using ${name(event.to)}`,
+    return spillwayNotice('accountSwitched', { target: 'usage', title: `${event.provider}: now using ${name(event.to)}`,
       body: event.from ? `Previously ${name(event.from)}.` : '', short: `${event.provider} → ${name(event.to)}` });
   }
   return null;
 }
+
+/** A timeout, dropped connection or 5xx can follow a spend; a 4xx precedes it. */
+const mayHaveSpent = (err: unknown) => !(err instanceof ManagementError) || err.status >= 500;
 
 class UsagePoller extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
@@ -45,7 +48,7 @@ class UsagePoller extends EventEmitter {
   private pollPending = false;
   private mutations: Promise<void> = Promise.resolve();
   private mutationRevision = 0;
-  /** Accounts whose applied reset was not re-read: authIndex → when the spend answered. */
+  /** Accounts whose reset was applied, or may have been, and not re-read: authIndex → when the spend ended. */
   private awaitingRefresh = new Map<string, number>();
   lastError: string | null = null;
 
@@ -160,8 +163,13 @@ class UsagePoller extends EventEmitter {
         const outcome = err instanceof UsageRefreshError ? err.outcome ?? null : null;
         resetCreditLog.use(credential, grantId, outcome, err instanceof Error ? err.message : String(err));
         // The held credits on screen predate the spend; a repeat could spend another (Codex redeems by fresh ID).
-        if (outcome === 'reset') this.awaitingRefresh.set(authIndex, Date.now());
+        const locked = outcome === 'reset' || (outcome === null && mayHaveSpent(err));
+        if (locked) this.awaitingRefresh.set(authIndex, Date.now());
         if (err instanceof UsageRefreshError) this.acceptMutation(err.snapshot);
+        else if (locked && this.last) {
+          this.last = this.flagAwaitingRefresh(this.last);
+          this.emit('snapshot', this.last);
+        }
         throw err;
       }
     });

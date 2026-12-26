@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import type { OlderBuckets, OlderRead } from '@shared/activityOlder';
 import type { ActivityMethods, EvalMethods } from './activityProtocol';
 import type { ActivityRpc } from './activityRpc';
@@ -11,6 +12,7 @@ export type ReadMethod = 'driftQuery' | 'canaryResults' | 'page' | 'day' | 'dayS
 let reader: ActivityRpc | undefined;
 let active: ActivityRpc | undefined;
 let generation = 0;
+let stopped = new AbortController();
 let pending: Promise<OlderRead<OlderBuckets>> | undefined;
 // Keep the cache through brief navigation away from Activity.
 const IDLE_MS = 5 * 60_000;
@@ -25,6 +27,8 @@ export function updateHistoryPrices(prices: Parameters<ActivityMethods['setPrice
 
 export function stopHistory() {
   generation++;
+  stopped.abort();
+  stopped = new AbortController();
   clearTimeout(idle);
   reader?.cancel();
   active = reader = pending = undefined;
@@ -63,7 +67,11 @@ async function refresh(accounts: PlanAccounts, credentials: QuotaContext['creden
       });
       reader.start();
     }
-    const result = await reader.call('historySync', accounts, credentials);
+    const target = reader;
+    const [[fetched]] = await Promise.all([once(target, 'history-fetched', { signal: stopped.signal }), target.call('historyFetch')]) as [[{ error?: string }], void];
+    if (current !== generation) return { state: 'off' };
+    if (fetched.error !== undefined) throw new Error(fetched.error);
+    const result = await target.call('historyMerge', accounts, credentials);
     if (current !== generation) return { state: 'off' };
     const reset = active !== reader || result.changed;
     active = reader;

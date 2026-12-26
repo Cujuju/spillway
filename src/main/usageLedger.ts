@@ -158,6 +158,18 @@ function fillAccounting(db: Db, existing: IdentityRow, e: ActivityEvent): Pick<U
   return { removeCounts: countedUsage(existing), removeKey: removalKey(existing), addCounts: countedUsage(nextRow), addTotal: totalBase(nextRow) };
 }
 
+/** The unmatched record of the same request from the other source. */
+function findMatch(db: Db, e: ActivityEvent): IdentityRow | undefined {
+  const statements = statementsFor(db);
+  const opposite = e.source === 'proxy' ? 'client-log' : 'proxy';
+  const matches = (row: IdentityRow) => sameUsage(identityEvent(row), e);
+  const upstream = e.upstreamId ? (statements.upstream.all(e.upstreamId, opposite) as IdentityRow[]).find(matches) : undefined;
+  return upstream ?? (e.sessionId ? (statements.session.all(fallbackKey(e), opposite) as IdentityRow[]).find(matches) : undefined);
+}
+
+/** Neither recorded already nor matching a record from the other source. */
+export const isNewUsage = (db: Db, e: ActivityEvent): boolean => !statementsFor(db).identity.get(identityKey(e)) && !findMatch(db, e);
+
 /** Called inside the same transaction as totals, requests and checkpoints. */
 export function reconcileUsage(db: Db, e: ActivityEvent): UsageMerge {
   const statements = statementsFor(db);
@@ -180,10 +192,7 @@ export function reconcileUsage(db: Db, e: ActivityEvent): UsageMerge {
     const filled = e.source === 'client-log' && !existing.matched ? fillAccounting(db, existing, e) : undefined;
     return { skip: true, id: existing.row_id, ...filled };
   }
-  const opposite = e.source === 'proxy' ? 'client-log' : 'proxy';
-  const matches = (row: IdentityRow) => sameUsage(identityEvent(row), e);
-  const upstream = e.upstreamId ? (statements.upstream.all(e.upstreamId, opposite) as IdentityRow[]).find(matches) : undefined;
-  const match = upstream ?? (e.sessionId ? (statements.session.all(fallbackKey(e), opposite) as IdentityRow[]).find(matches) : undefined);
+  const match = findMatch(db, e);
   if (!match) return { skip: false };
   statements.matched.run(match.key);
   const other = ownedRequest(db, match) ?? identityEvent(match);

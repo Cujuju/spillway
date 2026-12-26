@@ -180,6 +180,23 @@ it.each([
   expect(plan).not.toMatch(/\bSCAN\b/);
 });
 
+it('queues a coverage record only when an update changes what it exports', () => {
+  const { db, store } = setup(); store.configure(config);
+  while (store.status().backfilling) store.prepare();
+  db.prepare("INSERT INTO usage_identities(key,event,row_id,source,at,provider,client) VALUES('id-1',?,1,'client-log',?,'claude','claude-cli')")
+    .run(JSON.stringify({ sessionId: 's1', costUsd: 1 }), AT);
+  const queued = () => db.prepare("SELECT count(*) FROM clickhouse_outbox WHERE kind='coverage'").pluck().get();
+  const after = (update: string) => { db.exec("DELETE FROM clickhouse_outbox"); db.exec(`UPDATE usage_identities SET ${update}`); return queued(); };
+  expect(queued()).toBe(1);
+  // Repricing rewrites only the stored cost.
+  expect(after("event=json_set(event,'$.costUsd',2)")).toBe(0);
+  expect(after('matched=1')).toBe(1);
+  expect(after("event=json_remove(event,'$.sessionId')")).toBe(1);
+  expect(after("upstream_id='up-1'")).toBe(1);
+  expect(after("at='2026-11-13T05:00:00.000Z'")).toBe(1);
+  expect(after('client=NULL')).toBe(1);
+});
+
 it('compiles each record lookup once per connection, keeping content and metadata-only lookups apart', () => {
   const { db } = setup(); seedEveryStore(db);
   const id = String(addRequest(db, 30)), prepare = vi.spyOn(db, 'prepare');

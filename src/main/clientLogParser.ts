@@ -17,6 +17,8 @@ export interface LogContext {
   hashSession?: string;
   parentSession?: string;
   sessionKind?: SessionKind;
+  /** The conversation whose history this Codex rollout starts with a copy of. */
+  copied?: CodexOwner;
   model?: string;
   client?: string;
   /** Folder the conversation started in; later `cd`s don't move it to another project. */
@@ -30,6 +32,7 @@ export interface LogContext {
   pendingInterrupted?: boolean;
   outcome?: { message: string } & RequestOutcome;
 }
+type CodexOwner = Pick<LogContext, 'session' | 'parentSession' | 'sessionKind' | 'client' | 'version'>;
 type Json = Record<string, any>;
 export { splitAntigravityModelEffort } from './clientLogAntigravity';
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0;
@@ -55,6 +58,28 @@ function claudeOutcome(context: LogContext, message: string, rawStopReason: unkn
   return { source: 'client-log', stopReason: resolvedStopReason, toolErrors, interrupted };
 }
 
+function codexOwner(p: Json): CodexOwner {
+  const client = clientName(text(p.originator)) ?? undefined;
+  const version = text(p.cli_version) ?? undefined;
+  const ownId = text(p.id);
+  const metaSession = text(p.session_id);
+  const subagent = p.source && typeof p.source === 'object' && p.source.subagent && typeof p.source.subagent === 'object' ? (p.source.subagent as Json) : null;
+  const forkedFrom = text(p.forked_from_id);
+  const own = ownId ?? metaSession ?? undefined;
+  if (subagent) {
+    const parent = text(subagent.thread_spawn?.parent_thread_id) ?? (metaSession && metaSession !== own ? metaSession : null);
+    return { client, version, session: own, parentSession: parent && parent !== own ? parent : undefined, sessionKind: 'subagent' };
+  }
+  if (forkedFrom) return { client, version, session: own, parentSession: forkedFrom !== own ? forkedFrom : undefined, sessionKind: 'fork' };
+  const session = metaSession ?? ownId ?? undefined;
+  return { client, version, session, parentSession: undefined, sessionKind: session ? 'root' : undefined };
+}
+
+const UUID_V7 = /^[\da-f]{8}-[\da-f]{4}-7/;
+/** Codex turn and thread ids are time-ordered UUIDs, so a turn older than its own thread came with copied history. */
+const inCopiedTurn = ({ copied, turn, session }: LogContext): boolean =>
+  !!copied && !!turn && !!session && UUID_V7.test(turn) && UUID_V7.test(session) && turn < session;
+
 /** Stateful per-file parser; context is checkpointed alongside the byte offset. No prompt or response text is retained. */
 export function parseClientLine(line: string, provider: ClientLogProvider, context: LogContext, conversation: AgyConversation | null = null): ActivityEvent | null {
   const r = parseLogRecord(line);
@@ -77,6 +102,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
   let at: string | null = text(r.timestamp);
   let explicitHasThinking: boolean | null = null;
   let agy: AntigravityRecord | null = null;
+  let copiedRecord = false;
   if (provider === 'claude') {
     if (r.type === 'api-request') {
       const value = parseRequestSettings(r.params);
@@ -130,29 +156,11 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
     if (!p || typeof p !== 'object') return null;
     if (r.type === 'session_meta' || r.type === 'turn_context') context.workspace ??= text(p.cwd) ?? undefined;
     if (r.type === 'session_meta') {
-      context.version = text(p.cli_version) ?? undefined;
-      context.client = clientName(text(p.originator)) ?? undefined;
-      const ownId = text(p.id);
-      const metaSession = text(p.session_id);
-      context.hashSession = metaSession ?? ownId ?? undefined;
-      const subagent = p.source && typeof p.source === 'object' && p.source.subagent && typeof p.source.subagent === 'object' ? (p.source.subagent as Json) : null;
-      const forkedFrom = text(p.forked_from_id);
-      if (subagent) {
-        const own = ownId ?? metaSession ?? undefined;
-        const parent = text(subagent.thread_spawn?.parent_thread_id) ?? (metaSession && metaSession !== own ? metaSession : null);
-        context.session = own;
-        context.parentSession = parent && parent !== own ? parent : undefined;
-        context.sessionKind = 'subagent';
-      } else if (forkedFrom) {
-        const own = ownId ?? metaSession ?? undefined;
-        context.session = own;
-        context.parentSession = forkedFrom !== own ? forkedFrom : undefined;
-        context.sessionKind = 'fork';
-      } else {
-        context.session = metaSession ?? ownId ?? undefined;
-        context.parentSession = undefined;
-        context.sessionKind = context.session ? 'root' : undefined;
-      }
+      context.hashSession = text(p.session_id) ?? text(p.id) ?? undefined;
+      // Only the first describes this rollout; later ones arrive with copied history.
+      const owner = codexOwner(p);
+      if (!context.sessionKind) Object.assign(context, owner);
+      else if (owner.session !== context.session) context.copied = owner;
     }
     if (r.type === 'turn_context') {
       context.effort = text(p.effort) ?? undefined;
@@ -164,9 +172,11 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
       upstreamId = text(p.response_id);
       const recordSession = text(p.session_id);
       context.hashSession = recordSession ?? context.hashSession;
-      // Subagent token_usage_record carries the parent's session_id; keep the subagent's own thread id.
-      if (context.sessionKind !== 'subagent' || !context.session) context.session = recordSession ?? context.session;
       context.turn = text(p.turn_id) ?? context.turn;
+      // Subagent and copied records carry the parent's session_id; keep the rollout's own thread id.
+      if (!context.session || (context.sessionKind === 'root' && !inCopiedTurn(context))) context.session = recordSession ?? context.session;
+      // A fork's own records name the fork, so this also finds copied ones whose turn ids have no time order.
+      copiedRecord = context.sessionKind === 'fork' && !!recordSession && recordSession !== context.session && recordSession === context.copied?.session;
       const signature = usageTotal(usage)!;
       const previous = context.pendingSnapshot;
       const paired = previous?.usage === signature && Date.parse(r.timestamp) <= Date.parse(previous.at);
@@ -199,13 +209,14 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
   const hasThinking = thinkingTokens !== null ? thinkingTokens > 0 || explicitHasThinking === true : explicitHasThinking;
   const write1h = provider === 'claude' ? usage.cache_creation?.ephemeral_1h_input_tokens : undefined;
   const sessionPrefix = provider === 'antigravity' ? 'agy' : provider;
-  const session = agy?.session?.id ?? context.session;
-  const parentSession = agy?.session?.parent ?? context.parentSession;
+  const owner = copiedRecord || inCopiedTurn(context) ? context.copied! : context;
+  const session = agy?.session?.id ?? owner.session;
+  const parentSession = agy?.session?.parent ?? owner.parentSession;
   const parentSessionId = parentSession && parentSession !== session ? `${sessionPrefix}:${parentSession}` : null;
-  const resolvedKind: SessionKind | null = agy?.session?.kind ?? context.sessionKind ?? (parentSessionId ? 'subagent' : session ? 'root' : null);
+  const resolvedKind: SessionKind | null = agy?.session?.kind ?? owner.sessionKind ?? (parentSessionId ? 'subagent' : session ? 'root' : null);
   return {
     thinkingTokens, hasThinking,
-    clientVersion: provider === 'claude' ? text(r.version) : context.version ?? null, settingsHash: settings ? requestSettingsHash(settings) : null,
+    clientVersion: provider === 'claude' ? text(r.version) : owner.version ?? null, settingsHash: settings ? requestSettingsHash(settings) : null,
     ...(settings ? { requestSettings: settings } : {}),
     ...(outcome ? { outcome } : {}),
     at, requestId: `client-log:${provider}:${createHash('sha256').update(identity).digest('hex')}`,
@@ -218,7 +229,7 @@ export function parseClientRecord(r: Json, provider: ClientLogProvider, context:
     cacheWrite1hTokens: typeof write1h === 'number' && Number.isFinite(write1h) && write1h >= 0 ? write1h : null,
     tier: provider === 'claude' && (usage.speed === 'fast' || usage.speed === 'standard') ? usage.speed : null,
     sessionId: session ? `${sessionPrefix}:${session}` : null,
-    movedFrom: null, userAgent: null, client: context.client ?? null,
+    movedFrom: null, userAgent: null, client: owner.client ?? null,
     ...(context.workspace ? { workspace: context.workspace } : {}),
     ...agy?.extras,
   };

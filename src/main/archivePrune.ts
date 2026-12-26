@@ -180,7 +180,7 @@ export function archivePruneStep(db: Db, state: ArchivePruneState, options: Arch
     }
 
     return { more: !isDone(state), deleted };
-  })();
+  }).immediate();
 }
 
 /** O(N) bounded byte-budget eviction for inline v1 capture ingest; caller schedules background prune when `more` is true. */

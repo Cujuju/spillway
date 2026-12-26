@@ -322,7 +322,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       if (!rows) return null;
       const token = `${destination}:${last}:${[...sent].join(',')}:${[...sentRaw].join(',')}:${[...sentCdc].join(',')}`;
       return { token, destination, pieces, rawPieces: rawPieces.length ? Buffer.concat(rawPieces) : undefined, facts, rows, attempts: state.attempts, nextAttemptAt: state.next_attempt };
-    })();
+    }).immediate();
   }
   acknowledge(token: string, destination: string): void {
     const [fingerprint, rawSeq, sent, sentRaw, sentCdc] = token.split(':'), seq = Number(rawSeq);
@@ -339,7 +339,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       }
       this.db.prepare('UPDATE clickhouse_export SET acknowledged=acknowledged+?,last_ack=?,error=NULL,attempts=0,next_attempt=0').run(deleted, new Date().toISOString());
       return deleted > 0 || cdcIds.length > 0 || clearedCdc > 0;
-    })();
+    }).immediate();
     if (freed) void requestVacuum(this.db);
   }
   fail(token: string, now: number, error: string): void {
@@ -367,7 +367,7 @@ export class ClickHouseStore implements ArchiveFactSink {
       this.discard('queueCleared', this.totals().n);
       this.db.exec("UPDATE clickhouse_export SET error=NULL,backfill_cursor=NULL,record_cursors='{}'");
       return this.db.prepare('DELETE FROM clickhouse_outbox').run().changes + this.db.prepare('DELETE FROM clickhouse_cdc_chunks WHERE sent=0').run().changes > 0;
-    })();
+    }).immediate();
     if (freed) void requestVacuum(this.db);
   }
   status(): Omit<ClickHouseStatus, 'hasCredentials' | 'running' | 'paused'> {

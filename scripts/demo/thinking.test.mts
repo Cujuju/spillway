@@ -9,7 +9,7 @@ import { parseActivityEvent } from '../../src/main/sse';
 import { ThinkingTestRunner } from '../../src/main/thinkingTestRunner';
 import type { CapturePage } from '../../src/shared/archive';
 
-it.each(['reply', 'completion'] as const)('runs a captured demo turn through %s grading and persistence without real providers', async assessment => {
+it.each(['reply', 'completion', 'contextual'] as const)('runs a captured demo turn through %s grading and persistence without real providers', async assessment => {
   const data = generate(Date.now()), server = await startDemoProxy(data);
   const dir = mkdtempSync(path.join(tmpdir(), 'thinking-demo-'));
   const log = new ActivityLog({ activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
@@ -33,12 +33,17 @@ it.each(['reply', 'completion'] as const)('runs a captured demo turn through %s 
     let saved!: () => void;
     const ended = new Promise<void>((resolve) => { saved = resolve; });
     const runner = new ThinkingTestRunner(() => ({ endpoint: server.endpoint, clientApiKey: 'synthetic' }), async (test) => { log.thinkingTestSave(test); saved(); });
-    runner.prepare(prepared); runner.start(prepared.plan.id);
+    let plan = runner.prepare(prepared);
+    if (assessment === 'contextual') {
+      expect(plan.contexts?.[0]?.messages).toHaveLength(2);
+      plan = await runner.prepareContext(plan.id, prepared.samples.map((_, index) => ({ index, start: 0 })));
+      runner.start(plan.id, { criteria: plan.checks!.map(c => c.criteria), save: false });
+    } else runner.start(plan.id);
     await ended;
-    const finished = runner.status(prepared.plan.id);
+    const finished = runner.status(plan.id);
     expect(finished.state).toBe('complete'); expect(finished.results[0]!.errors).toBe(0); expect(finished.done).toBe(finished.total);
     expect(finished.results).toHaveLength(3);
-    if (assessment === 'completion') {
+    if (assessment !== 'reply') {
       const [stored] = Object.values(log.thinkingTests());
       expect(stored?.tasks?.[0]).toEqual({ category: 'Debugging', status: 'ready' });
       expect(JSON.stringify(stored)).not.toContain('Report the inspection result.');

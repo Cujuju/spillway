@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { CAPTURE_CHUNK_BYTES, DEFAULT_ARCHIVE_POLICY } from '@shared/archive';
 import { ActivityHistory } from './activityHistory';
 import { ActivityLog } from './activityStore';
 import { stream } from './archiveStreams.fixture';
 import { config, record, server, setup } from './clickhouse.fixture';
+import * as http from './clickhouseHttp';
 import { insertClickHouse } from './clickhouseHttp';
 import { parseActivityEvent } from './sse';
 
@@ -45,15 +46,15 @@ async function fixture(version: number, includeBodies = true) {
         log.clickhouseAcknowledge(batch.token, batch.destination);
       }
     };
-    const capture = (id: string, traceId = 'shared-trace', body = request(id), sequence = 1) => {
+    const capture = (id: string, traceId = 'shared-trace', body = request(id), sequence = 1, response = reply) => {
       const at = capturedAt;
       const e = parseActivityEvent(JSON.stringify({ at, request_id: id, trace_id: traceId, session_id: id, turn_key: id,
         model: setting.model, provider: setting.provider, reasoning_effort: setting.effort, input_tokens: 100, output_tokens: 20 }))!;
       log.append(e);
       log.archiveObserve(e);
       const records = version === 2
-        ? [record(sequence, { traceId, startedAt: at, path: '/v1/messages', request: body, response: reply })]
-        : stream(gzipSync(body), Buffer.from(reply), { encoding: 'gzip' }).map(r => ({ ...r, traceId, startedAt: at, path: '/v1/messages' }));
+        ? [record(sequence, { traceId, startedAt: at, path: '/v1/messages', request: body, response })]
+        : stream(gzipSync(body), Buffer.from(response), { encoding: 'gzip' }).map(r => ({ ...r, traceId, startedAt: at, path: '/v1/messages' }));
       log.archiveIngestBatch(records.map(r => ({ epoch: r.epoch, version: version === 2 ? 1 : 2, dropped: 0, records: [r] })));
     };
     return { log, send, capture, read };
@@ -142,4 +143,61 @@ it('fetches only sampled bodies and applies the same replay checks to shared req
   expect(fake.requests.some(r => r.sql.startsWith('SELECT response'))).toBe(false);
   for (const piece of fake.pieces.values()) piece.bytes = String(piece.bytes).replace('"messages"', '"rejected"');
   expect((await prepare(history)).samples).toHaveLength(0);
+});
+
+it.each([3, 4, 5])('verifies the contextual response separately from the standalone request in v%i', async version => {
+  const { device, fake } = await fixture(version);
+  const local = device(), remote = device();
+  const capture = (owner: typeof local, label: string) => owner.capture(label, 'shared-trace',
+    JSON.stringify({ messages: [{ role: 'user', content: 'Prior' }, { role: 'assistant', content: label }, { role: 'user', content: label + '?' }] }),
+    1, JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: label + '!' }] }));
+  capture(local, 'local');
+  capture(remote, 'remote');
+  await remote.send();
+  const history = await local.read();
+  const review = () => history.thinkingTestPrepare({ ...req, assessment: 'contextual' }, new AbortController().signal);
+  const result = await review();
+  expect(result.plan.skipped).toEqual([]);
+  expect(result.plan.clickhouseTurns).toBe(1);
+  expect(result.samples.map(s => [s.prompt, s.context?.messages.at(-1)?.text, s.context?.outcome]).sort()).toEqual([
+    ['local?', 'local', 'local!'], ['remote?', 'remote', 'remote!'],
+  ]);
+  const response = [...fake.pieces.values()].at(-1)!;
+  response.bytes = Buffer.alloc(response.bytes.length);
+  expect((await prepare(history)).samples).toHaveLength(2);
+  const damaged = await review();
+  expect(damaged.plan.skipped).toEqual([{ reason: 'incomplete ClickHouse capture', turns: 1 }]);
+  expect(damaged.samples.map(s => s.prompt)).toEqual(['local?']);
+});
+
+it('reads a legacy inline reply only for the reviewed source, trace and revision', async () => {
+  const { device, fake } = await fixture(2);
+  const remote = device();
+  remote.capture('legacy', 'shared-trace', JSON.stringify({ messages: [
+    { role: 'user', content: 'Prior' }, { role: 'assistant', content: 'Answer' }, { role: 'user', content: 'Follow-up' },
+  ] }), 1, JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Final' }] }));
+  await remote.send();
+  const history = await device().read();
+  const facts = [...fake.rows.values()].filter(row => row.kind === 'capture' || row.kind === 'snapshot');
+  const fact = facts.at(-1)!;
+  // The demo server projects the original request-only metadata columns.
+  const send = http.clickhouseRequest;
+  const requests = vi.spyOn(http, 'clickhouseRequest').mockImplementation(async (...args) => {
+    const [, , sql, , options] = args;
+    if (sql.startsWith('SELECT response')) {
+      if (!options || !('params' in options)) throw new Error('Missing identity');
+      expect(options.params).toEqual({ origin: fact.source_id, trace: fact.trace_id, revision: String(fact.seq) });
+      return JSON.stringify({ response: fact.response });
+    }
+    const result = await send(...args);
+    if (!sql.startsWith('SELECT trace_id, thread_id, schema_version')) return result;
+    return result.trim().split('\n').map(line => {
+      const data = JSON.parse(line);
+      return JSON.stringify({ ...data, revision: String(facts.find(row => row.kind === data.kind)!.seq) });
+    }).join('\n');
+  });
+  expect((await prepare(history)).samples[0]?.context).toBeUndefined();
+  expect(requests.mock.calls.some(call => call[2].startsWith('SELECT response'))).toBe(false);
+  const result = await history.thinkingTestPrepare({ ...req, assessment: 'contextual' }, new AbortController().signal);
+  expect(result.samples[0]?.context?.outcome).toBe('Final');
 });

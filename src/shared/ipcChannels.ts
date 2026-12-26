@@ -15,6 +15,8 @@ export const INVOKE = {
   mobilePairingCode: 'mobile:pairing-code', mobileRevokePhone: 'mobile:revoke-phone', mobileTailscaleAddress: 'mobile:tailscale-address',
   evalList: 'eval:list', evalGet: 'eval:get', evalCreate: 'eval:create', evalRevise: 'eval:revise', evalDelete: 'eval:delete', evalImport: 'eval:import',
   evalExportPrepare: 'eval:export-prepare', evalExportSave: 'eval:export-save', evalExportDiscard: 'eval:export-discard',
+  thinkingContextPrepare: 'thinking-context:prepare', thinkingContextList: 'thinking-context:list',
+  thinkingContextLoad: 'thinking-context:load', thinkingContextDelete: 'thinking-context:delete',
   thinkingTestPlan: 'thinking-test:plan', thinkingTestStart: 'thinking-test:start', thinkingTestStatus: 'thinking-test:status', thinkingTestReplies: 'thinking-test:replies', thinkingTestCancel: 'thinking-test:cancel', thinkingTests: 'thinking-test:list',
   evalReplayPrepare: 'eval:replay-prepare', evalReplayStart: 'eval:replay-start', evalReplayStatus: 'eval:replay-status', evalReplayCancel: 'eval:replay-cancel',
   archiveExportPrepare: 'archive:export-prepare', archiveExportStatus: 'archive:export-status', archiveExportSave: 'archive:export-save', archiveExportCancel: 'archive:export-cancel',

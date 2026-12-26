@@ -80,3 +80,43 @@ it('matches scope and message identity, skipping notices, tool results, duplicat
     { reason: 'automated client message', turns: 3 },
   ]));
 });
+
+const contextual = (events: ActivityEvent[]) => prepareTest({} as Db, archive, { ...req, assessment: 'contextual' }, { snapshot: (_, run) => run(() => group(events)) });
+function exchange(id: string, prompt: string, answer: string) {
+  return [pair(id, prompt)[0]!, { type: 'assistant', sessionId: session, message: { id, role: 'assistant', model: setting.model,
+    content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text: answer }], stop_reason: 'end_turn' } }];
+}
+
+it.each([false, true])('matches Claude context before the retained task and only its complete answer (compressed %s)', async compressed => {
+  transcript([...exchange('a', 'Earlier', 'Earlier answer'), ...exchange('b', 'Prior', 'Last answer'),
+    ...exchange('c', 'Explain', 'Because'), ...exchange('d', 'Later', 'Later answer')], compressed);
+  const { samples } = await contextual([event('c')]);
+  expect(samples[0]?.context).toEqual({ messages: [{ role: 'user', text: 'Prior' }, { role: 'assistant', text: 'Last answer' }], outcome: 'Because' });
+  expect((await contextual([{ ...event('c'), upstreamId: 'd' }])).samples).toEqual([]);
+  expect((await contextual([event('a')])).samples).toEqual([]);
+});
+
+it('rejects ambiguous, interrupted and branched Claude turns', async () => {
+  const [task, answer] = exchange('c', 'Question', 'Complete');
+  for (const rows of [[task], [task, answer, task, answer], [task, { ...answer, parentUuid: 'different' }],
+    [task, { ...answer, isApiErrorMessage: true }], [task, { ...answer, isSidechain: true }], [task, ...exchange('next', 'Other', 'Wrong')]]) {
+    transcript([...exchange('prior', 'Prior', 'Answer'), ...rows]);
+    expect((await contextual([event('c')])).samples).toEqual([]);
+  }
+});
+
+it('requires matching Claude tool continuations and the retained terminal response', async () => {
+  const task = exchange('c', 'Task', 'unused')[0];
+  const step = { type: 'assistant', sessionId: session, message: { role: 'assistant', id: 'c', stop_reason: 'tool_use',
+    content: [{ type: 'tool_use', id: 'tool', input: 'private' }] } };
+  const result = pair('unused', [{ type: 'tool_result', tool_use_id: 'tool', content: 'private' }])[0];
+  const final = exchange('final', 'unused', 'Complete')[1];
+  const events = [event('c'), { ...event('final'), turnKey: 'claude:c' }];
+  transcript([...exchange('b', 'Prior', 'Answer'), task, step, result, final]);
+  const { samples } = await contextual(events);
+  expect(samples[0]?.context?.outcome).toBe('Complete');
+  expect(JSON.stringify(samples)).not.toContain('private');
+  expect((await contextual([event('c')])).samples).toEqual([]);
+  transcript([...exchange('b', 'Prior', 'Answer'), task, step, final]);
+  expect((await contextual(events)).samples).toEqual([]);
+});

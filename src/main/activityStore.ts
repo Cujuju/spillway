@@ -2,6 +2,7 @@ import { queryDrift, storeCanaryResults, queryCanaryResults } from './driftStore
 import type { DriftQuery } from '@shared/drift';
 import { queryRateLimitHealth } from './rateLimitHealth';
 import type { RateLimitHealthReport } from '@shared/rateLimitHealth';
+import { loadContext, listContexts, saveContext, type ContextSnapshot } from './thinkingContextStore';
 import { prepareTest } from './thinkingTestPlan';
 import type { TestPlanRequest, ThinkingTest } from '@shared/thinkingTest';
 import { settingKey } from '@shared/thinking';
@@ -78,6 +79,10 @@ export function clickhouseSessionsQuery(sinceMs: number | null) {
 
 export class ActivityLog {
   readonly retainedTurns = new RetainedTurns();
+  contextSave(id: string, operation: string, snapshot: ContextSnapshot) { saveContext(this.db, id, operation, snapshot); }
+  contextList() { return listContexts(this.db); }
+  contextLoad(id: string, revision: number) { return loadContext(this.db, id, revision); }
+  contextDelete(id: string) { this.db.prepare('DELETE FROM thinking_context_cases WHERE id = ?').run(id); }
   thinkingTestPrepare(req: TestPlanRequest) { return prepareTest(this.db, this.archive, req, this.retainedTurns); }
   thinkingTestSave(test: ThinkingTest): void { this.db.prepare('INSERT OR REPLACE INTO thinking_test_runs VALUES (?,?,?)').run(test.id, settingKey(test.setting), JSON.stringify(test)); }
   thinkingTests(): Record<string, ThinkingTest> {
@@ -295,7 +300,7 @@ export class ActivityLog {
     this.exporter?.cancelCurrent();
     this.retainedTurns.clear();
     durableTransaction(this.db, () => {
-      unloggedDelete(this.db, () => this.db.exec(`DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`));
+      unloggedDelete(this.db, () => this.db.exec(`DELETE FROM thinking_context_cases; DELETE FROM thinking_test_runs; DELETE FROM request_settings; DELETE FROM canary_results; DELETE FROM requests; DELETE FROM activity_totals; DELETE FROM usage_identities; DELETE FROM meta WHERE key IN ('first-matchable-proxy', '${PRUNING_BEFORE_KEY}');`));
       this.db.exec(ARCHIVE_CLEAR_SQL);
       this.db.exec('DELETE FROM eval_cases; DELETE FROM eval_replays; DELETE FROM archive_pins; DELETE FROM archive_pieces WHERE thread_id IS NULL OR thread_id NOT IN (SELECT id FROM archive_threads)');
       this.totalsCache.bumpBucketWatermark();

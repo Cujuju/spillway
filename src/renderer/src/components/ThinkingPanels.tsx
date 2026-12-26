@@ -237,7 +237,7 @@ export function ThinkingMethod() {
       <li>A lower effort is estimated from your own turns: thinking is scaled by how much less your turns of the same kind think at that effort. With too few such turns there is no estimate.</li>
       <li>A cheaper model reprices the same tokens at that model's list prices.</li>
       <li>Costs are API list prices. On a subscription, read them as how fast you use your limits.</li>
-      <li>Tests compare fresh answers to the same standalone prompts. A model grades each answer independently. These scores cannot establish how a full thread or tool-assisted task would have ended.</li>
+      <li>Tests compare fresh answers to the same prompts. Contextual tests include the earlier messages you reviewed. A model grades each answer independently. These scores cannot establish how a full thread or tool-assisted task would have ended.</li>
       <li>A test samples each kind of turn evenly; "weighted" rescales its match rate by how often each kind occurs in your work.</li>
       <li>Tests use recorded requests or matching Claude Code history. Claude Code history works with request capture off. Review estimated reply and check costs before starting.</li>
     </ul>

@@ -46,7 +46,7 @@ Logins: Claude (Pro/Max), Codex (ChatGPT Plus/Pro), Antigravity (Google), xAI (G
 
 ## Request history
 
-Every request the proxy handles is recorded: time, model, effort, account, tokens, cost, timing, status and, where the provider reports it, thinking tokens. Claude Code's and Codex's local logs add the same facts for requests that skipped the proxy. Prompts and replies are kept only if you turn on **Record bodies**. Everything is stored encrypted on this computer.
+Every request the proxy handles is recorded: time, model, effort, account, tokens, cost, timing, status and, where the provider reports it, thinking tokens. Claude Code's and Codex's local logs add the same facts for requests that skipped the proxy. Automatic capture of prompts and replies requires **Record bodies**. You can also save reviewed contextual tests explicitly. Everything is stored encrypted on this computer.
 
 ### What to turn on
 
@@ -61,6 +61,16 @@ Every request the proxy handles is recorded: time, model, effort, account, token
 ### Traces
 
 Activity → Traces groups requests by conversation. Subagents, forks and compactions appear as branches under the conversation that started them. Each branch shows its own cost, tokens and latency (never added to its parent's) and every attempt, including retries and account moves. Rank by most recent, cost or failures; search also matches recorded text. Open a request to read the exchange (needs Record bodies), step through the conversation, or start an eval case or diagnostic bundle from it.
+
+### Compare contextual tasks
+
+In **Activity → Thinking → Test on your turns**, choose **Contextual** to compare fresh answers to tasks that depend on an earlier exchange. Use recorded requests (including shared ClickHouse history with content) or local Claude Code history. Incomplete or ambiguous turns are skipped.
+
+1. Review the preceding user message and reply. Omit any unnecessary messages. Select only prompts whose recorded final answer you have verified as acceptable. Emails are masked before sending. Check the remaining text for sensitive details.
+2. **Prepare** spends quota on the original model. It receives each selected prompt, retained messages and accepted answer to draft criteria. Review and edit the criteria. Tasks missing essential context or requiring external actions, repository changes or unverifiable results are excluded.
+3. **Start** sends the same retained messages and prompt to the baseline and every alternative. They receive no tools, recorded answer or criteria. The original model grades each fresh reply independently against the frozen criteria and context, without setting labels. This compares text deliverables and cannot verify execution. Prices are estimates. Run totals include reported preparation charges.
+
+By default the run record keeps outcomes and costs without the reviewed text. **Save** pins the selected inputs, settings and checks in the encrypted Activity database for reruns without another preparation charge. Saved cases omit historical answers and generated replies. Editing and saving creates a new revision. Delete a case to remove all its revisions, or clear Activity to remove all cases. The instance holds up to 100 revisions and 32 MiB across cases. Saved cases are excluded from ClickHouse export.
 
 ### Drift
 

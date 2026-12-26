@@ -118,6 +118,8 @@ function appendOne(e: AccountedActivityEvent, committed: (() => void)[]): Stored
   return stored;
 }
 const methods: Omit<ActivityMethods, 'clear' | 'names'> & EvalMethods & { clear(): Promise<void> } = {
+  contextSave: (...args) => log.contextSave(...args), contextList: () => log.contextList(),
+  contextLoad: (...args) => log.contextLoad(...args), contextDelete: id => log.contextDelete(id),
   thinkingTestPrepare: (req) => log.thinkingTestPrepare(req), thinkingTestSave: (test) => log.thinkingTestSave(test), thinkingTests: () => log.thinkingTests(),
   priceSnapshot: () => log.priceSnapshot(),
   pricesChanged: () => { log.pricesChanged(); reset(); },

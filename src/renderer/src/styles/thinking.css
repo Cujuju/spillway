@@ -167,7 +167,7 @@
 }
 
 /* Quality test */
-.think-status .link {
+.think-status .link, .think-comparison .link {
   padding: 0;
   border: 0;
   background: none;
@@ -215,3 +215,32 @@
 .board-tile:has(.think-title.series-2) .think-cost .period-scale > span {
   background: var(--glass-meter), var(--color-series-2);
 }
+
+/* Leave room for the baseline and two alternatives. Scroll horizontally on smaller screens. */
+.dialog.think-comparison { --dialog-max-width: calc(2 * var(--dialog-standard-width)); }
+.think-comparison .link { margin-left: var(--spacing-2); }
+.think-comparison .think-table td { white-space: normal; }
+.think-replies {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(18rem, 1fr);
+  gap: var(--spacing-3);
+  overflow-x: auto;
+}
+.think-replies section, .think-prompt {
+  padding: var(--spacing-3);
+  border: var(--border-width) solid var(--glass-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-input);
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.think-replies .pass { color: var(--color-green); }
+.think-replies .fail { color: var(--color-red); }
+.think-prompt, .think-reply {
+  white-space: pre-wrap;
+  user-select: text;
+  overflow-y: auto;
+  max-height: 40vh;
+}
+.think-prompt { max-height: 18vh; }

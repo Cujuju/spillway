@@ -152,7 +152,7 @@ export function KindsTable(props: { report: ThinkingReport; s: SettingReport; te
                     <td class="num">{usd(perWeek(props.report, k().costUsd), 0)}<span class="sub">{share(k().costShare)}</span></td>
                     <td class="num">{props.s.measuredTurns > 0 ? share(k().thinkingShare) : '—'}</td>
                     <td class="num">{k().lowerEffortSavingUsdPerWeek === null ? <span class="muted">not enough data</span> : usd(k().lowerEffortSavingUsdPerWeek!, 0)}</td>
-                    <td class="num"><Matched result={kindsResult(tested(), [kind])} small /></td>
+                    <td class="num"><Matched prompt={props.test?.mode === 'prompt'} result={kindsResult(tested(), [kind])} small /></td>
                   </tr>
                 );
               }}
@@ -168,7 +168,7 @@ export function KindsTable(props: { report: ThinkingReport; s: SettingReport; te
             </td>
             <td class="num">{usd(props.s.costUsdPerWeek, 0)}</td>
             <td class="num">{props.s.measuredTurns > 0 ? share(props.s.thinkingShare) : '—'}</td><td class="num">{saved() > 0 ? usd(saved(), 0) : '—'}</td>
-            <td class="num"><Matched result={tested()} /></td>
+            <td class="num"><Matched prompt={props.test?.mode === 'prompt'} result={tested()} /></td>
           </tr></tfoot>
         </table>
       </div>
@@ -183,9 +183,9 @@ export function KindsTable(props: { report: ThinkingReport; s: SettingReport; te
             </p>
           </>}>
             {(r) => <>
-              <p class="think-rec">{cap(m().setting.effort)} would save about {usd(m().savingUsdPerWeek!, 0)}/week on quick questions and small changes, and matched on {r().matched} of {r().graded} of them in your test.</p>
+              <p class="think-rec">{cap(m().setting.effort)} would save about {usd(m().savingUsdPerWeek!, 0)}/week on quick questions and small changes, and {props.test?.mode === 'prompt' ? 'passed' : 'matched on'} {r().matched} of {r().graded} of them in your test.</p>
               <p class="think-rec-sub">
-                <Show when={long()?.graded} fallback="Long tasks were not tested.">On long tasks it matched {long()!.matched} of {long()!.graded}.</Show> The saving is an estimate; whether a match rate is good enough is your call.
+                <Show when={long()?.graded} fallback="Long tasks were not tested.">On long tasks it {props.test?.mode === 'prompt' ? 'passed' : 'matched'} {long()!.matched} of {long()!.graded}.</Show> The saving is an estimate. Check the results before switching.
               </p>
             </>}
           </Show>
@@ -209,7 +209,7 @@ export function AlternativesTable(props: { s: SettingReport; test: ThinkingTest 
         <tbody>
           <tr class="now">
             <td class="name">{settingName(props.s.setting)}<small>what you use now</small></td><td class="num">{usd(props.s.costUsdPerWeek, 0)}</td>
-            <td class="num muted">–</td><td class="num">{usd(props.s.medianTurnCostUsd)}</td><td class="num muted">–</td><td class="how">What you spent, as a weekly average.</td>
+            <td class="num muted">–</td><td class="num">{usd(props.s.medianTurnCostUsd)}</td><td class="num"><Show when={props.test?.mode === 'prompt'} fallback="–"><Matched prompt result={resultFor(props.test, props.s.setting)} /></Show></td><td class="how">What you spent, as a weekly average.</td>
           </tr>
           <For each={props.s.alternatives}>
             {(a) => (
@@ -218,7 +218,7 @@ export function AlternativesTable(props: { s: SettingReport; test: ThinkingTest 
                 <td class="num">{a.costUsdPerWeek === null ? '—' : usd(a.costUsdPerWeek, 0)}</td>
                 <td class="num">{a.savingUsdPerWeek === null ? '—' : <><b>{usd(a.savingUsdPerWeek, 0)}</b><span class="sub">{share(a.savingShare ?? 0)}</span></>}</td>
                 <td class="num">{a.medianTurnCostUsd === null ? '—' : usd(a.medianTurnCostUsd)}</td>
-                <td class="num"><Matched result={tested(a)} /></td>
+                <td class="num"><Matched prompt={props.test?.mode === 'prompt'} result={tested(a)} /></td>
                 <td class="how">{alternativeMethod(props.s, a)}</td>
               </tr>
             )}
@@ -237,7 +237,7 @@ export function ThinkingMethod() {
       <li>A lower effort is estimated from your own turns: thinking is scaled by how much less your turns of the same kind think at that effort. With too few such turns there is no estimate.</li>
       <li>A cheaper model reprices the same tokens at that model's list prices.</li>
       <li>Costs are API list prices. On a subscription, read them as how fast you use your limits.</li>
-      <li>Estimates don't say whether the answers would be as good; the test does. It replays one recorded request from each sampled turn at the cheaper setting, runs no tools, and a model judges whether the reply makes the same next move.</li>
+      <li>Tests compare fresh answers to the same standalone prompts. A model grades each answer independently. These scores cannot establish how a full thread or tool-assisted task would have ended.</li>
       <li>A test samples each kind of turn evenly; "weighted" rescales its match rate by how often each kind occurs in your work.</li>
       <li>Testing needs request capture (Settings → Data) and costs what the replays and judging cost, shown before it starts.</li>
     </ul>

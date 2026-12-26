@@ -1,5 +1,5 @@
-/** Activity → Thinking's quality test: replays sampled turns' captured requests at cheaper settings and grades whether the next move matches. */
-import type { ThinkingQuery, ThinkingSetting, TurnKind } from './thinking';
+/** Activity → Thinking compares standalone user prompts and grades each new reply. */
+import { settingKey, type ThinkingQuery, type ThinkingSetting, type TurnKind } from './thinking';
 
 /** Turns a test samples, as offered in its plan. */
 export const TEST_TURN_CHOICES = [10, 20, 40] as const;
@@ -24,13 +24,14 @@ export const captureAdvice = (skipped: TestPlan['skipped']): string[] =>
 export interface TestPlanRequest {
   query: ThinkingQuery;
   setting: ThinkingSetting;
-  /** Settings to replay at; each sampled turn is replayed at every one. */
+  /** Additional settings. The baseline also answers every prompt. */
   alternatives: ThinkingSetting[];
   turns: number;
 }
 
 /** What a test would do and cost; nothing runs until it is started. Expires like an eval replay preview. */
 export interface TestPlan {
+  mode: 'prompt';
   id: string;
   setting: ThinkingSetting;
   alternatives: ThinkingSetting[];
@@ -42,31 +43,41 @@ export interface TestPlan {
   clickhouseTurns: number;
   /** Why the other turns can't be replayed, most common first. `cause` is set when the recorded body is missing. */
   skipped: { reason: string; turns: number; cause?: CaptureGap }[];
-  /** Replays plus grading, at list prices with a cold prompt cache. */
+  /** Standalone prompts plus grading at list prices. */
   estimatedCostUsd: number;
   expiresAt: string;
 }
 
 export type TestState = 'running' | 'complete' | 'failed' | 'canceled';
-export type TurnOutcome = 'match' | 'differ' | 'error';
+// Older tests stored next-move agreement.
+export type TurnOutcome = 'match' | 'differ' | 'pass' | 'fail' | 'error';
+
+export interface PromptReplies {
+  prompt: string;
+  replies: Record<string, { text: string; reason: string }>;
+}
 
 export interface TurnGrade {
+  promptIndex?: number;
+  costUsd?: number | null;
   /** The sampled turn's first request time and trace, for finding it in Traces. */
   turnAt: string;
   traceId: string | null;
   kind: TurnKind;
   alternative: ThinkingSetting;
   outcome: TurnOutcome;
-  /** The grader's one-sentence reason, or the error. */
+  /** Generic failure description. New grader explanations stay with the in-memory reply. */
   reason: string;
 }
 
 export interface KindResult { kind: TurnKind; matched: number; graded: number }
 
 export interface AlternativeResult {
+  /** Generation only. Missing usage makes the total unknown. */
+  costUsd?: number | null;
   setting: ThinkingSetting;
   matched: number;
-  /** Turns graded match or differ; errors are not graded. */
+  /** Replies graded pass or fail, or match or differ on older tests. */
   graded: number;
   errors: number;
   byKind: KindResult[];
@@ -75,12 +86,14 @@ export interface AlternativeResult {
 }
 
 export interface ThinkingTest {
+  mode?: 'prompt';
+  gradingCostUsd?: number | null;
   id: string;
   setting: ThinkingSetting;
   state: TestState;
   startedAt: string;
   finishedAt: string | null;
-  /** Replays finished and planned, across every alternative. */
+  /** Replies finished and planned across all settings. */
   done: number;
   total: number;
   /** Spent so far on replays and grading. */
@@ -88,4 +101,15 @@ export interface ThinkingTest {
   results: AlternativeResult[];
   grades: TurnGrade[];
   error: string | null;
+}
+
+/** Compare on the same prompts, including when trace IDs repeat across sources. */
+export function baselineComparison(test: ThinkingTest, setting: ThinkingSetting) {
+  const baseline = new Set(test.grades
+    .filter(g => g.outcome === 'pass' && g.promptIndex !== undefined && settingKey(g.alternative) === settingKey(test.setting))
+    .map(g => g.promptIndex));
+  const paired = test.grades.filter(g => (g.outcome === 'pass' || g.outcome === 'fail')
+    && settingKey(g.alternative) === settingKey(setting) && baseline.has(g.promptIndex));
+  const misses = paired.filter(g => g.outcome === 'fail').map(g => g.promptIndex!).sort((a, b) => a - b);
+  return { graded: paired.length, passed: paired.length - misses.length, misses };
 }

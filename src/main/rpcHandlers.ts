@@ -178,6 +178,7 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
     thinkingTests,
     thinkingTestStart: (id) => thinkingTestRunner.start(id),
     thinkingTestStatus: async (id) => { const saved = Object.values(await thinkingTests()).find((t) => t.id === id); if (!saved) throw new Error('Thinking test not available'); return saved; },
+    thinkingTestReplies: (id, index) => thinkingTestRunner.replies(id, index),
     thinkingTestCancel: (id) => thinkingTestRunner.cancel(id),
     evalReplayPrepare: prepareEvalReplay,
     evalReplayStart: (id) => evalReplay.start(id),

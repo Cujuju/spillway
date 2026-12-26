@@ -66,7 +66,7 @@ const prepare = (history: ActivityHistory) => history.thinkingTestPrepare(req, n
 it.each([2, 3, 4, 5])('recovers exported v%i bodies after local eviction without importing them', async version => {
   const { fake, device } = await fixture(version);
   const local = device();
-  const body = request(randomBytes(CAPTURE_CHUNK_BYTES * 2).toString('base64'));
+  const body = JSON.stringify({ system: randomBytes(CAPTURE_CHUNK_BYTES * 2).toString('base64'), ...JSON.parse(request('evicted')) });
   local.capture('evicted', 'shared-trace', body);
   await local.send();
   local.log.archivePolicy({ ...DEFAULT_ARCHIVE_POLICY, captureBodies: true, retentionDays: 1 });
@@ -75,8 +75,8 @@ it.each([2, 3, 4, 5])('recovers exported v%i bodies after local eviction without
   fake.requests.length = 0;
   const { plan, samples } = await prepare(history);
   expect(plan).toMatchObject({ eligibleTurns: 1, replayableTurns: 1, clickhouseTurns: 1, skipped: [] });
-  expect(samples[0]?.body).toEqual(JSON.parse(body));
-  expect(samples[0]?.response).toBe(reply);
+  expect(samples[0]?.prompt).toBe('evicted');
+  expect(JSON.stringify(samples)).not.toContain('system');
   expect(local.log.archiveDetail('shared-trace')?.state).toBe('expired');
   expect(local.log.clickhouseStatus().queued).toBe(0);
   expect(fake.requests.every(r => r.sql.startsWith('SELECT'))).toBe(true);
@@ -96,12 +96,12 @@ it('matches the report across devices and keeps colliding trace IDs and local bo
   expect(plan).toMatchObject({ eligibleTurns: 2, replayableTurns: 2, clickhouseTurns: 1 });
   expect(plan.eligibleTurns).toBe(history.log.thinking(query, [])?.settings[0]?.turns);
   expect(samples).toHaveLength(2);
-  for (const sample of samples) expect(sample.body).toEqual(JSON.parse(request(sample.event.requestId)));
+  expect(samples.map(s => s.prompt).sort()).toEqual(['local', 'other']);
   expect(fake.requests.filter(r => r.sql.includes(' AS piece,'))).toHaveLength(1);
   expect(local.log.db.prepare('SELECT count(*) FROM requests').pluck().get()).toBe(1);
   fake.behavior.status = 503;
   const fallback = await prepare(history);
-  expect(fallback.samples.map(s => s.event.requestId)).toEqual(['local']);
+  expect(fallback.samples.map(s => s.prompt)).toEqual(['local']);
   expect(fallback.plan.skipped).toEqual([{ reason: 'ClickHouse captures unavailable', turns: 1 }]);
 });
 
@@ -138,7 +138,8 @@ it('fetches only sampled bodies and applies the same replay checks to shared req
   const { plan, samples } = await prepare(history);
   expect(plan).toMatchObject({ eligibleTurns: count, replayableTurns: count, clickhouseTurns: req.turns });
   expect(samples).toHaveLength(req.turns);
-  expect(fake.requests.filter(r => r.sql.startsWith('SELECT response FROM'))).toHaveLength(req.turns);
+  expect(fake.requests.filter(r => r.sql.includes(' AS piece,'))).toHaveLength(req.turns);
+  expect(fake.requests.some(r => r.sql.startsWith('SELECT response'))).toBe(false);
   for (const piece of fake.pieces.values()) piece.bytes = String(piece.bytes).replace('"messages"', '"rejected"');
   expect((await prepare(history)).samples).toHaveLength(0);
 });

@@ -20,12 +20,11 @@ const INCOMPLETE = 'incomplete ClickHouse capture';
 
 type Ref = [id: string, offset: number, length: number];
 type Fact = {
-  trace_id: string; capture_state: string; thread_id: string; fact_seq: string; schema_version: number; kind: string; refs: Ref[]; record_json: string;
+  trace_id: string; capture_state: string; thread_id: string; schema_version: number; kind: string; refs: Ref[]; record_json: string;
 };
-type Metadata = Omit<TestExchange, 'request' | 'response'>;
+type Metadata = Omit<TestExchange, 'request'>;
 type Terminal = Metadata & WireDetail & { captureId: string; epoch: string };
-type Direction = 'request' | 'response';
-type Chunk = { direction: Direction; offset: number; rawBytes: number; sequence: number; base64: boolean; thread: string; refs: Ref[] };
+type Chunk = { offset: number; rawBytes: number; sequence: number; base64: boolean; thread: string; refs: Ref[] };
 const validSize = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= CAPTURE_BODY_LIMIT;
 function check(ok: unknown): asserts ok { if (!ok) throw new Error(INCOMPLETE); }
 function decodeBase64(text: string) {
@@ -52,7 +51,7 @@ function bytesFor(refs: Ref[], pieces: Map<string, Buffer>) {
 
 /** Newest included revision per journal sequence, bound to the terminal's capture and epoch. */
 function wireChunks(facts: Fact[], end: Terminal): Chunk[] {
-  check(end.captureId && end.epoch && validSize(end.requestBytes) && validSize(end.responseBytes));
+  check(end.captureId && end.epoch && validSize(end.requestBytes));
   const seen = new Set<number>(), chunks: Chunk[] = [];
   for (const fact of facts) {
     if (fact.kind !== 'capture-chunk') continue;
@@ -64,39 +63,37 @@ function wireChunks(facts: Fact[], end: Terminal): Chunk[] {
       (cdc && record.representation === CLICKHOUSE_CDC_WIRE) ||
       (fact.schema_version === CLICKHOUSE_RAW_WIRE_VERSION && record.representation === CLICKHOUSE_RAW_WIRE));
     const { direction, offset } = cdc ? record : record.chunk;
+    if (direction === 'response') continue;
     const { sequence, rawBytes } = record;
-    check(Number.isSafeInteger(sequence) && sequence > 0 && validSize(rawBytes) && (direction === 'request' || direction === 'response'));
+    check(Number.isSafeInteger(sequence) && sequence > 0 && validSize(rawBytes) && direction === 'request');
     check(fact.refs.every(([, start]) => start === 0) && (cdc || fact.refs.length === Number(rawBytes > 0)));
     check(referenceSize(fact.refs) === (base64 ? Math.ceil(rawBytes / 3) * 4 : rawBytes));
     seen.add(sequence);
-    chunks.push({ sequence, rawBytes, direction, offset, base64, thread: cdc ? CDC_PIECE_THREAD : fact.thread_id, refs: fact.refs });
+    chunks.push({ sequence, rawBytes, offset, base64, thread: cdc ? CDC_PIECE_THREAD : fact.thread_id, refs: fact.refs });
   }
-  const sizes = { request: 0, response: 0 };
+  let size = 0;
   for (const chunk of chunks.sort((a, b) => a.sequence - b.sequence)) {
-    check(chunk.offset === sizes[chunk.direction]);
-    sizes[chunk.direction] += chunk.rawBytes;
+    check(chunk.offset === size);
+    size += chunk.rawBytes;
   }
-  check(sizes.request > 0 && sizes.response > 0 && sizes.request === end.requestBytes && sizes.response === end.responseBytes);
+  check(size > 0 && size === end.requestBytes);
   return chunks;
 }
 
 function wireExchange(end: Terminal, chunks: Chunk[], pieces: Map<string, Buffer>): TestExchange {
-  function read(direction: Direction) {
-    const stream = Buffer.concat(chunks.filter(c => c.direction === direction).map(c => {
-      const stored = bytesFor(c.refs, pieces);
-      const bytes = c.base64 ? decodeBase64(stored.toString()) : stored;
-      check(bytes.length === c.rawBytes);
-      return bytes;
-    }));
-    check(createHash('sha256').update(stream).digest('hex') === end[`${direction}Sha256`]);
-    const result = decodedPreview(stream, end[`${direction}Encoding`]);
-    check(result.decoded && !result.limited);
-    return result.text;
-  }
-  return { ...end, request: read('request'), response: read('response'), requestDecoded: true, responseDecoded: true };
+  const stream = Buffer.concat(chunks.map(c => {
+    const stored = bytesFor(c.refs, pieces);
+    const bytes = c.base64 ? decodeBase64(stored.toString()) : stored;
+    check(bytes.length === c.rawBytes);
+    return bytes;
+  }));
+  check(createHash('sha256').update(stream).digest('hex') === end.requestSha256);
+  const result = decodedPreview(stream, end.requestEncoding);
+  check(result.decoded && !result.limited);
+  return { ...end, request: result.text, requestDecoded: true };
 }
 
-/** Per-plan manifest only. Pieces and legacy responses are fetched when the sampler picks a request. */
+/** Fetch only request pieces, and only for sampled candidates. */
 export class ClickHouseTestCaptures implements SharedCaptures {
   private pending = new Map<string, Map<string, TestCapture[]>>();
   private originByKey;
@@ -147,7 +144,7 @@ export class ClickHouseTestCaptures implements SharedCaptures {
     const table = clickhouseTable(this.source.config);
     let rows: Fact[];
     try {
-      rows = await this.query<Fact>(`SELECT trace_id, thread_id, toString(seq) AS fact_seq, schema_version, kind, capture_state, record_json,
+      rows = await this.query<Fact>(`SELECT trace_id, thread_id, schema_version, kind, capture_state, record_json,
   arrayMap(p -> (toString(p.1), p.2, p.3), request_pieces) AS refs
 FROM ${table} FINAL
 WHERE source_id={origin:String} AND trace_id IN {traces:Array(String)}
@@ -210,11 +207,7 @@ FROM ${table} FINAL WHERE source_id={origin:String} AND thread_id=base64Decode({
       }
       if (chunks.length) return wireExchange(meta, chunks, pieces);
       const request = new TextDecoder('utf-8', { fatal: true }).decode(bytesFor(refs, pieces));
-      const [row] = await this.query<{ response: string }>(`SELECT response FROM ${clickhouseTable(this.source.config)} FINAL
-WHERE source_id={origin:String} AND trace_id={trace:String} AND seq={fact:UInt64} AND content_policy='included'`,
-        { origin, trace: terminal.trace_id, fact: terminal.fact_seq });
-      check(row && typeof row.response === 'string' && validSize(Buffer.byteLength(row.response)));
-      return { ...meta, request, response: row.response };
+      return { ...meta, request };
     } catch {
       throw new Error(this.unavailable ? UNAVAILABLE : INCOMPLETE);
     }

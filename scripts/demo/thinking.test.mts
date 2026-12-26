@@ -27,7 +27,7 @@ it('runs a captured demo turn through replay, judge and persistence without real
     for (const e of events) { log.append(e); log.archiveObserve(e); }
     log.archivePolicy({ captureBodies: true, retentionDays: 7, maxBytes: 1024 * 1024 }); for (const record of captures.records) log.archiveIngest({ ...captures, records: [record] });
     const first = events[0]!, setting = { provider: first.provider, model: first.effectiveModel ?? first.model, effort: first.reasoningEffort! };
-    const prepared = await log.thinkingTestPrepare({ query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }], turns: 10 });
+    const prepared = await log.thinkingTestPrepare({ query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }, { ...setting, model: 'claude-haiku-5-5' }], turns: 10 });
     expect(prepared.samples.length).toBeGreaterThan(0);
     // The runner saves once, when the test ends: wait on that, not a poll.
     let saved!: () => void;
@@ -37,6 +37,10 @@ it('runs a captured demo turn through replay, judge and persistence without real
     await ended;
     const finished = runner.status(prepared.plan.id);
     expect(finished.state).toBe('complete'); expect(finished.results[0]!.errors).toBe(0); expect(finished.done).toBe(finished.total);
+    expect(finished.results).toHaveLength(3);
+    expect(finished.results[2]!.costUsd).toBeLessThan(finished.results[0]!.costUsd!);
+    expect(finished.results.every(r => r.graded === prepared.samples.length && r.costUsd! > 0)).toBe(true);
+    expect(Object.keys(runner.replies(finished.id, 0)!.replies)).toHaveLength(3);
     expect(finished.costUsd).toBeGreaterThan(0); expect(Object.values(log.thinkingTests())).toHaveLength(1);
   } finally { log.close(); await server.close(); rmSync(dir, { recursive: true, force: true }); }
 });

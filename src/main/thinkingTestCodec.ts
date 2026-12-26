@@ -1,12 +1,6 @@
-import { isDeepStrictEqual } from 'node:util';
 import { billingTier, type TokenCounts } from '@shared/modelPrices';
-import type { ThinkingSetting } from '@shared/thinking';
 import { object } from './evalCaseCodec';
 
-// Mirrors internal/thinking/convert.go; manual Claude budgets use the fork's level conversion.
-const CLAUDE_BUDGETS: Record<string, number> = { none: 0, minimal: 512, low: 1024, medium: 8192, high: 24576, xhigh: 32768, max: 128000 };
-// Anthropic requires streaming above this output allowance.
-const CLAUDE_NONSTREAM_TOKENS = 21333;
 export const TEST_ROUTES = ['/v1/messages', '/v1/chat/completions', '/v1/responses', '/backend-api/codex/responses'];
 export interface NextMove { text: string; tools: { name: string; input: unknown }[] }
 export function responseTokens(data: Record<string, any>, claude: boolean): TokenCounts {
@@ -21,26 +15,6 @@ export function responseTokens(data: Record<string, any>, claude: boolean): Toke
     cacheWriteLongTokens: claude ? null : details.cache_write_tokens_details?.ttl_12h_tokens ?? null,
     tier: tier === 'priority' ? 'fast' : tier === 'default' ? 'standard' : billingTier(tier),
   };
-}
-export function rewriteTestBody(raw: Record<string, unknown>, route: string, setting: ThinkingSetting): Record<string, unknown> {
-  const body = structuredClone(raw); body.model = setting.model; body.stream = false;
-  if (route === '/v1/messages') {
-    if (object(body.output_config) && 'effort' in body.output_config || !object(body.thinking) || body.thinking.type === 'adaptive') {
-      body.output_config = { ...(object(body.output_config) ? body.output_config : {}), effort: setting.effort };
-      body.thinking = setting.effort === 'none' ? { type: 'disabled' } : { ...(object(body.thinking) ? body.thinking : {}), type: 'adaptive' };
-      delete (body.thinking as Record<string, unknown>).budget_tokens;
-      if (setting.effort === 'none') delete (body.output_config as Record<string, unknown>).effort;
-    } else {
-      const budget = CLAUDE_BUDGETS[setting.effort];
-      if (budget === undefined) throw new Error('Unsupported Claude thinking effort');
-      body.thinking = budget ? { type: 'enabled', budget_tokens: budget } : { type: 'disabled' };
-    }
-    body.stream = typeof body.max_tokens === 'number' && body.max_tokens > CLAUDE_NONSTREAM_TOKENS;
-  } else {
-    if (route === '/v1/chat/completions' || 'reasoning_effort' in body) body.reasoning_effort = setting.effort;
-    else body.reasoning = { ...(object(body.reasoning) ? body.reasoning : {}), effort: setting.effort };
-  }
-  return body;
 }
 export function assembleResponse(raw: string): Record<string, any> {
   if (raw.trimStart().startsWith('{')) {
@@ -94,12 +68,12 @@ export function nextMove(data: Record<string, any>): NextMove {
     if (c.message?.function_call) result.tools.push({ name: c.message.function_call.name, input: JSON.parse(c.message.function_call.arguments) });
   }
   if (result.tools.some((t) => typeof t.name !== 'string' || !t.name || t.input === undefined)) throw new Error('Malformed tool call');
-  if (!result.text && !result.tools.length) throw new Error('Response has no next move');
+  if (!result.text && !result.tools.length) throw new Error('Response has no text');
   return result;
 }
-export const exactTools = (a: NextMove, b: NextMove) => a.tools.length > 0 && b.tools.length > 0 && isDeepStrictEqual(a.tools, b.tools);
-export function parseJudge(text: string): { outcome: 'match' | 'differ'; reason: string } {
-  const v: unknown = JSON.parse(text);
-  if (!object(v) || !['match', 'differ'].includes(v.verdict as string) || typeof v.reason !== 'string' || !v.reason.trim() || Object.keys(v).sort().join() !== 'reason,verdict') throw new Error('Malformed judge output');
-  return { outcome: v.verdict as 'match' | 'differ', reason: v.reason };
+export function parseJudge(text: string): { outcome: 'pass' | 'fail'; reason: string } {
+  let v: unknown;
+  try { v = JSON.parse(text); } catch { throw new Error('Malformed judge output'); }
+  if (!object(v) || (v.verdict !== 'pass' && v.verdict !== 'fail') || typeof v.reason !== 'string' || !v.reason.trim() || Object.keys(v).sort().join() !== 'reason,verdict') throw new Error('Malformed judge output');
+  return { outcome: v.verdict, reason: v.reason };
 }

@@ -192,13 +192,13 @@ function selectActivity(sql: string, params: URLSearchParams, facts: DemoClickHo
 
 function selectCaptures(sql: string, params: URLSearchParams, rows: Map<string, DemoClickHouseRow>, pieces: Map<string, DemoClickHousePiece>) {
   const origin = params.get('param_origin');
-  if (sql.startsWith('SELECT trace_id, thread_id, toString(seq) AS fact_seq')) {
+  if (sql.startsWith('SELECT trace_id, thread_id, schema_version')) {
     const ids = new Set<string>(JSON.parse(params.get('param_traces')!.replaceAll("'", '"')));
     return asLines([...rows.values()].filter(row => row.source_id === origin && ids.has(row.trace_id ?? '') &&
       (row.kind === 'capture-end' || (['capture', 'snapshot', 'capture-chunk'].includes(row.kind) && row.content_policy === 'included')))
       .sort((a, b) => b.seq - a.seq)
-      .map(({ trace_id, thread_id, seq, schema_version, kind, capture_state, record_json, request_pieces }) => ({
-        trace_id, thread_id, fact_seq: String(seq), schema_version, kind, capture_state, record_json,
+      .map(({ trace_id, thread_id, schema_version, kind, capture_state, record_json, request_pieces }) => ({
+        trace_id, thread_id, schema_version, kind, capture_state, record_json,
         refs: request_pieces?.map(p => [String(p.piece_seq), p.offset, p.length]) ?? [],
       })));
   }
@@ -208,10 +208,6 @@ function selectCaptures(sql: string, params: URLSearchParams, rows: Map<string, 
       const row = pieces.get(`${origin}:${piece}`);
       return row?.thread_id === thread ? [{ piece, data: Buffer.from(row.bytes).toString('base64') }] : [];
     }));
-  }
-  if (sql.startsWith('SELECT response FROM ')) {
-    const row = rows.get(`${origin}:${params.get('param_fact')}`);
-    return asLines(row?.trace_id === params.get('param_trace') && row.content_policy === 'included' ? [{ response: row.response }] : []);
   }
   return undefined;
 }

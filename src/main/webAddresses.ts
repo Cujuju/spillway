@@ -1,4 +1,4 @@
-import type { Socket } from 'node:net';
+import { BlockList, isIPv4, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { TAILSCALE_IPV4, TAILSCALE_IPV6, type WebAddress, type WebLanEndpoint } from '@shared/webAccess';
 import { servedTailscaleOrigin } from './mobileTailscale';
@@ -37,6 +37,16 @@ export function reachesPrivately(socket: Pick<Socket, 'localAddress' | 'remoteAd
   if (!local || !remote) return false;
   return (isLoopback(local) && isLoopback(remote)) || (TAILSCALE_IPV4.test(remote) && addressKind(local, interfaces) === 'tailnet');
 }
+
+const PRIVATE_IPV4 = new BlockList();
+for (const [range, bits] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16], ['127.0.0.0', 8], ['100.64.0.0', 10]] as const) {
+  PRIVATE_IPV4.addSubnet(range, bits);
+}
+/** Whether a connection came from a private IPv4 address, so not from the internet. */
+export const fromPrivateNetwork = ({ remoteAddress }: Pick<Socket, 'remoteAddress'>): boolean => {
+  const remote = remoteAddress?.replace(IPV4_MAPPED, '') ?? '';
+  return isIPv4(remote) && PRIVATE_IPV4.check(remote);
+};
 
 /** `lan`: the encrypted local network listener, on every interface, while it is open. */
 export interface WebEndpoint { host: string; port: number; lan?: WebLanEndpoint }

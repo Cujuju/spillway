@@ -13,7 +13,8 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "paths": { "@shared/*": ["./src/shared/*"], "@/*": ["./src/renderer/src/*"] }
   },
-  "include": ["src/renderer/**/*", "mobile/src/**/*", "src/shared/**/*", "src/preload/api.d.ts"]
+  "include": ["src/renderer/**/*", "mobile/src/**/*", "site/**/*.ts", "src/shared/**/*", "src/preload/api.d.ts"]
 }

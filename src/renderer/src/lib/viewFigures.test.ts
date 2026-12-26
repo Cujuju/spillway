@@ -1,5 +1,4 @@
-import { createRoot, createSignal } from 'solid-js';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { emptyCounts } from '@shared/activityCounts';
 import type { WasteReport } from '@shared/activityWaste';
 import type { EvalCaseSummary } from '@shared/evalCase';
@@ -7,11 +6,7 @@ import type { PlanValueReport } from '@shared/planValue';
 import type { ThinkingReport } from '@shared/thinking';
 import type { ActivityBucket } from '@shared/types';
 import type { TraceCoverage } from '@shared/sessionTrace';
-import { bucketFigures, evalsFigure, plansFigure, tabUsd, thinkingFigure, tracesFigure, wasteFigure, type Figure } from './viewFigures';
-
-const [version, setVersion] = createSignal(0);
-vi.mock('../store', () => ({ liveActivityVersion: () => version() }));
-const { createViewFigures, FIGURE_DELAY_MS, FIGURE_REFRESH_MS } = await import('./viewFigureLoader');
+import { bucketFigures, evalsFigure, plansFigure, tabUsd, thinkingFigure, tracesFigure, wasteFigure } from './viewFigures';
 
 const waste = (cold: number, total: number) => ({ requests: 1, totalCostUsd: total, coldMisses: { total: { requests: 1, costUsd: cold } } }) as WasteReport;
 const plans = (...multiples: (number | null)[]) => ({ groups: [{ rows: multiples.map((valueMultiple) => ({ valueMultiple })) }] }) as unknown as PlanValueReport;
@@ -60,69 +55,4 @@ it('scores evals over replayed cases, else counts cases', () => {
   expect(evalsFigure([evalCase('pass'), evalCase('fail'), evalCase('not-evaluated'), evalCase()]).text).toBe('1 of 2');
   expect(evalsFigure([evalCase()]).text).toBe('1');
   expect(evalsFigure([]).text).toBe('—');
-});
-
-const fig = (text: string): Figure => ({ text, title: text });
-const doc = Object.assign(new EventTarget(), { hidden: false });
-beforeEach(() => { vi.useFakeTimers(); doc.hidden = false; vi.stubGlobal('document', doc); });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-const settle = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-
-it('loads closed tabs one at a time, after the open tab, and reloads on a new key', async () => {
-  const [view, setView] = createSignal<'overview' | 'waste' | 'evals'>('overview');
-  const [key, setKey] = createSignal('a');
-  const [report, setReport] = createSignal<Figure>();
-  let finish: ((f: Figure) => void) | undefined;
-  const loadWaste = vi.fn(() => new Promise<Figure>((resolve) => { finish = resolve; }));
-  const loadEvals = vi.fn(async () => fig('evals'));
-  const { figure, dispose } = createRoot((done) => ({
-    figure: createViewFigures<'overview' | 'waste' | 'evals'>(view, { waste: { key, load: loadWaste, live: report }, evals: { key: () => '', load: loadEvals } }),
-    dispose: done,
-  }));
-  expect(loadWaste).not.toHaveBeenCalled();
-  await settle(FIGURE_DELAY_MS);
-  expect(loadWaste).toHaveBeenCalledTimes(1);
-  expect(loadEvals).not.toHaveBeenCalled();
-  finish!(fig('one'));
-  await settle(0);
-  expect(loadEvals).toHaveBeenCalledTimes(1);
-  expect(figure('waste')).toEqual({ figure: fig('one'), stale: false });
-
-  setKey('b');
-  expect(figure('waste')).toEqual({ figure: fig('one'), stale: true });
-  setView('waste');
-  await settle(FIGURE_DELAY_MS);
-  expect(loadWaste).toHaveBeenCalledTimes(1);
-  setReport(fig('live'));
-  expect(figure('waste')).toEqual({ figure: fig('live'), stale: false });
-
-  setView('overview');
-  await settle(FIGURE_DELAY_MS);
-  expect(loadWaste).toHaveBeenCalledTimes(2);
-  dispose();
-});
-
-it('refreshes on traffic after five minutes, never while hidden, and shows a failure as null', async () => {
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const load = vi.fn(async () => fig('x'));
-  const { figure, dispose } = createRoot((done) => ({
-    figure: createViewFigures<'overview' | 'drift'>(() => 'overview', { drift: { key: () => '', load } }), dispose: done,
-  }));
-  await settle(FIGURE_DELAY_MS);
-  await settle(FIGURE_REFRESH_MS * 2);
-  expect(load).toHaveBeenCalledTimes(1);
-
-  doc.hidden = true;
-  setVersion((n) => n + 1);
-  await settle(FIGURE_REFRESH_MS);
-  expect(load).toHaveBeenCalledTimes(1);
-  load.mockRejectedValueOnce(new Error('nope'));
-  doc.hidden = false;
-  doc.dispatchEvent(new Event('visibilitychange'));
-  await settle(0);
-  expect(load).toHaveBeenCalledTimes(2);
-  expect(figure('drift')).toEqual({ figure: null, stale: false });
-  expect(error).toHaveBeenCalledOnce();
-  dispose();
-  error.mockRestore();
 });

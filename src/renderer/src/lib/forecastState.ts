@@ -1,5 +1,5 @@
 import type { Credential, LimitWindow } from '@shared/types';
-import type { AccountShare } from './poolCapacity';
+import { boundingWindows, type AccountShare } from './poolCapacity';
 import type { StuckBlocker } from './forecast';
 
 const FULL = 100;
@@ -24,7 +24,7 @@ export interface Account {
   cooldownUntil: number | null;
   /** Fraction of the pool's capacity this account holds. */
   share: number;
-  /** The projected window first, then the account-wide windows that also cap it. */
+  /** The projected window first, then the account-wide windows that also cap it (for Antigravity, only its own group's). */
   windows: Win[];
 }
 
@@ -45,7 +45,7 @@ export function accountsFor(credentials: Credential[], key: string, shares: Map<
     const s = shares.get(c.id);
     const w = c.windows.find((x) => x.key === key);
     if (!s || !w || w.usedPercent === null) return [];
-    const others = c.windows.filter((x) => x.key !== key && !x.scoped).map((x) => toWin(x, s.cost[x.key] ?? 0));
+    const others = boundingWindows(c, key).filter((x) => x.key !== key && !x.scoped).map((x) => toWin(x, s.cost[x.key] ?? 0));
     return [{
       id: c.id,
       priority: c.priority,

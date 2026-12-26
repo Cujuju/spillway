@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QUIT_DEADLINE_MS } from './activityShutdown';
 import {
   createShutdownController,
   DEV_SHUTDOWN_GRACE_MS,
@@ -171,6 +172,24 @@ describe('pruneStaleSplashDirs', () => {
 });
 
 describe('dev-launcher proxy handoff', () => {
+  it.each([20_000, QUIT_DEADLINE_MS])('waits for an instance that takes %i ms to quit', async (quitMs) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'spillway-dev-ctrl-'));
+    const controlFile = path.join(dir, 'dev-control.json');
+    writeFileSync(controlFile, JSON.stringify({ url: 'http://127.0.0.1:1', pid: 4242, token: 'secret-token' }));
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    try {
+      const quitAt = Date.now() + quitMs;
+      const result = requestDevHandoffExit(controlFile, { checkAlive: () => Date.now() < quitAt });
+      await vi.advanceTimersByTimeAsync(quitMs + 1_000);
+      expect(await result).toBe('exited');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('requests authenticated /handoff-quit and waits for the previous dev Electron PID to exit', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'spillway-dev-ctrl-'));
     let alive = true;

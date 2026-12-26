@@ -3,6 +3,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { connect } from 'node:tls';
@@ -15,9 +16,8 @@ const HEADLESS_ENTRY = path.join(ROOT, 'out', 'headless', 'index.js');
 const STARTUP_TIMEOUT_MS = 20_000;
 const SCRATCH_RM_RETRIES = 10;
 const SCRATCH_RM_RETRY_DELAY_MS = 100;
-/** Linux is what headless ships for; elsewhere listening on every interface can raise a firewall prompt, so it takes the flag. */
-const LAN_FLAG = '--discoverable';
-const CHECK_LAN = process.platform === 'linux' || process.argv.includes(LAN_FLAG);
+/** The daemon's default. Outside Linux, listening on every interface can raise a firewall prompt, so checking it takes this flag. */
+const CHECK_LAN = process.platform === 'linux' || process.argv.includes('--discoverable');
 
 /** The local network listener speaks TLS 1.3 with the certificate the daemon announced, and asks for credentials. */
 function checkLan(port: number, pin: string): Promise<void> {
@@ -37,6 +37,23 @@ function checkLan(port: number, pin: string): Promise<void> {
       else reject(new Error(`Unauthenticated RPC over the local network returned ${reply.split('\r\n')[0]}, expected 401`));
     });
   });
+}
+
+/** A computer asking to link gets no code, only `--link-code` beside the daemon does. */
+async function checkLinkCode(port: number, linkCode: () => string): Promise<void> {
+  const reply = await new Promise<string>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: '/api/pair/start', method: 'POST', rejectUnauthorized: false, timeout: STARTUP_TIMEOUT_MS }, (res) => {
+      let body = '';
+      res.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+      res.once('end', () => resolve(body));
+    });
+    req.on('error', reject);
+    req.once('timeout', () => req.destroy(new Error('Asking for a linking code timed out')));
+    req.end(JSON.stringify({ name: 'smoke' }));
+  });
+  const code = /^Code for "smoke": (\d{4}) (\d{4})$/m.exec(linkCode());
+  if (!code) throw new Error('--link-code did not print a code');
+  if (!reply.includes('session') || reply.includes(`${code[1]}${code[2]}`)) throw new Error('Unexpected reply to a computer asking to link');
 }
 
 async function run(): Promise<void> {
@@ -61,7 +78,7 @@ async function run(): Promise<void> {
       `--user-data-dir=${profile}`,
       `--proxy-endpoint=${proxy.endpoint}`,
       '--port=0',
-      ...(CHECK_LAN ? [LAN_FLAG] : []),
+      ...(CHECK_LAN ? [] : ['--no-discoverable']),
     ], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
 
     const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
@@ -87,7 +104,10 @@ async function run(): Promise<void> {
         });
       });
 
-      if (lan) await checkLan(lan.port, lan.pin);
+      if (lan) {
+        await checkLan(lan.port, lan.pin);
+        await checkLinkCode(lan.port, () => execFileSync(process.execPath, [HEADLESS_ENTRY, `--user-data-dir=${profile}`, '--link-code'], { cwd: ROOT, encoding: 'utf8', timeout: STARTUP_TIMEOUT_MS }));
+      }
 
       const htmlRes = await fetch(`${origin}/`);
       if (htmlRes.status !== 200) throw new Error(`GET / returned ${htmlRes.status}`);

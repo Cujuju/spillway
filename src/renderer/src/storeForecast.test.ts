@@ -7,6 +7,7 @@ import { api, cred, mockActivityEvents, store } from './store.fixture';
 const { activityBuckets, activityBucketStatus, forecastBuckets, history, initStore, liveActivityVersion, now, setHistory, setNow, setPage, settings, snapshot, subscribeActivityBuckets } = store;
 const { poolRemaining } = await import('./components/poolModel');
 
+const MID_HOUR = new Date(2026, 10, 25, 14, 30);
 const bucketSnapshot = (start: number, watermark = start): ActivityBucketSnapshot => ({ held: [{ start } as ActivityBucket], forecast: [{ start } as ActivityBucket], watermark });
 const liveBucket = (requests: number): ActivityBucket => ({ ...emptyCounts(), start: new Date().setMinutes(0, 0, 0), wholeDay: false, provider: 'claude', authIndex: 'a', model: 'm', client: null, requests });
 
@@ -45,6 +46,7 @@ describe('forecast activity evidence', () => {
 
   it('merges live deltas for subscribers, defers resets with zero subscribers, and resyncs once on subscribe or reveal', async () => {
     vi.useFakeTimers();
+    vi.setSystemTime(MID_HOUR);
     const { live, delta, reset, show } = mockActivityEvents();
     const forecast = [liveBucket(1)];
     api.activityBucketSnapshot.mockResolvedValueOnce({ watermark: 1, held: [], forecast });
@@ -121,6 +123,7 @@ describe('forecast activity evidence', () => {
 
   it('recovers from pending-delta overflow and rejected snapshots without merging into stale baselines', async () => {
     vi.useFakeTimers();
+    vi.setSystemTime(MID_HOUR);
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { delta, reset } = mockActivityEvents();
     const stop = subscribeActivityBuckets();

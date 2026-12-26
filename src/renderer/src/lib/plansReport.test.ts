@@ -314,3 +314,30 @@ it('refreshes remote data at cache expiry and recovers failed reads on an unchan
     vi.useRealTimers();
   }
 });
+
+it('is pending while either read of a refresh is under way', async () => {
+  setupEnv();
+  const measured: PlanMeasurements = { summaries: [], source: 'off', remoteSpend: [], remotePending: false };
+  api.activityPlanMeasurements.mockResolvedValue(measured);
+  api.activityTotals.mockResolvedValue([]);
+  let dispose!: () => void;
+  let state!: ReturnType<typeof createPlansReport>;
+  createRoot((stop) => {
+    dispose = stop;
+    const [active] = createSignal(true);
+    state = createPlansReport(active);
+  });
+  try {
+    expect(state.pending()).toBe(true);
+    await flush();
+    expect(state.pending()).toBe(false);
+    let answer!: (m: PlanMeasurements) => void;
+    api.activityPlanMeasurements.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    onResetCb!();
+    await flush();
+    expect(state.pending()).toBe(true);
+    answer(measured);
+    await flush();
+    expect(state.pending()).toBe(false);
+  } finally { dispose(); }
+});

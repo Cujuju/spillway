@@ -164,7 +164,7 @@ it('skips equal costs independently for totals, requests, owners and matched par
   db.prepare("UPDATE usage_identities SET event = json_set(event, '$.costUsd', 99) WHERE key = ?").run(identityKey(e));
   expect(repriceWrites()).toBe(2);
   db.prepare("UPDATE requests SET event = json_set(event, '$.costUsd', null)").run();
-  expect(repriceWrites()).toBe(2);
+  expect(repriceWrites()).toBe(3); // The request, its change-log row and snapshot.
 });
 
 it('restores connection cache settings when a later day fails', () => {
@@ -220,8 +220,8 @@ it('reprices the bulk fixture (5% changed) with bounded indexed reads', () => {
   expect(identities).toContainEqual(expect.stringMatching(new RegExp(`^SEARCH .* USING INDEX ${IDENTITY_BY_ROW_INDEX} \\(row_id=\\?\\)`)));
   expect(identities).not.toContainEqual(expect.stringContaining('USE TEMP B-TREE'));
 
-  const writesPerStaleRequest = 3; // Request, owner and matched partner.
-  const bookkeepingWrites = 2; // Hourly total and snapshot.
+  const writesPerStaleRequest = 4; // Request, its change-log row, owner and matched partner.
+  const bookkeepingWrites = 3; // Hourly total, its change-log row and snapshot.
   expect(changes).toBe(staleRequests * writesPerStaleRequest + bookkeepingWrites);
   expect(totals()).toMatchObject([{ requests: requestCount, costUsd: expect.closeTo(costUsd * requestCount, 5),
     uncachedCostUsd: expect.closeTo(uncachedCostUsd * requestCount, 5) }]);

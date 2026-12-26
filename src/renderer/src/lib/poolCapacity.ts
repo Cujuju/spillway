@@ -29,7 +29,7 @@ export interface PoolEvidence {
 }
 
 /** Windows that can bound `key`: its Antigravity group's pair, else every window. */
-function boundingWindows(c: Credential, key: string): LimitWindow[] {
+export function boundingWindows(c: Credential, key: string): LimitWindow[] {
   const group = ANTIGRAVITY_GROUP.exec(key)?.[1];
   return group === undefined ? c.windows : c.windows.filter((w) => w.key === `${group}-5h` || w.key === `${group}-weekly`);
 }

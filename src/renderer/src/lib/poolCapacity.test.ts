@@ -75,6 +75,16 @@ describe('mobile Antigravity quota pools', () => {
     ]);
   });
 
+  it('keeps the Claude & GPT pool open on the desktop when Gemini is spent, and still blocks Gemini', () => {
+    const spent = { ...limit('ag_summary:gemini-weekly', WEEK_MS, 100, false), status: 'rejected' as const };
+    const credentials = [{ ...base, provider: 'antigravity', windows: [
+      limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 10, false), spent,
+      limit('ag_summary:3p-5h', FIVE_HOUR_MS, 20), limit('ag_summary:3p-weekly', WEEK_MS, 30),
+    ] }];
+    const remaining = (key: string) => remainingOf(accountsFor(credentials, key, poolShares([], credentials, key, NO_SESSION_VALUES)));
+    expect(['ag_summary:3p-5h', 'ag_summary:3p-weekly', 'ag_summary:gemini-5h', 'ag_summary:gemini-weekly'].map(remaining)).toEqual([80, 70, 0, 0]);
+  });
+
   it('sizes Claude & GPT accounts from their own window estimates, not Gemini ones', () => {
     const provider = 'antigravity';
     const key = 'ag_summary:3p-5h';

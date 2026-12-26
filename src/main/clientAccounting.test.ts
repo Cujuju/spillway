@@ -14,6 +14,9 @@ const { parseClientLine } = await import('./clientLogParser');
 afterAll(() => { activityLog.close(); rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => activityLog.clear());
 const totals = () => activityLog.totalsList().reduce((n, t) => n + t.requests, 0);
+// Fixtures and queries read the clock separately, so keep both on one local day.
+vi.useFakeTimers({ toFake: ['Date'] });
+vi.setSystemTime(new Date(2026, 10, 24, 12));
 const at = new Date().toISOString();
 const sampleUsage = (patch: Partial<ActivityEvent> = {}): ActivityEvent => ({
   at, requestId: 'p', source: 'proxy', upstreamId: null, selectionId: null, provider: 'claude', model: 'claude-opus-5-5',

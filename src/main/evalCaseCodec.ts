@@ -131,14 +131,15 @@ export function redactExport(c: EvalCase, includeBodies: boolean, secrets: strin
     if (!/^\s*[[{]/.test(text)) return null;
     try {
       const value: unknown = JSON.parse(text), before = JSON.stringify(value), after = JSON.stringify(walk(value, depth + 1, true));
-      return tokens(before === after ? text : after);
+      return before === after ? text : after;
     } catch { return null; }
   };
   const walk = (v: unknown, depth = 0, embedded = false): unknown => {
     if (depth > 64) throw new Error('Export nesting exceeds limit');
     if (typeof v === 'string') return scrub(v, depth);
+    if (embedded && typeof v === 'number' && secrets.includes(String(v))) return '[REDACTED]';
     if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1, embedded));
-    if (object(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, secretKey(k, x, embedded) ? '[REDACTED]' : walk(x, depth + 1, embedded)]));
+    if (object(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [tokens(k), secretKey(k, x, embedded) ? '[REDACTED]' : walk(x, depth + 1, embedded)]));
     return v;
   };
   const out = walk(c) as EvalCase;

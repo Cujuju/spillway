@@ -187,6 +187,26 @@ it('redacts whole credentials, not parts of them, in JSON, event streams and pla
   const plain = JSON.stringify({ text: 'nothing private', big: 1 }, null, 2);
   expect(redacted(plain)).toBe(plain);
 });
+it.each([
+  'if (line.startsWith("Authorization:")) {\n  return parse(line);\n}\n// "rest" of file',
+  'The prompt says "enter password:" and waits for "user" input.',
+  "Error: missing 'password:' in config file at line 42, it's required",
+  'const label = "Cookie:";\nprocess(label, "x");',
+  String.raw`{"a":"say \"password:\", then \"go\"","n":1`,
+  String.raw`{"msg":"password=\\"} trailing "log" text`,
+])('leaves text that only names a credential alone: %s', (text) => {
+  const c = evalFixture();
+  c.capture.payload.data!.request = text;
+  c.capture.payload.data!.response = JSON.stringify({ result: text });
+  const data = redactExport(c, true).capture.payload.data!;
+  expect(data.request).toBe(text);
+  expect(JSON.parse(data.response)).toEqual({ result: text });
+});
+it('keeps JSON valid when a known secret is part of a number', () => {
+  const c = evalFixture();
+  c.capture.payload.data!.request = JSON.stringify({ at: 1700123456789, pin: 12345678, 'key 12345678': 'uses 12345678' });
+  expect(JSON.parse(redactExport(c, true, ['12345678']).capture.payload.data!.request)).toEqual({ at: 1700123456789, pin: '[REDACTED]', 'key [REDACTED]': 'uses [REDACTED]' });
+});
 it('redacts OAuth tokens, cookies and GitHub tokens in every form', () => {
   const fields = { refresh_token: 'rt_1', id_token: 'id_1', oauthToken: 'oa_1', cookie: 'sid=ck_1; b=ck_2', 'set-cookie': 'sid=ck_3' };
   const c = evalFixture();

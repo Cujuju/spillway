@@ -120,6 +120,10 @@ it.each([
   ['openai_api_key="two words" next', 'openai_[redacted] next'],
   ['cut {\\"password\\":\\"two words', 'cut {\\"[redacted]'],
   ['Cookie: a=1; session=s3cr3t\nnext', '[redacted]\nnext'],
+  ['Cookie: lang="en"; session=s3cr3t\nnext', '[redacted]\nnext'],
+  ['Set-Cookie: session="s3cr3t"; Path=/\nnext', '[redacted]\nnext'],
+  ['{"h":"Cookie: a=1","next":"ok', '{"h":"[redacted]","next":"ok'],
+  ['{"a":"{\\"password\\":\\"abc\\\\"} log "text"', '{"a":"{\\"[redacted]"} log "text"'],
   ['Authorization: Token my_secret_tok next', '[redacted] next'],
   ['clientSecret="s3cr3t" openaiApiKey=abc next', 'client[redacted] openai[redacted] next'],
   ['cut {\\"password\\":\\"ends in \\\\\\\\\\",\\"status\\":200', 'cut {\\"[redacted],\\"status\\":200'],
@@ -132,7 +136,7 @@ it('keeps nested JSON valid when its text only mentions a credential', () => {
 });
 it('scans long runs of backslashes, quotes and field names in linear time', () => {
   const s = new DiagnosticSanitizer(), start = performance.now();
-  for (const part of ['\\', '\\"', '"', 'password', 'password="', 'password=\\', ' ', 'cookie=a=']) s.text(`password: ${part.repeat(60_000)}`, 1_000_000);
+  for (const part of ['\\', '\\"', '"', 'password', 'password="', 'password=\\', ' ', 'cookie=a=', 'cookie=a=\\\\"', '=""']) s.text(`password: ${part.repeat(60_000)}`, 1_000_000);
   expect(performance.now() - start).toBeLessThan(2_000);
 });
 it('drops prefixed secret fields and structured secrets from nested JSON', () => {

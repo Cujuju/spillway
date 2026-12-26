@@ -55,6 +55,7 @@ vi.mock('electron', () => ({
     isDestroyed = () => false;
     isMaximized = () => false;
     isMinimized = () => false;
+    getNormalBounds = () => ({ x: 0, y: 0, width: 1200, height: 800 });
   },
   ipcMain: {
     on: (channel: string, listener: (event: unknown, ...args: unknown[]) => void) => {
@@ -69,7 +70,10 @@ vi.mock('electron', () => ({
 // `defaults` reports no clock toggle, so macOS falls through to the region locale whatever this host sets.
 vi.mock('node:child_process', () => ({ spawnSync: () => ({ status: 1, stdout: '' }) }));
 vi.mock('./paths', () => ({ appPaths: { get windowStateFile() { return electron.windowStateFile; } }, appIconPath: () => '', shellIconPath: () => '' }));
-vi.mock('./settingsStore', () => ({ getSettings: () => normalizeSettings({}) }));
+vi.mock('./settingsStore', async () => ({
+  getSettings: () => normalizeSettings({}),
+  writeFileAtomic: (await import('node:fs')).writeFileSync,
+}));
 
 const realPlatform = process.platform;
 Object.defineProperty(process, 'platform', { value: 'darwin' });
@@ -336,6 +340,29 @@ describe('main window renderer recovery', () => {
       expect(hidden.show).toHaveBeenCalledOnce();
       windowModule.showMainWindow();
       expect(hidden.maximize).toHaveBeenCalledOnce();
+    } finally {
+      electron.windowStateFile = '';
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the saved maximized state when a hidden window quits without being shown', async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const dir = mkdtempSync(path.join(tmpdir(), 'spillway-win-state-'));
+    const savedMaximized = () => (JSON.parse(readFileSync(electron.windowStateFile, 'utf8')) as { maximized: boolean }).maximized;
+    try {
+      electron.windowStateFile = path.join(dir, 'window-state.json');
+      writeFileSync(electron.windowStateFile, JSON.stringify({ width: 1200, height: 800, maximized: true }), 'utf8');
+      const hidden = windowModule.createMainWindow(false);
+      windowModule.markQuitting();
+      hidden.emit('close', { preventDefault: vi.fn() });
+      expect(savedMaximized()).toBe(true);
+      // Shown and un-maximized since: the live state wins again.
+      windowModule.showMainWindow();
+      hidden.emit('close', { preventDefault: vi.fn() });
+      expect(savedMaximized()).toBe(false);
     } finally {
       electron.windowStateFile = '';
       rmSync(dir, { recursive: true, force: true });

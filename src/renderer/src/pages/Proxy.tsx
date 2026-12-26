@@ -11,11 +11,18 @@ import { ManagedPolicySetup } from '../components/ManagedPolicySetup';
 import { ManagementLockouts } from '../components/ManagementLockouts';
 import { ShellEnvSetup } from '../components/ShellEnvSetup';
 import { T3CodeSetup } from '../components/T3CodeSetup';
-import { CopyButton, Dialog, Notice } from '../components/ui';
+import { CopyButton, Dialog, fixedIcon, Notice } from '../components/ui';
 import { proxyStatus } from '../store';
 import { PageHeader } from '../components/PageHeader';
 
 const ICON_PX = 14;
+const StartIcon = fixedIcon(Play, ICON_PX);
+const RestartIcon = fixedIcon(RotateCw, ICON_PX);
+const StopIcon = fixedIcon(Square, ICON_PX);
+const ShowKey = fixedIcon(Eye, ICON_PX);
+const HideKey = fixedIcon(EyeOff, ICON_PX);
+const RegenerateIcon = fixedIcon(RefreshCw, ICON_PX);
+const EditIcon = fixedIcon(FilePen, ICON_PX);
 /** Key characters left visible when masked; the rest become bullets so the masked key keeps its length. */
 const KEY_PREFIX_SHOWN = 4;
 
@@ -56,15 +63,15 @@ export function Proxy() {
             when={running() || state() === 'starting'}
             fallback={
               <button class="btn primary" disabled={busy() || state() === 'missing-binary'} onClick={() => void run(() => window.api.proxyStart())}>
-                <Play size={ICON_PX} /> Start
+                <StartIcon /> Start
               </button>
             }
           >
             <button class="btn" disabled={busy()} onClick={() => void run(() => window.api.proxyRestart())}>
-              <RotateCw size={ICON_PX} /> Restart
+              <RestartIcon /> Restart
             </button>
             <button class="btn danger" disabled={busy()} onClick={() => void run(() => window.api.proxyStop())}>
-              <Square size={ICON_PX} /> Stop
+              <StopIcon /> Stop
             </button>
           </Show>
         </div>
@@ -92,14 +99,14 @@ export function Proxy() {
             <span class="chip-label">Client key</span>
             <span class="chip-value selectable">{masked()}</span>
             <button class="chip-btn" title={revealed() ? 'Hide client key' : 'Show client key'} aria-label={revealed() ? 'Hide client key' : 'Show client key'} onClick={() => setRevealed(!revealed())}>
-              <Show when={revealed()} fallback={<Eye size={ICON_PX} />}>
-                <EyeOff size={ICON_PX} />
+              <Show when={revealed()} fallback={<ShowKey />}>
+                <HideKey />
               </Show>
             </button>
             <CopyButton chip value={key()} what="client key" />
             <Show when={!sharedFrom()}>
               <button class="chip-btn" title="Regenerate client key" aria-label="Regenerate client key" disabled={busy()} onClick={() => setConfirmingRegenerate(true)}>
-                <RefreshCw size={ICON_PX} />
+                <RegenerateIcon />
               </button>
             </Show>
           </span>
@@ -124,7 +131,7 @@ export function Proxy() {
             <h2 class="card-title">Custom proxy settings</h2>
             <div class="list-row-help">Keys in config.user.yaml are merged into the proxy config and applied when you save. App settings win where they overlap.</div>
           </div>
-          <button class="btn" onClick={() => void window.api.openPath('userConfig')}><FilePen size={ICON_PX} /> Edit config.user.yaml</button>
+          <button class="btn" onClick={() => void window.api.openPath('userConfig')}><EditIcon /> Edit config.user.yaml</button>
         </div>
       </section>
 

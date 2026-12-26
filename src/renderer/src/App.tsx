@@ -1,4 +1,4 @@
-import { createComputed, createEffect, on, onCleanup, Show } from 'solid-js';
+import { createComputed, createEffect, on, onCleanup, onMount, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { lazyRetry } from './lib/lazyRetry';
 import { persistedSignal } from './lib/persisted';
@@ -30,6 +30,12 @@ const isScrollMap = (v: unknown): v is ScrollMap =>
 
 export function App() {
   createEffect(() => applyTheme(settings().general.theme));
+  // The small log viewer shares the shell's dependencies. Load it at idle without mounting the log list.
+  onMount(() => {
+    if (typeof requestIdleCallback === 'undefined') return;
+    const idle = requestIdleCallback(Logs.preload);
+    onCleanup(() => cancelIdleCallback(idle));
+  });
   // Each page keeps its own scroll position across page switches and restarts.
   const [scrolls, setScrolls] = persistedSignal<ScrollMap>('pageScroll', {}, isScrollMap);
   let main!: HTMLElement;

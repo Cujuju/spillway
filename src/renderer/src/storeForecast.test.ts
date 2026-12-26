@@ -53,7 +53,7 @@ describe('forecast activity evidence', () => {
     try {
       await initStore();
       expect(api.activityBucketSnapshot).toHaveBeenLastCalledWith(31, false);
-      expect(onActivityBuckets).toHaveBeenLastCalledWith(expect.any(Function), 'notify');
+      expect(onActivityBuckets).not.toHaveBeenCalled();
       api.activityBucketSnapshot.mockClear();
       const version = liveActivityVersion();
       live();
@@ -98,6 +98,7 @@ describe('forecast activity evidence', () => {
       } finally { stopSecond(); }
       expect(onActivityBuckets).toHaveBeenLastCalledWith(expect.any(Function), 'notify');
       delta({ watermark: 5, buckets: [liveBucket(5)] });
+      expect(onActivityBuckets.mock.results.at(-1)?.value).toHaveBeenCalledOnce();
       expect(activityBuckets()).toEqual([liveBucket(4)]);
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(3);
 

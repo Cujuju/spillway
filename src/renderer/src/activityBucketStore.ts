@@ -103,6 +103,8 @@ export function createActivityBucketStore(
     const requestHour = localHourStart(Date.now());
     const request = ++activityRequest;
     activityLoading = true;
+    // Even an offscreen forced snapshot must detect writes while the read is in flight.
+    if (includeHeld && !stopBuckets) listenForBuckets();
     dirtiedDuringLoad = false;
     forecastDirtiedDuringLoad = false;
     pendingDeltas = [];
@@ -156,6 +158,11 @@ export function createActivityBucketStore(
 
   function markBucketsDirty(): void {
     activityDirty = dirtiedDuringLoad = true;
+    // One invalidation is enough until the next read or subscription.
+    if (!bucketSubscribers) {
+      stopBuckets?.();
+      stopBuckets = undefined;
+    }
   }
 
   function receiveBucketDelta(delta: ActivityBucketDelta): void {
@@ -183,9 +190,9 @@ export function createActivityBucketStore(
   function listenForBuckets(): void {
     if (!started) return;
     stopBuckets?.();
-    stopBuckets = bucketSubscribers > 0
-      ? api.onActivityBuckets(receiveBucketDelta)
-      : api.onActivityBuckets(markBucketsDirty, 'notify');
+    if (bucketSubscribers) stopBuckets = api.onActivityBuckets(receiveBucketDelta);
+    else if (!activityDirty || activityLoading) stopBuckets = api.onActivityBuckets(markBucketsDirty, 'notify');
+    else stopBuckets = undefined;
   }
 
   function subscribeActivityBuckets(): () => void {
@@ -236,9 +243,10 @@ export function createActivityBucketStore(
 
   function start(): void {
     started = true;
+    stopBuckets?.();
+    stopBuckets = undefined;
     reload();
     api.onActivityReset(reset);
-    listenForBuckets();
   }
 
   function reveal(): void {

@@ -29,7 +29,7 @@ function mockActivityEvents() {
   let delta = (_value: ActivityBucketDelta) => {};
   const onActivityBuckets = vi.fn((cb: (value: ActivityBucketDelta) => void, _delivery?: 'notify') => {
     delta = cb;
-    return () => { delta = () => {}; };
+    return vi.fn(() => { delta = () => {}; });
   });
   let reset = () => {};
   let price = (_state: PriceCatalogState) => {};

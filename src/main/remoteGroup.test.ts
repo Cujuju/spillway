@@ -191,10 +191,11 @@ describe('linking over the local network', () => {
     const [b, fake] = [await startSpillway('b'), await startSpillway('fake')];
     const identity = testCertificate();
     const old = await b.useLan(identity);
+    a.session.setNearby([found(old.pin, old.url)], null);
+    expect(a.session.state().nearby).toMatchObject([{ id: webLanId(old.pin) }]);
     await a.paste(old.link);
     const [saved] = a.remotes();
-    a.session.setNearby([found(old.pin, old.url)], null);
-    expect(a.session.state().nearby).toMatchObject([{ id: webLanId(old.pin), linkedAs: 'b' }]);
+    expect(a.session.state()).toMatchObject({ nearby: [], instances: [{ label: 'b', pinned: true }] });
 
     gone.add(old.url);
     a.session.start();
@@ -213,9 +214,10 @@ describe('linking over the local network', () => {
   it('recognises a computer linked over Tailscale among those found', async () => {
     const pin = 'ab'.repeat(32);
     const [a, b] = [await startSpillway('a'), await startSpillway('b', { pin })];
-    await a.paste(b.signInLink());
     a.session.setNearby([found(pin, 'https://127.0.0.1:1')], null);
-    await vi.waitFor(() => expect(a.session.state().nearby).toMatchObject([{ linkedAs: 'b' }]));
+    expect(a.session.state().nearby).toHaveLength(1);
+    await a.paste(b.signInLink());
+    await vi.waitFor(() => expect(a.session.state()).toMatchObject({ nearby: [], instances: [{ label: 'b', pinned: false }] }));
   });
 });
 

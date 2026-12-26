@@ -22,6 +22,12 @@ describe('normalizeSettings', () => {
     expect(both.notifications.delivery).toBe('both');
   });
 
+  it('keeps linking on or off from settings that split it into three switches', () => {
+    const saved = (enabled: boolean, lan: boolean) => normalizeSettings({ webAccess: { enabled, lan, discover: true } }).webAccess;
+    expect(saved(true, false)).toEqual({ enabled: true });
+    expect(saved(false, true)).toEqual({ enabled: false });
+  });
+
   it('defaults and validates the optional Rhythm ZIP format', () => {
     expect(normalizeSettings({}).activity.zipCode).toBe('');
     expect(normalizeSettings({ activity: { zipCode: ' 00601 ' } }).activity.zipCode).toBe('00601');

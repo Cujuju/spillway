@@ -20,7 +20,7 @@ export async function introduce(members: readonly GroupMember[], joining?: Group
     if (!guest.accept) return null;
     try {
       const invite = await host.invite();
-      if (!invite) return `Other computers can't control ${host.name}: turn that on in its Settings → Instances, then select Link all`;
+      if (!invite) return `Other computers can't control ${host.name}: turn on “Link this computer with others” in its Settings → Instances, then select Link all here, under Advanced`;
       await guest.accept(invite);
       return null;
     } catch (err) {

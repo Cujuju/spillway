@@ -25,10 +25,29 @@ it('trims omitted credentials and preserves explicit null credentials', async ()
   ]);
 });
 
+it('reports a resync only when the event stream reopens after a drop', () => {
+  let source!: { onopen(): void; onerror(): void };
+  vi.stubGlobal('EventSource', class { constructor() { source = this as never; } });
+  const api = createWebApi({ platform: 'linux', hourCycle: 'h23' });
+  const resynced = vi.fn();
+  api.onResync(resynced);
+  const reset = vi.fn();
+  api.onActivityReset(reset);
+
+  source.onopen();
+  expect(resynced).not.toHaveBeenCalled();
+  source.onerror();
+  source.onerror();
+  expect(resynced).not.toHaveBeenCalled();
+  source.onopen();
+  expect(resynced).toHaveBeenCalledOnce();
+  expect(reset).toHaveBeenCalledOnce();
+});
+
 describe('a server that forgot this browser', () => {
   function openPage(answers: { rpc?: number; status: () => Response | Promise<Response> }) {
     vi.useFakeTimers();
-    const sources: { readyState: number; onerror(): void; onmessage(event: { data: string }): void }[] = [];
+    const sources: { readyState: number; onopen(): void; onerror(): void; onmessage(event: { data: string }): void }[] = [];
     vi.stubGlobal('EventSource', class { static CLOSED = 2; readyState = 0; constructor() { sources.push(this as never); } });
     const reload = vi.fn();
     vi.stubGlobal('location', { reload });
@@ -62,6 +81,8 @@ describe('a server that forgot this browser', () => {
     const { api, source, sources, reload, checks } = openPage({ status: () => answer() });
     const status = vi.fn();
     api.onProxyStatus(status);
+    const resynced = vi.fn();
+    api.onResync(resynced);
     source.readyState = 2;
     source.onerror();
     await vi.advanceTimersByTimeAsync(0);
@@ -71,6 +92,8 @@ describe('a server that forgot this browser', () => {
     answer = () => Response.json({ authenticated: true });
     await vi.advanceTimersByTimeAsync(60_000);
     expect([checks(), reload.mock.calls.length, sources.length]).toEqual([3, 0, 2]);
+    sources[1]!.onopen();
+    expect(resynced).toHaveBeenCalledOnce();
     sources[1]!.onmessage({ data: JSON.stringify({ channel: 'proxy:status-changed', payload: 'running' }) });
     expect(status).toHaveBeenCalledWith('running');
     answer = signedOut;

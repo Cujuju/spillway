@@ -138,6 +138,16 @@ function enqueueProxyLog(line: LogLine): void {
   else queueMicrotask(flush);
 }
 
+const logKey = ({ at, stream, text }: LogLine) => JSON.stringify([at, stream, text]);
+
+/** Main's stored lines, then those that arrived after the last one it had stored. */
+function mergeStartupLogs(stored: LogLine[]): void {
+  flushPendingLogs();
+  const held = new Set(stored.map(logKey));
+  const lastArrived = logs().findLastIndex((line) => held.has(logKey(line)));
+  setLogs([...stored, ...logs().slice(lastArrived + 1)].slice(-MAX_LOG_LINES));
+}
+
 /** History refetch after a snapshot is cheap (local file) and keeps the chart current. */
 const HISTORY_REFRESH_MS = 5 * 60_000;
 
@@ -149,26 +159,39 @@ async function saveSettings(next: AppSettings): Promise<void> {
 /** Why the last settings save failed; cleared by the next one that succeeds. The app shell shows it. */
 export const [settingsError, setSettingsError] = createSignal<string | null>(null);
 
-/** Applies `fn` to a copy of the current settings and saves it. Never rejects: a failure lands in `settingsError`. */
-export async function updateSettings(fn: (draft: AppSettings) => void): Promise<void> {
-  try {
-    const draft = structuredClone(unwrap(settings()));
-    fn(draft);
-    await saveSettings(draft);
-    setSettingsError(null);
-  } catch (e) {
-    setSettingsError(e instanceof Error ? e.message : String(e));
-  }
+/** Set from a dropped connection until the settings held here are the server's again. */
+let settingsStale = false;
+let settingsReread: Promise<void> | undefined;
+
+function receiveSettings(next: AppSettings): void {
+  settingsStale = false;
+  setSettingsSignal(next);
+}
+
+let pendingSave = Promise.resolve();
+
+/** Applies `fn` to the settings and saves them all, after earlier edits so none is undone. Never rejects: a failure lands in `settingsError`. */
+export function updateSettings(fn: (draft: AppSettings) => void): Promise<void> {
+  pendingSave = pendingSave.then(async () => {
+    try {
+      // A save sends every setting, so a stale copy would undo changes made elsewhere.
+      if (settingsStale) await settingsReread;
+      if (settingsStale) receiveSettings(await api.getSettings());
+      const draft = structuredClone(unwrap(settings()));
+      fn(draft);
+      await saveSettings(draft);
+      setSettingsError(null);
+    } catch (e) {
+      setSettingsError(e instanceof Error ? e.message : String(e));
+    }
+  });
+  return pendingSave;
 }
 
 type TrayIconOptions = Omit<AppSettings['trayIcons'], 'items' | 'savedColors'>;
-let pendingTrayOptions = Promise.resolve();
 
-/** A field blur and the next option click can save before either gets an IPC response. */
-export function updateTrayIconOptions(edit: (options: TrayIconOptions) => void): Promise<void> {
-  pendingTrayOptions = pendingTrayOptions.then(() => updateSettings((draft) => edit(draft.trayIcons)));
-  return pendingTrayOptions;
-}
+export const updateTrayIconOptions = (edit: (options: TrayIconOptions) => void): Promise<void> =>
+  updateSettings((draft) => edit(draft.trayIcons));
 
 const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
 /** The applied theme, resolved from the setting and the OS preference. */
@@ -197,6 +220,11 @@ let receivedCatalogEvent = false;
 let receivedImportEvent = false;
 let receivedMigrationEvent = false;
 let receivedCompactionEvent = false;
+let receivedSnapshotEvent = false;
+let receivedUsageErrorEvent = false;
+let receivedStatusEvent = false;
+let receivedTaskbarEvent = false;
+let receivedSettingsEvent = false;
 let reloadActivity: (() => void) | undefined;
 
 function reportStartupError(err: unknown): void {
@@ -204,9 +232,59 @@ function reportStartupError(err: unknown): void {
   setStoreStartup({ status: 'error', message: err instanceof Error ? err.message : String(err) });
 }
 
+let resyncs = 0;
+let missedDuringStartup = false;
+
+/** Reads one value again. An event about it that arrives meanwhile is newer, and so is a later resync. */
+async function reread<T>(events: ((cb: () => void) => () => void)[], read: () => Promise<T>, apply: (value: T) => void): Promise<void> {
+  const run = resyncs;
+  let newer = false;
+  const stops = events.map((subscribe) => subscribe(() => { newer = true; }));
+  try {
+    const value = await read();
+    if (!newer && run === resyncs) apply(value);
+  } catch (err) {
+    console.error('[store] reread after a dropped connection failed:', err);
+  } finally {
+    for (const stop of stops) stop();
+  }
+}
+
+async function rereadLogs(): Promise<void> {
+  const arrived: LogLine[] = [];
+  const stop = api.onProxyLog((line) => arrived.push(line));
+  await reread([], api.proxyLogs, (lines) => {
+    const held = new Set(lines.map(logKey));
+    setLogs([...lines, ...arrived.filter((line) => !held.has(logKey(line)))].slice(-MAX_LOG_LINES));
+  });
+  stop();
+}
+
+/** Catches up on whatever changed while the event stream was down. */
+function resync(): void {
+  if (storeStartup().status !== 'ready') {
+    missedDuringStartup = true;
+    return;
+  }
+  resyncs++;
+  settingsStale = true;
+  settingsReread = reread([api.onSettings], api.getSettings, receiveSettings);
+  const usage = api.usageLatest();
+  void reread([api.onSnapshot], () => usage, (latest) => { setSnapshot(latest.snapshot); });
+  void reread([api.onSnapshot, api.onUsageError], () => usage, (latest) => { setUsageError(latest.error); });
+  void reread([api.onProxyStatus], api.proxyStatus, setProxyStatus);
+  void reread([api.onActivityImport], api.activityImportState, setActivityImport);
+  void reread([api.onArchiveMigration], api.archiveMigrationState, setArchiveMigration);
+  void reread([api.onActivityCompaction], api.activityCompactionState, setActivityCompaction);
+  void reread([api.onPriceCatalog], api.priceCatalog, applyPriceCatalog);
+  void reread([], api.usageHistory, setHistory);
+  void reread([], api.usageWindowSummaries, setWindowSummaries);
+  void reread([], api.usageObservedSpans, setObservedSpans);
+  void rereadLogs();
+}
+
 export async function initStore(): Promise<void> {
   setStoreStartup({ status: 'loading' });
-  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
   reloadActivity = undefined;
   try {
     // Main can send navigation events before the startup reads finish.
@@ -219,6 +297,18 @@ export async function initStore(): Promise<void> {
     api.onActivityImport((state) => { receivedImportEvent = true; setActivityImport(state); });
     api.onArchiveMigration((state) => { receivedMigrationEvent = true; setArchiveMigration(state); });
     api.onActivityCompaction((state) => { receivedCompactionEvent = true; setActivityCompaction(state); });
+    api.onResync(resync);
+    api.onSnapshot((next) => {
+      receivedSnapshotEvent = true;
+      setSnapshot(next);
+      setUsageError(null);
+    });
+    api.onUsageError((error) => { receivedUsageErrorEvent = true; setUsageError(error); });
+    api.onProxyStatus((status) => { receivedStatusEvent = true; setProxyStatus(status); });
+    stopProxyLog?.();
+    stopProxyLog = api.onProxyLog(enqueueProxyLog);
+    api.onTaskbarDark((dark) => { receivedTaskbarEvent = true; setTaskbarDark(dark); });
+    api.onSettings((s) => { receivedSettingsEvent = true; receiveSettings(s); });
     await runStartup();
   } catch (err) {
     reportStartupError(err);
@@ -232,6 +322,10 @@ export async function retryStartup(): Promise<void> {
 }
 
 async function runStartup(): Promise<void> {
+  missedDuringStartup = false;
+  // Each attempt reads again, so only events from here on are newer.
+  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
+  receivedSnapshotEvent = receivedUsageErrorEvent = receivedStatusEvent = receivedTaskbarEvent = receivedSettingsEvent = false;
   const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
     api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
   ]);
@@ -242,15 +336,15 @@ async function runStartup(): Promise<void> {
   if (!receivedImportEvent) setActivityImport(initialImport);
   if (!receivedMigrationEvent) setArchiveMigration(initialMigration);
   if (!receivedCompactionEvent) setActivityCompaction(initialCompaction);
-  setTaskbarDark(dark);
-  setSettingsSignal(s);
-  setSnapshot(latest.snapshot);
-  setUsageError(latest.error);
-  setProxyStatus(status);
+  if (!receivedTaskbarEvent) setTaskbarDark(dark);
+  if (!receivedSettingsEvent) setSettingsSignal(s);
+  if (!receivedSnapshotEvent) setSnapshot(latest.snapshot);
+  if (!receivedSnapshotEvent && !receivedUsageErrorEvent) setUsageError(latest.error);
+  if (!receivedStatusEvent) setProxyStatus(status);
   setHistory(hist);
   setWindowSummaries(summaries);
   setObservedSpans(spans);
-  setLogs(logLines);
+  mergeStartupLogs(logLines);
   reloadActivity = bucketStore.reload;
   bucketStore.start();
   if (typeof document !== 'undefined' && visibilityDocument !== document) {
@@ -259,16 +353,6 @@ async function runStartup(): Promise<void> {
     visibilityDocument = document;
   }
 
-  api.onSnapshot((next) => {
-    setSnapshot(next);
-    setUsageError(null);
-  });
-  api.onUsageError(setUsageError);
-  api.onProxyStatus(setProxyStatus);
-  stopProxyLog?.();
-  stopProxyLog = api.onProxyLog(enqueueProxyLog);
-  api.onTaskbarDark(setTaskbarDark);
-  api.onSettings((s) => { setSettingsSignal(s); });
   api.onActivity(() => { setLiveActivityVersion((version) => version + 1); });
 
   tickEachMinute();
@@ -279,6 +363,7 @@ async function runStartup(): Promise<void> {
   }, HISTORY_REFRESH_MS);
   prefersDark.addEventListener('change', () => applyTheme(settings().general.theme));
   setStoreStartup({ status: 'ready' });
+  if (missedDuringStartup) resync();
 }
 
 /** Re-aims at the next minute from the wall clock each time, so ticks never drift off it. */

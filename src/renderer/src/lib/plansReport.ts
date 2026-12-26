@@ -8,6 +8,8 @@ import { createActivityReload } from './activityReload';
 export interface PlansReportState {
   report: Accessor<PlanValueReport | null | undefined>;
   remotePending: Accessor<boolean>;
+  /** Either read is under way, refreshes included. */
+  pending: Accessor<boolean>;
   retry: () => void;
 }
 
@@ -44,6 +46,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
   const [measurements, setMeasurements] = createSignal<PlanMeasurements | null | undefined>(undefined);
   const [totals, setTotals] = createSignal<ActivityDayTotal[] | null | undefined>(undefined);
   const [remotePending, setRemotePending] = createSignal(false);
+  const [measuring, setMeasuring] = createSignal(false), [totalling, setTotalling] = createSignal(false);
 
   let disposed = false;
   let measurementsInFlight = false;
@@ -71,6 +74,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     }
     const gen = ++measurementsGen;
     measurementsInFlight = true;
+    setMeasuring(true);
     measurementsDirty = false;
     try {
       const cold = untrack(measurements) == null;
@@ -113,7 +117,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
         measurementsInFlight = false;
         if (!disposed && measurementsDirty && untrack(active) && !isHidden()) {
           void loadMeasurements(false);
-        }
+        } else setMeasuring(false);
       }
     }
   }
@@ -130,6 +134,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     }
     const gen = ++totalsGen;
     totalsInFlight = true;
+    setTotalling(true);
     totalsDirty = false;
     try {
       const result = await window.api.activityTotals();
@@ -144,7 +149,7 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
         totalsInFlight = false;
         if (!disposed && totalsDirty && untrack(active) && !isHidden()) {
           void loadTotals();
-        }
+        } else setTotalling(false);
       }
     }
   }
@@ -209,5 +214,5 @@ export function createPlansReport(active: Accessor<boolean>): PlansReportState {
     if (untrack(totals) == null) void loadTotals(true);
   };
 
-  return { report, remotePending, retry };
+  return { report, remotePending, pending: () => measuring() || totalling(), retry };
 }

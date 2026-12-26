@@ -116,6 +116,10 @@ export const INVOKE = {
   selectRemoteInstance: 'remote:select',
   linkInstance: 'remote:link',
   introduceInstances: 'remote:introduce',
+  askNearby: 'remote:ask-nearby',
+  linkNearby: 'remote:link-nearby',
+  cancelNearby: 'remote:cancel-nearby',
+  dismissPairing: 'remote:dismiss-pairing',
   searchNearby: 'remote:search-nearby',
   webFirewall: 'web:firewall',
   allowWebFirewall: 'web:allow-firewall',
@@ -157,4 +161,5 @@ export const EVENTS = {
   onUpdateStatus: 'update:status-changed',
   onTaskbarDark: 'tray:taskbar-dark-changed',
   onRemoteInstances: 'remote:changed',
+  onResync: 'remote:resync',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;

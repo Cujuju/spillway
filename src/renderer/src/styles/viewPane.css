@@ -1,0 +1,33 @@
+/* A page's kept views (ViewPane). The open one takes the page's spare height, as a view placed directly in .page-inner.fill would. */
+.page-inner:has(> .view-pane) {
+  position: relative;
+}
+.view-pane {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.view-pane.fixed {
+  flex-basis: 0;
+  min-height: 0;
+}
+.view-pane > * {
+  flex-shrink: 0;
+  /* Page-level blocks start on whole pixels (componentSurfaces.css). */
+  height: calc-size(auto, round(up, size, 1px));
+}
+/* A notice above the views keeps its gap to a view that starts with a card. */
+.notice:not(.save-error, .app-notice) ~ .view-pane > .card:first-child {
+  margin-top: var(--page-gap);
+}
+/* Out of flow at the page's width, so a closed view keeps the layout it is shown with. Clipped, so it never lengthens the page. */
+.view-pane:not(.shown) {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  overflow: clip;
+  visibility: hidden;
+}
+.view-pane.parked {
+  content-visibility: hidden;
+}

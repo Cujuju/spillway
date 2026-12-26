@@ -1,13 +1,12 @@
 import type { Db } from './activityDb';
 import { DAY_KEY } from './activityDb';
-import { scopeClause } from './activityStore';
-import { normalizeScope } from '@shared/activityScope';
+import { RetainedRequests } from './retainedRequests';
+import { inScope, normalizeScope } from '@shared/activityScope';
 import { aggregatesTiming, emptyDecodeCounts, localDay } from '@shared/activityCounts';
 import { decodeSample } from '@shared/decodeSpeed';
 import { diffRequestSettings, type RequestSettings } from '@shared/requestSettings';
 import type { DriftQuery, DriftReport, DriftDay, DriftSeries } from '@shared/drift';
 import type { CanaryResult } from '@shared/canary';
-import type { ActivityEvent } from '@shared/types';
 import { oldestRetainedDay } from './requestPrune';
 /** A week captures the version in use before the requested range. */
 export const DRIFT_CHANGE_LOOKBACK_DAYS = 7;
@@ -40,14 +39,12 @@ const sqliteTextOrder = (a: string | null, b: string | null): number =>
 function validate(q: { from: string; to: string }) {
   if ([q.from, q.to].some((day) => typeof day !== 'string' || !DAY_KEY.test(day) || !Number.isFinite(Date.parse(`${day}T12:00:00`)) || localDay(Date.parse(`${day}T12:00:00`)) !== day) || q.from > q.to) throw new Error('Invalid day range');
 }
-export function queryDrift(db: Db, q: DriftQuery): DriftReport {
+export function queryDrift(db: Db, q: DriftQuery, requests = new RetainedRequests()): DriftReport {
   validate(q);
   const days: string[] = [];
   const cursor = new Date(`${q.from}T12:00:00`);
   while (localDay(cursor.getTime()) <= q.to) { days.push(localDay(cursor.getTime())); cursor.setDate(cursor.getDate() + 1); }
-  const clause = scopeClause(normalizeScope(q.scope));
-  const scopeSql = clause ? `AND ${clause.sql}` : '';
-  const params = clause?.params ?? [];
+  const scope = normalizeScope(q.scope);
   const cutoff = new Date(`${q.from}T12:00:00`);
   cutoff.setDate(cutoff.getDate() - DRIFT_CHANGE_LOOKBACK_DAYS);
   const dayIndices = new Map(days.map((day, index) => [day, index]));
@@ -66,10 +63,8 @@ export function queryDrift(db: Db, q: DriftQuery): DriftReport {
     }
     stats[field] = next;
   };
-  const rows = db.prepare(`SELECT id, day, event FROM requests WHERE day BETWEEN ? AND ? ${scopeSql}`)
-    .iterate(localDay(cutoff.getTime()), q.to, ...params) as Iterable<{ id: number; day: string; event: string }>;
-  for (const { id, day, event } of rows) {
-    const e = JSON.parse(event) as ActivityEvent;
+  for (const { id, day, e } of requests.read(db, localDay(cutoff.getTime()), q.to)) {
+    if (!inScope(scope, e)) continue;
     const index = dayIndices.get(day);
     if (index === undefined && e.clientVersion == null && e.settingsHash == null) continue;
     const dimensions = { provider: e.provider, model: e.effectiveModel ?? e.model, effort: e.reasoningEffort ?? null };

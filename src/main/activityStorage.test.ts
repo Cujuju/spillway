@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3-multiple-ciphers';
 import type { ActivityEvent } from '@shared/types';
 import { openActivityDb } from './activityDb';
@@ -9,6 +9,13 @@ import { ActivityLog } from './activityStore';
 import { EVERY_REQUEST } from '@shared/activityScope';
 import { emptyCounts } from '@shared/activityCounts';
 import { totalKey } from './activityTotals';
+
+// Fixtures and queries read the clock separately, so keep both on one local day.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 10, 24, 12));
+});
+afterEach(() => vi.useRealTimers());
 
 const event = (at: Date, requestId: string, source: ActivityEvent['source']): ActivityEvent => ({
   at: at.toISOString(), requestId, source, upstreamId: requestId, sessionId: 'session',

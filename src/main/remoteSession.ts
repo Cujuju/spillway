@@ -10,14 +10,14 @@ export { REMOTE_PROBE_INTERVAL_MS } from './remoteHub';
 /** Methods this app answers itself while a remote instance is shown: the instance list, clipboard, browser and tray. */
 const LOCAL_METHODS: ReadonlySet<Method> = new Set<Method>([
   'remoteInstances', 'saveRemoteInstance', 'removeRemoteInstance', 'testRemoteInstance', 'selectRemoteInstance',
-  'linkInstance', 'introduceInstances', 'acceptInvite', 'searchNearby', 'webFirewall', 'allowWebFirewall',
+  'linkInstance', 'introduceInstances', 'askNearby', 'linkNearby', 'cancelNearby', 'dismissPairing', 'acceptInvite', 'searchNearby', 'webFirewall', 'allowWebFirewall',
   'openExternal', 'copyText', 'taskbarDark', 'setLimitTrays', 'setAppTooltip',
 ]);
 /** The tray shows this app's own limits; while a remote is shown they keep their last local values. */
 const TRAY_METHODS: ReadonlySet<Method> = new Set<Method>(['setLimitTrays', 'setAppTooltip']);
 /** This window's and OS's own events. Every other channel comes from the shown instance only. */
 const LOCAL_EVENTS: ReadonlySet<string> = new Set<string>([
-  EVENTS.onMaximized, EVENTS.onOpenSettings, EVENTS.onOpenProxy, EVENTS.onTaskbarDark, EVENTS.onRemoteInstances,
+  EVENTS.onMaximized, EVENTS.onOpenSettings, EVENTS.onOpenProxy, EVENTS.onTaskbarDark, EVENTS.onRemoteInstances, EVENTS.onResync,
 ]);
 const INSTANCE_EVENTS: ReadonlySet<string> = new Set<string>(Object.values(EVENTS).filter((channel) => !LOCAL_EVENTS.has(channel)));
 
@@ -40,6 +40,8 @@ export function createRemoteView(hub: RemoteHub, options: RemoteViewOptions) {
   let { watching } = options;
   let events: RemoteEvents | null = null;
   let switches = 0;
+  /** Stream connections since the shown page loaded; events between two of them were missed. */
+  let connects = 0;
   // Unique across views, so a tab left over from an ended browser session never matches the next one's.
   const viewId = randomUUID();
   const generation = () => `${viewId}:${switches}`;
@@ -51,16 +53,25 @@ export function createRemoteView(hub: RemoteHub, options: RemoteViewOptions) {
     events?.close();
     events = null;
     const target = activeId === null ? undefined : hub.find(activeId);
+    // The next page to open reads everything.
+    if (!watching) connects = 0;
     if (!watching || !target) return;
     let current = true;
     const stream = followRemoteEvents(hub.fetch, () => hub.find(target.id) ?? target,
       (channel, payload) => { if (current && INSTANCE_EVENTS.has(channel)) options.emit(channel, payload); },
-      (connection, error) => { if (current) hub.streamState(target.id, connection, error); });
+      (connection, error) => {
+        if (!current) return;
+        if (connection === 'connecting') connects++;
+        // Open Activity reports follow resets, not the store's catching up.
+        if (connection === 'online' && connects > 1) for (const channel of [EVENTS.onResync, EVENTS.onActivityReset]) options.emit(channel, undefined);
+        hub.streamState(target.id, connection, error);
+      });
     events = { close: () => { current = false; stream.close(); } };
   }
 
   function show(id: string | null): void {
     switches++;
+    connects = 0;
     activeId = id;
     openEvents();
     publish();

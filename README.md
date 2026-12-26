@@ -139,6 +139,7 @@ GitHub Actions checks `main` every 3 hours and publishes signed nightly updates 
 - [Build and run](docs/setup.md): build from source, dev builds, the fake-data demo, macOS.
 - [Connect clients](docs/clients.md): file-level details of Apply and Undo.
 - [Updates and releases](docs/releasing.md): update signing, nightly and stable releases.
+- [Website](docs/website.md): how to run it and add a feature.
 - [Data](docs/data.md): files, folders and the management key.
 
 Provider logos: [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT). Screenshots show fake data (`pnpm demo --screenshots`).

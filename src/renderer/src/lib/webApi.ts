@@ -93,21 +93,27 @@ async function rpcCall(method: string, args: unknown[], page: string | undefined
 export function createWebApi(status: { platform: string; hourCycle: HourCycle; view?: WebPageView }): DesktopApi {
   const { view } = status;
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  const dispatch = (channel: string, payload: unknown) => { for (const cb of listeners.get(channel) ?? []) cb(payload); };
   const eventsUrl = view ? `/api/events?${PAGE_PARAMETER}=${encodeURIComponent(view.page)}` : '/api/events';
+  let dropped = false;
   function connect(): void {
     const events = new EventSource(eventsUrl, { withCredentials: true });
     // It retries a dropped connection itself, but closes for good on an error reply, such as a proxy's while the server restarts.
     events.onerror = () => {
+      dropped = true;
       if (events.readyState === EventSource.CLOSED) void checkSession().then(() => { setTimeout(connect, SESSION_CHECK_MS); });
+    };
+    events.onopen = () => {
+      // Open Activity reports follow resets, not the store's catching up.
+      if (dropped) for (const channel of [EVENTS.onResync, EVENTS.onActivityReset]) dispatch(channel, undefined);
+      dropped = false;
     };
     events.onmessage = (event) => {
       try {
         const parsed = JSON.parse(event.data as string) as { channel?: unknown; payload?: unknown };
         if (typeof parsed.channel !== 'string') return;
         if (parsed.channel === PAGE_RELOAD) return location.reload();
-        const set = listeners.get(parsed.channel);
-        if (!set) return;
-        for (const cb of set) cb(parsed.payload);
+        dispatch(parsed.channel, parsed.payload);
       } catch (err) {
         console.error('[webApi] invalid SSE payload:', err);
       }

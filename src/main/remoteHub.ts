@@ -4,12 +4,13 @@ import {
   normalizeRemoteLabel, parseRemoteAddress,
   type RemoteConnection, type RemoteInstanceDraft, type RemoteInstancesState, type RemoteLinkResult, type RemoteSaveResult, type RemoteTestResult,
 } from '@shared/remoteInstances';
-import { parseWebLoginUrl, WEB_PIN, webLanId, type WebInstance, type WebInvite } from '@shared/webAccess';
+import { pairingDigits, parseWebLoginUrl, WEB_PIN, webLanId, type PairingRequest, type WebInstance, type WebInvite } from '@shared/webAccess';
 import { introduce, type GroupMember } from './remoteGroup';
 import { encryptedOnly, probeRemote, remoteRpc, type RemoteTarget } from './remoteClient';
 import { CHANGED_ERROR, createRemoteLinks, REMOVED_ERROR, sameTarget, type AcceptOptions, type RemoteLinksOptions } from './remoteLinks';
 import type { StoredRemoteInstance } from './settingsStore';
 import type { FoundSpillway } from './webLan';
+import { askForCode, cancelCode, redeemCode, type PairingTarget } from './webPairing';
 
 export type Method = keyof typeof INVOKE;
 
@@ -19,7 +20,17 @@ export const REMOTE_PROBE_INTERVAL_MS = 30_000;
 const canClaim = (target: StoredRemoteInstance, connection: RemoteConnection) =>
   connection === 'online' || (connection === 'unauthorized' && !!target.pending) || (connection === 'offline' && !!target.pendingUrl);
 
-export type RemoteHubOptions = Pick<RemoteLinksOptions, 'store' | 'fetch' | 'machineName' | 'instanceId'>;
+export type RemoteHubOptions = Pick<RemoteLinksOptions, 'store' | 'fetch' | 'machineName' | 'instanceId'> & {
+  /** Reads the certificate pin at a found Spillway's address (pinnedFetch.ts). */
+  readPin(url: string, id: string, signal?: AbortSignal): Promise<string>;
+};
+
+/** One window's or browser session's request to link a found Spillway with a code. */
+export interface NearbyRequest {
+  ask(id: string): Promise<void>;
+  link(code: string): Promise<RemoteLinkResult>;
+  cancel(): Promise<void>;
+}
 
 /** One window or browser session showing an instance, as the hub drives it (remoteSession.ts). */
 export interface RemoteViewer {
@@ -51,6 +62,7 @@ export function createRemoteHub(given: RemoteHubOptions) {
   const status = new Map<string, { connection: RemoteConnection; error: string | null }>();
   let nearby: FoundSpillway[] = [];
   let nearbyError: string | null = null;
+  let pairing: PairingRequest | null = null;
   /** Local network pins that instances linked at another address, such as Tailscale's, report for themselves. */
   const reportedPins = new Map<string, string>();
   const following = new Set<string>();
@@ -73,11 +85,15 @@ export function createRemoteHub(given: RemoteHubOptions) {
   });
   const { find, claim } = links;
 
-  const linkedAs = (found: FoundSpillway) => options.store.list().find(({ id, pin = reportedPins.get(id) }) => pin && webLanId(pin) === found.id)?.label ?? null;
+  const linkedEntry = (found: FoundSpillway) => options.store.list().find(({ id, pin = reportedPins.get(id) }) => pin && webLanId(pin) === found.id);
   const state = (): Omit<RemoteInstancesState, 'activeId'> => ({
     instances: options.store.list().map(({ id, label, url, linked }) => ({ id, label, url, linked: linked === true, ...(status.get(id) ?? { connection: 'unknown', error: null }) })),
-    nearby: nearby.map((found) => ({ id: found.id, name: found.name, address: `${found.hosts[0]}:${found.port}`, linkedAs: linkedAs(found) })),
+    nearby: nearby.map((found) => {
+      const entry = linkedEntry(found);
+      return { id: found.id, name: found.name, address: `${found.hosts[0]}:${found.port}`, linkedAs: entry?.label ?? null, trustedUrl: entry && !entry.pin ? entry.url : null };
+    }),
     nearbyError,
+    pairing,
   });
   const publish = () => { for (const viewer of viewers) viewer.changed(); };
   const setStatus = (id: string, connection: RemoteConnection, error: string | null) => {
@@ -198,6 +214,61 @@ export function createRemoteHub(given: RemoteHubOptions) {
     finally { publish(); }
   }
 
+  /** Links the Spillway an invite came from, then links it and the others here to each other. */
+  async function linkInvite(invite: WebInvite, self: GroupMember, signal?: AbortSignal): Promise<RemoteLinkResult> {
+    const { id, label } = await accept(invite, { signal });
+    return { label, problems: await introduceEntries(id, self, signal) };
+  }
+
+  /** The first of a found Spillway's addresses that answers with the certificate discovery named. */
+  async function reach(found: FoundSpillway, signal?: AbortSignal): Promise<PairingTarget> {
+    let failure: unknown;
+    for (const url of found.hosts.map((host) => `https://${host}:${found.port}`)) {
+      try { return { url, pin: await options.readPin(url, found.id, signal) }; }
+      catch (error) { signal?.throwIfAborted(); failure = error; }
+    }
+    throw new Error(`Couldn't reach ${found.name}: ${failure instanceof Error ? failure.message : String(failure)}`);
+  }
+
+  function nearbyRequest(self: GroupMember, signal?: AbortSignal): NearbyRequest {
+    let asked: { target: PairingTarget; session: string } | null = null;
+    let turn = new AbortController();
+    const cancel = async () => {
+      turn.abort(new Error('Cancelled'));
+      turn = new AbortController();
+      const previous = asked;
+      asked = null;
+      // The other computer drops the code by itself soon, so this may fail.
+      if (previous) await cancelCode(options.fetch, previous.target, previous.session).catch(() => undefined);
+    };
+    return {
+      cancel,
+      async ask(id) {
+        await cancel();
+        const mine = turn.signal;
+        const found = nearby.find((n) => n.id === id);
+        if (!found) throw new Error('That computer is no longer found on the network. Search again');
+        const target = await reach(found, signal);
+        const next = { target, session: await askForCode(options.fetch, target, options.machineName(), signal) };
+        if (!mine.aborted) { asked = next; return; }
+        // Closed or asked again meanwhile.
+        await cancelCode(options.fetch, target, next.session).catch(() => undefined);
+        throw new Error('Cancelled');
+      },
+      async link(code) {
+        const digits = pairingDigits(code);
+        if (!digits) throw new Error('Enter all 8 digits');
+        if (!asked) throw new Error('Ask for a new code');
+        const current = asked;
+        const ended = signal ? AbortSignal.any([signal, turn.signal]) : turn.signal;
+        const invite = await redeemCode(options.fetch, current.target, current.session, digits, ended);
+        ended.throwIfAborted();
+        if (asked === current) asked = null;
+        return linkInvite(invite, self, ended);
+      },
+    };
+  }
+
   return {
     /** For anything else a viewer asks of an instance; it refuses unencrypted addresses. */
     fetch: options.fetch,
@@ -219,6 +290,12 @@ export function createRemoteHub(given: RemoteHubOptions) {
       const current = find(id);
       if (current && canClaim(current, connection)) void claim(current);
       if (current && connection === 'offline') void follow(current);
+    },
+    nearbyRequest,
+    /** A code for every viewer to show; null takes it away. */
+    setPairing(next: PairingRequest | null): void {
+      pairing = next;
+      publish();
     },
     /** What discovery sees now, and why it doesn't fully work. */
     setNearby(found: FoundSpillway[], error: string | null): void {
@@ -270,9 +347,6 @@ export function createRemoteHub(given: RemoteHubOptions) {
     accept,
     introduce: introduceEntries,
     /** Links the Spillway a pasted sign-in link came from, then links it and the others here to each other. */
-    async linkPasted(link: string, self: GroupMember, signal?: AbortSignal): Promise<RemoteLinkResult> {
-      const { id, label } = await accept(inviteFromLink(link), { signal });
-      return { label, problems: await introduceEntries(id, self, signal) };
-    },
+    linkPasted: async (link: string, self: GroupMember, signal?: AbortSignal): Promise<RemoteLinkResult> => linkInvite(inviteFromLink(link), self, signal),
   };
 }

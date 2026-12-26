@@ -1,6 +1,7 @@
 import { createSignal, onCleanup } from 'solid-js';
 import { settingKey, type SettingReport, type ThinkingSetting, type TurnKind } from '@shared/thinking';
 import type { AlternativeResult, ThinkingTest } from '@shared/thinkingTest';
+import { useViewShown } from '../components/ViewPane';
 
 /** How often a running test's progress is asked for. */
 const POLL_MS = 1000;
@@ -19,7 +20,9 @@ export function createThinkingTests(): ThinkingTests {
   const refresh = () => void window.api.thinkingTests().then(setTests).catch((err: unknown) => console.error('[thinking] tests failed:', err));
   refresh();
   onCleanup(window.api.onActivityReset(refresh));
+  const shown = useViewShown();
   const timer = setInterval(() => {
+    if (!shown()) return;
     for (const test of Object.values(tests())) {
       if (test.state === 'running') void window.api.thinkingTestStatus(test.id).then(put).catch((err: unknown) => console.error('[thinking] test status failed:', err));
     }

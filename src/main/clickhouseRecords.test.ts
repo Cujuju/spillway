@@ -1,14 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { CLICKHOUSE_TABLES_OUTDATED, DEFAULT_CLICKHOUSE_CONFIG, validateClickHouseConfig } from '@shared/clickhouse';
 import { startDemoClickHouse } from '../../scripts/demo/clickhouse.mts';
 import { openActivityDb, type Db } from './activityDb';
 import { ArchiveStore } from './archiveStore';
 import { ClickHouseStore } from './clickhouseStore';
 import { checkClickHouseSchema } from './clickhouseHttp';
-import { RECORD_SPECS, recordLookup } from './clickhouseRecords';
+import { RECORD_SPECS, recordLookup, resolveRecord } from './clickhouseRecords';
 
 const dirs: string[] = [], dbs: Db[] = [];
 afterEach(() => { for (const db of dbs.splice(0)) if (db.open) db.close(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -178,4 +178,17 @@ it.each([
   const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail).join(' ');
   expect(plan).toContain(`USING INDEX ${index}`);
   expect(plan).not.toMatch(/\bSCAN\b/);
+});
+
+it('compiles each record lookup once per connection, keeping content and metadata-only lookups apart', () => {
+  const { db } = setup(); seedEveryStore(db);
+  const id = String(addRequest(db, 30)), prepare = vi.spyOn(db, 'prepare');
+  for (let i = 0; i < 3; i++) {
+    expect(JSON.parse(resolveRecord(db, 'request', '1', false)!.record)).toMatchObject({ inputTokens: 10 });
+    expect(JSON.parse(resolveRecord(db, 'request', id, false)!.record)).toMatchObject({ inputTokens: 30 });
+    expect(resolveRecord(db, 'eval-case', 'case-1:1', false)!.record).not.toContain('secret body');
+    expect(resolveRecord(db, 'eval-case', 'case-1:1', true)!.record).toContain('secret body');
+    expect(resolveRecord(db, 'request', '999', false)).toBeNull();
+  }
+  expect(prepare).toHaveBeenCalledTimes(3);
 });

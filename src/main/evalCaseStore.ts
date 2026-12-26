@@ -26,6 +26,8 @@ export class EvalCaseStore {
   }
   private decode(snapshot: string): EvalCase {
     const saved = JSON.parse(snapshot);
+    // Older imports kept attempts as the file had them; the same file must still match its stored case.
+    saved.capture.attempts = portableCapture(saved.capture.entry, '{}', JSON.stringify(saved.capture.attempts), false).attempts;
     if (saved.pieceRefs) {
       saved.capture.payload.data = portableCapture(saved.capture.entry, JSON.stringify(rebuild(this.db, saved.pieceRefs)), '[]', true).payload.data;
       delete saved.pieceRefs;

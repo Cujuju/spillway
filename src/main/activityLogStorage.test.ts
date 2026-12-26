@@ -182,7 +182,7 @@ describe('all-days proxy pages and Antigravity attribution read through indexes'
       for (const failedOnly of [false, true]) for (const before of [null, Number.MAX_SAFE_INTEGER]) {
         const { reads } = traceActivitySql(db, secrets.databaseKey, (traced) => { requestPage(() => traced, { day: null, failedOnly, scope, before }); });
         const plan = queryPlan(db, reads.find((sql) => sql.includes('FROM requests'))!).join('\n');
-        expect(plan).toContain(`USING INDEX ${PROXY_PAGE_INDEX}`);
+        expect(plan).toContain(`USING INDEX ${failedOnly ? 'requests_failed' : PROXY_PAGE_INDEX}`);
         expect(plan).not.toContain('TEMP B-TREE');
       }
     } finally { db.close(); }
@@ -272,6 +272,13 @@ describe('all-days proxy pages and Antigravity attribution read through indexes'
         });
         const requestReads = reads.filter((sql) => /\bFROM requests\b/.test(sql));
         expect(requestReads.length).toBeGreaterThan(0);
+        // Failed pages read only failures; day counts read only covering indexes unless effort needs each request's JSON.
+        const [failedPage] = requestReads.filter((sql) => sql.includes('failed = 1'));
+        expect(queryPlan(db, failedPage!).join('\n')).toMatch(/USING INDEX requests_failed/);
+        if (!('efforts' in scope)) {
+          const [days] = requestReads.filter((sql) => sql.includes('GROUP BY day'));
+          for (const step of queryPlan(db, days!).filter((detail) => /requests/.test(detail))) expect(step).toContain('USING COVERING INDEX');
+        }
         for (const sql of requestReads) expect(queryPlan(db, sql).join('\n')).not.toContain('TEMP B-TREE');
         expect(requestReads.some((sql) => queryPlan(db, sql).join('\n').includes(`INDEX ${index}`))).toBe(true);
       }

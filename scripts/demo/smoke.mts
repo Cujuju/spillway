@@ -67,6 +67,22 @@ async function checkDashboard(cdp: Cdp): Promise<void> {
   await cdp.eval(`document.querySelector('button.band-all').click()`);
 }
 
+/** Activity → Overview: a chart's header button folds it to its header and reopens it, keeping its place in the tab order. */
+async function checkChartCollapse(cdp: Cdp): Promise<void> {
+  const states = await cdp.eval<string[]>(`(async () => {
+    const button = document.querySelector('.board-tile-head > button[aria-label="Collapse chart"]');
+    const states = [];
+    for (let press = 0; button && press < 2; press++) {
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, ${PAGE_SETTLE_MS}));
+      const folded = !!button.closest('[data-tile-id]')?.hasAttribute('data-collapsed');
+      states.push([button.isConnected && !button.disabled, folded, button.ariaExpanded, button.ariaLabel].join(' '));
+    }
+    return states;
+  })()`);
+  if (states.join() !== 'true true false Reopen chart,true false true Collapse chart') throw new Error(`Expected a chart to fold and reopen, got: ${states.join() || 'no collapse button'}`);
+}
+
 const PLUGIN_STORE_DIALOG = '.dialog.plugin-store-dialog';
 /** Buttons after the second group heading ("Tags"); the first heads the status views. */
 const PLUGIN_STORE_TAG_VIEWS = `${PLUGIN_STORE_DIALOG} .plugin-store-nav div.sidebar-group:nth-of-type(2) ~ .nav-btn`;
@@ -302,6 +318,7 @@ export async function smoke(): Promise<string[]> {
         await sleep(PAGE_SETTLE_MS);
         if (errors.length > seen) throw fail(errors.slice(seen).join('\n'));
         if (!await cdp.eval<boolean>(`${find}?.getAttribute('aria-selected') === 'true'`)) throw fail('the tab did not open');
+        if (tab === 'Overview') await checkChartCollapse(cdp);
       }
       opened.push(tabs.length ? `${page} (${tabs.join(', ')})` : page);
     }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { type ImportSink } from './clientLogSync';
 import type { ActivityEvent } from '@shared/types';
-import { mkdtemp, mkdir, writeFile, appendFile, rename, rm, open, stat, utimes, importClientFile, startClientLogSync, createZstdDecompress, zstdCompressSync, parseLogRecord } from './clientLogSync.fixture';
+import { watch, mkdtemp, mkdir, writeFile, appendFile, rename, rm, open, stat, utimes, importClientFile, startClientLogSync, createZstdDecompress, zstdCompressSync, parseLogRecord } from './clientLogSync.fixture';
 
 it('resumes complete UTF-8 lines, checkpoints context, tolerates truncation and deletion', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'spillway-sync-'));
@@ -219,6 +219,7 @@ it('polls without resets when unchanged or when accounting skips duplicate recor
       expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ state: 'idle', filesDone: files, filesTotal: files });
       if (poll > 0) expect(progress.mock.calls.map(([p]) => p.state)).toEqual(['idle']);
     }
+    expect(watch).toHaveBeenCalled(); // The fixture's stub, not a real watcher.
     expect(changed).not.toHaveBeenCalled();
   } finally { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
 });

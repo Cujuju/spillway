@@ -1,6 +1,9 @@
 import path from 'node:path';
 import type { MobileLanFirewall } from '@shared/mobileCompanion';
+import { EVENTS } from '@shared/ipcChannels';
+import type { RemoteInstancesState } from '@shared/remoteInstances';
 import type { AppSettings } from '@shared/settings';
+import type { PairingRequest } from '@shared/webAccess';
 import { systemHourCycle } from './hourCycle';
 import { desktopMachineName } from './mobilePairing';
 import { appPaths, bundledTailcatPath } from './paths';
@@ -11,10 +14,12 @@ import { ensureWebAccessToken, getSecrets, getSettings, onSettingsChange, saveWe
 import { unattendedUi } from './unattendedUi';
 import { updates } from './updater';
 import { remoteHandlers, webAccessHandlers, webInstance } from './webAccessHandlers';
-import { reachesPrivately, webAddresses, type WebEndpoint } from './webAddresses';
+import { fromPrivateNetwork, reachesPrivately, webAddresses, type WebEndpoint } from './webAddresses';
 import { openWebLan, runWebDiscovery, type WebDiscovery } from './webLan';
 import { redeemLoginCode } from './webLoginCodes';
+import { createPairingHost } from './webPairing';
 import { createWebServer, EVERY_INTERFACE, webPort, type WebServer } from './webServer';
+import { showMainWindow } from './window';
 import { allowLanFirewall, readLanFirewall, type LanFirewallTarget } from './windowsFirewall';
 
 let running: { server: WebServer; endpoint: WebEndpoint } | null = null;
@@ -22,6 +27,21 @@ let failure: string | null = null;
 let lanFailure: string | null = null;
 let discovery: WebDiscovery | null = null;
 let transition = Promise.resolve();
+
+/** For the web page, which lists no instances. */
+let shownPairing: PairingRequest | null = null;
+const webInstances = (): RemoteInstancesState => ({ activeId: null, instances: [], nearby: [], nearbyError: null, pairing: shownPairing });
+
+const pairing = createPairingHost({
+  pin: () => running?.endpoint.lan?.pin ?? null,
+  invite: async () => access.webInvite(true),
+  show(request) {
+    shownPairing = request;
+    remoteSession.setPairing(request);
+    running?.server.broadcast(EVENTS.onRemoteInstances, webInstances());
+    if (request) showMainWindow();
+  },
+});
 
 const configuredPort = () => webPort(process.env.SPILLWAY_WEB_PORT);
 
@@ -37,6 +57,8 @@ function createServer(): WebServer {
   const handlers = createRpcHandlers({
     ...unattendedUi('from another computer'),
     ...access,
+    remoteInstances: webInstances,
+    dismissPairing: async () => pairing.end(),
     updateStatus: () => updates.status(),
     checkForUpdates: () => updates.check(),
     downloadUpdate: () => updates.download(),
@@ -52,6 +74,7 @@ function createServer(): WebServer {
     getAccessToken: () => getSecrets().webAccessToken ?? '',
     links: { list: () => getSecrets().webLinks ?? [], save: saveWebLink },
     redeemLoginCode: (code, use) => redeemLoginCode(appPaths.webLoginCodesDir, code, use),
+    pairing: { ...pairing, accepts: fromPrivateNetwork },
     instance: () => webInstance(true, running?.endpoint.lan),
     acceptsConnection: (socket) => reachesPrivately(socket),
     platform: process.platform,
@@ -61,6 +84,7 @@ function createServer(): WebServer {
 
 async function close(cut = false): Promise<void> {
   const previous = running;
+  pairing.end();
   running = null;
   failure = null;
   lanFailure = null;
@@ -132,6 +156,7 @@ export const webService = {
   },
   stop: () => change(async () => { await stopDiscovery(); await close(); }),
   searchNearby: () => discovery?.searchAgain(),
+  dismissPairing: pairing.end,
   /** null outside Windows, and while the local network isn't served. */
   async firewall(): Promise<MobileLanFirewall | null> {
     await transition;

@@ -1,11 +1,15 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const mock = vi.hoisted(() => ({ readers: [] as { cancel: ReturnType<typeof vi.fn> }[], sync: vi.fn(), emit: vi.fn() }));
+const mock = vi.hoisted(() => ({ readers: [] as { cancel: ReturnType<typeof vi.fn> }[], fetch: vi.fn(), emit: vi.fn() }));
 vi.mock('./clickhouseService', () => ({ credentialsFor: () => undefined }));
 vi.mock('./activityService', () => ({
   activityLog: { call: async (method: string) => (method === 'clickhouseStatus' ? { config: { enabled: true } } : { sourceId: 'local' }), emit: mock.emit },
   makeReaderRpc: () => {
-    const reader = { cancel: vi.fn(), on: vi.fn(), start: vi.fn(), call: (_: string, ...args: unknown[]) => mock.sync(...args) };
+    const reader = Object.assign(new EventEmitter(), { cancel: vi.fn(), start: vi.fn(), call: async (method: string) => {
+      if (method === 'historyMerge') return ok;
+      mock.fetch().then(() => ({}), (e: Error) => ({ error: e.message })).then((value: object) => reader.emit('history-fetched', value));
+    } });
     mock.readers.push(reader);
     return reader;
   },
@@ -18,7 +22,7 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { stopHistory(); mock.readers.length = 0; vi.resetAllMocks(); vi.useRealTimers(); });
 
 it('lets a first fill run past the idle limit, then idles from its end', async () => {
-  mock.sync.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve(ok), 11 * MINUTE); }));
+  mock.fetch.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve(undefined), 11 * MINUTE); }));
   const sync = syncHistory({}, []);
   await vi.advanceTimersByTimeAsync(10 * MINUTE);
   expect(mock.readers[0]!.cancel).not.toHaveBeenCalled();
@@ -32,7 +36,7 @@ it('lets a first fill run past the idle limit, then idles from its end', async (
 });
 
 it('keeps the merged reader after a failed poll and shows local data until the next one', async () => {
-  mock.sync.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error('HTTP 503')).mockResolvedValueOnce(ok);
+  mock.fetch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('HTTP 503')).mockResolvedValueOnce(undefined);
   expect(await syncHistory({}, [])).toMatchObject({ state: 'ok' });
   expect(await syncHistory({}, [])).toMatchObject({ state: 'unavailable' });
   expect(mock.emit).toHaveBeenCalledTimes(2);

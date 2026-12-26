@@ -129,6 +129,15 @@ it('drops a partially loaded source when the source vanishes before restart', as
   expect(next.log.db.prepare('SELECT count(*) FROM facts').pluck().get()).toBe(0);
 });
 
+it('packs merged requests into full pages, whatever order they arrive in', async () => {
+  const { history, fake } = await pair();
+  fake.addRows(Array.from({ length: 1_000 }, (_, i) => row('request', i + 1, event(String(i)))));
+  await history.sync({}, []);
+  // Descending ids split every page in half.
+  const wasted = history.log.db.prepare("SELECT 1.0 * sum(unused) / sum(pgsize) FROM dbstat('temp') WHERE name='extra_requests'").pluck();
+  expect(wasted.get()).toBeLessThan(0.3);
+});
+
 it('clears cached facts and heads before reading a different table prefix', async () => {
   const { history, open, fake } = await pair();
   fake.addRows([row('request', 1, event('old'))]);

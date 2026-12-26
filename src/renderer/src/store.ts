@@ -138,11 +138,12 @@ function enqueueProxyLog(line: LogLine): void {
   else queueMicrotask(flush);
 }
 
-/** Main's stored lines, then those that arrived after the last of them. */
+/** Main's stored lines, then those that arrived after the last one it had stored. */
 function mergeStartupLogs(stored: LogLine[]): void {
   flushPendingLogs();
-  const last = stored.at(-1);
-  const lastArrived = logs().findLastIndex((line) => line.at === last?.at && line.stream === last.stream && line.text === last.text);
+  const key = ({ at, stream, text }: LogLine) => JSON.stringify([at, stream, text]);
+  const held = new Set(stored.map(key));
+  const lastArrived = logs().findLastIndex((line) => held.has(key(line)));
   setLogs([...stored, ...logs().slice(lastArrived + 1)].slice(-MAX_LOG_LINES));
 }
 
@@ -219,8 +220,6 @@ function reportStartupError(err: unknown): void {
 
 export async function initStore(): Promise<void> {
   setStoreStartup({ status: 'loading' });
-  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
-  receivedSnapshotEvent = receivedUsageErrorEvent = receivedStatusEvent = receivedTaskbarEvent = receivedSettingsEvent = false;
   reloadActivity = undefined;
   try {
     // Main can send navigation events before the startup reads finish.
@@ -257,6 +256,9 @@ export async function retryStartup(): Promise<void> {
 }
 
 async function runStartup(): Promise<void> {
+  // Each attempt reads again, so only events from here on are newer.
+  receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
+  receivedSnapshotEvent = receivedUsageErrorEvent = receivedStatusEvent = receivedTaskbarEvent = receivedSettingsEvent = false;
   const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
     api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
   ]);

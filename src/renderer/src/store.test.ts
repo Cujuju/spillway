@@ -156,6 +156,13 @@ describe('events that arrive while startup still reads', () => {
     store.setSettingsSignal(before);
   });
 
+  it('repeats no log line when the read is ahead of the events', async () => {
+    const { log, finish } = await startHeld({ proxyLogs: [line('before'), line('both'), line('not sent yet')] });
+    log(line('both'));
+    await finish();
+    expect(logs().map((l) => l.text)).toEqual(['before', 'both', 'not sent yet']);
+  });
+
   it('shows a usage error beside the snapshot that was read', async () => {
     const { emit, finish } = await startHeld({ usageLatest: { snapshot: snap(cred('read', 10)), error: null } });
     emit('onUsageError', 'offline');
@@ -170,6 +177,7 @@ it('retries a failed startup read without registering the listeners again', asyn
   mockActivityEvents();
   const failure = new Error('settings unavailable');
   const getSettings = vi.spyOn(window.api, 'getSettings').mockRejectedValueOnce(failure);
+  const usageLatest = vi.spyOn(window.api, 'usageLatest');
   const onOpenSettings = vi.spyOn(window.api, 'onOpenSettings');
   const onSnapshot = vi.spyOn(window.api, 'onSnapshot');
   const onProxyLog = vi.spyOn(window.api, 'onProxyLog');
@@ -181,13 +189,18 @@ it('retries a failed startup read without registering the listeners again', asyn
     expect(onSnapshot).toHaveBeenCalledTimes(1);
     expect(onProxyLog).toHaveBeenCalledTimes(1);
 
+    // An event before the retry is older than what the retry reads.
+    onSnapshot.mock.calls[0]![0](snap(cred('older', 10)));
+    usageLatest.mockResolvedValueOnce({ snapshot: snap(cred('newer', 10)), error: null });
     await retryStartup();
     expect(storeStartup()).toEqual({ status: 'ready' });
+    expect(snapshot()?.credentials.map((c) => c.id)).toEqual(['newer']);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     expect(onSnapshot).toHaveBeenCalledTimes(1);
     expect(onProxyLog).toHaveBeenCalledTimes(1);
   } finally {
     getSettings.mockRestore();
+    usageLatest.mockRestore();
     onOpenSettings.mockRestore();
     onSnapshot.mockRestore();
     onProxyLog.mockRestore();

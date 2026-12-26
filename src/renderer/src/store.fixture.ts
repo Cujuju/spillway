@@ -58,7 +58,7 @@ function mockActivityEvents() {
       return () => logListeners.delete(listener);
     },
     onMaximized: subscribe, onTaskbarDark: subscribe, onSettings: subscribe, onResync: subscribe,
-    onActivity: (cb: () => void) => { live = cb; return () => {}; },
+    onActivity: (cb: () => void) => { live = cb; return () => { if (live === cb) live = () => {}; }; },
     onActivityBuckets,
     onActivityReset: (cb: () => void) => { reset = cb; return () => {}; },
     onPriceCatalog: (cb: (state: PriceCatalogState) => void) => { price = cb; return () => {}; },

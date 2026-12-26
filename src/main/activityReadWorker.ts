@@ -32,6 +32,8 @@ const methods = {
   days: () => log.days(),
   daySummaries: localRead(log.daySummaries.bind(log)),
   totalsList: localRead(log.totalsList.bind(log)),
+  clickhouseStatus: () => log.db.transaction(() => log.clickhouseStatus())(),
+  planMeasurements: log.planMeasurements.bind(log),
   buckets: (days: Parameters<ActivityLog['buckets']>[0]) => log.buckets(days),
   bucketSnapshot: (...args: Parameters<ActivityLog['bucketSnapshot']>) => log.bucketSnapshot(...args),
   waste: localRead(log.waste.bind(log), q => q?.to <= Date.now()),

@@ -21,6 +21,12 @@ export class ActivityRpc extends EventEmitter {
   private inFlight: InFlight | null = null;
   droppedEvents = 0;
   get unacknowledgedEvents(): number { return this.pending.filter((p) => p.request.method === 'append').length; }
+  /** A WAL read can bypass a long turn report without overtaking an earlier configuration or data change. */
+  get computingTurnsOnly(): boolean {
+    const method = this.inFlight?.request.method;
+    return (method === 'compare' || method === 'thinking') && this.pending.every(({ request }) =>
+      request.method === 'compare' || request.method === 'thinking' || request.method === 'clickhouseStatus');
+  }
   private retry: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private closing = false;

@@ -64,7 +64,9 @@ export class ActivityRouter extends EventEmitter {
         if (!this.closed && this.clearing === 0) this.ensureReader();
       }
     }
-    if (READ_ONLY_ACTIVITY_METHODS.has(method) && this.readerReady && this.reader && this.clearing === 0 && !this.closed) {
+    // Normally Plans reuses Compare's spend cache. While Compare is still building it, both Plans reads can run concurrently.
+    const bypass = (method === 'clickhouseStatus' || method === 'planMeasurements') && this.writer.computingTurnsOnly;
+    if ((READ_ONLY_ACTIVITY_METHODS.has(method) || bypass) && this.readerReady && this.reader && this.clearing === 0 && !this.closed) {
       return this.reader.call(method, ...args);
     }
     return this.writer.call(method, ...args);

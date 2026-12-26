@@ -67,6 +67,11 @@ describe('forecast activity evidence', () => {
       // Switching away and back to dashboard refreshes forecast-only when forecast is dirty.
       api.activityBucketSnapshot.mockResolvedValueOnce({ watermark: 2, held: [], forecast });
       setPage('settings');
+      live();
+      expect(liveActivityVersion()).toBe(version + 2);
+      setPage('activity');
+      live();
+      expect(liveActivityVersion()).toBe(version + 3);
       setPage('dashboard');
       await Promise.resolve();
       expect(api.activityBucketSnapshot).toHaveBeenCalledTimes(1);

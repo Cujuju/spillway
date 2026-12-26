@@ -122,7 +122,8 @@ export function drawTrayIcon(size: number, text: string, p: TrayIconPaint): stri
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
-    drawing = { canvas, ctx: canvas.getContext('2d')! };
+    // Every draw ends in a PNG readback. Avoid synchronizing with the GPU for these tiny surfaces.
+    drawing = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true })! };
     canvases.set(size, drawing);
   }
   const { canvas, ctx } = drawing;
@@ -133,8 +134,7 @@ export function drawTrayIcon(size: number, text: string, p: TrayIconPaint): stri
   return png;
 }
 
-/** Settings paints the same pixels directly into each preview, without a PNG readback. */
-export function paintTrayIcon(ctx: CanvasRenderingContext2D, size: number, text: string, p: TrayIconPaint): void {
+function paintTrayIcon(ctx: CanvasRenderingContext2D, size: number, text: string, p: TrayIconPaint): void {
   ctx.clearRect(0, 0, size, size);
   ctx.save();
 

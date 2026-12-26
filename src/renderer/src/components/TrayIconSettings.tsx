@@ -2,13 +2,13 @@ import ArrowDown from 'lucide-solid/icons/arrow-down';
 import ArrowUp from 'lucide-solid/icons/arrow-up';
 import Plus from 'lucide-solid/icons/plus';
 import Trash2 from 'lucide-solid/icons/trash';
-import { createEffect, createMemo, For, Show } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
 import { DEFAULT_TRAY_LOOK, type TrayIconLook, type TrayIconScope, type TrayIconSpec } from '@shared/settings';
 import { KNOWN_WINDOW_LABELS, providerLabel, readTray, shownPercent, thresholdInUnit, trayIconText, windowLabel } from '@shared/trayValues';
 import { moveById } from '../lib/moveById';
 import { isString, persistedSignal } from '../lib/persisted';
 import { TRAY_ICONS_HELP } from '../lib/platform';
-import { paintTrayIcon, paintFor, TRAY_PX_2X } from '../lib/trayRender';
+import { drawTrayIcon, paintFor, TRAY_PX_2X } from '../lib/trayRender';
 import { activeTheme, settings, snapshot, taskbarDark, updateSettings, updateTrayIconOptions } from '../store';
 import { poolRemaining } from './poolModel';
 import { TrayIconLookEditor } from './TrayIconLookEditor';
@@ -133,16 +133,14 @@ export function TrayIconSettings() {
           <For each={t().items} fallback={<div class="muted">No limit icons. Add one below.</div>}>
             {(spec, i) => {
               const reading = createMemo(() => readTray(spec, snapshot(), poolRemaining));
-              let canvas!: HTMLCanvasElement;
-              createEffect(() => {
+              const preview = () => {
                 const text = trayIconText(shownPercent(reading().usedPercent, t().value));
                 const paint = paintFor(spec, taskbarDark(), reading().usedPercent, t(), activeTheme().palette);
-                paintTrayIcon(canvas.getContext('2d')!, TRAY_PX_2X, text, paint);
-              });
+                return drawTrayIcon(TRAY_PX_2X, text, paint);
+              };
               return (
                 <div class="tray-item">
-                  <canvas ref={canvas} class={taskbarDark() ? 'taskbar-dark' : 'taskbar-light'} width={TRAY_PX_2X} height={TRAY_PX_2X}
-                    style={{ width: `${PREVIEW_CSS_PX}px`, height: `${PREVIEW_CSS_PX}px` }} aria-hidden="true" />
+                  <img class={taskbarDark() ? 'taskbar-dark' : 'taskbar-light'} src={preview()} width={PREVIEW_CSS_PX} height={PREVIEW_CSS_PX} alt="" />
                   <div class="spacer shrink">
                     <div>{reading().title}</div>
                     <div class="muted truncate">{describe(spec)} · {reading().source}</div>

@@ -29,13 +29,16 @@ function TaskSummary(props: { test: ThinkingTest }) {
       </>}</For>
     </p>
     <Show when={categories().length} fallback={<p class="think-dialog-lede">No standalone tasks to compare. Excluded prompts count as neither passes nor failures.</p>}>
-      <p class="think-dialog-lede">Of the tasks {settingName(props.test.setting)} passed, how many did each alternative also pass? Only pairs with two grades count. Results apply to this sample of standalone prompts.</p>
+      <p class="think-dialog-lede">Of the tasks {settingName(props.test.setting)} passed, how many did each alternative also pass? Truncated replies and refusals count as failures. Only pairs with two grades count. Results apply to this sample of standalone prompts.</p>
       <div class="table-wrap">
         <table class="table think-table">
           <thead><tr><th>Task</th><For each={alternatives()}>{r => <th>{settingName(r.setting)}</th>}</For></tr></thead>
           <tbody><For each={categories()}>{category => <tr>
             <td class="name">{category}</td>
-            <For each={alternatives()}>{r => <td>{retained(baselineComparison(props.test, r.setting, category))}</td>}</For>
+            <For each={alternatives()}>{r => {
+              const pair = createMemo(() => baselineComparison(props.test, r.setting, category));
+              return <td>{retained(pair())}{pair().ungraded ? ` · ${pair().ungraded} ungraded` : ''}</td>;
+            }}</For>
           </tr>}</For></tbody>
         </table>
       </div>

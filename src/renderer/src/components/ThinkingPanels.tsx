@@ -239,7 +239,7 @@ export function ThinkingMethod() {
       <li>Costs are API list prices. On a subscription, read them as how fast you use your limits.</li>
       <li>Tests compare fresh answers to the same standalone prompts. A model grades each answer independently. These scores cannot establish how a full thread or tool-assisted task would have ended.</li>
       <li>A test samples each kind of turn evenly; "weighted" rescales its match rate by how often each kind occurs in your work.</li>
-      <li>Testing needs request capture (Settings → Data) and costs what the replays and judging cost, shown before it starts.</li>
+      <li>Tests use recorded requests or matching Claude Code history. Claude Code history works with request capture off. Review estimated reply and check costs before starting.</li>
     </ul>
   );
 }

@@ -60,6 +60,7 @@ it.each([false, true])('draws 40 unique retained prompts without captures and pr
 it('matches scope and message identity, skipping notices, tool results, duplicate text and missing files', async () => {
   const rows = [
     ...pair('old', 'Expired turn'), ...pair('one', 'Question'), ...pair('two', 'Question'),
+    ...pair('slash', ' <command-message>review</command-message>\n<command-name>/review</command-name>'),
     ...pair('tool', [{ type: 'tool_result', content: 'output' }]),
     ...pair('job', 'Delegated task "Build" [completed]'), ...pair('pr', 'Update on pull request #10 (link)'),
     ...pair('sensitive', 'password: ' + crypto.randomUUID()), ...pair('outside', 'Outside the query'),
@@ -68,7 +69,7 @@ it('matches scope and message identity, skipping notices, tool results, duplicat
   ];
   transcript(rows);
   const p = await prepared([
-    ...['one', 'two', 'tool', 'job', 'pr', 'sensitive', 'meta'].map(event),
+    ...['one', 'two', 'slash', 'tool', 'job', 'pr', 'sensitive', 'meta'].map(event),
     { ...event('outside'), at: new Date(query.from - 1).toISOString() },
     { ...event('mismatch'), upstreamId: 'different' }, { ...event('fallback'), upstreamId: null },
     { ...event('one'), sessionId: 'claude:unrelated' },
@@ -76,6 +77,6 @@ it('matches scope and message identity, skipping notices, tool results, duplicat
   expect(p.samples.map(s => s.prompt).sort()).toEqual(['Question', 'Second question']);
   expect(p.plan.skipped).toEqual(expect.arrayContaining([
     { reason: 'duplicate prompt', turns: 1 }, { reason: 'possible credential in prompt', turns: 1 },
-    { reason: 'automated client message', turns: 2 },
+    { reason: 'automated client message', turns: 3 },
   ]));
 });

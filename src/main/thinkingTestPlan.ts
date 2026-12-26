@@ -55,7 +55,7 @@ export type TestExchange = Pick<ArchiveDetail, 'method' | 'path' | 'format' | 's
 const CLIENT_NOTICES = [
   /^(?:Delegated task |Update on (?:delegated task |pull request #\d+ )|Note: the T3 server restarted)/i,
   /^Continue (?:from )?where you left off\.(?:$| Your last turn)/i,
-  /^(?:\[Request interrupted|<task-notification>|<local-command-|<command-name>|<teammate-message|\[T3 Code)/i,
+  /^(?:\[Request interrupted|<task-notification>|<local-command-|<command-(?:name|message)>|<teammate-message|\[T3 Code)/i,
 ];
 const NO_PROMPT = 'no standalone user text in the recorded request';
 

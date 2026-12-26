@@ -80,7 +80,7 @@ it('flags a lost answer even with equal totals, excluding ungraded pairs and bas
     ...grades(setting, ['pass', 'fail', 'pass', 'pass', 'error']),
     ...grades(alternative, ['fail', 'pass', 'pass', 'error', 'pass']),
   ] };
-  expect(baselineComparison(test, alternative)).toEqual({ passed: 1, graded: 2, misses: [0] });
+  expect(baselineComparison(test, alternative)).toEqual({ passed: 1, graded: 2, ungraded: 1, misses: [0] });
 });
 it('weights graded kinds by traffic share and excludes errors', () => {
   const p = prepared(), t = { grades: [{ alternative, kind: 'question', outcome: 'pass' }, { alternative, kind: 'change', outcome: 'fail' }, { alternative, kind: 'change', outcome: 'error' }] } as ThinkingTest;

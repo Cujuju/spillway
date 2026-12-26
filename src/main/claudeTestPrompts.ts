@@ -40,7 +40,7 @@ async function readSession(file: string, session: string, events: ActivityEvent[
 
 /** Only read transcripts for scoped, retained local turns. Never use a session ID as a filesystem path. */
 export async function claudeTestPrompts(events: ActivityEvent[]) {
-  const files = await readClaudeFiles();
+  const files = await readClaudeFiles('evaluation');
   const sessions = new Map<string, ActivityEvent[]>();
   for (const event of events) {
     const native = event.sessionId && nativeConversationId(event.sessionId);

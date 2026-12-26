@@ -130,7 +130,7 @@ export function baselineComparison(test: ThinkingTest, setting: ThinkingSetting,
   const paired = test.grades.filter(g => (g.outcome === 'pass' || g.outcome === 'fail')
     && settingKey(g.alternative) === settingKey(setting) && baseline.has(g.promptIndex));
   const misses = paired.filter(g => g.outcome === 'fail').map(g => g.promptIndex!).sort((a, b) => a - b);
-  return { graded: paired.length, passed: paired.length - misses.length, misses };
+  return { graded: paired.length, passed: paired.length - misses.length, ungraded: baseline.size - paired.length, misses };
 }
 
 /** Include failed attempts. A partial run, missing price or ungraded attempt makes the rate unreliable. */

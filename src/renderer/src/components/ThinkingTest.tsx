@@ -75,7 +75,7 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
       <p class="think-dialog-lede">{assessment() === 'completion'
         ? 'One extra check per prompt sets the same requirements for every reply. Tasks needing files, tools or earlier messages are skipped. Asking for context alone fails.'
         : 'A justified request for missing context can pass. No tools run.'}</p>
-      <p class="think-dialog-lede">The estimate includes all checks and assumes every prompt gets a reply. Review prompts for private information before starting.</p>
+      <p class="think-dialog-lede">The estimate includes all checks and assumes every prompt gets a reply. Review prompts for private information before starting. Email addresses hidden in the preview are sent as written.</p>
       <div class="think-dialog-group">
         <div class="think-alt-l">Compare against</div>
         <For each={choices()}>
@@ -98,7 +98,7 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
         <button class="btn" type="button" disabled={busy() || !chosen().length || (!plan() && !error())} onClick={() => setDraw(n => n + 1)}>Reshuffle</button>
       </div>
       <Show when={error()}><p class="think-dialog-error">{error()}</p></Show>
-      <Show when={plan()} fallback={<p class="muted think-dialog-note">{chosen().length ? 'Checking your recorded turns…' : 'Pick at least one setting.'}</p>}>
+      <Show when={plan()} fallback={<p class="muted think-dialog-note">{chosen().length ? 'Checking your turns…' : 'Pick at least one setting.'}</p>}>
         {(p) => (
           <div class="think-dialog-plan">
             <p>{p().replayableTurns.toLocaleString(appLocale())} of your {p().eligibleTurns.toLocaleString(appLocale())} turns on {settingName(p().setting)} {source() === 'claude-code' ? 'have distinct prompts in Claude Code history.' : 'have recorded requests. Spillway checks each sampled prompt.'}

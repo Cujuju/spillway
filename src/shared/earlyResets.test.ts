@@ -51,7 +51,7 @@ describe('earlyResets', () => {
     };
     expect(buildEarlyResetAlert([one])).toEqual({
       title: 'Claude reset early',
-      body: 'Weekly reset 2d 2h ahead of schedule',
+      body: 'Weekly reset 2d 2h early',
       detectedAt: BASE / 1000,
       items: [{ provider: 'claude', accountKey: 'k1', windowKey: 'seven_day', resetAt: one.newResetAt }],
     });

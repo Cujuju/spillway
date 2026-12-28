@@ -143,7 +143,7 @@ test('delivers an early-reset alert on a Live Activity update at high priority',
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const earlyReset = {
     title: 'Claude reset early',
-    body: 'Weekly reset 2d ahead of schedule',
+    body: 'Weekly reset 2d early',
     detectedAt: 1700000000,
     items: [{ provider: 'claude', accountKey: 'abc123', windowKey: 'seven_day', resetAt: 1700600000000, detectedAt: 1700000000000, inPlace: true }],
   };

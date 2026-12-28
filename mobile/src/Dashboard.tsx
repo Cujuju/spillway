@@ -14,10 +14,10 @@ import {
   type MobileDisplayOrder,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
-import { RESET_GLYPH } from '@shared/resetTime';
 import { providerLabel } from '@shared/trayValues';
+import { EarlyResetBanner } from '@/components/EarlyResetBanner';
 import { ProviderGlyph } from '@/components/ui';
-import { compactDuration, dateTime, quotaPercent } from '@/lib/format';
+import { dateTime, quotaPercent } from '@/lib/format';
 import { isString, persistedSignal } from '@/lib/persisted';
 import { isExhausted, quotaColor } from '@/lib/quotaColor';
 import { providerVar } from '@/lib/providers';
@@ -231,19 +231,7 @@ export function Dashboard(props: {
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>
       <Show when={props.snapshot.delayed?.poolEstimates}>{(delay) => <DelayNotice part="pool estimates" delay={delay()} />}</Show>
-      <Show when={earlyItems().length > 0}>
-        <div class="notice early-notice">
-          <div class="early-notice-text">
-            <span class="early-badge">{RESET_GLYPH} Early reset</span>
-            <span>
-              {earlyItems()
-                .map((item) => `${providerLabel(item.provider)} reset ${item.label} ${compactDuration(item.aheadByMs)} early`)
-                .join(' · ')}
-            </span>
-          </div>
-          <button type="button" class="text-button" onClick={dismissEarly}>Dismiss</button>
-        </div>
-      </Show>
+      <EarlyResetBanner items={earlyItems()} onDismiss={dismissEarly} />
       <Show when={!poolRows().length && props.snapshot.quotaAt}>
         {(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}
       </Show>

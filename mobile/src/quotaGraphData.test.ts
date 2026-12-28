@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { dateTime, dayTime } from '@/lib/format';
 import type { MobileAccountGraph, MobilePastTimelineEntry, MobilePoolLineGraph, MobileQuotaGraphs, MobileQuotaMarker, MobileSeriesTuple } from '@shared/mobileCompanion';
+import { FIVE_HOUR_MS, WEEK_MS } from '@shared/quotaValue';
 import { RESET_GLYPH } from '@shared/resetTime';
 import {
-  availableGraphWindows, buildAccountChartSeries, buildPoolChartSeries, defaultGraphLineId, drainAxisMax, durationLineId,
-  earlyResetBannerItems, earlyResetMarkersForAccount, earlyResetMarkersForLines, FIVE_HOUR_MS, FORECAST_HOUR_CHOICES,
+  availableGraphWindows, buildAccountChartSeries, buildPoolChartSeries, defaultGraphLineId, drainAxisMax,
+  earlyResetBannerItems, earlyResetMarkersForAccount, earlyResetMarkersForLines, FORECAST_HOUR_CHOICES,
   forecastLengthLabel, forecastOptionLabel, HOUR_MS, idleStretchNote, isIdleUntracked, pastWindowCoverage, pastWindowOutcome,
-  poolLinesFor, sliceProjection, WEEK_MS,
+  poolLinesFor, sliceProjection,
 } from './quotaGraphData';
 
 const NOW = Date.parse('2026-12-05T18:00:00Z');
@@ -77,15 +78,6 @@ describe('forecast data', () => {
 });
 
 describe('graph windows', () => {
-  it('requires an exact duration with a pool line', () => {
-    const data = graphs();
-    expect(durationLineId(data, FIVE_HOUR_MS)).toBe(FIVE_HOUR);
-    expect(durationLineId(data, WEEK_MS)).toBe(WEEKLY);
-    expect(durationLineId(data, WEEK_MS + 1)).toBeNull();
-    expect(durationLineId(data, EMPTY_DURATION)).toBeNull();
-    expect(durationLineId(undefined, WEEK_MS)).toBeNull();
-  });
-
   it('selects matching pool lines and applies saved provider order', () => {
     const data = graphs();
     const providers = ['codex', 'missing'];

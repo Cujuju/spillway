@@ -331,7 +331,7 @@ function App() {
                         <Show when={tab() === 'graphs'} fallback={
                           <div class="activity-body" classList={{ stale: stale() }} aria-busy={stale()}><Overview snapshot={activity()!} theme={theme()} /></div>
                         }><Graphs snapshot={data()} order={displayOrder()} /></Show>
-                      }><Dashboard snapshot={data()} order={displayOrder()} onOrderChange={updateDisplayOrder}
+                      }><Dashboard snapshot={data()} order={displayOrder()}
                         onOpenResets={() => { open('connection'); setSubpage('resets'); }} /></Show>
                     )}
                   </Show>

@@ -703,7 +703,7 @@ it('applies and persists style across Live Activity updates and restarts', async
 it('pushes early-reset alert on Live Activity and clears it immediately when dismissed', async () => {
   const earlyReset: EarlyResetAlert = {
     title: 'Claude reset early',
-    body: 'Weekly reset 2d ahead of schedule',
+    body: 'Weekly reset 2d early',
     detectedAt: Number(start) / 1000,
     items: [{ provider: 'claude', accountKey: 'acct-1', windowKey: 'seven_day', resetAt: Number(start) + 7 * 86_400_000 }],
   };
@@ -728,7 +728,7 @@ it('pushes early-reset alert on Live Activity and clears it immediately when dis
 it('sends standard APNs push via /v1/push once per early reset when no Live Activity is active', async () => {
   const earlyReset: EarlyResetAlert = {
     title: 'Codex reset early',
-    body: '5-hour reset 1h ahead of schedule',
+    body: '5-hour reset 1h early',
     detectedAt: Number(start) / 1000,
     items: [{ provider: 'codex', accountKey: 'acct-2', windowKey: 'five_hour', resetAt: Number(start) + 5 * 3_600_000 }],
   };
@@ -749,7 +749,7 @@ it('sends standard APNs push via /v1/push once per early reset when no Live Acti
 it('delivers BOTH Live Activity alert and /v1/push when a phone has both registered', async () => {
   const earlyReset: EarlyResetAlert = {
     title: 'Antigravity reset early',
-    body: 'Gemini · Weekly reset 5d 1h ahead of schedule',
+    body: 'Gemini · Weekly reset 5d 1h early',
     detectedAt: Number(start) / 1000,
     items: [{
       provider: 'antigravity', accountKey: 'acct-ag', windowKey: 'ag_summary:gemini-weekly',

@@ -193,7 +193,7 @@ export function buildEarlyResetAlert(resets: readonly ActiveEarlyReset[]): Early
     const only = shown[0]!;
     return {
       title: `${providerLabel(only.provider)} reset early`,
-      body: `${maskEmails(only.label)} reset ${compactAhead(only.aheadByMs)} ahead of schedule`,
+      body: `${maskEmails(only.label)} reset ${compactAhead(only.aheadByMs)} early`,
       detectedAt,
       items,
     };

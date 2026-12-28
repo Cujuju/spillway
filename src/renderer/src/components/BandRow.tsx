@@ -122,7 +122,7 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: PoolL
   const lines = createMemo(() => (c().apiKey ? [] : bandSlots(c().windows, props.pool ?? [])));
   const state = () => accountState(c(), now());
   const email = () => bandEmail(c());
-  /** Windows the provider reset ahead of schedule; one badge per row. */
+  /** Windows the provider reset early; one badge per row. */
   const earlyResets = () => c().windows.flatMap((w) => {
     const early = props.earlyResetOf(w.key);
     return early ? [{ label: w.label, early }] : [];

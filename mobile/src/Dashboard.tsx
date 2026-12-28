@@ -1,4 +1,5 @@
 import { createMemo, For, Match, Show, Switch } from 'solid-js';
+import { isEarlyResetDismissed } from '@shared/earlyResets';
 import type { MobileAccount, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
 import {
   accountOrderKey,
@@ -13,16 +14,22 @@ import {
   type MobileDisplayOrder,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
+import { RESET_GLYPH } from '@shared/resetTime';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
-import { dateTime, quotaPercent } from '@/lib/format';
+import { compactDuration, dateTime, quotaPercent } from '@/lib/format';
+import { isString, persistedSignal } from '@/lib/persisted';
 import { isExhausted, quotaColor } from '@/lib/quotaColor';
 import { providerVar } from '@/lib/providers';
 import { dashboardProviders } from '@/lib/poolWindows';
+import { desktop } from './desktop';
 import { DelayNotice } from './Overview';
+import { earlyResetBannerItems } from './quotaGraphData';
 import { ResetChip } from './ResetSettings';
 
 const FULL_QUOTA = 100;
+const MAX_DISMISSED_EARLY_RESETS = 50;
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
 
 function MeterBand(props: {
   label: string;
@@ -169,6 +176,32 @@ export function Dashboard(props: {
 }) {
   const poolStyle = () => props.order.poolStyle ?? 'bands';
   const accountStyle = () => props.order.accountStyle ?? 'bands';
+  const [dismissedEarly, setDismissedEarly] = persistedSignal<string[]>('mobile.graphs.dismissedEarlyResets', [], isStringArray);
+  const earlyItems = createMemo(() => {
+    const legacyDismissed = new Set(dismissedEarly());
+    const synced = props.snapshot.dismissedEarlyResets ?? [];
+    return earlyResetBannerItems(props.snapshot.quotaGraphs, null).filter(
+      (item) => !legacyDismissed.has(`${item.accountId}\0${item.windowKey}\0${item.newResetAt}`) && !isEarlyResetDismissed(synced, {
+        provider: item.provider,
+        accountKey: item.accountKey,
+        fallbackKeys: [item.accountId],
+        windowKey: item.windowKey,
+        resetAt: item.newResetAt,
+      }),
+    );
+  });
+  const dismissEarly = () => {
+    const items = earlyItems();
+    if (!items.length) return;
+    setDismissedEarly([...new Set([...dismissedEarly(), ...items.map((i) => `${i.accountId}\0${i.windowKey}\0${i.newResetAt}`)])].slice(-MAX_DISMISSED_EARLY_RESETS));
+    void desktop.dismissEarlyResets(items.map((i) => ({
+      provider: i.provider,
+      accountKey: i.accountKey,
+      credentialId: i.accountId,
+      windowKey: i.windowKey,
+      resetAt: i.newResetAt,
+    })));
+  };
   const defaultProviders = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
   const providers = createMemo(() => orderProviders(defaultProviders(), props.order.providers));
   const poolRows = createMemo(() => {
@@ -193,6 +226,19 @@ export function Dashboard(props: {
         <div class="notice">Desktop proxy is offline. Quota readings may be out of date.</div>
       </Show>
       <Show when={props.snapshot.delayed?.poolEstimates}>{(delay) => <DelayNotice part="pool estimates" delay={delay()} />}</Show>
+      <Show when={earlyItems().length > 0}>
+        <div class="notice early-notice">
+          <div class="early-notice-text">
+            <span class="early-badge">{RESET_GLYPH} Early reset</span>
+            <span>
+              {earlyItems()
+                .map((item) => `${providerLabel(item.provider)} reset ${item.label} ${compactDuration(item.aheadByMs)} early`)
+                .join(' · ')}
+            </span>
+          </div>
+          <button type="button" class="text-button" onClick={dismissEarly}>Dismiss</button>
+        </div>
+      </Show>
       <Show when={!poolRows().length && props.snapshot.quotaAt}>
         {(at) => <p class="secondary quota-as-of">Quota read {dateTime(at())}</p>}
       </Show>

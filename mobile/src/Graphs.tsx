@@ -1,27 +1,22 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import { isEarlyResetDismissed } from '@shared/earlyResets';
 import type { MobileAccountGraph, MobileSnapshot } from '@shared/mobileCompanion';
 import { orderAccounts, orderProviders, type MobileDisplayOrder } from '@shared/mobileQuotaActivity';
-import { RESET_GLYPH } from '@shared/resetTime';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
-import { compactDuration, quotaPercent } from '@/lib/format';
+import { quotaPercent } from '@/lib/format';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import ChevronLeft from 'lucide-solid/icons/chevron-left';
-import { isString, persistedSignal } from '@/lib/persisted';
 import { dashboardProviders } from '@/lib/poolWindows';
 import { providerVar } from '@/lib/providers';
 import { MobilePastWindows } from './MobilePastWindows';
 import { MobileQuotaChart } from './MobileQuotaChart';
 import { DelayNotice } from './Overview';
-import { desktop } from './desktop';
 import {
   availableGraphWindows,
   buildAccountChartSeries,
   buildPoolChartSeries,
   defaultGraphLineId,
   drainAxisMax,
-  earlyResetBannerItems,
   earlyResetMarkersForAccount,
   earlyResetMarkersForLines,
   FORECAST_HOUR_CHOICES,
@@ -34,8 +29,6 @@ import {
 
 const ALL = 'all';
 const GRAPHS_TAB_HEIGHT = 224;
-const MAX_DISMISSED_EARLY_RESETS = 50;
-const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
 type PoolMode = 'remaining' | 'drain';
 type AccountMode = 'remaining' | 'past';
 
@@ -47,7 +40,6 @@ export function Graphs(props: { snapshot: MobileSnapshot; order: MobileDisplayOr
   const [accountMode, setAccountMode] = createSignal<AccountMode>('remaining');
   const [pickedForecast, setPickedForecast] = createSignal<number | null>(null);
   const [focusedAccountId, setFocusedAccountId] = createSignal<string | null>(null);
-  const [dismissedEarly, setDismissedEarly] = persistedSignal<string[]>('mobile.graphs.dismissedEarlyResets', [], isStringArray);
 
   const graphs = () => props.snapshot.quotaGraphs;
   const defaultProviders = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
@@ -84,32 +76,6 @@ export function Graphs(props: { snapshot: MobileSnapshot; order: MobileDisplayOr
     const charted = new Set(lines().map((l) => l.provider));
     return inView.filter((id) => !charted.has(id)).map((id) => ({ id, label: providerLabel(id), color: providerVar(id) }));
   });
-
-  const earlyItems = createMemo(() => {
-    const legacyDismissed = new Set(dismissedEarly());
-    const synced = props.snapshot.dismissedEarlyResets ?? [];
-    return earlyResetBannerItems(graphs(), providerFilter()).filter(
-      (item) => !legacyDismissed.has(`${item.accountId}\0${item.windowKey}\0${item.newResetAt}`) && !isEarlyResetDismissed(synced, {
-        provider: item.provider,
-        accountKey: item.accountKey,
-        fallbackKeys: [item.accountId],
-        windowKey: item.windowKey,
-        resetAt: item.newResetAt,
-      }),
-    );
-  });
-  const dismissEarly = () => {
-    const items = earlyItems();
-    if (!items.length) return;
-    setDismissedEarly([...new Set([...dismissedEarly(), ...items.map((i) => `${i.accountId}\0${i.windowKey}\0${i.newResetAt}`)])].slice(-MAX_DISMISSED_EARLY_RESETS));
-    void desktop.dismissEarlyResets(items.map((i) => ({
-      provider: i.provider,
-      accountKey: i.accountKey,
-      credentialId: i.accountId,
-      windowKey: i.windowKey,
-      resetAt: i.newResetAt,
-    })));
-  };
 
   const accounts = createMemo((): MobileAccountGraph[] => {
     const list = graphs()?.accounts ?? [];
@@ -196,20 +162,6 @@ export function Graphs(props: { snapshot: MobileSnapshot; order: MobileDisplayOr
                   </button>
                 )}
               </For>
-            </div>
-          </Show>
-
-          <Show when={earlyItems().length > 0}>
-            <div class="notice early-notice">
-              <div class="early-notice-text">
-                <span class="early-badge">{RESET_GLYPH} Early reset</span>
-                <span>
-                  {earlyItems()
-                    .map((item) => `${providerLabel(item.provider)} reset ${item.label} ${compactDuration(item.aheadByMs)} early`)
-                    .join(' · ')}
-                </span>
-              </div>
-              <button type="button" class="text-button" onClick={dismissEarly}>Dismiss</button>
             </div>
           </Show>
 

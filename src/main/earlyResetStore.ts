@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import {
+  earlyResetWindowLabel,
   isEarlyResetDismissed,
   isValidEarlyResetDismissal,
   MAX_DISMISSED_EARLY_RESETS,
@@ -14,6 +15,7 @@ import type { Credential, HistorySample, UsageSnapshot } from '@shared/types';
 import { earlyResetFor } from '@shared/usageWindows';
 import { appPaths } from './paths';
 import { credentialIdHash } from './planAccounts';
+import { resetCreditLog } from './resetCreditLog';
 import { writeFileAtomic } from './settingsStore';
 
 /** Cross-machine stable, privacy-safe account key matching `planAccounts.ts`. */
@@ -46,7 +48,10 @@ function readDismissals(file: string): EarlyResetDismissal[] {
 
 export type EarlyResetPropagator = (added: EarlyResetDismissal[]) => void;
 
-export function createEarlyResetStore(filePath: () => string) {
+export function createEarlyResetStore(
+  filePath: () => string,
+  wasManualCreditSpend: (credentialId: string, detectedAt: number) => boolean = (id, at) => resetCreditLog.wasManualSpend(id, at),
+) {
   const events = new EventEmitter();
   let cache: EarlyResetDismissal[] | null = null;
   let propagator: EarlyResetPropagator | null = null;
@@ -75,7 +80,15 @@ export function createEarlyResetStore(filePath: () => string) {
     const dismissedAt = typeof input.dismissedAt === 'number' && Number.isFinite(input.dismissedAt) && input.dismissedAt > 0
       ? input.dismissedAt
       : now;
-    const candidate: EarlyResetDismissal = { provider, accountKey, windowKey, resetAt, dismissedAt };
+    const detectedAt = typeof input.detectedAt === 'number' && Number.isFinite(input.detectedAt) && input.detectedAt > 0
+      ? input.detectedAt
+      : undefined;
+    const inPlace = input.inPlace === true ? true : undefined;
+    const candidate: EarlyResetDismissal = {
+      provider, accountKey, windowKey, resetAt, dismissedAt,
+      ...(detectedAt !== undefined ? { detectedAt } : {}),
+      ...(inPlace ? { inPlace } : {}),
+    };
     return isValidEarlyResetDismissal(candidate) ? candidate : null;
   }
 
@@ -115,14 +128,17 @@ export function createEarlyResetStore(filePath: () => string) {
         if (c.disabled || c.apiKey) continue;
         const accountKey = accountKeyForCredential(c);
         for (const w of c.windows) {
-          const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now);
+          const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now, w.usedPercent);
           if (!er) continue;
+          if (wasManualCreditSpend(c.id, er.detectedAt)) continue;
           if (isEarlyResetDismissed(dismissals, {
             provider: c.provider,
             accountKey,
             fallbackKeys: [c.id, c.authIndex],
             windowKey: w.key,
             resetAt: er.newResetAt,
+            detectedAt: er.detectedAt,
+            inPlace: er.inPlace,
           })) continue;
           out.push({
             provider: c.provider,
@@ -130,11 +146,12 @@ export function createEarlyResetStore(filePath: () => string) {
             credentialId: c.id,
             accountId: c.authIndex,
             windowKey: w.key,
-            label: w.label,
+            label: earlyResetWindowLabel(c.provider, w.key, w.label),
             detectedAt: er.detectedAt,
             previousResetAt: er.previousResetAt,
             newResetAt: er.newResetAt,
             aheadByMs: er.aheadByMs,
+            ...(er.inPlace ? { inPlace: true } : {}),
           });
         }
       }

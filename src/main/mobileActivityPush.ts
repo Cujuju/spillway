@@ -142,7 +142,7 @@ export function mobileActivityPush() {
     });
   }
 
-  async function deliver(entry: Entry, snapshot: Snapshot, signal?: AbortSignal) {
+  async function deliver(entry: Entry, snapshot: Snapshot, signal?: AbortSignal, pushDelivered = false) {
     checkAuthorization(entry);
     signal?.throwIfAborted();
     const { id, hidden, providerOrder, style, token, sandbox } = entry.registration;
@@ -157,7 +157,7 @@ export function mobileActivityPush() {
       signal?.throwIfAborted();
     }
     const alert = hasNewEarlyReset(last?.earlyResetKeys, content.earlyReset) && content.earlyReset
-      ? { title: content.earlyReset.title, body: content.earlyReset.body }
+      ? { title: content.earlyReset.title, body: content.earlyReset.body, ...(pushDelivered ? { sound: false } : {}) }
       : undefined;
     const endpoint = resolveRelayEndpoint();
     const response = await fetch(endpoint, {
@@ -169,7 +169,7 @@ export function mobileActivityPush() {
       logLiveActivity('failed', id, error instanceof Error ? error.name : 'error');
       throw error;
     });
-    logLiveActivity(response.ok ? 'delivered' : 'failed', id, String(response.status));
+    logLiveActivity(response.ok ? (alert ? 'delivered-early-reset' : 'delivered') : 'failed', id, String(response.status));
     if (response.status === 410 && activities.get(id) === entry) ended(id, entry, 'ended');
     if (!response.ok) throw new Error('Live Activity delivery failed.');
     if (minSendAtByToken.get(token) === minSendAt) minSendAtByToken.delete(token);
@@ -177,19 +177,12 @@ export function mobileActivityPush() {
     return content;
   }
 
-  function hasActiveLiveActivity(phoneId: string | null): boolean {
-    const now = Date.now();
-    for (const entry of activities.values()) {
-      if (entry.phoneId === phoneId && !entry.restart && entry.expires > now) return true;
-    }
-    return false;
-  }
-
-  /** Sends a standard APNs alert push to phones without an active Live Activity when a new early reset arrives. */
-  async function deliverEarlyResetPushes(alert: EarlyResetAlert | null | undefined) {
-    if (!alert?.items.length || !pushTokens.size) return;
+  /** Sends a standard APNs alert push to every registered paired phone when a new early reset arrives; returns phone keys where push succeeded so Live Activity avoids double-chiming. */
+  async function deliverEarlyResetPushes(alert: EarlyResetAlert | null | undefined): Promise<Set<string>> {
+    const delivered = new Set<string>();
+    if (!alert?.items.length || !pushTokens.size) return delivered;
     let endpoint: string;
-    try { endpoint = resolvePushEndpoint(); } catch { return; }
+    try { endpoint = resolvePushEndpoint(); } catch { return delivered; }
     for (const [key, entry] of [...pushTokens]) {
       if (!paired(entry.phoneId)) {
         pushTokens.delete(key);
@@ -197,7 +190,6 @@ export function mobileActivityPush() {
         persistPushTokens();
         continue;
       }
-      if (hasActiveLiveActivity(entry.phoneId)) continue;
       const seen = notifiedPushItems.get(key) ?? [];
       if (!hasNewEarlyReset(seen, alert)) continue;
       try {
@@ -222,11 +214,13 @@ export function mobileActivityPush() {
           persistPushTokens();
         } else if (response.ok) {
           notifiedPushItems.set(key, [...seen, ...alert.items].slice(-50));
+          delivered.add(key);
         }
       } catch (error) {
         logLiveActivity('push-failed', key, error instanceof Error ? error.name : 'error');
       }
     }
+    return delivered;
   }
 
   function remove(entries: Map<string, Entry>, key: string, entry: Entry, reason: string) {
@@ -292,7 +286,7 @@ export function mobileActivityPush() {
     persist();
   }
 
-  async function refreshEntry(id: string, entry: Entry, snapshot: Snapshot) {
+  async function refreshEntry(id: string, entry: Entry, snapshot: Snapshot, pushedPhones: ReadonlySet<string>) {
     if (activities.get(id) !== entry || candidates.has(id)) return;
     if (!entry.isAuthorized()) return remove(activities, id, entry, 'unpaired');
     // A start the phone never registered was refused (another desktop's, or ended); retrying would only alert it again.
@@ -303,7 +297,7 @@ export function mobileActivityPush() {
     if (!entry.restart && entry.expires - RETIRE_LEAD_MS <= Date.now()) ended(id, entry, 'expiring', 'retire');
     if (activities.get(id) !== entry) return;
     // Tracked so a same-ID registration waits for the end and start pushes too.
-    const sending = (entry.restart ? start(id, entry, snapshot) : deliver(entry, snapshot))
+    const sending = (entry.restart ? start(id, entry, snapshot) : deliver(entry, snapshot, undefined, pushedPhones.has(phoneKey(entry.phoneId))))
       .finally(() => { if (entry.sending === sending) entry.sending = undefined; });
     entry.sending = sending;
     return sending;
@@ -318,8 +312,8 @@ export function mobileActivityPush() {
       const entries = [...activities];
       if (!entries.length && !pushTokens.size) return;
       const snapshot = await mobileQuotaSnapshot();
-      if (entries.length) await Promise.allSettled(entries.map(([id, entry]) => refreshEntry(id, entry, snapshot)));
-      await deliverEarlyResetPushes(snapshot.earlyReset);
+      const pushedPhones = await deliverEarlyResetPushes(snapshot.earlyReset);
+      if (entries.length) await Promise.allSettled(entries.map(([id, entry]) => refreshEntry(id, entry, snapshot, pushedPhones)));
     }).catch(() => { readFailed = true; })
       // A failed quota read retries due work after START_RETRY_MS rather than waiting for the next poll.
       .finally(() => readFailed ? scheduleWake(undefined, START_RETRY_MS) : scheduleWake(refreshedAt));
@@ -369,6 +363,7 @@ export function mobileActivityPush() {
       pushTokens.set(key, next);
       persistPushTokens();
       logLiveActivity('push-token-registered', key);
+      if (usage.latest()) refresh();
     },
     async register(registration: Registration | { end: true } | { startToken: string }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
       // The phone's "End Live Activity": stop updates and restarts for that phone.

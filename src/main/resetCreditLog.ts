@@ -77,9 +77,39 @@ export function mergeResetCreditLogs(local: readonly ResetCreditEntry[], incomin
   return [...byLine.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/** Window around a reset-credit balance drop or spend within which an account's quota drop is attributed to that credit. */
+export const RESET_CREDIT_SPEND_WINDOW_MS = 15 * 60_000;
+
+/** Extracts timestamps when `credentialId` spent a reset credit (either via Spillway `use` or an external balance drop). */
+export function resetCreditSpendTimes(entries: readonly ResetCreditEntry[], credentialId: string): number[] {
+  const times: number[] = [];
+  let prevAvailable: number | null = null;
+  for (const entry of entries) {
+    if (entry.credentialId !== credentialId) continue;
+    const at = Date.parse(entry.at);
+    if (!Number.isFinite(at)) continue;
+    if (entry.kind === 'use') {
+      if (entry.outcome === 'reset') times.push(at);
+      continue;
+    }
+    if (prevAvailable !== null && entry.balance.available < prevAvailable) {
+      const checked = Date.parse(entry.checkedAt);
+      times.push(Number.isFinite(checked) ? checked : at);
+    }
+    prevAvailable = entry.balance.available;
+  }
+  return times;
+}
+
+/** True when a manual reset credit spend occurred near `detectedAt` for `credentialId`. */
+export function wasResetCreditSpend(entries: readonly ResetCreditEntry[], credentialId: string, detectedAt: number): boolean {
+  return resetCreditSpendTimes(entries, credentialId).some((t) => Math.abs(detectedAt - t) <= RESET_CREDIT_SPEND_WINDOW_MS);
+}
+
 /** Append-only log of reset-credit balances and spends, beside the usage history. Never pruned: it grows only on changes. */
 class ResetCreditLog {
   private lastHeld: Map<string, string> | null = null;
+  private cachedEntries: ResetCreditEntry[] | null = null;
   /** Bytes a failed or short write left behind (storage folder offline, disk full), written first on the next append. */
   private unwritten = Buffer.alloc(0);
   /** The file ended mid-line at startup (a write cut short by exit); the next write starts a new line. */
@@ -104,6 +134,7 @@ class ResetCreditLog {
 
   private append(entries: ResetCreditEntry[]): void {
     this.held();
+    if (this.cachedEntries && entries.length) this.cachedEntries.push(...entries);
     if (this.lineOpen) {
       this.unwritten = Buffer.concat([this.unwritten, Buffer.from('\n')]);
       this.lineOpen = false;
@@ -131,6 +162,12 @@ class ResetCreditLog {
   /** Logs one spend attempt with the provider's outcome, or the error when there is none. */
   use(credential: Pick<Credential, 'id' | 'provider'>, grantId: string | undefined, outcome: ResetCreditOutcome | null, error: string | null): void {
     this.append([{ at: new Date().toISOString(), kind: 'use', credentialId: credential.id, provider: credential.provider, grantId: grantId ?? null, outcome, error }]);
+  }
+
+  /** True when `credentialId` spent a reset credit near `detectedAt`, excluding manual spends from provider early-reset alerts. */
+  wasManualSpend(credentialId: string, detectedAt: number): boolean {
+    this.cachedEntries ??= readResetCreditLog();
+    return wasResetCreditSpend(this.cachedEntries, credentialId, detectedAt);
   }
 }
 

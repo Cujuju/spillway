@@ -1,3 +1,4 @@
+import { buildEarlyResetAlert, sameEarlyReset, type EarlyResetKey } from '@shared/earlyResets';
 import { spillwayNotice } from '@shared/notice';
 import { EventEmitter } from 'node:events';
 import type { NoticeInput } from '@cujuju/electron-notices';
@@ -5,7 +6,7 @@ import { maskEmails } from '@shared/privacy';
 import { resetText } from '@shared/resetTime';
 import type { ResetCreditOutcome, UsageSnapshot } from '@shared/types';
 import { rollPastResets } from '@shared/usageWindows';
-import { stampAccountKeys } from './earlyResetStore';
+import { earlyResets, stampAccountKeys } from './earlyResetStore';
 import { history } from './historyStore';
 import { management, ManagementError, UsageRefreshError } from './managementClient';
 import { proxy } from './proxySupervisor';
@@ -51,6 +52,8 @@ class UsagePoller extends EventEmitter {
   private mutationRevision = 0;
   /** Accounts whose reset was applied, or may have been, and not re-read: authIndex → when the spend ended. */
   private awaitingRefresh = new Map<string, number>();
+  /** Early resets already toasted on desktop so repeated polls don't repeat the notice. */
+  private notifiedEarlyResets: EarlyResetKey[] = [];
   lastError: string | null = null;
 
   latest(): UsageSnapshot | null {
@@ -85,6 +88,7 @@ class UsagePoller extends EventEmitter {
 
   private accept(fetched: UsageSnapshot): UsageSnapshot {
     const snapshot = stampAccountKeys(this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt))));
+    const hadPrevious = this.last !== null;
     for (const event of diffUsage(this.last, snapshot)) {
       const notice = usageNotice(event);
       if (notice) this.emit('notice', notice);
@@ -93,6 +97,25 @@ class UsagePoller extends EventEmitter {
     this.lastError = null;
     history.add(snapshot);
     resetCreditLog.observe(snapshot);
+    const activeEarly = earlyResets.active(snapshot, history.all(), Date.parse(snapshot.fetchedAt));
+    const unseenEarly = activeEarly.filter((r) => !this.notifiedEarlyResets.some((seen) => sameEarlyReset(seen, {
+      provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt, detectedAt: r.detectedAt, inPlace: r.inPlace,
+    })));
+    if (unseenEarly.length) {
+      this.notifiedEarlyResets = [
+        ...this.notifiedEarlyResets,
+        ...unseenEarly.map((r) => ({
+          provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt,
+          ...(r.inPlace ? { detectedAt: r.detectedAt, inPlace: true } : {}),
+        })),
+      ].slice(-50);
+      if (hadPrevious && getSettings().notifications.limitReset) {
+        const alert = buildEarlyResetAlert(unseenEarly);
+        if (alert) {
+          this.emit('notice', spillwayNotice('limitReset', { target: 'usage', title: alert.title, body: alert.body, short: alert.title }));
+        }
+      }
+    }
     this.emit('snapshot', snapshot);
     return snapshot;
   }

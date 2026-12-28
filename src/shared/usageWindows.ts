@@ -128,12 +128,25 @@ export function exhaustedBlocker(target: LimitWindow, windows: readonly LimitWin
 
 /** Minimum lead time before the prior reset to count as an early provider reset. */
 const MIN_EARLY_RESET_MS = 10 * 60_000;
+/** Minimum prior usage to count an in-place reset to exact 0% (exceeds Claude's 1% header/lookup rounding bounce). */
+const IN_PLACE_ZERO_MIN_USED = 2;
+/** Minimum usage drop for an in-place reset when usage already ticked up above 0% before the next poll (exceeds Antigravity's ~2% in-flight reservation refunds). */
+const IN_PLACE_DROP_MIN_DELTA = 5;
 
 export interface EarlyReset {
   detectedAt: number;
   previousResetAt: number;
   newResetAt: number;
   aheadByMs: number;
+  /** True when usage reset without moving `resetsAt` (same reset timestamp or cleared to null on an idle on_use window). */
+  inPlace?: boolean;
+}
+
+function isInPlaceUsageReset(prevUsed: number | undefined, nextUsed: number | undefined | null): boolean {
+  if (prevUsed === undefined || nextUsed === undefined || nextUsed === null) return false;
+  const clampedPrev = Math.min(FULL_PERCENT, prevUsed);
+  if (nextUsed === 0 && clampedPrev >= IN_PLACE_ZERO_MIN_USED) return true;
+  return clampedPrev - nextUsed >= IN_PLACE_DROP_MIN_DELTA;
 }
 
 /** Early provider reset that opened the window ending at `currentResetsAt`, or null. The live reading, fetched at `readAt`, is timed like the sample it becomes. */
@@ -144,8 +157,27 @@ export function earlyResetFor(
   currentResetsAt: string | null,
   readAt: number,
   now: number,
+  currentUsedPercent?: number | null,
 ): EarlyReset | null {
-  if (!currentResetsAt) return null;
+  if (!currentResetsAt) {
+    // An idle on_use window whose prior active reset was still well in the future may clear `resetsAt` to null on an early reset.
+    if (currentUsedPercent !== undefined && currentUsedPercent !== null && currentUsedPercent > 0) return null;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const prev = history[i]!;
+      const next = history[i + 1];
+      const prevReset = prev.resets?.[id]?.[key];
+      if (prevReset === undefined) continue;
+      if (prevReset <= now) return null;
+      const detectedAt = next ? Date.parse(next.at) : readAt;
+      const aheadByMs = prevReset - detectedAt;
+      if (aheadByMs < MIN_EARLY_RESET_MS) return null;
+      const prevUsed = prev.used[id]?.[key];
+      const nextUsed = next ? next.used[id]?.[key] : (currentUsedPercent ?? 0);
+      if (!isInPlaceUsageReset(prevUsed, nextUsed)) return null;
+      return { detectedAt, previousResetAt: prevReset, newResetAt: prevReset, aheadByMs, inPlace: true };
+    }
+    return null;
+  }
   let windowResetAt = Date.parse(currentResetsAt);
   for (let i = history.length - 1; i >= 0; i--) {
     const prev = history[i]!;
@@ -156,7 +188,18 @@ export function earlyResetFor(
     if (!sameReset(nextReset, windowResetAt)) return null;
     // Follow small reading shifts too, so they can't add up past the tolerance.
     windowResetAt = prevReset;
-    if (sameReset(prevReset, nextReset)) continue;
+    if (sameReset(prevReset, nextReset)) {
+      const detectedAt = next ? Date.parse(next.at) : readAt;
+      const aheadByMs = prevReset - detectedAt;
+      if (aheadByMs >= MIN_EARLY_RESET_MS) {
+        const prevUsed = prev.used[id]?.[key];
+        const nextUsed = next ? next.used[id]?.[key] : currentUsedPercent;
+        if (isInPlaceUsageReset(prevUsed, nextUsed)) {
+          return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs, inPlace: true };
+        }
+      }
+      continue;
+    }
     // Live window changed after its old reset passed: rolled locally or on time. A real early reset reached history first (5-min refresh, 10-min lead).
     if (!next && prevReset <= now) return null;
     const detectedAt = next ? Date.parse(next.at) : readAt;

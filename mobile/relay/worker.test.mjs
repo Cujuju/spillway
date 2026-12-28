@@ -145,27 +145,39 @@ test('delivers an early-reset alert on a Live Activity update at high priority',
     title: 'Claude reset early',
     body: 'Weekly reset 2d ahead of schedule',
     detectedAt: 1700000000,
-    items: [{ provider: 'claude', accountKey: 'abc123', windowKey: 'seven_day', resetAt: 1700600000000 }],
+    items: [{ provider: 'claude', accountKey: 'abc123', windowKey: 'seven_day', resetAt: 1700600000000, detectedAt: 1700000000000, inPlace: true }],
   };
   const content = { quotaTime: 1, providers: [{ name: 'Claude', readings: [{ label: 'Week', remaining: 100 }] }], earlyReset };
   const token = crypto.randomUUID().replaceAll('-', '');
+  const env = {
+    PUSH_LIMIT: { limit: () => ({ success: true }) },
+    APNS_KEY_ID: crypto.randomUUID(), APNS_TEAM_ID: crypto.randomUUID(),
+    APNS_KEY_P8: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  };
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers['apns-priority'], '10');
+    const { aps } = JSON.parse(options.body);
+    assert.deepEqual(aps.alert, { title: earlyReset.title, body: earlyReset.body, sound: 'default' });
+    assert.deepEqual(aps['content-state'].earlyReset, earlyReset);
+    return new Response(null, { status: 200 });
+  });
+  const response = await worker.fetch(new Request('https://localhost/v1/activity', {
+    method: 'POST',
+    body: JSON.stringify({ token, content, alert: { title: earlyReset.title, body: earlyReset.body } }),
+  }), env);
+  assert.equal(response.status, 204);
+
   context.mock.method(globalThis, 'fetch', async (_url, options) => {
     assert.equal(options.headers['apns-priority'], '10');
     const { aps } = JSON.parse(options.body);
     assert.deepEqual(aps.alert, { title: earlyReset.title, body: earlyReset.body });
-    assert.deepEqual(aps['content-state'].earlyReset, earlyReset);
     return new Response(null, { status: 200 });
   });
-  const request = new Request('https://localhost/v1/activity', {
+  const silentRes = await worker.fetch(new Request('https://localhost/v1/activity', {
     method: 'POST',
-    body: JSON.stringify({ token, content, alert: { title: earlyReset.title, body: earlyReset.body } }),
-  });
-  const response = await worker.fetch(request, {
-    PUSH_LIMIT: { limit: () => ({ success: true }) },
-    APNS_KEY_ID: crypto.randomUUID(), APNS_TEAM_ID: crypto.randomUUID(),
-    APNS_KEY_P8: privateKey.export({ format: 'pem', type: 'pkcs8' }),
-  });
-  assert.equal(response.status, 204);
+    body: JSON.stringify({ token, content, alert: { title: earlyReset.title, body: earlyReset.body, sound: false } }),
+  }), env);
+  assert.equal(silentRes.status, 204);
 });
 
 test('sends a standard APNs alert push notification via /v1/push', async context => {

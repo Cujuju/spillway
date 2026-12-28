@@ -34,6 +34,8 @@ struct QuotaAttributes: ActivityAttributes {
         let accountKey: String
         let windowKey: String
         let resetAt: Double
+        var detectedAt: Double? = nil
+        var inPlace: Bool? = nil
     }
 
     struct EarlyResetAlert: Codable, Hashable {

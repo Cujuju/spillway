@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildEarlyResetAlert,
+  earlyResetWindowLabel,
   isEarlyResetDismissed,
   mergeEarlyResetDismissals,
   type ActiveEarlyReset,
@@ -62,5 +63,27 @@ describe('earlyResets', () => {
     expect(multi?.title).toBe('2 early resets');
     expect(multi?.body).toBe('Claude Weekly (2d 2h early) · Codex 5-hour (1h 30m early)');
     expect(multi?.items).toHaveLength(2);
+  });
+
+  it('distinguishes separate in-place resets sharing the same resetAt while tolerating cross-machine poll skew', () => {
+    const monday = BASE;
+    const thursday = BASE + 3 * 86_400_000;
+    const weeklyReset = BASE + 7 * 86_400_000;
+    const dismissals: EarlyResetDismissal[] = [{
+      provider: 'antigravity', accountKey: 'hash-ag', windowKey: 'ag_summary:gemini-weekly',
+      resetAt: weeklyReset, detectedAt: monday, inPlace: true, dismissedAt: monday + 1_000,
+    }];
+    // 4-minute poll skew across MacBook & AMD matches the same in-place reset.
+    expect(isEarlyResetDismissed(dismissals, {
+      provider: 'antigravity', accountKey: 'hash-ag', windowKey: 'ag_summary:gemini-weekly',
+      resetAt: weeklyReset, detectedAt: monday + 4 * 60_000, inPlace: true,
+    })).toBe(true);
+    // A second in-place reset 3 days later in the same week is NOT dismissed.
+    expect(isEarlyResetDismissed(dismissals, {
+      provider: 'antigravity', accountKey: 'hash-ag', windowKey: 'ag_summary:gemini-weekly',
+      resetAt: weeklyReset, detectedAt: thursday, inPlace: true,
+    })).toBe(false);
+    expect(earlyResetWindowLabel('antigravity', 'ag_summary:gemini-weekly', 'Weekly')).toBe('Gemini · Weekly');
+    expect(earlyResetWindowLabel('antigravity', 'ag_summary:3p-weekly', 'Claude & GPT · Weekly')).toBe('Claude & GPT · Weekly');
   });
 });

@@ -177,29 +177,34 @@ export function Dashboard(props: {
   const poolStyle = () => props.order.poolStyle ?? 'bands';
   const accountStyle = () => props.order.accountStyle ?? 'bands';
   const [dismissedEarly, setDismissedEarly] = persistedSignal<string[]>('mobile.graphs.dismissedEarlyResets', [], isStringArray);
+  const earlyItemKey = (item: { accountId: string; windowKey: string; newResetAt: number; t: number; inPlace?: boolean }) =>
+    item.inPlace ? `${item.accountId}\0${item.windowKey}\0${item.newResetAt}\0${item.t}` : `${item.accountId}\0${item.windowKey}\0${item.newResetAt}`;
   const earlyItems = createMemo(() => {
     const legacyDismissed = new Set(dismissedEarly());
     const synced = props.snapshot.dismissedEarlyResets ?? [];
     return earlyResetBannerItems(props.snapshot.quotaGraphs, null).filter(
-      (item) => !legacyDismissed.has(`${item.accountId}\0${item.windowKey}\0${item.newResetAt}`) && !isEarlyResetDismissed(synced, {
+      (item) => !legacyDismissed.has(earlyItemKey(item)) && !isEarlyResetDismissed(synced, {
         provider: item.provider,
         accountKey: item.accountKey,
         fallbackKeys: [item.accountId],
         windowKey: item.windowKey,
         resetAt: item.newResetAt,
+        detectedAt: item.t,
+        inPlace: item.inPlace,
       }),
     );
   });
   const dismissEarly = () => {
     const items = earlyItems();
     if (!items.length) return;
-    setDismissedEarly([...new Set([...dismissedEarly(), ...items.map((i) => `${i.accountId}\0${i.windowKey}\0${i.newResetAt}`)])].slice(-MAX_DISMISSED_EARLY_RESETS));
+    setDismissedEarly([...new Set([...dismissedEarly(), ...items.map(earlyItemKey)])].slice(-MAX_DISMISSED_EARLY_RESETS));
     void desktop.dismissEarlyResets(items.map((i) => ({
       provider: i.provider,
       accountKey: i.accountKey,
       credentialId: i.accountId,
       windowKey: i.windowKey,
       resetAt: i.newResetAt,
+      ...(i.inPlace ? { detectedAt: i.t, inPlace: true } : {}),
     })));
   };
   const defaultProviders = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));

@@ -88,11 +88,8 @@ class UsagePoller extends EventEmitter {
 
   private accept(fetched: UsageSnapshot): UsageSnapshot {
     const snapshot = stampAccountKeys(this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt))));
-    const hadPrevious = this.last !== null;
-    for (const event of diffUsage(this.last, snapshot)) {
-      const notice = usageNotice(event);
-      if (notice) this.emit('notice', notice);
-    }
+    const prev = this.last;
+    const hadPrevious = prev !== null;
     this.last = snapshot;
     this.lastError = null;
     history.add(snapshot);
@@ -101,6 +98,15 @@ class UsagePoller extends EventEmitter {
     const unseenEarly = activeEarly.filter((r) => !this.notifiedEarlyResets.some((seen) => sameEarlyReset(seen, {
       provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt, detectedAt: r.detectedAt, inPlace: r.inPlace,
     })));
+    const emitEarlyNotice = unseenEarly.length > 0 && hadPrevious && getSettings().notifications.limitReset;
+    const earlyResetKeys = emitEarlyNotice
+      ? new Set(unseenEarly.map((r) => `${r.credentialId}\0${r.windowKey}`))
+      : null;
+    for (const event of diffUsage(prev, snapshot)) {
+      if (event.kind === 'limitReset' && earlyResetKeys?.has(`${event.credential.id}\0${event.windowKey}`)) continue;
+      const notice = usageNotice(event);
+      if (notice) this.emit('notice', notice);
+    }
     if (unseenEarly.length) {
       this.notifiedEarlyResets = [
         ...this.notifiedEarlyResets,
@@ -109,7 +115,7 @@ class UsagePoller extends EventEmitter {
           ...(r.inPlace ? { detectedAt: r.detectedAt, inPlace: true } : {}),
         })),
       ].slice(-50);
-      if (hadPrevious && getSettings().notifications.limitReset) {
+      if (emitEarlyNotice) {
         const alert = buildEarlyResetAlert(unseenEarly);
         if (alert) {
           this.emit('notice', spillwayNotice('limitReset', { target: 'usage', title: alert.title, body: alert.body, short: alert.title }));

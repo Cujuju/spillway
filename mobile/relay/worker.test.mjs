@@ -178,6 +178,19 @@ test('delivers an early-reset alert on a Live Activity update at high priority',
     body: JSON.stringify({ token, content, alert: { title: earlyReset.title, body: earlyReset.body, sound: false } }),
   }), env);
   assert.equal(silentRes.status, 204);
+
+  // Push-to-start during an active early reset uses the early-reset copy quietly instead of generic restart copy.
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { aps } = JSON.parse(options.body);
+    assert.equal(aps.event, 'start');
+    assert.deepEqual(aps.alert, { title: earlyReset.title, body: earlyReset.body });
+    return new Response(null, { status: 200 });
+  });
+  const startRes = await worker.fetch(new Request('https://localhost/v1/activity', {
+    method: 'POST',
+    body: JSON.stringify({ token, start: true, content }),
+  }), env);
+  assert.equal(startRes.status, 204);
 });
 
 test('sends a standard APNs alert push notification via /v1/push', async context => {

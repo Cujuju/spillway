@@ -14,6 +14,48 @@ export const IN_PLACE_DETECTED_TOLERANCE_MS = 30 * 60_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+/** APNs collapse bucket for moved-reset alerts (matches `sameReset` 10-minute tolerance). */
+const COLLAPSE_RESET_BUCKET_MS = 10 * MINUTE_MS;
+/** APNs collapse bucket for in-place alerts across machines polling at different cadences. */
+const COLLAPSE_IN_PLACE_BUCKET_MS = HOUR_MS;
+const FULL_PERCENT = 100;
+const FNV_OFFSET_BASIS = 0x811c9dc5;
+const FNV_PRIME = 0x01000193;
+
+/** Remaining-quota recovery label (e.g. `15% → 100%`) when both pre- and post-reset usage were observed. */
+export function earlyResetRecoveryText(previousUsedPercent?: number, newUsedPercent?: number): string | null {
+  if (typeof previousUsedPercent !== 'number' || !Number.isFinite(previousUsedPercent)) return null;
+  if (typeof newUsedPercent !== 'number' || !Number.isFinite(newUsedPercent)) return null;
+  const beforeRem = Math.max(0, Math.min(FULL_PERCENT, Math.round(FULL_PERCENT - previousUsedPercent)));
+  const afterRem = Math.max(0, Math.min(FULL_PERCENT, Math.round(FULL_PERCENT - newUsedPercent)));
+  return afterRem > beforeRem ? `${beforeRem}% → ${afterRem}%` : null;
+}
+
+function shortHashHex(value: string): string {
+  let hash = FNV_OFFSET_BASIS;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, FNV_PRIME) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/** Deterministic cross-machine APNs collapse ID so multiple desktops paired to one phone collapse into a single alert. */
+export function earlyResetCollapseId(alert: EarlyResetAlert): string {
+  const sorted = [...alert.items].sort((a, b) =>
+    a.provider.localeCompare(b.provider) || a.accountKey.localeCompare(b.accountKey) || a.windowKey.localeCompare(b.windowKey),
+  );
+  const first = sorted[0];
+  if (!first) return `er-${Math.floor(alert.detectedAt)}`;
+  const prov = first.provider.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12) || 'p';
+  const acct = first.accountKey.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8) || shortHashHex(first.accountKey);
+  const win = shortHashHex(first.windowKey);
+  const bucket = first.inPlace
+    ? Math.round((first.detectedAt ?? alert.detectedAt * 1000) / COLLAPSE_IN_PLACE_BUCKET_MS)
+    : Math.round(first.resetAt / COLLAPSE_RESET_BUCKET_MS);
+  const suffix = sorted.length > 1 ? `-${sorted.length}` : '';
+  return `er-${prov}-${acct}-${win}-${bucket}${suffix}`;
+}
 
 /** User-facing window label with Antigravity Gemini disambiguated from Claude & GPT. */
 export function earlyResetWindowLabel(provider: string, windowKey: string, label: string): string {
@@ -64,6 +106,8 @@ export interface ActiveEarlyReset {
   previousResetAt: number;
   newResetAt: number;
   aheadByMs: number;
+  previousUsedPercent?: number;
+  newUsedPercent?: number;
   inPlace?: boolean;
 }
 
@@ -152,7 +196,8 @@ export function mergeEarlyResetDismissals(
   }
   out.sort((a, b) => a.dismissedAt - b.dismissedAt);
   const merged = out.length > limit ? out.slice(-limit) : out;
-  return { merged, added };
+  const kept = new Set(merged);
+  return { merged, added: added.filter((entry) => kept.has(entry)) };
 }
 
 function compactAhead(ms: number): string {
@@ -191,14 +236,22 @@ export function buildEarlyResetAlert(resets: readonly ActiveEarlyReset[]): Early
   const detectedAt = Math.max(...shown.map((r) => r.detectedAt)) / 1000;
   if (shown.length === 1) {
     const only = shown[0]!;
+    const recovery = earlyResetRecoveryText(only.previousUsedPercent, only.newUsedPercent);
     return {
       title: `${providerLabel(only.provider)} reset early`,
-      body: `${maskEmails(only.label)} reset ${compactAhead(only.aheadByMs)} early`,
+      body: recovery
+        ? `${maskEmails(only.label)} restored ${recovery} (${compactAhead(only.aheadByMs)} early)`
+        : `${maskEmails(only.label)} reset ${compactAhead(only.aheadByMs)} early`,
       detectedAt,
       items,
     };
   }
-  const parts = shown.slice(0, 3).map((r) => `${providerLabel(r.provider)} ${maskEmails(r.label)} (${compactAhead(r.aheadByMs)} early)`);
+  const parts = shown.slice(0, 3).map((r) => {
+    const recovery = earlyResetRecoveryText(r.previousUsedPercent, r.newUsedPercent);
+    return recovery
+      ? `${providerLabel(r.provider)} ${maskEmails(r.label)} (${recovery}, ${compactAhead(r.aheadByMs)} early)`
+      : `${providerLabel(r.provider)} ${maskEmails(r.label)} (${compactAhead(r.aheadByMs)} early)`;
+  });
   const extra = deduped.length > 3 ? ` +${deduped.length - 3} more` : '';
   return {
     title: `${deduped.length} early resets`,

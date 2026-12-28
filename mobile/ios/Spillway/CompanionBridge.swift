@@ -14,6 +14,7 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 
 @MainActor
 final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+    static let shared = CompanionBridge()
     weak var controller: CompanionController?
     var page: URL?
     var bundledPage: URL?
@@ -165,16 +166,19 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             if rhs.id == activeID { return false }
             return false
         }
+        var anySucceeded = false
         for desktop in ordered {
             do {
                 let ready = try await confirmIfNeeded(desktop)
                 _ = try await request(ready.pairing, operation: .dismissEarlyResets(body))
-                let remaining = loadPendingDismissals().filter { !pending.contains($0) }
-                savePendingDismissals(remaining)
-                return
+                anySucceeded = true
             } catch {
                 continue
             }
+        }
+        if anySucceeded {
+            let remaining = loadPendingDismissals().filter { !pending.contains($0) }
+            savePendingDismissals(remaining)
         }
     }
 

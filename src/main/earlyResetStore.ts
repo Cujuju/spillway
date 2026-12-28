@@ -119,9 +119,8 @@ export function createEarlyResetStore(
       if (options.propagate !== false) propagator?.(added);
       return merged;
     },
-    active(snapshot: UsageSnapshot | null, samples: readonly HistorySample[], now = Date.now()): ActiveEarlyReset[] {
+    detected(snapshot: UsageSnapshot | null, samples: readonly HistorySample[], now = Date.now()): ActiveEarlyReset[] {
       if (!snapshot) return [];
-      const dismissals = load();
       const readAt = Date.parse(snapshot.fetchedAt);
       const out: ActiveEarlyReset[] = [];
       for (const c of snapshot.credentials) {
@@ -131,15 +130,6 @@ export function createEarlyResetStore(
           const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now, w.usedPercent);
           if (!er) continue;
           if (wasManualCreditSpend(c.id, er.detectedAt)) continue;
-          if (isEarlyResetDismissed(dismissals, {
-            provider: c.provider,
-            accountKey,
-            fallbackKeys: [c.id, c.authIndex],
-            windowKey: w.key,
-            resetAt: er.newResetAt,
-            detectedAt: er.detectedAt,
-            inPlace: er.inPlace,
-          })) continue;
           out.push({
             provider: c.provider,
             accountKey,
@@ -151,11 +141,25 @@ export function createEarlyResetStore(
             previousResetAt: er.previousResetAt,
             newResetAt: er.newResetAt,
             aheadByMs: er.aheadByMs,
+            ...(er.previousUsedPercent !== undefined ? { previousUsedPercent: er.previousUsedPercent } : {}),
+            ...(er.newUsedPercent !== undefined ? { newUsedPercent: er.newUsedPercent } : {}),
             ...(er.inPlace ? { inPlace: true } : {}),
           });
         }
       }
       return out;
+    },
+    active(snapshot: UsageSnapshot | null, samples: readonly HistorySample[], now = Date.now()): ActiveEarlyReset[] {
+      const dismissals = load();
+      return this.detected(snapshot, samples, now).filter((r) => !isEarlyResetDismissed(dismissals, {
+        provider: r.provider,
+        accountKey: r.accountKey,
+        fallbackKeys: [r.credentialId, r.accountId],
+        windowKey: r.windowKey,
+        resetAt: r.newResetAt,
+        detectedAt: r.detectedAt,
+        inPlace: r.inPlace,
+      }));
     },
     setPropagator(fn: EarlyResetPropagator | null): void {
       propagator = fn;
@@ -178,18 +182,18 @@ interface SyncHub {
   onOnline(listener: (id: string) => void): () => void;
 }
 
-/** Wires local dismissal fan-out and reconnect reconciliation across all linked Spillway instances. */
+/** Wires local dismissal fan-out (multi-hop, loop-free via strictly-new `added` entries) and reconnect reconciliation across all linked Spillway instances. */
 export function attachEarlyResetSync(hub: SyncHub): () => void {
-  earlyResets.setPropagator((added) => hub.broadcastRpc('dismissEarlyResets', [added, false]));
+  earlyResets.setPropagator((added) => hub.broadcastRpc('dismissEarlyResets', [added, true]));
   const offOnline = hub.onOnline((id) => {
     void (async () => {
       const local = earlyResets.list();
       const remote = await hub.call(id, 'earlyResetDismissals', []).catch(() => null);
       if (Array.isArray(remote) && remote.length > 0) {
-        earlyResets.dismiss(remote as EarlyResetDismissalInput[], [], { propagate: false });
+        earlyResets.dismiss(remote as EarlyResetDismissalInput[], [], { propagate: true });
       }
       if (local.length > 0) {
-        await hub.call(id, 'dismissEarlyResets', [local, false]).catch(() => undefined);
+        await hub.call(id, 'dismissEarlyResets', [local, true]).catch(() => undefined);
       }
     })();
   });

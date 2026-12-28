@@ -144,6 +144,40 @@ describe('earlyResetStore', () => {
     const snap: UsageSnapshot = { fetchedAt: '2026-12-28T21:20:30Z', strategy: 'soonest-reset', credentials: [claudeCred, agCred] };
     const active = store.active(snap, history, Date.parse('2026-12-28T21:20:30Z'));
     expect(active).toHaveLength(1);
-    expect(active[0]).toMatchObject({ provider: 'antigravity', label: 'Gemini · Weekly', inPlace: true });
+    expect(active[0]).toMatchObject({
+      provider: 'antigravity', label: 'Gemini · Weekly', inPlace: true, previousUsedPercent: 85.26, newUsedPercent: 0,
+    });
+    // Dismissing removes from active() while detected() retains it for graph markers.
+    store.dismiss([{
+      provider: 'antigravity', accountKey: active[0]!.accountKey, windowKey: 'ag_summary:gemini-weekly',
+      resetAt: active[0]!.newResetAt, detectedAt: active[0]!.detectedAt, inPlace: true,
+    }]);
+    expect(store.active(snap, history, Date.parse('2026-12-28T21:20:30Z'))).toEqual([]);
+    expect(store.detected(snap, history, Date.parse('2026-12-28T21:20:30Z'))).toHaveLength(1);
+  });
+
+  it('propagates dismissals across a multi-hop chain and terminates cleanly in a cycle', () => {
+    const a = createEarlyResetStore(() => tempFile());
+    const b = createEarlyResetStore(() => tempFile());
+    const c = createEarlyResetStore(() => tempFile());
+    let calls = 0;
+    const wire = (from: typeof a, peers: (typeof a)[]) => {
+      from.setPropagator((added) => {
+        for (const peer of peers) {
+          calls++;
+          peer.dismiss(added, [], { propagate: true });
+        }
+      });
+    };
+    // Cycle A <-> B <-> C <-> A
+    wire(a, [b, c]);
+    wire(b, [a, c]);
+    wire(c, [a, b]);
+
+    a.dismiss([{ provider: 'claude', accountKey: 'acct-1', windowKey: 'seven_day', resetAt: Date.parse('2026-12-08T00:00:00Z') }]);
+    expect(b.list()).toHaveLength(1);
+    expect(c.list()).toHaveLength(1);
+    // Finite, bounded propagation (each of 3 nodes broadcasts once to 2 peers = 6 calls, zero loops).
+    expect(calls).toBe(6);
   });
 });

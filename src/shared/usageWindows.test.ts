@@ -215,8 +215,8 @@ describe('earlyResetFor', () => {
   it('times a live reading by its fetch, so it reads the same every minute and once stored', () => {
     const fetched = Date.parse('2026-11-30T22:23:00Z');
     const before = gemini().slice(0, 1);
-    const live = (minutes: number) => earlyResetFor(before, 'a', 'w', '2026-12-07T22:18:00Z', fetched, fetched + minutes * 60_000);
-    const stored = earlyResetFor(gemini().slice(0, 2), 'a', 'w', '2026-12-07T22:18:00Z', fetched, fetched + 5 * 60_000);
+    const live = (minutes: number) => earlyResetFor(before, 'a', 'w', '2026-12-07T22:18:00Z', fetched, fetched + minutes * 60_000, 0);
+    const stored = earlyResetFor(gemini().slice(0, 2), 'a', 'w', '2026-12-07T22:18:00Z', fetched, fetched + 5 * 60_000, 0);
     expect(live(0)).not.toBeNull();
     expect(live(4)).toEqual(live(0));
     expect(stored).toEqual(live(0));

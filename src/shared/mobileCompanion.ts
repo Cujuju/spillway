@@ -140,6 +140,8 @@ export interface MobileQuotaMarker {
   label: string;
   aheadByMs: number;
   newResetAt: number;
+  previousUsedPercent?: number;
+  newUsedPercent?: number;
   inPlace?: boolean;
 }
 

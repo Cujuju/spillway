@@ -138,8 +138,19 @@ export interface EarlyReset {
   previousResetAt: number;
   newResetAt: number;
   aheadByMs: number;
+  /** Usage % immediately before the reset, when observed. */
+  previousUsedPercent?: number;
+  /** Usage % immediately after the reset, when observed. */
+  newUsedPercent?: number;
   /** True when usage reset without moving `resetsAt` (same reset timestamp or cleared to null on an idle on_use window). */
   inPlace?: boolean;
+}
+
+function usagePair(prevUsed: number | undefined, nextUsed: number | undefined | null): Pick<EarlyReset, 'previousUsedPercent' | 'newUsedPercent'> {
+  return {
+    ...(typeof prevUsed === 'number' && Number.isFinite(prevUsed) ? { previousUsedPercent: prevUsed } : {}),
+    ...(typeof nextUsed === 'number' && Number.isFinite(nextUsed) ? { newUsedPercent: nextUsed } : {}),
+  };
 }
 
 function isInPlaceUsageReset(prevUsed: number | undefined, nextUsed: number | undefined | null): boolean {
@@ -174,7 +185,7 @@ export function earlyResetFor(
       const prevUsed = prev.used[id]?.[key];
       const nextUsed = next ? next.used[id]?.[key] : (currentUsedPercent ?? 0);
       if (!isInPlaceUsageReset(prevUsed, nextUsed)) return null;
-      return { detectedAt, previousResetAt: prevReset, newResetAt: prevReset, aheadByMs, inPlace: true };
+      return { detectedAt, previousResetAt: prevReset, newResetAt: prevReset, aheadByMs, ...usagePair(prevUsed, nextUsed), inPlace: true };
     }
     return null;
   }
@@ -195,7 +206,7 @@ export function earlyResetFor(
         const prevUsed = prev.used[id]?.[key];
         const nextUsed = next ? next.used[id]?.[key] : currentUsedPercent;
         if (isInPlaceUsageReset(prevUsed, nextUsed)) {
-          return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs, inPlace: true };
+          return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs, ...usagePair(prevUsed, nextUsed), inPlace: true };
         }
       }
       continue;
@@ -207,8 +218,10 @@ export function earlyResetFor(
     // Reached its scheduled reset, used or idle: the current window opened on time.
     if (aheadByMs < MIN_EARLY_RESET_MS) return null;
     // An unused window is provisional: idle windows report `now + duration`, which moves every reading. Nothing reset.
-    if (!((prev.used[id]?.[key] ?? 0) > 0)) continue;
-    return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs };
+    const prevUsed = prev.used[id]?.[key];
+    if (!((prevUsed ?? 0) > 0)) continue;
+    const nextUsed = next ? next.used[id]?.[key] : currentUsedPercent;
+    return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs, ...usagePair(prevUsed, nextUsed) };
   }
   return null;
 }

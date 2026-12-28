@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildEarlyResetAlert,
+  earlyResetCollapseId,
+  earlyResetRecoveryText,
   earlyResetWindowLabel,
   isEarlyResetDismissed,
   mergeEarlyResetDismissals,
@@ -85,5 +87,40 @@ describe('earlyResets', () => {
     })).toBe(false);
     expect(earlyResetWindowLabel('antigravity', 'ag_summary:gemini-weekly', 'Weekly')).toBe('Gemini · Weekly');
     expect(earlyResetWindowLabel('antigravity', 'ag_summary:3p-weekly', 'Claude & GPT · Weekly')).toBe('Claude & GPT · Weekly');
+  });
+
+  it('formats recovery deltas, builds deterministic cross-machine collapse IDs, and keeps mergeEarlyResetDismissals loop-free at cap', () => {
+    expect(earlyResetRecoveryText(85.26, 0)).toBe('15% → 100%');
+    expect(earlyResetRecoveryText(2, 0)).toBe('98% → 100%');
+    expect(earlyResetRecoveryText(0, 0)).toBeNull();
+    expect(earlyResetRecoveryText(40, 50)).toBeNull();
+
+    const alertA = buildEarlyResetAlert([{
+      provider: 'antigravity', accountKey: 'abcdef1234567890', credentialId: 'ag-1', accountId: 'ag-1',
+      windowKey: 'ag_summary:gemini-weekly', label: 'Gemini · Weekly',
+      detectedAt: BASE, previousResetAt: BASE + 5 * 86_400_000, newResetAt: BASE + 5 * 86_400_000,
+      aheadByMs: 5 * 86_400_000 + 3_600_000, previousUsedPercent: 85.26, newUsedPercent: 0, inPlace: true,
+    }])!;
+    expect(alertA.body).toBe('Gemini · Weekly restored 15% → 100% (5d 1h early)');
+
+    // Second machine polling 4 minutes later produces the exact same APNs collapse ID.
+    const alertB = buildEarlyResetAlert([{
+      provider: 'antigravity', accountKey: 'abcdef1234567890', credentialId: 'ag-mac', accountId: 'ag-mac',
+      windowKey: 'ag_summary:gemini-weekly', label: 'Gemini · Weekly',
+      detectedAt: BASE + 4 * 60_000, previousResetAt: BASE + 5 * 86_400_000, newResetAt: BASE + 5 * 86_400_000,
+      aheadByMs: 5 * 86_400_000 + 3_600_000, previousUsedPercent: 85.26, newUsedPercent: 0, inPlace: true,
+    }])!;
+    expect(earlyResetCollapseId(alertA)).toBe(earlyResetCollapseId(alertB));
+    expect(earlyResetCollapseId(alertA)).toMatch(/^[A-Za-z0-9_.-]{1,64}$/);
+
+    // At cap, an incoming entry older than every retained entry is dropped and NOT reported in `added`.
+    const existing: EarlyResetDismissal[] = [
+      { provider: 'claude', accountKey: 'a', windowKey: 'w1', resetAt: BASE + 1000, dismissedAt: BASE + 10_000 },
+      { provider: 'claude', accountKey: 'a', windowKey: 'w2', resetAt: BASE + 2000, dismissedAt: BASE + 20_000 },
+    ];
+    const stale: EarlyResetDismissal = { provider: 'claude', accountKey: 'a', windowKey: 'w0', resetAt: BASE + 500, dismissedAt: BASE + 1_000 };
+    const { merged, added } = mergeEarlyResetDismissals(existing, [stale], 2);
+    expect(merged).toHaveLength(2);
+    expect(added).toEqual([]);
   });
 });

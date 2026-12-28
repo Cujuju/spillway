@@ -24,7 +24,7 @@ import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
 import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
 import { ALL_PROVIDERS as ALL } from '../lib/providerBands';
 import { providerVar } from '../lib/providers';
-import { dismissEarlyResets, earlyResetDismissals, history, now, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
+import { detectedEarlyResets, dismissEarlyResets, earlyResetDismissals, history, now, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
 import { PageHeader } from '../components/PageHeader';
 import { DashboardProxyNotice } from '../components/DashboardProxyNotice';
 
@@ -72,11 +72,33 @@ export function Dashboard() {
     return multi() ? ALL : (providers()[0]?.id ?? null);
   };
   const earlyResetMap = createMemo(() => {
-    const h = history();
-    const at = now();
     const map = new Map<string, { credential: Credential; label: string; early: EarlyReset }>();
     const s = snapshot();
     if (!s) return map;
+    const byId = new Map(creds().map((c) => [c.id, c]));
+    const detected = detectedEarlyResets();
+    if (detected !== null) {
+      for (const r of detected) {
+        const credential = byId.get(r.credentialId);
+        if (!credential) continue;
+        map.set(`${r.credentialId}\0${r.windowKey}`, {
+          credential,
+          label: r.label,
+          early: {
+            detectedAt: r.detectedAt,
+            previousResetAt: r.previousResetAt,
+            newResetAt: r.newResetAt,
+            aheadByMs: r.aheadByMs,
+            ...(r.previousUsedPercent !== undefined ? { previousUsedPercent: r.previousUsedPercent } : {}),
+            ...(r.newUsedPercent !== undefined ? { newUsedPercent: r.newUsedPercent } : {}),
+            ...(r.inPlace ? { inPlace: true } : {}),
+          },
+        });
+      }
+      return map;
+    }
+    const h = history();
+    const at = now();
     const readAt = Date.parse(s.fetchedAt);
     for (const c of creds()) {
       for (const w of c.windows) {

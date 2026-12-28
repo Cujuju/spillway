@@ -3,10 +3,8 @@ import { maskEmails } from '@shared/privacy';
 import { windowAppliesToModel } from '@shared/quotaValue';
 import { HOURS_PER_DAY } from '@shared/settingsSchema';
 import type { ActivityBucket, Credential, HistorySample, LimitWindow, ObservedSpan, UsageSnapshot, WindowSummary } from '@shared/types';
-import { earlyResetWindowLabel } from '@shared/earlyResets';
-import { earlyResetFor, missedReadingGapMs, windowEnd } from '@shared/usageWindows';
-import { accountKeyForCredential } from './earlyResetStore';
-import { resetCreditLog } from './resetCreditLog';
+import { missedReadingGapMs, windowEnd } from '@shared/usageWindows';
+import { earlyResets as earlyResetStore } from './earlyResetStore';
 import { poolSummary, poolWindowKey, project } from '../renderer/src/lib/forecast';
 import { sustainedForecastRate } from '../renderer/src/lib/forecastRate';
 import { pastTimeline, windowStart, type PastEntry } from '../renderer/src/lib/pastTimeline';
@@ -150,19 +148,15 @@ export function buildMobileQuotaGraphs({
     }];
   });
 
-  const readAt = Date.parse(snapshot.fetchedAt);
-  const earlyResets = credentials.flatMap((c) => {
-    const accountKey = accountKeyForCredential(c);
-    return c.windows.flatMap((w) => {
-      const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now, w.usedPercent);
-      if (!er || resetCreditLog.wasManualSpend(c.id, er.detectedAt)) return [];
-      return [{
-        t: er.detectedAt, provider: c.provider, accountId: c.authIndex, accountKey, windowKey: w.key,
-        label: earlyResetWindowLabel(c.provider, w.key, w.label),
-        aheadByMs: er.aheadByMs, newResetAt: er.newResetAt,
-        ...(er.inPlace ? { inPlace: true } : {}),
-      }];
-    });
-  });
+  const allowedIds = new Set(credentials.map((c) => c.id));
+  const earlyResets = earlyResetStore.detected(snapshot, samples, now)
+    .filter((er) => allowedIds.has(er.credentialId))
+    .map((er) => ({
+      t: er.detectedAt, provider: er.provider, accountId: er.accountId, accountKey: er.accountKey,
+      windowKey: er.windowKey, label: er.label, aheadByMs: er.aheadByMs, newResetAt: er.newResetAt,
+      ...(er.previousUsedPercent !== undefined ? { previousUsedPercent: er.previousUsedPercent } : {}),
+      ...(er.newUsedPercent !== undefined ? { newUsedPercent: er.newUsedPercent } : {}),
+      ...(er.inPlace ? { inPlace: true } : {}),
+    }));
   return { now, drainLookbackHours, forecastHours, maxGapMs, durations, pools, accounts, earlyResets };
 }

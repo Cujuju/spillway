@@ -4,6 +4,7 @@ import { windowAppliesToModel } from '@shared/quotaValue';
 import { HOURS_PER_DAY } from '@shared/settingsSchema';
 import type { ActivityBucket, Credential, HistorySample, LimitWindow, ObservedSpan, UsageSnapshot, WindowSummary } from '@shared/types';
 import { earlyResetFor, missedReadingGapMs, windowEnd } from '@shared/usageWindows';
+import { accountKeyForCredential } from './earlyResetStore';
 import { poolSummary, poolWindowKey, project } from '../renderer/src/lib/forecast';
 import { sustainedForecastRate } from '../renderer/src/lib/forecastRate';
 import { pastTimeline, windowStart, type PastEntry } from '../renderer/src/lib/pastTimeline';
@@ -148,12 +149,15 @@ export function buildMobileQuotaGraphs({
   });
 
   const readAt = Date.parse(snapshot.fetchedAt);
-  const earlyResets = credentials.flatMap((c) => c.windows.flatMap((w) => {
-    const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now);
-    return er ? [{
-      t: er.detectedAt, provider: c.provider, accountId: c.authIndex, windowKey: w.key, label: maskEmails(w.label),
-      aheadByMs: er.aheadByMs, newResetAt: er.newResetAt,
-    }] : [];
-  }));
+  const earlyResets = credentials.flatMap((c) => {
+    const accountKey = accountKeyForCredential(c);
+    return c.windows.flatMap((w) => {
+      const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now);
+      return er ? [{
+        t: er.detectedAt, provider: c.provider, accountId: c.authIndex, accountKey, windowKey: w.key, label: maskEmails(w.label),
+        aheadByMs: er.aheadByMs, newResetAt: er.newResetAt,
+      }] : [];
+    });
+  });
   return { now, drainLookbackHours, forecastHours, maxGapMs, durations, pools, accounts, earlyResets };
 }

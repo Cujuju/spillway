@@ -1,5 +1,6 @@
 import { mobileProviderQuotaPools, providerQuotas, quotaPoolRows, type QuotaPoolRow } from './mobileProviderQuotaPools';
 import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
+import { buildEarlyResetAlert } from '@shared/earlyResets';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
 import { exhaustedBlocker, rollPastResets } from '@shared/usageWindows';
 import { appTimeZone } from '@shared/timeFormat';
@@ -12,6 +13,7 @@ import { NO_SESSION_VALUES, sessionValues, type SessionValues } from '../rendere
 import { zipCoordinates } from '../renderer/src/lib/zipCoordinates';
 import type { ActivityBucket, ActivityBucketSnapshot, UsageSnapshot } from '@shared/types';
 import { LastKnownReads } from './lastKnownRead';
+import { earlyResets } from './earlyResetStore';
 import { history } from './historyStore';
 import { quotaContext } from './ipcActivity';
 import { activityLog } from './activityService';
@@ -97,9 +99,16 @@ function sessionRead() {
 export async function mobileQuotaSnapshot() {
   const { key, start } = sessionRead();
   const values = await sessionReads.current(key, start);
+  const now = Date.now();
   const snapshot = usage.latest();
-  const current = snapshot && rollPastResets(snapshot, Date.now());
-  return { quotaAt: snapshot?.fetchedAt ?? null, providerQuotaPools: mobileProviderQuotaPools(current, history.all(), values) };
+  const current = snapshot && rollPastResets(snapshot, now);
+  const samples = history.all();
+  const earlyReset = buildEarlyResetAlert(earlyResets.active(current, samples, now));
+  return {
+    quotaAt: snapshot?.fetchedAt ?? null,
+    providerQuotaPools: mobileProviderQuotaPools(current, samples, values),
+    ...(earlyReset ? { earlyReset } : {}),
+  };
 }
 
 /** The ZIP's point, so phones needn't carry the Census table. */
@@ -162,5 +171,6 @@ export async function mobileOverview(range: MobileRange): Promise<MobileSnapshot
       label: showEmails ? c.label : maskEmails(c.label),
     })),
     olderActivity,
+    dismissedEarlyResets: earlyResets.list(),
   };
 }

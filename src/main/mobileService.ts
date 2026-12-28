@@ -7,6 +7,7 @@ import {
   tailscaleOrigin, type MobileDesktopInfo, type MobileLan, type MobilePairingCode, type MobileRange, type MobileServerStatus,
   type MobileTransport,
 } from '@shared/mobileCompanion';
+import { earlyResets } from './earlyResetStore';
 import { mobileActivityPush } from './mobileActivityPush';
 import { createMobilePairing, desktopMachineName } from './mobilePairing';
 import { mobileOverview } from './mobileData';
@@ -113,7 +114,9 @@ async function listen(key: string): Promise<void> {
     running = await startMobileServer(demo() ? 0 : MOBILE_PORT, access, overview, ui, sender.register, async ({ accountId, grantId }) => {
       if (!usage.latest()?.credentials.some((c) => c.authIndex === accountId && !c.disabled && !c.apiKey)) throw new Error('Account not found');
       return usage.useResetCredit(accountId, grantId);
-    }, (phoneId) => aboutDesktop(access, phoneId), linkFromPhone);
+    }, (phoneId) => aboutDesktop(access, phoneId), linkFromPhone,
+    (items) => earlyResets.dismiss(items, usage.latest()?.credentials ?? []),
+    sender.registerPushToken);
   } catch (error) { sender.close(); throw error; }
   pushes = sender;
   pairing = access;

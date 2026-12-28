@@ -68,5 +68,8 @@ export function createHeadlessLinks(options: HeadlessLinksOptions) {
     };
   }
 
-  return { openView, accept: hub.accept, setNearby: hub.setNearby, setPairing: hub.setPairing, start: hub.start, dispose: hub.dispose };
+  return {
+    openView, accept: hub.accept, setNearby: hub.setNearby, setPairing: hub.setPairing,
+    start: hub.start, dispose: hub.dispose, call: hub.call, broadcastRpc: hub.broadcastRpc, onOnline: hub.onOnline,
+  };
 }

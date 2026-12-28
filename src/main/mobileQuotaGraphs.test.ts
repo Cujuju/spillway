@@ -8,6 +8,7 @@ import { sustainedForecastRate } from '../renderer/src/lib/forecastRate';
 import { NO_SESSION_VALUES, poolShares } from '../renderer/src/lib/poolCapacity';
 import { valuesOf } from '../renderer/src/lib/sessionValues.fixture';
 import { mobileProviderQuotaPools } from './mobileProviderQuotaPools';
+import { accountKeyForCredential } from './earlyResetStore';
 import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 
 const STRATEGY = 'soonest-reset';
@@ -219,7 +220,7 @@ describe('buildMobileQuotaGraphs', () => {
       ],
     }]);
     expect(graphs.earlyResets).toEqual([{
-      t: readAt, provider: 'claude', accountId: 'phone-id', windowKey: WEEKLY, label: 'Week •••@example.com',
+      t: readAt, provider: 'claude', accountId: 'phone-id', accountKey: accountKeyForCredential(credential), windowKey: WEEKLY, label: 'Week •••@example.com',
       aheadByMs: resetAt - readAt, newResetAt: readAt + WEEK,
     }]);
     const json = JSON.stringify(graphs);

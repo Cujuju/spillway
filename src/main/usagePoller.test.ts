@@ -129,15 +129,15 @@ it('logs every reset-credit spend with its outcome, including one whose follow-u
   expect(resetCreditLog.observe).toHaveBeenCalledOnce();
   vi.mocked(management.useResetCredit).mockResolvedValueOnce({ outcome: 'reset', snapshot });
   await usage.useResetCredit('idx');
-  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, 'reset', null);
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(expect.objectContaining(account), undefined, 'reset', null);
   vi.mocked(management.refreshUsage).mockResolvedValueOnce(accountSnapshot);
   await usage.refresh();
   vi.mocked(management.useResetCredit).mockRejectedValueOnce(new ManagementError('HTTP 400', 400));
   await expect(usage.useResetCredit('idx')).rejects.toThrow('HTTP 400');
-  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, undefined, null, 'HTTP 400');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(expect.objectContaining(account), undefined, null, 'HTTP 400');
   vi.mocked(management.useResetCredit).mockRejectedValueOnce(new UsageRefreshError(accountSnapshot, ['down'], 'Reset applied, but usage refresh failed.', 'reset'));
   await expect(usage.useResetCredit('idx', 'g1')).rejects.toThrow('Reset applied');
-  expect(resetCreditLog.use).toHaveBeenLastCalledWith(account, 'g1', 'reset', 'Reset applied, but usage refresh failed.');
+  expect(resetCreditLog.use).toHaveBeenLastCalledWith(expect.objectContaining(account), 'g1', 'reset', 'Reset applied, but usage refresh failed.');
 });
 
 it('locks an account whose applied reset was not re-read until a lookup dated after the spend', async () => {

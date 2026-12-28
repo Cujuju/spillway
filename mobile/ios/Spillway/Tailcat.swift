@@ -58,6 +58,11 @@ enum Tailcat {
                         return payload.withCString { body in SpillwayTailcatResetCredit(handle, address, token, body) }
                     case .linkSpillway(let payload):
                         return payload.withCString { body in SpillwayTailcatLink(handle, address, token, body) }
+                    case .dismissEarlyResets, .registerPushToken:
+                        let op = operation.lan(invitation: pairing.invitation)
+                        return op.kind.withCString { kind in
+                            op.argument.withCString { arg in SpillwayTailcatRequest(handle, address, token, kind, arg) }
+                        }
                     }
                 }
             }

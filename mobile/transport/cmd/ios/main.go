@@ -55,6 +55,15 @@ func SpillwayTailcatLink(handle C.uint64_t, address, token, payload *C.char) *C.
 	return encode(tunnels.Link(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(payload)))
 }
 
+//export SpillwayTailcatRequest
+func SpillwayTailcatRequest(handle C.uint64_t, address, token, kind, argument *C.char) *C.char {
+	operation, err := transport.OperationFor(C.GoString(kind), C.GoString(argument))
+	if err != nil {
+		return nil
+	}
+	return encode(tunnels.Do(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), operation))
+}
+
 //export SpillwayTailcatUI
 func SpillwayTailcatUI(handle C.uint64_t, address, token, have *C.char) *C.char {
 	return encode(tunnels.UI(calls.Context(uint64(handle)), C.GoString(address), C.GoString(token), C.GoString(have)))

@@ -1,3 +1,4 @@
+import type { EarlyResetDismissal, EarlyResetDismissalInput } from '@shared/earlyResets';
 import type { ActivityCompactionState, ActivityImportState, ArchiveMigrationState } from '@shared/ipc';
 import { createComputed, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { unwrap } from 'solid-js/store';
@@ -63,6 +64,13 @@ export const shownText = (text: string): string => (settings().dashboard.showEma
 export const snapshot = shownSnapshot;
 export const [usageError, setUsageError] = createSignal<string | null>(null);
 export const [history, setHistory] = createSignal<HistorySample[]>([]);
+export const [earlyResetDismissals, setEarlyResetDismissals] = createSignal<EarlyResetDismissal[]>([]);
+export async function dismissEarlyResets(entries: EarlyResetDismissalInput[]): Promise<void> {
+  if (!entries.length) return;
+  try {
+    setEarlyResetDismissals(await api.dismissEarlyResets(entries));
+  } catch { /* older remote instance without synced dismissals */ }
+}
 export const [windowSummaries, setWindowSummaries] = createSignal<WindowSummary[]>([]);
 export const [observedSpans, setObservedSpans] = createSignal<ObservedSpan[]>([]);
 export const [proxyStatus, setProxyStatus] = createSignal<ProxyStatus | null>(null);
@@ -278,6 +286,9 @@ function resync(): void {
   void reread([api.onActivityCompaction], api.activityCompactionState, setActivityCompaction);
   void reread([api.onPriceCatalog], api.priceCatalog, applyPriceCatalog);
   void reread([], api.usageHistory, setHistory);
+  if (api.onEarlyResetDismissals && api.earlyResetDismissals) {
+    void reread([api.onEarlyResetDismissals], () => api.earlyResetDismissals().catch(() => []), setEarlyResetDismissals);
+  }
   void reread([], api.usageWindowSummaries, setWindowSummaries);
   void reread([], api.usageObservedSpans, setObservedSpans);
   void rereadLogs();
@@ -309,6 +320,7 @@ export async function initStore(): Promise<void> {
     stopProxyLog = api.onProxyLog(enqueueProxyLog);
     api.onTaskbarDark((dark) => { receivedTaskbarEvent = true; setTaskbarDark(dark); });
     api.onSettings((s) => { receivedSettingsEvent = true; receiveSettings(s); });
+    api.onEarlyResetDismissals?.((list) => { setEarlyResetDismissals(list); });
     await runStartup();
   } catch (err) {
     reportStartupError(err);
@@ -329,8 +341,9 @@ async function runStartup(): Promise<void> {
   const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
     api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
   ]);
-  const [s, latest, status, hist, summaries, spans, logLines, dark] = await Promise.all([
+  const [s, latest, status, hist, summaries, spans, logLines, dark, dismissals] = await Promise.all([
     api.getSettings(), api.usageLatest(), api.proxyStatus(), api.usageHistory(), api.usageWindowSummaries(), api.usageObservedSpans(), api.proxyLogs(), api.taskbarDark(),
+    api.earlyResetDismissals ? api.earlyResetDismissals().catch(() => [] as EarlyResetDismissal[]) : Promise.resolve([] as EarlyResetDismissal[]),
   ]);
   if (!receivedCatalogEvent) applyPriceCatalog(initialCatalog);
   if (!receivedImportEvent) setActivityImport(initialImport);
@@ -342,6 +355,7 @@ async function runStartup(): Promise<void> {
   if (!receivedSnapshotEvent && !receivedUsageErrorEvent) setUsageError(latest.error);
   if (!receivedStatusEvent) setProxyStatus(status);
   setHistory(hist);
+  setEarlyResetDismissals(dismissals);
   setWindowSummaries(summaries);
   setObservedSpans(spans);
   mergeStartupLogs(logLines);

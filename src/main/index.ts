@@ -83,6 +83,7 @@ function startNormalApp(): void {
       { notify, noticeOverlay, startNotices },
       { webService },
       { linkInstanceForPhone },
+      { attachEarlyResetSync },
     ] = await Promise.all([
       import('./appMenu'),
       import('./coreServices'),
@@ -99,6 +100,7 @@ function startNormalApp(): void {
       import('./notifier'),
       import('./webService'),
       import('./instanceLinks'),
+      import('./earlyResetStore'),
     ]);
     if (earlyQuit) return;
     finishSplashStep('app');
@@ -144,6 +146,7 @@ function startNormalApp(): void {
 
     function wireEvents(): void {
       core.wire();
+      attachEarlyResetSync(remoteSession);
       onRendererCrashCap(() => notify(spillwayNotice('windowCrashed', {
         target: 'window',
         title: `${APP_NAME} window crashed`,

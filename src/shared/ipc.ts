@@ -1,3 +1,4 @@
+import type { EarlyResetDismissal, EarlyResetDismissalInput } from './earlyResets';
 import type { MobileLanFirewall, MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 import type { WebAccess, WebInvite } from './webAccess';
@@ -290,6 +291,10 @@ export interface DesktopApi {
   /** Signals main that initial startup data loaded and the UI is ready to reveal. */
   appReady(): void;
 
+  /** Dismissed early resets synced across this instance, linked instances, and paired phones. */
+  earlyResetDismissals(): Promise<EarlyResetDismissal[]>;
+  dismissEarlyResets(entries: EarlyResetDismissalInput[], propagate?: boolean): Promise<EarlyResetDismissal[]>;
+
   onSnapshot(cb: (s: UsageSnapshot) => void): () => void;
   onUsageError(cb: (message: string) => void): () => void;
   onProxyStatus(cb: (s: ProxyStatus) => void): () => void;
@@ -314,6 +319,7 @@ export interface DesktopApi {
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
   onTaskbarDark(cb: (dark: boolean) => void): () => void;
   onRemoteInstances(cb: (state: RemoteInstancesState) => void): () => void;
+  onEarlyResetDismissals(cb: (dismissals: EarlyResetDismissal[]) => void): () => void;
 }
 
 export { INVOKE, SEND, EVENTS, PAGE_GENERATION, PAGE_HEADER, PAGE_PARAMETER, PAGE_RELOAD } from './ipcChannels';

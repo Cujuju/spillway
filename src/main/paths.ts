@@ -18,6 +18,10 @@ export const appPaths = {
   get settingsFile() {
     return path.join(this.root, 'settings.json');
   },
+  /** Synced early-reset dismissals (earlyResetStore.ts). */
+  get earlyResetsFile() {
+    return path.join(this.root, 'early-resets.json');
+  },
   get secretsFile() {
     return path.join(this.root, 'secrets.bin');
   },

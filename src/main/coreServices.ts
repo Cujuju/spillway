@@ -12,6 +12,7 @@ import { stopHistory, updateHistoryPrices } from './historyService';
 import { history } from './historyStore';
 import type { LinkFromPhone } from './mobileServer';
 import { restoreMobileAccess, stopMobileAccess } from './mobileService';
+import { earlyResets } from './earlyResetStore';
 import { emailAccountMap, planAccounts } from './planAccounts';
 import { syncPreferredAccounts } from './preferredAccounts';
 import { proxy } from './proxySupervisor';
@@ -119,6 +120,7 @@ export function createCoreServices(options: CoreServicesOptions): CoreServices {
       onProxyCrashed?.(code);
     });
     onWebAccessChange(() => emitEvent(EVENTS.onWebAccessChanged, undefined));
+    earlyResets.onChange((dismissals) => emitEvent(EVENTS.onEarlyResetDismissals, dismissals));
     onSettingsChange((next, prev) => {
       // The renderer saves whole settings objects, so it must see changes made here (tray account choice).
       emitEvent(EVENTS.onSettings, next);

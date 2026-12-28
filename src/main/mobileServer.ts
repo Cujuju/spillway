@@ -2,10 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { gzip } from 'node:zlib';
 import {
-  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_INVITE_HEADER, MOBILE_LINK_PATH, MOBILE_PATH, MOBILE_RANGES, MOBILE_RESET_CREDIT_PATH,
-  MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileRange, type MobileResetCreditReply, type MobileResetCreditRequest,
+  MOBILE_CONFIRM_PATH, MOBILE_DEFAULT_RANGE, MOBILE_DISMISS_EARLY_RESETS_PATH, MOBILE_INVITE_HEADER, MOBILE_LINK_PATH, MOBILE_PATH,
+  MOBILE_PUSH_TOKEN_PATH, MOBILE_RANGES, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH,
+  type MobileDismissEarlyResetsReply, type MobileDismissEarlyResetsRequest, type MobilePushTokenRequest,
+  type MobileRange, type MobileResetCreditReply, type MobileResetCreditRequest,
   type MobileDesktopInfo, type MobileLinkReply, type MobileLinkRequest, type MobileLinkResult, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
 } from '@shared/mobileCompanion';
+import type { EarlyResetDismissal, EarlyResetDismissalInput } from '@shared/earlyResets';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { ResetCreditOutcome } from '@shared/types';
 
@@ -116,6 +119,12 @@ async function acceptResetCredit(
 }
 
 export type LinkFromPhone = (link: string) => Promise<MobileLinkResult>;
+export type DismissEarlyResetsFromPhone = (items: EarlyResetDismissalInput[]) => EarlyResetDismissal[] | Promise<EarlyResetDismissal[]>;
+export type RegisterPushTokenFromPhone = (
+  payload: MobilePushTokenRequest,
+  phoneId: string | null,
+  isAuthorized: () => boolean,
+) => Promise<void> | void;
 
 const isLinkRequest = (payload: unknown): payload is MobileLinkRequest => typeof (payload as Partial<MobileLinkRequest> | null)?.link === 'string';
 
@@ -145,6 +154,52 @@ async function acceptLink(
   return isAuthorized() ? reply(res, 200, result) : unauthorized(res);
 }
 
+async function acceptDismissEarlyResets(
+  req: IncomingMessage, res: ServerResponse, dismiss: DismissEarlyResetsFromPhone, isAuthorized: () => boolean,
+): Promise<void> {
+  const invalid = () => reply(res, 400, { error: 'Invalid early-reset dismissal request.' });
+  let payload: unknown;
+  try {
+    const body = await readPostBody(req);
+    if (!isAuthorized()) return unauthorized(res);
+    if (!body) return reply(res, 413, {});
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return isAuthorized() ? invalid() : unauthorized(res);
+  }
+  const items = (payload as Partial<MobileDismissEarlyResetsRequest> | null)?.items;
+  if (!Array.isArray(items)) return invalid();
+  let result: MobileDismissEarlyResetsReply;
+  try {
+    result = { dismissed: await dismiss(items) };
+  } catch (error) {
+    result = { error: error instanceof Error ? error.message : String(error) };
+  }
+  return isAuthorized() ? reply(res, 200, result) : unauthorized(res);
+}
+
+async function acceptPushToken(
+  req: IncomingMessage, res: ServerResponse, registerPushToken: RegisterPushTokenFromPhone, phoneId: string | null, isAuthorized: () => boolean,
+): Promise<void> {
+  const invalid = () => reply(res, 400, { error: 'Invalid push token request.' });
+  let payload: unknown;
+  try {
+    const body = await readPostBody(req);
+    if (!isAuthorized()) return unauthorized(res);
+    if (!body) return reply(res, 413, {});
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return isAuthorized() ? invalid() : unauthorized(res);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return invalid();
+  try {
+    await registerPushToken(payload as MobilePushTokenRequest, phoneId, isAuthorized);
+    return isAuthorized() ? reply(res, 200, null) : unauthorized(res);
+  } catch {
+    return isAuthorized() ? invalid() : unauthorized(res);
+  }
+}
+
 export async function startMobileServer(
   port: number,
   access: { authorize: (header: string) => string | null | false; confirm: (header: string, invitation: string) => Promise<boolean> },
@@ -154,6 +209,8 @@ export async function startMobileServer(
   spendReset?: SpendReset,
   about?: (phoneId: string | null) => MobileDesktopInfo,
   link?: LinkFromPhone,
+  dismissEarlyResets?: DismissEarlyResetsFromPhone,
+  registerPushToken?: RegisterPushTokenFromPhone,
 ) {
   const desktopId = randomUUID();
   const staticUI = ui && typeof ui !== 'function' ? versionUI(ui) : undefined;
@@ -178,6 +235,14 @@ export async function startMobileServer(
       }
       if (spendReset && req.url === MOBILE_RESET_CREDIT_PATH) {
         void acceptResetCredit(req, res, desktopId, spendReset, isAuthorized);
+        return;
+      }
+      if (dismissEarlyResets && req.url === MOBILE_DISMISS_EARLY_RESETS_PATH) {
+        void acceptDismissEarlyResets(req, res, dismissEarlyResets, isAuthorized);
+        return;
+      }
+      if (registerPushToken && req.url === MOBILE_PUSH_TOKEN_PATH) {
+        void acceptPushToken(req, res, registerPushToken, caller, isAuthorized);
         return;
       }
     }

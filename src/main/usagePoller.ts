@@ -5,6 +5,7 @@ import { maskEmails } from '@shared/privacy';
 import { resetText } from '@shared/resetTime';
 import type { ResetCreditOutcome, UsageSnapshot } from '@shared/types';
 import { rollPastResets } from '@shared/usageWindows';
+import { stampAccountKeys } from './earlyResetStore';
 import { history } from './historyStore';
 import { management, ManagementError, UsageRefreshError } from './managementClient';
 import { proxy } from './proxySupervisor';
@@ -83,7 +84,7 @@ class UsagePoller extends EventEmitter {
   }
 
   private accept(fetched: UsageSnapshot): UsageSnapshot {
-    const snapshot = this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt)));
+    const snapshot = stampAccountKeys(this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt))));
     for (const event of diffUsage(this.last, snapshot)) {
       const notice = usageNotice(event);
       if (notice) this.emit('notice', notice);

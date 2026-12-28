@@ -59,6 +59,7 @@ export function createRemoteHub(given: RemoteHubOptions) {
   let probeTimer: ReturnType<typeof setInterval> | undefined;
   let probing = false;
   const viewers = new Set<RemoteViewer>();
+  const onlineListeners = new Set<(id: string) => void>();
   const status = new Map<string, { connection: RemoteConnection; error: string | null }>();
   let nearby: FoundSpillway[] = [];
   let nearbyError: string | null = null;
@@ -98,6 +99,9 @@ export function createRemoteHub(given: RemoteHubOptions) {
     if (previous?.connection === connection && previous.error === error) return;
     status.set(id, { connection, error });
     publish();
+    if (connection === 'online' && previous?.connection !== 'online') {
+      for (const listener of onlineListeners) listener(id);
+    }
   };
 
   /** Rotating with the access token itself would cut this app off, so its own credential comes first. */
@@ -280,6 +284,17 @@ export function createRemoteHub(given: RemoteHubOptions) {
       const target = find(id);
       if (!target) return Promise.reject(new Error('The shown instance was removed'));
       return method === 'rotateWebToken' ? rotateToken(target, method, args) : remoteRpc(options.fetch, target, method, args);
+    },
+    /** Best-effort fan-out of one RPC to every linked instance; errors on offline or older peers are ignored. */
+    broadcastRpc(method: Method, args: unknown[]): void {
+      for (const target of options.store.list()) {
+        void remoteRpc(options.fetch, target, method, args).catch(() => undefined);
+      }
+    },
+    /** Fires when a linked instance transitions to online, e.g. after waking from sleep. */
+    onOnline(listener: (id: string) => void): () => void {
+      onlineListeners.add(listener);
+      return () => { onlineListeners.delete(listener); };
     },
     /** What a viewer's event stream to an instance says about it. */
     streamState(id: string, connection: RemoteConnection, error: string | null): void {

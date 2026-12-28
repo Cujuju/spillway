@@ -8,8 +8,6 @@ import { RESET_GLYPH } from '@shared/resetTime';
 
 export const HOURS_PER_DAY = 24;
 export const HOUR_MS = 3_600_000;
-export const FIVE_HOUR_MS = 5 * HOUR_MS;
-export const WEEK_MS = 7 * HOURS_PER_DAY * HOUR_MS;
 export const FORECAST_HOUR_CHOICES = [4, 8, HOURS_PER_DAY, 3 * HOURS_PER_DAY, 7 * HOURS_PER_DAY, 14 * HOURS_PER_DAY] as const;
 export const POOL_FULL = 100;
 export const MIN_DRAIN_AXIS = 5;
@@ -55,12 +53,6 @@ export function sliceProjection(tuples: readonly MobileSeriesTuple[], now: numbe
 
 export function drainAxisMax(peak: number): number {
   return Math.max(MIN_DRAIN_AXIS, Math.ceil(peak * DRAIN_HEADROOM));
-}
-
-export function durationLineId(graphs: MobileQuotaGraphs | undefined, durationMs: number): string | null {
-  if (!graphs) return null;
-  const duration = graphs.durations.find((d) => d.durationMs === durationMs && graphs.pools.some((line) => line.id === lengthLineId(d.value)));
-  return duration ? lengthLineId(duration.value) : null;
 }
 
 function orderPoolLines(lines: MobilePoolLineGraph[], providerOrder?: readonly string[]): MobilePoolLineGraph[] {

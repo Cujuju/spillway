@@ -1,10 +1,8 @@
-import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
-import type { MobileAccount, MobileAccountGraph, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
+import { createMemo, For, Match, Show, Switch } from 'solid-js';
+import type { MobileAccount, MobileQuotaPool, MobileSnapshot } from '@shared/mobileCompanion';
 import {
   accountOrderKey,
-  DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
   DASHBOARD_POOLS_SECTION,
-  DASHBOARD_WEEKLY_GRAPH_SECTION,
   defaultDashboardSections,
   orderAccounts,
   orderDashboardSections,
@@ -18,29 +16,13 @@ import {
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
 import { dateTime, quotaPercent } from '@/lib/format';
-import ChartLine from 'lucide-solid/icons/chart-line';
-import ChevronUp from 'lucide-solid/icons/chevron-up';
 import { isExhausted, quotaColor } from '@/lib/quotaColor';
 import { providerVar } from '@/lib/providers';
 import { dashboardProviders } from '@/lib/poolWindows';
-import { MobilePastWindows } from './MobilePastWindows';
 import { DelayNotice } from './Overview';
-import { MobileQuotaChart } from './MobileQuotaChart';
-import { QuotaGraphCard } from './QuotaGraphCard';
 import { ResetChip } from './ResetSettings';
-import {
-  buildAccountChartSeries,
-  durationLineId,
-  earlyResetMarkersForAccount,
-  FIVE_HOUR_MS,
-  HOUR_MS,
-  POOL_FULL,
-  poolLinesFor,
-  WEEK_MS,
-} from './quotaGraphData';
 
 const FULL_QUOTA = 100;
-const INLINE_ACCOUNT_CHART_HEIGHT = 164;
 
 function MeterBand(props: {
   label: string;
@@ -180,63 +162,13 @@ function PoolReading(props: { label: string; pool: MobileQuotaPool | null | unde
   );
 }
 
-function InlineAccountGraph(props: {
-  account: MobileAccountGraph;
-  snapshot: MobileSnapshot;
-}) {
-  const [tab, setTab] = createSignal<'remaining' | 'past'>('remaining');
-  const graphs = () => props.snapshot.quotaGraphs!;
-  const series = createMemo(() => buildAccountChartSeries(props.account, providerVar(props.account.provider)));
-  const markers = createMemo(() => earlyResetMarkersForAccount(graphs(), props.account, providerVar(props.account.provider)));
-  const from = () => {
-    const longest = props.account.windows[0]?.durationMs;
-    return longest ? graphs().now - longest : graphs().now - graphs().drainLookbackHours * HOUR_MS;
-  };
-  return (
-    <div class="account-graph-drawer">
-      <div class="qg-controls">
-        <div class="qg-seg" role="group" aria-label={`${props.account.label} graph view`}>
-          <button type="button" aria-pressed={tab() === 'remaining'} onClick={() => setTab('remaining')}>Remaining</button>
-          <button type="button" aria-pressed={tab() === 'past'} onClick={() => setTab('past')}>Past windows</button>
-        </div>
-      </div>
-      <Show
-        when={tab() === 'remaining'}
-        fallback={
-          <MobilePastWindows
-            entries={props.account.windows[0]?.pastTimeline ?? []}
-            windowLabel={props.account.windows[0]?.label ?? 'quota'}
-            maxGapMs={graphs().maxGapMs}
-            color={providerVar(props.account.provider)}
-          />
-        }
-      >
-        <MobileQuotaChart
-          series={series()}
-          markers={markers()}
-          from={from()}
-          to={graphs().now}
-          now={graphs().now}
-          yMax={() => POOL_FULL}
-          yLabel={(v) => `${Math.round(v)}%`}
-          ariaLabel={`${props.account.label} remaining quota chart`}
-          height={INLINE_ACCOUNT_CHART_HEIGHT}
-        />
-      </Show>
-    </div>
-  );
-}
-
 export function Dashboard(props: {
   snapshot: MobileSnapshot;
   order: MobileDisplayOrder;
-  onOrderChange: (next: MobileDisplayOrder) => void;
   onOpenResets?: () => void;
 }) {
-  const [expandedAccount, setExpandedAccount] = createSignal<string | null>(null);
   const poolStyle = () => props.order.poolStyle ?? 'bands';
   const accountStyle = () => props.order.accountStyle ?? 'bands';
-  const graphs = () => props.snapshot.quotaGraphs;
   const defaultProviders = createMemo(() => dashboardProviders(props.snapshot.accounts).map(({ id }) => id));
   const providers = createMemo(() => orderProviders(defaultProviders(), props.order.providers));
   const poolRows = createMemo(() => {
@@ -245,28 +177,15 @@ export function Dashboard(props: {
     const visible = rows.filter((row) => active.has(row.provider));
     return orderProviderQuotaPools(visible, providers());
   });
-  const weeklyLineId = createMemo(() => durationLineId(graphs(), WEEK_MS));
-  const fiveHourLineId = createMemo(() => durationLineId(graphs(), FIVE_HOUR_MS));
-  const weeklyLines = createMemo(() => poolLinesFor(graphs(), weeklyLineId(), null, providers()));
-  const fiveHourLines = createMemo(() => poolLinesFor(graphs(), fiveHourLineId(), null, providers()));
-  const accountGraphById = createMemo(() => new Map((graphs()?.accounts ?? []).map((a) => [a.id, a])));
   const groupsByProvider = createMemo(() => new Map(providers().map((id) => [
     id,
     orderAccounts(props.snapshot.accounts.filter((account) => account.provider === id), props.order.accounts[id]),
   ])));
   const availableSections = createMemo(() => {
-    const base = defaultDashboardSections(providers(), weeklyLines().length > 0, fiveHourLines().length > 0);
+    const base = defaultDashboardSections(providers());
     return poolRows().length > 0 ? base : base.filter((id) => id !== DASHBOARD_POOLS_SECTION);
   });
   const sections = createMemo(() => orderDashboardSections(availableSections(), props.order.sections));
-  const collapsed = createMemo(() => new Set(props.order.collapsedGraphs ?? []));
-
-  const toggleGraphCollapse = (sectionId: string) => {
-    const current = new Set(props.order.collapsedGraphs ?? []);
-    if (current.has(sectionId)) current.delete(sectionId);
-    else current.add(sectionId);
-    props.onOrderChange({ ...props.order, collapsedGraphs: [...current] });
-  };
 
   return (
     <>
@@ -303,28 +222,6 @@ export function Dashboard(props: {
               </section>
             </Match>
 
-            <Match when={sectionId === DASHBOARD_WEEKLY_GRAPH_SECTION && graphs() && weeklyLines().length > 0}>
-              <QuotaGraphCard
-                title="Weekly quota"
-                graphs={graphs()!}
-                lines={weeklyLines()}
-                defaultForecastHours={graphs()!.forecastHours}
-                collapsed={collapsed().has(DASHBOARD_WEEKLY_GRAPH_SECTION)}
-                onToggleCollapse={() => toggleGraphCollapse(DASHBOARD_WEEKLY_GRAPH_SECTION)}
-              />
-            </Match>
-
-            <Match when={sectionId === DASHBOARD_FIVE_HOUR_GRAPH_SECTION && graphs() && fiveHourLines().length > 0}>
-              <QuotaGraphCard
-                title="5-hour quota"
-                graphs={graphs()!}
-                lines={fiveHourLines()}
-                defaultForecastHours={Math.min(graphs()!.forecastHours, 24)}
-                collapsed={collapsed().has(DASHBOARD_FIVE_HOUR_GRAPH_SECTION)}
-                onToggleCollapse={() => toggleGraphCollapse(DASHBOARD_FIVE_HOUR_GRAPH_SECTION)}
-              />
-            </Match>
-
             <Match when={sectionProviderId(sectionId)}>
               {(pid) => {
                 const accounts = () => groupsByProvider().get(pid()) ?? [];
@@ -350,14 +247,6 @@ export function Dashboard(props: {
                       <div class="card provider-card">
                         <For each={accountKeys()}>{(key) => {
                           const account = () => accountByKey().get(key);
-                          const graph = () => {
-                            const id = account()?.id;
-                            return id ? accountGraphById().get(id) : undefined;
-                          };
-                          const open = () => {
-                            const id = account()?.id;
-                            return !!id && expandedAccount() === id;
-                          };
                           return (
                             <Show when={account()}>
                               {(acc) => (
@@ -367,25 +256,11 @@ export function Dashboard(props: {
                                     <div class="account-head-tail">
                                       <ResetChip account={acc()} at={props.snapshot.fetchedAt} onOpen={props.onOpenResets} />
                                       <Show when={acc().plan}><span class="plan">{acc().plan}</span></Show>
-                                      <Show when={graph()}>
-                                        <button
-                                          type="button"
-                                          class="account-graph-toggle"
-                                          aria-expanded={open()}
-                                          aria-label={open() ? `Hide ${acc().label} graph` : `Show ${acc().label} graph`}
-                                          onClick={() => setExpandedAccount(open() ? null : (acc().id ?? null))}
-                                        >
-                                          <Show when={open()} fallback={<ChartLine size={14} />}><ChevronUp size={14} /></Show>
-                                        </button>
-                                      </Show>
                                     </div>
                                   </div>
                                   <div class="limit-bands" classList={{ bars: accountStyle() === 'bars' }}>
                                     <For each={acc().windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} style={accountStyle()} />}</For>
                                   </div>
-                                  <Show when={open() && graph()}>
-                                    {(accGraph) => <InlineAccountGraph account={accGraph()} snapshot={props.snapshot} />}
-                                  </Show>
                                 </div>
                               )}
                             </Show>

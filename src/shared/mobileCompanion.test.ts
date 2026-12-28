@@ -2,11 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { encodeMobilePairing, MOBILE_LAN_HOSTS_MAX, MOBILE_REQUEST_TIMEOUT_MS, mobileLanHosts, mobilePairingUrl, type MobilePairing } from './mobileCompanion';
 import {
-  DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
   DASHBOARD_POOLS_SECTION,
-  DASHBOARD_WEEKLY_GRAPH_SECTION,
   DEFAULT_ACTIVITY_RELAY_URL,
-  MAX_COLLAPSED_GRAPHS,
   MAX_DASHBOARD_SECTIONS,
   defaultDashboardSections,
   normalizeActivityRelayUrl,
@@ -75,41 +72,41 @@ describe('mobile Dashboard display order', () => {
   it('orders available sections by saved ids and extracts the provider order', () => {
     const claude = providerSectionId('claude');
     const codex = providerSectionId('codex');
-    const available = defaultDashboardSections(['claude', 'codex'], true, true);
-    expect(available).toEqual(['pools', 'graph:weekly', 'graph:5h', 'provider:claude', 'provider:codex']);
-    expect(defaultDashboardSections(['claude'], false, false)).toEqual([DASHBOARD_POOLS_SECTION, claude]);
-    expect(defaultDashboardSections([], false, true)).toEqual([DASHBOARD_POOLS_SECTION, DASHBOARD_FIVE_HOUR_GRAPH_SECTION]);
-    const ordered = orderDashboardSections(available, [codex, 'missing', codex, DASHBOARD_WEEKLY_GRAPH_SECTION]);
-    expect(ordered).toEqual([codex, DASHBOARD_WEEKLY_GRAPH_SECTION, DASHBOARD_POOLS_SECTION, DASHBOARD_FIVE_HOUR_GRAPH_SECTION, claude]);
+    const available = defaultDashboardSections(['claude', 'codex']);
+    expect(available).toEqual(['pools', 'provider:claude', 'provider:codex']);
+    expect(defaultDashboardSections(['claude'])).toEqual([DASHBOARD_POOLS_SECTION, claude]);
+    expect(defaultDashboardSections([])).toEqual([DASHBOARD_POOLS_SECTION]);
+    const ordered = orderDashboardSections(available, [codex, 'graph:weekly', 'missing', codex, DASHBOARD_POOLS_SECTION]);
+    expect(ordered).toEqual([codex, DASHBOARD_POOLS_SECTION, claude]);
     expect(orderDashboardSections(available)).toEqual(available);
     expect(providersFromSections([...ordered, codex, 'provider:'])).toEqual(['codex', 'claude']);
     expect(sectionProviderId(claude)).toBe('claude');
-    expect(sectionProviderId(DASHBOARD_WEEKLY_GRAPH_SECTION)).toBeNull();
+    expect(sectionProviderId(DASHBOARD_POOLS_SECTION)).toBeNull();
     expect(sectionProviderId('provider:')).toBeNull();
   });
 
-  it('round-trips section and collapse preferences and omits empty fields', () => {
+  it('round-trips section preferences, ignores legacy collapsedGraphs, and omits empty fields', () => {
+    const claude = providerSectionId('claude');
     const order = normalizeDisplayOrder({
       providers: ['claude'], accounts: { claude: ['account'] }, poolStyle: 'bands',
-      sections: [DASHBOARD_WEEKLY_GRAPH_SECTION, '', 42, DASHBOARD_WEEKLY_GRAPH_SECTION, DASHBOARD_POOLS_SECTION],
-      collapsedGraphs: [DASHBOARD_WEEKLY_GRAPH_SECTION, null, DASHBOARD_WEEKLY_GRAPH_SECTION, ''],
+      sections: [claude, '', 42, claude, DASHBOARD_POOLS_SECTION],
+      collapsedGraphs: ['graph:weekly'],
     });
     expect(order).toEqual({
       providers: ['claude'], accounts: { claude: ['account'] }, poolStyle: 'bands',
-      sections: [DASHBOARD_WEEKLY_GRAPH_SECTION, DASHBOARD_POOLS_SECTION], collapsedGraphs: [DASHBOARD_WEEKLY_GRAPH_SECTION],
+      sections: [claude, DASHBOARD_POOLS_SECTION],
     });
     expect(normalizeDisplayOrder(JSON.parse(JSON.stringify(order)))).toEqual(order);
-    expect(normalizeDisplayOrder({ sections: [], collapsedGraphs: [''] })).toEqual({ providers: [], accounts: {} });
+    expect(normalizeDisplayOrder({ sections: [] })).toEqual({ providers: [], accounts: {} });
   });
 
-  it('caps unique section and collapse ids at their respective limits', () => {
+  it('caps unique section ids at MAX_DASHBOARD_SECTIONS', () => {
     const sections = Array.from({ length: MAX_DASHBOARD_SECTIONS + 1 }, (_, i) => providerSectionId(String(i)));
-    const collapsedGraphs = Array.from({ length: MAX_COLLAPSED_GRAPHS + 1 }, (_, i) => `graph:${i}`);
     expect(normalizeDisplayOrder({
-      sections: [sections[0], ...sections], collapsedGraphs: [collapsedGraphs[0], ...collapsedGraphs],
+      sections: [sections[0], ...sections],
     })).toEqual({
       providers: [], accounts: {},
-      sections: sections.slice(0, MAX_DASHBOARD_SECTIONS), collapsedGraphs: collapsedGraphs.slice(0, MAX_COLLAPSED_GRAPHS),
+      sections: sections.slice(0, MAX_DASHBOARD_SECTIONS),
     });
   });
 });

@@ -10,7 +10,6 @@ import type { MobileDesktop, MobileDesktopDetails, MobileDesktopFailure, MobileD
 
 const ICON_SIZE = 20;
 const ADD_ICON_SIZE = 16;
-/** Matches QuotaGraphCard's disclosure chevron. */
 const DISCLOSURE_ICON_SIZE = 16;
 const FAILURE_LABEL: Record<Exclude<MobileFailureKind, 'status'>, string> = {
   timeout: 'Timed out', offline: 'iPhone offline', unreachable: 'Couldn’t connect', invalid: 'Unexpected reply', revoked: 'Access revoked',

@@ -3,9 +3,7 @@ import { createReorderList } from '@cujuju/solid-reorder-list';
 import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
 import {
   accountOrderKey,
-  DASHBOARD_FIVE_HOUR_GRAPH_SECTION,
   DASHBOARD_POOLS_SECTION,
-  DASHBOARD_WEEKLY_GRAPH_SECTION,
   defaultDashboardSections,
   orderAccounts,
   orderDashboardSections,
@@ -17,14 +15,12 @@ import {
 } from '@shared/mobileQuotaActivity';
 import { providerLabel } from '@shared/trayValues';
 import { ProviderGlyph } from '@/components/ui';
-import ChartLine from 'lucide-solid/icons/chart-line';
 import ChevronLeft from 'lucide-solid/icons/chevron-left';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Gauge from 'lucide-solid/icons/gauge';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
 import { dashboardProviders } from '@/lib/poolWindows';
 import { desktop } from './desktop';
-import { durationLineId, FIVE_HOUR_MS, WEEK_MS } from './quotaGraphData';
 
 const ICON_SIZE = 18;
 const GRIP_SIZE = 18;
@@ -197,10 +193,8 @@ export function DashboardSettingsScreen(props: {
   const accountStyle = () => props.order.accountStyle ?? 'bands';
 
   const hasPools = createMemo(() => (props.snapshot.providerQuotaPools?.length ?? 0) > 0);
-  const hasWeekly = createMemo(() => durationLineId(props.snapshot.quotaGraphs, WEEK_MS) !== null);
-  const hasFiveHour = createMemo(() => durationLineId(props.snapshot.quotaGraphs, FIVE_HOUR_MS) !== null);
   const availableSections = createMemo(() => {
-    const base = defaultDashboardSections(providers(), hasWeekly(), hasFiveHour());
+    const base = defaultDashboardSections(providers());
     return hasPools() ? base : base.filter((id) => id !== DASHBOARD_POOLS_SECTION);
   });
   const sections = createMemo(() => orderDashboardSections(availableSections(), props.order.sections));
@@ -211,7 +205,7 @@ export function DashboardSettingsScreen(props: {
     const baseProviders = orderProviders([...props.order.providers, ...providers()], props.order.providers);
     const savedSections = props.order.sections?.length
       ? props.order.sections
-      : defaultDashboardSections(baseProviders, hasWeekly(), hasFiveHour());
+      : defaultDashboardSections(baseProviders);
     const nextSections = moveWithinSavedOrder(savedSections, visible, from, to);
     const nextProviders = providersFromSections(nextSections);
     props.onChange({
@@ -231,8 +225,6 @@ export function DashboardSettingsScreen(props: {
 
   const sectionLabel = (id: string): string => {
     if (id === DASHBOARD_POOLS_SECTION) return 'Quota pools';
-    if (id === DASHBOARD_WEEKLY_GRAPH_SECTION) return 'Weekly quota graph';
-    if (id === DASHBOARD_FIVE_HOUR_GRAPH_SECTION) return '5-hour quota graph';
     const pid = sectionProviderId(id);
     return pid ? providerLabel(pid) : id;
   };
@@ -283,9 +275,7 @@ export function DashboardSettingsScreen(props: {
                       when={pid()}
                       fallback={
                         <span class="settings-icon section-order-icon" aria-hidden="true">
-                          <Show when={sectionId === DASHBOARD_POOLS_SECTION} fallback={<ChartLine size={16} />}>
-                            <Gauge size={16} />
-                          </Show>
+                          <Gauge size={16} />
                         </span>
                       }
                     >

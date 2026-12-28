@@ -59,7 +59,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     /// Pairing addresses whose last answer came over the LAN route.
     private var localAddresses: Set<String> = []
     private let pairingScanner = PairingScanner()
-    private let pendingDismissalsKey = "pendingEarlyResetDismissals"
+    private let pendingDismissalsKey = EarlyResetAcknowledgeRouter.pendingKey
     private let pushTokenKey = "apnsDeviceTokenHex"
     private var syncedPushTokenDesktops: Set<UUID> = []
     private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
@@ -75,7 +75,10 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         _ = watch
         warmActiveDesktop()
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.warmActiveDesktop() }
+            MainActor.assumeIsolated {
+                self?.warmActiveDesktop()
+                Task { [weak self] in await self?.flushPendingDismissals() }
+            }
         }
         quotaActivity.watchRemoteStarts { [weak self] preferred in
             guard let self, let desktops = try? PairingStore.load(),
@@ -87,6 +90,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         EarlyResetAcknowledgeRouter.handler = { [weak self] items in
             await self?.acknowledgeEarlyResets(items)
         }
+        Task { [weak self] in await self?.flushPendingDismissals() }
     }
 
     func updatePushToken(_ data: Data) {

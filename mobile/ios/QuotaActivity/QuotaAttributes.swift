@@ -1,6 +1,7 @@
 import ActivityKit
 import AppIntents
 import Foundation
+import UserNotifications
 
 struct QuotaAttributes: ActivityAttributes {
     /// The phone's ID for the desktop that started the activity; nil from desktops older than push-start tagging.
@@ -53,7 +54,21 @@ struct QuotaAttributes: ActivityAttributes {
 /// Main-app hook invoked by `AcknowledgeEarlyResetIntent` when the user taps Acknowledge on the Live Activity.
 @MainActor
 enum EarlyResetAcknowledgeRouter {
+    static let pendingKey = "pendingEarlyResetDismissals"
     static var handler: (([QuotaAttributes.EarlyResetItem]) async -> Void)?
+
+    static func persistPending(_ incoming: [QuotaAttributes.EarlyResetItem]) {
+        guard !incoming.isEmpty else { return }
+        var existing: [QuotaAttributes.EarlyResetItem] = []
+        if let data = UserDefaults.standard.data(forKey: pendingKey),
+           let decoded = try? JSONDecoder().decode([QuotaAttributes.EarlyResetItem].self, from: data) {
+            existing = decoded
+        }
+        for item in incoming where !existing.contains(item) { existing.append(item) }
+        if let data = try? JSONEncoder().encode(Array(existing.suffix(50))) {
+            UserDefaults.standard.set(data, forKey: pendingKey)
+        }
+    }
 }
 
 /// Interactive Live Activity button intent; executes in the main app process to clear the alert and sync dismissal.
@@ -78,18 +93,16 @@ struct AcknowledgeEarlyResetIntent: LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         let items = (try? JSONDecoder().decode([QuotaAttributes.EarlyResetItem].self, from: Data(payload.utf8))) ?? []
-        await MainActor.run {
-            // Clear the Live Activity banner immediately even before the network call completes.
-            Task {
-                for activity in Activity<QuotaAttributes>.activities {
-                    var state = activity.content.state
-                    if state.earlyReset != nil {
-                        state.earlyReset = nil
-                        await activity.update(ActivityContent(state: state, staleDate: nil))
-                    }
-                }
+        // Clear the Live Activity banner and persist pending dismissals before any network call so cold-launch taps never drop state.
+        for activity in Activity<QuotaAttributes>.activities {
+            var state = activity.content.state
+            if state.earlyReset != nil {
+                state.earlyReset = nil
+                await activity.update(ActivityContent(state: state, staleDate: nil))
             }
         }
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        await MainActor.run { EarlyResetAcknowledgeRouter.persistPending(items) }
         if let handler = await MainActor.run(body: { EarlyResetAcknowledgeRouter.handler }) {
             await handler(items)
         }

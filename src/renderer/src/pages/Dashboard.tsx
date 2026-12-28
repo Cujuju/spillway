@@ -18,8 +18,8 @@ import { createProviderPools } from '../components/poolModel';
 import { ProviderBands } from '../components/ProviderBands';
 import { ShowEmailsButton } from '../components/ShowEmailsButton';
 import { Notice, Select } from '../components/ui';
+import { EarlyResetBanner } from '../components/EarlyResetBanner';
 import { poolWindowKey } from '../lib/forecast';
-import { compactDuration } from '../lib/format';
 import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
 import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
 import { ALL_PROVIDERS as ALL } from '../lib/providerBands';
@@ -95,6 +95,8 @@ export function Dashboard() {
       .map(([k, v]) => ({
         id: v.early.inPlace ? `${k}\0${v.early.newResetAt}\0${v.early.detectedAt}` : `${k}\0${v.early.newResetAt}`,
         key: k.split('\0')[1]!,
+        provider: v.credential.provider,
+        aheadByMs: v.early.aheadByMs,
         ...v,
       }))
       .filter((item) => !legacyDismissed.has(item.id) && !isEarlyResetDismissed(synced, {
@@ -263,15 +265,7 @@ export function Dashboard() {
       </PageHeader>
 
       <DashboardProxyNotice state={proxyState()} />
-      <Show when={earlyBannerItems().length > 0}>
-        <Notice>
-          <span class="spacer">
-            <span class="badge compact accent">{RESET_GLYPH} Early reset</span>{' '}
-            {earlyBannerItems().map((item) => `${providerLabel(item.credential.provider)} reset ${item.label} ${compactDuration(item.early.aheadByMs)} ahead of schedule`).join(' · ')}
-          </span>
-          <button class="btn" onClick={dismissEarlyBanner}>Dismiss</button>
-        </Notice>
-      </Show>
+      <EarlyResetBanner class="info" dismissClass="btn" items={earlyBannerItems()} onDismiss={dismissEarlyBanner} />
       <Show when={rowNotice()}>
         {(n) => (
           <Notice tone={n().tone}>

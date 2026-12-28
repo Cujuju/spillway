@@ -83,6 +83,10 @@ export const PROXY_PAGE_INDEX = 'requests_proxy_page';
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS account_links (key TEXT PRIMARY KEY, provider TEXT NOT NULL, auth_index TEXT NOT NULL, credential_id TEXT, account_key TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS request_settings (hash TEXT PRIMARY KEY, settings TEXT NOT NULL, first_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS thinking_context_cases (
+  id TEXT NOT NULL, revision INTEGER NOT NULL, operation TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL, snapshot TEXT NOT NULL,
+  PRIMARY KEY (id, revision)
+);
 CREATE TABLE IF NOT EXISTS thinking_test_runs (id TEXT PRIMARY KEY, setting_key TEXT NOT NULL, test TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS canary_results (id TEXT PRIMARY KEY, day TEXT NOT NULL, result TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS canary_by_day ON canary_results(day);

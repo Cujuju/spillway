@@ -1,3 +1,4 @@
+import { ContextInput } from './ContextReview';
 import { createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import { settingKey } from '@shared/thinking';
 import { baselineComparison, costPerPass, MIN_KIND_GRADED, savingPerPass, TASK_CATEGORIES, type TaskCheck, type ThinkingTest } from '@shared/thinkingTest';
@@ -28,8 +29,8 @@ function TaskSummary(props: { test: ThinkingTest }) {
         {i() ? ' · ' : ''}{taskLabel[status]} <b>{checks().filter(t => t.status === status).length}</b>
       </>}</For>
     </p>
-    <Show when={categories().length} fallback={<p class="think-dialog-lede">No standalone tasks to compare. Excluded prompts count as neither passes nor failures.</p>}>
-      <p class="think-dialog-lede">Of the tasks {settingName(props.test.setting)} passed, how many did each alternative also pass? Truncated replies and refusals count as failures. Only pairs with two grades count. Results apply to this sample of standalone prompts.</p>
+    <Show when={categories().length} fallback={<p class="think-dialog-lede">No eligible tasks to compare. Excluded prompts count as neither passes nor failures.</p>}>
+      <p class="think-dialog-lede">Of the tasks {settingName(props.test.setting)} passed, how many did each alternative also pass? Truncated replies and refusals count as failures. Only pairs with two grades count. Results apply to this sample of {props.test.contextual ? 'reviewed conversations' : 'standalone prompts'}.</p>
       <div class="table-wrap">
         <table class="table think-table">
           <thead><tr><th>Task</th><For each={alternatives()}>{r => <th>{settingName(r.setting)}</th>}</For></tr></thead>
@@ -55,7 +56,7 @@ export function PromptComparison(props: { test: ThinkingTest; onClose: () => voi
   // Hide the previous prompt while the selected one is in flight.
   const current = () => details.state === 'ready' ? details() : null;
   return (
-    <Dialog class="think-comparison" title="Compare replies" onClose={props.onClose} actions={
+    <Dialog class="think-comparison" title={props.test.contextual ? 'Contextual test · Compare replies' : 'Compare replies'} onClose={props.onClose} actions={
       <button class="btn" type="button" onClick={props.onClose}>Close</button>
     }>
       <Show when={props.test.tasks}><TaskSummary test={props.test} /></Show>
@@ -101,7 +102,9 @@ export function PromptComparison(props: { test: ThinkingTest; onClose: () => voi
       </div>
       <Show when={current()} fallback={<p class="muted">{details.loading ? 'Loading replies…' : details.error ? 'Could not load replies.' : 'Only scores and costs were saved. Reply text is available on the device that ran the test until restart or the next test for this setting.'}</p>}>
         {d => <>
-          <p class="think-prompt">{d().prompt}</p>
+          <Show when={d().messages} fallback={<p class="think-prompt">{d().prompt}</p>}>
+            {messages => <ContextInput messages={messages()} prompt={d().prompt} />}
+          </Show>
           <Show when={d().criteria}>{criteria => <p class="think-dialog-lede"><b>{task()?.status === 'ready' ? 'Requirements' : 'Excluded'}</b> · {criteria()}</p>}</Show>
         </>}
       </Show>

@@ -1,4 +1,4 @@
-/** Activity → Thinking compares standalone user prompts and grades each new reply. */
+/** Activity → Thinking compares user prompts with or without approved context and grades each new reply. */
 import { settingKey, type ThinkingQuery, type ThinkingSetting, type TurnKind } from './thinking';
 
 /** Turns a test samples, as offered in its plan. */
@@ -26,7 +26,26 @@ export type PromptSource = 'captures' | 'claude-code';
 export const TASK_CATEGORIES = ['Coding', 'Debugging', 'Architecture', 'Research', 'Writing', 'Planning', 'Other'] as const;
 export type TaskCategory = typeof TASK_CATEGORIES[number];
 export type TaskCheck = { category: TaskCategory; status: 'ready' | 'context' | 'tools' } | { status: 'error'; category?: never };
-export type Assessment = 'reply' | 'completion';
+export type Assessment = 'reply' | 'completion' | 'contextual';
+
+export interface ContextMessage { role: 'user' | 'assistant'; text: string }
+export interface ContextSample { messages: ContextMessage[]; outcome: string }
+export interface ContextSelection { index: number; start: number }
+export interface ContextCriteria {
+  status: 'ready' | 'tools' | 'context' | 'error';
+  category?: TaskCategory;
+  criteria: string;
+}
+// Bound editable checks and reserve the full allowance in each grading estimate.
+export const MAX_CRITERIA_CHARS = 4096;
+export interface ContextStart { criteria: string[]; save: boolean }
+export interface ContextCaseSummary {
+  id: string;
+  revision: number;
+  createdAt: string;
+  setting: ThinkingSetting;
+  count: number;
+}
 
 export interface TestPlanRequest {
   assessment?: Assessment;
@@ -44,6 +63,10 @@ export interface TestPlan {
   source?: PromptSource;
   /** Masked, transient preview of the exact sample bound to this plan. */
   prompts?: string[];
+  contexts?: ContextSample[];
+  checks?: ContextCriteria[];
+  /** Charges incurred before Start, including excluded rows. Null if usage was missing. */
+  preparationCostUsd?: number | null;
   mode: 'prompt';
   id: string;
   setting: ThinkingSetting;
@@ -56,7 +79,7 @@ export interface TestPlan {
   clickhouseTurns: number;
   /** Why the other turns can't be replayed, most common first. `cause` is set when the recorded body is missing. */
   skipped: { reason: string; turns: number; cause?: CaptureGap }[];
-  /** Standalone prompts plus grading at list prices. */
+  /** Estimated list price of the next approval step. */
   estimatedCostUsd: number;
   expiresAt: string;
 }
@@ -66,7 +89,8 @@ export type TestState = 'running' | 'complete' | 'failed' | 'canceled';
 export type TurnOutcome = 'match' | 'differ' | 'pass' | 'fail' | 'error';
 
 export interface PromptReplies {
-  /** The common requirements or exclusion reason. Never persisted. */
+  messages?: ContextMessage[];
+  /** Common requirements or exclusion reason. Only saved in opt-in cases. */
   criteria?: string;
   prompt: string;
   replies: Record<string, { text: string; reason: string }>;
@@ -101,7 +125,8 @@ export interface AlternativeResult {
 }
 
 export interface ThinkingTest {
-  /** Only completion tests have a check per sampled prompt, keyed by prompt index. */
+  contextual?: boolean;
+  /** Completion and contextual tests have a check per sampled prompt, keyed by prompt index. */
   tasks?: Record<number, TaskCheck>;
   source?: PromptSource;
   mode?: 'prompt';

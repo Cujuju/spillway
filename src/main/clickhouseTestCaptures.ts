@@ -20,10 +20,10 @@ const INCOMPLETE = 'incomplete ClickHouse capture';
 
 type Ref = [id: string, offset: number, length: number];
 type Fact = {
-  trace_id: string; capture_state: string; thread_id: string; schema_version: number; kind: string; refs: Ref[]; record_json: string;
+  revision: string; trace_id: string; capture_state: string; thread_id: string; schema_version: number; kind: string; refs: Ref[]; record_json: string;
 };
-type Metadata = Omit<TestExchange, 'request'>;
-type Terminal = Metadata & WireDetail & { captureId: string; epoch: string };
+type Metadata = Omit<TestExchange, 'request' | 'response'>;
+type Terminal = Metadata & WireDetail & { captureId: string; epoch: string; captureEpoch?: string };
 type Chunk = { offset: number; rawBytes: number; sequence: number; base64: boolean; thread: string; refs: Ref[] };
 const validSize = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= CAPTURE_BODY_LIMIT;
 function check(ok: unknown): asserts ok { if (!ok) throw new Error(INCOMPLETE); }
@@ -49,9 +49,10 @@ function bytesFor(refs: Ref[], pieces: Map<string, Buffer>) {
   }));
 }
 
+type Side = 'request' | 'response';
 /** Newest included revision per journal sequence, bound to the terminal's capture and epoch. */
-function wireChunks(facts: Fact[], end: Terminal): Chunk[] {
-  check(end.captureId && end.epoch && validSize(end.requestBytes));
+function wireChunks(facts: Fact[], end: Terminal, side: Side): Chunk[] {
+  check(end.captureId && end.epoch && validSize(end[`${side}Bytes`]));
   const seen = new Set<number>(), chunks: Chunk[] = [];
   for (const fact of facts) {
     if (fact.kind !== 'capture-chunk') continue;
@@ -63,9 +64,9 @@ function wireChunks(facts: Fact[], end: Terminal): Chunk[] {
       (cdc && record.representation === CLICKHOUSE_CDC_WIRE) ||
       (fact.schema_version === CLICKHOUSE_RAW_WIRE_VERSION && record.representation === CLICKHOUSE_RAW_WIRE));
     const { direction, offset } = cdc ? record : record.chunk;
-    if (direction === 'response') continue;
+    if (direction !== side) continue;
     const { sequence, rawBytes } = record;
-    check(Number.isSafeInteger(sequence) && sequence > 0 && validSize(rawBytes) && direction === 'request');
+    check(Number.isSafeInteger(sequence) && sequence > 0 && validSize(rawBytes));
     check(fact.refs.every(([, start]) => start === 0) && (cdc || fact.refs.length === Number(rawBytes > 0)));
     check(referenceSize(fact.refs) === (base64 ? Math.ceil(rawBytes / 3) * 4 : rawBytes));
     seen.add(sequence);
@@ -76,24 +77,24 @@ function wireChunks(facts: Fact[], end: Terminal): Chunk[] {
     check(chunk.offset === size);
     size += chunk.rawBytes;
   }
-  check(size > 0 && size === end.requestBytes);
+  check(size > 0 && size === end[`${side}Bytes`]);
   return chunks;
 }
 
-function wireExchange(end: Terminal, chunks: Chunk[], pieces: Map<string, Buffer>): TestExchange {
+function wireText(end: Terminal, side: Side, chunks: Chunk[], pieces: Map<string, Buffer>) {
   const stream = Buffer.concat(chunks.map(c => {
     const stored = bytesFor(c.refs, pieces);
     const bytes = c.base64 ? decodeBase64(stored.toString()) : stored;
     check(bytes.length === c.rawBytes);
     return bytes;
   }));
-  check(createHash('sha256').update(stream).digest('hex') === end.requestSha256);
-  const result = decodedPreview(stream, end.requestEncoding);
+  check(createHash('sha256').update(stream).digest('hex') === end[`${side}Sha256`]);
+  const result = decodedPreview(stream, end[`${side}Encoding`] ?? '');
   check(result.decoded && !result.limited);
-  return { ...end, request: result.text, requestDecoded: true };
+  return result.text;
 }
 
-/** Fetch only request pieces, and only for sampled candidates. */
+/** Read sampled request pieces. Only contextual review needs the final reply. */
 export class ClickHouseTestCaptures implements SharedCaptures {
   private pending = new Map<string, Map<string, TestCapture[]>>();
   private originByKey;
@@ -144,7 +145,7 @@ export class ClickHouseTestCaptures implements SharedCaptures {
     const table = clickhouseTable(this.source.config);
     let rows: Fact[];
     try {
-      rows = await this.query<Fact>(`SELECT trace_id, thread_id, schema_version, kind, capture_state, record_json,
+      rows = await this.query<Fact>(`SELECT trace_id, thread_id, schema_version, kind, capture_state, record_json, toString(seq) AS revision,
   arrayMap(p -> (toString(p.1), p.2, p.3), request_pieces) AS refs
 FROM ${table} FINAL
 WHERE source_id={origin:String} AND trace_id IN {traces:Array(String)}
@@ -174,11 +175,11 @@ ORDER BY seq DESC`, { origin, traces: `[${ids.map(id => `'${id}'`).join(',')}]` 
       try {
         const meta: Terminal = JSON.parse(terminal.record_json);
         check(terminal.capture_state === 'complete' && meta.state === 'complete');
-        const chunks = wire ? wireChunks(facts, meta) : [];
+        const chunks = wire ? wireChunks(facts, meta, 'request') : [];
         if (!wire) check(terminal.schema_version === CLICKHOUSE_SCHEMA_VERSION && referenceSize(terminal.refs) > 0);
         for (const c of traces.get(id)!) {
           c.metadata = meta;
-          c.detail = () => this.detail(origin, terminal, meta, chunks);
+          c.detail = reply => this.detail(origin, terminal, meta, chunks, reply ? facts : undefined);
         }
       } catch {
         for (const c of traces.get(id)!) c.gap = { reason: INCOMPLETE };
@@ -186,14 +187,24 @@ ORDER BY seq DESC`, { origin, traces: `[${ids.map(id => `'${id}'`).join(',')}]` 
     }
   }
 
-  private async detail(origin: string, terminal: Fact, meta: Terminal, chunks: Chunk[]): Promise<TestExchange> {
+  private async detail(origin: string, terminal: Fact, meta: Terminal, chunks: Chunk[], withReply?: Fact[]): Promise<TestExchange> {
     try {
       const table = clickhouseTable(this.source.config, 'pieces');
-      const refs = chunks.length ? chunks.flatMap(c => c.refs) : terminal.refs;
+      if (withReply) {
+        for (const fact of withReply) {
+          if (fact.kind === 'capture-chunk') continue;
+          const other = JSON.parse(fact.record_json);
+          check(other.captureId === meta.captureId && (other.epoch ?? other.captureEpoch) === (meta.epoch ?? meta.captureEpoch));
+        }
+      }
+      const replies = withReply && chunks.length ? wireChunks(withReply, meta, 'response') : [];
+      const both = [...chunks, ...replies];
+      const refs = chunks.length ? both.flatMap(c => c.refs) : terminal.refs;
       const ids = [...new Set(refs.map(([id]) => id))];
       const thread = chunks[0]?.thread ?? terminal.thread_id;
-      check(chunks.every(c => c.thread === thread));
+      check(both.every(c => c.thread === thread));
       const pieces = new Map<string, Buffer>();
+      let storedBytes = 0;
       for (let i = 0; i < ids.length; i += PIECE_BATCH) {
         const batch = ids.slice(i, i + PIECE_BATCH);
         const rows = await this.query<{ piece: string; data: string }>(`SELECT toString(seq) AS piece, base64Encode(bytes) AS data
@@ -201,13 +212,26 @@ FROM ${table} FINAL WHERE source_id={origin:String} AND thread_id=base64Decode({
           { origin, thread: Buffer.from(thread).toString('base64'), ids: `[${batch.join(',')}]` });
         check(rows.length === batch.length);
         for (const row of rows) {
-          check(!pieces.has(row.piece));
-          pieces.set(row.piece, decodeBase64(row.data));
+          check(batch.includes(row.piece) && !pieces.has(row.piece));
+          const bytes = decodeBase64(row.data);
+          storedBytes += bytes.length;
+          check(storedBytes <= CLICKHOUSE_SINGLE_FACT_BYTES);
+          pieces.set(row.piece, bytes);
         }
       }
-      if (chunks.length) return wireExchange(meta, chunks, pieces);
+      if (chunks.length) {
+        const request = wireText(meta, 'request', chunks, pieces);
+        const reply = withReply ? { response: wireText(meta, 'response', replies, pieces), responseDecoded: true } : {};
+        return { ...meta, request, requestDecoded: true, ...reply };
+      }
       const request = new TextDecoder('utf-8', { fatal: true }).decode(bytesFor(refs, pieces));
-      return { ...meta, request };
+      if (!withReply) return { ...meta, request };
+      const rows = await this.query<{ response: string }>(`SELECT response FROM ${clickhouseTable(this.source.config)} FINAL
+WHERE source_id={origin:String} AND trace_id={trace:String} AND seq={revision:UInt64}
+  AND kind IN ('capture','snapshot') AND content_policy='included' LIMIT 2`,
+      { origin, trace: terminal.trace_id, revision: terminal.revision });
+      check(rows.length === 1 && typeof rows[0]?.response === 'string' && validSize(Buffer.byteLength(rows[0].response)));
+      return { ...meta, request, response: rows[0].response };
     } catch {
       throw new Error(this.unavailable ? UNAVAILABLE : INCOMPLETE);
     }

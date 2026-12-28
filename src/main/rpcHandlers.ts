@@ -31,7 +31,7 @@ import { ensureUserConfigFile, readUserConfig } from './proxyLaunch';
 import { proxy } from './proxySupervisor';
 import { hostRuntime } from './runtime';
 import { getSettings, regenerateClientApiKey, setSettings } from './settingsStore';
-import { thinkingTestPlan, thinkingTestRunner, thinkingTests } from './thinkingTestService';
+import { thinkingContextLoad, thinkingContextDelete, thinkingTestPlan, thinkingTestRunner, thinkingTests } from './thinkingTestService';
 import { listUpstreamModels } from './upstreamModels';
 import { usage } from './usagePoller';
 import { editUserConfig } from './userConfig';
@@ -177,7 +177,11 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
     evalExportDiscard: forgetEvalExport,
     thinkingTestPlan,
     thinkingTests,
-    thinkingTestStart: (id) => thinkingTestRunner.start(id),
+    thinkingContextPrepare: (id, selections) => thinkingTestRunner.prepareContext(id, selections),
+    thinkingContextList: () => activityLog.call('contextList'),
+    thinkingContextLoad,
+    thinkingContextDelete,
+    thinkingTestStart: (id, options) => thinkingTestRunner.start(id, options),
     thinkingTestStatus: async (id) => { const saved = Object.values(await thinkingTests()).find((t) => t.id === id); if (!saved) throw new Error('Thinking test not available'); return saved; },
     thinkingTestReplies: (id, index) => thinkingTestRunner.replies(id, index),
     thinkingTestCancel: (id) => thinkingTestRunner.cancel(id),

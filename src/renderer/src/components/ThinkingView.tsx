@@ -8,7 +8,7 @@ import { THINKING_BOARD_VERSION, VERDICT_RANKS, type ThinkingPanelKind, type Thi
 import { usd } from '../lib/format';
 import { spanText } from '../lib/compareFormat';
 import { chosenSetting, perWeek, settingName } from '../lib/thinkingReport';
-import { settings, updateSettings } from '../store';
+import { settings, shownText, updateSettings } from '../store';
 import { Select } from './ui';
 import { createTileBoard, TileBoard, type PendingTile, type TileDef } from './TileBoard';
 import { AlternativesTable, KindsTable, ThinkingMethod, ThinkingMix, Verdict } from './ThinkingPanels';
@@ -80,6 +80,18 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
   const tests = createThinkingTests();
   const [testing, setTesting] = createSignal<{ s: SettingReport; query: ThinkingQuery } | null>(null);
   const [results, setResults] = createSignal<ThinkingTest | null>(null);
+  // A saved case can use a baseline outside the current range or board.
+  const [otherRun, setOtherRun] = createSignal<ThinkingTest>();
+  const started = (test: ThinkingTest) => {
+    tests.started(test);
+    const source = testing();
+    setOtherRun(source && settingKey(source.s.setting) !== settingKey(test.setting) ? test : undefined);
+  };
+  const otherStatus = () => {
+    const run = otherRun();
+    const current = run && tests.of(run.setting);
+    return current?.id === run?.id ? current : undefined;
+  };
   /** Tables show a test's results only once it has finished; the verdict shows progress. */
   const finished = (s: SettingReport) => { const t = tests.of(s.setting); return t?.state === 'complete' ? t : undefined; };
   const state = createTileBoard<ThinkingPanelSpec>(() => settings().activity.thinkingBoard,
@@ -145,9 +157,21 @@ export function ThinkingView(props: { report: ThinkingReport | null | undefined;
           {' '}Not counted: {props.report!.untracked.requests.toLocaleString(appLocale())} requests ({usd(props.report!.untracked.costUsd)}) with no recorded effort or from before turns were recorded.
         </Show>
       </p>
+      <Show when={otherStatus()}>{t =>
+        <div class="think-dialog-group">
+          <span>Contextual test · {settingName(t().setting)} · {t().state} · {t().done} of {t().total} checks</span>
+          <Show when={t().error}>{message => <span class="think-dialog-error">{shownText(message())}</span>}</Show>
+          <Show when={t().state === 'running'} fallback={<>
+            <button class="btn" disabled={!t().done} onClick={() => setResults(t())}>Compare replies</button>
+            <button class="btn" onClick={() => setOtherRun(undefined)}>Dismiss</button>
+          </>}>
+            <button class="btn" onClick={() => tests.cancel(t())}>Cancel</button>
+          </Show>
+        </div>
+      }</Show>
       <TileBoard class="activity-board" state={state} def={(kind) => DEFS[kind]} same={sameSpec} placing={props.placing} onPlacingEnd={props.onPlacingEnd}
         empty="No panels. Use “Add panel” to place one." placeBelowLabel="Place below all panels" />
-      <Show when={testing()}>{(t) => <TestDialog s={t().s} query={t().query} onStarted={tests.started} onClose={() => setTesting(null)} />}</Show>
+      <Show when={testing()}>{(t) => <TestDialog s={t().s} query={t().query} onStarted={started} onClose={() => setTesting(null)} />}</Show>
       <Show when={results()}>{(t) => <Show when={t().mode === 'prompt'} fallback={<MismatchDialog test={t()} onClose={() => setResults(null)} />}>
         <PromptComparison test={t()} onClose={() => setResults(null)} />
       </Show>}</Show>

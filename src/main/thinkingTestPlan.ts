@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeScope } from '@shared/activityScope';
-import type { ArchiveDetail } from '@shared/archive';
 import { tokenCost } from '@shared/modelPrices';
 import { settingKey, TURN_KINDS, type TurnKind, type ThinkingSetting } from '@shared/thinking';
-import { TEST_TURN_CHOICES, type CaptureGap, type TestPlan, type TestPlanRequest } from '@shared/thinkingTest';
+import { TEST_TURN_CHOICES, type ContextSample, type CaptureGap, type TestPlan, type TestPlanRequest } from '@shared/thinkingTest';
 import type { ActivityEvent } from '@shared/types';
 import { kind, setting } from './activityThinking';
 import { scopedTurnRequests, type RetainedTurns } from './retainedTurns';
 import type { Db } from './activityDb';
 import { MAX_METADATA, type ArchiveStore } from './archiveStore';
-import { containsCredential, object } from './evalCaseCodec';
-import { claudeTestPrompts } from './claudeTestPrompts';
+import { AMBIGUOUS, capturedContext, capturedPrompt, JUDGE_DATA_CHARS, NOT_RECORDED, promptText, standalonePrompt, type TestExchange } from './testPromptContent';
+import { claudeContextTasks, claudeTestPrompts } from './claudeTestPrompts';
 import { TEST_ROUTES } from './thinkingTestCodec';
+
+export { capturedPrompt, JUDGE_DATA_CHARS, type TestExchange };
 
 // Same approval lifetime as eval replay previews.
 export const TEST_PLAN_TTL_MS = 5 * 60_000;
@@ -21,22 +22,18 @@ export const REPLY_TOKENS = 16_000;
 export const JUDGE_OUTPUT_TOKENS = 4096;
 // Budget typical reasoning plus a short JSON verdict separately from the hard limit.
 const ESTIMATED_JUDGE_TOKENS = 512;
-// Allow both a substantial prompt and a full answer. Never grade an excerpt.
-export const JUDGE_DATA_CHARS = 128_000;
-const PROMPT_CHARS = JUDGE_DATA_CHARS / 2;
 // Estimate cold input from text length. Output uses the recording as a rough guide.
 const CHARS_PER_TOKEN = 4;
 const JUDGE_INSTRUCTION_TOKENS = 200;
 // The fork maps none to disabled or the model's lowest supported effort (internal/thinking/validate.go).
 export const judgeSetting = (s: ThinkingSetting): ThinkingSetting => ({ ...s, effort: 'none' });
-export interface TestSample { turnAt: string; traceId: string | null; kind: TurnKind; prompt: string; outputTokens: number }
+export interface TestSample { turnAt: string; traceId: string | null; kind: TurnKind; prompt: string; outputTokens: number; context?: ContextSample }
 export interface PreparedTest { plan: TestPlan; samples: TestSample[]; shares: Record<TurnKind, number> }
 /** The body budget is set in whole MiB (RequestCapture.tsx). */
 const MIB = 1024 * 1024;
 /** Entry reasons that mean capture was off when the request ran (archiveStore.ts). */
 const CAPTURE_OFF_REASONS = new Set(['metadata-only', 'capture-disabled']);
 type CaptureWindow = ReturnType<ArchiveStore['captureWindow']>;
-const NOT_RECORDED = 'no body recorded (the proxy did not deliver it)';
 /** Why a request has no recorded body; null when it has one. */
 export function captureGap(e: ActivityEvent, m: ReturnType<ArchiveStore['captureMetadata']>, w: CaptureWindow): { cause: CaptureGap; reason: string } | null {
   if (!e.traceId) return { cause: 'local-log', reason: 'local-log turn (never went through the proxy)' };
@@ -50,50 +47,6 @@ export function captureGap(e: ActivityEvent, m: ReturnType<ArchiveStore['capture
   if (m.state === 'expired') return { cause: 'expired', reason: `body expired or evicted (keeps ${w.policy.retentionDays} days, ${w.policy.maxBytes / MIB} MiB budget)` };
   if (CAPTURE_OFF_REASONS.has(m.reason)) return { cause: 'capture-off', reason: 'request capture was off then' };
   return { cause: 'not-recorded', reason: NOT_RECORDED };
-}
-export type TestExchange = Pick<ArchiveDetail, 'method' | 'path' | 'format' | 'state' | 'request' | 'requestCut' | 'requestDecoded' | 'requestEncoding' | 'previewOnly'>;
-const CLIENT_NOTICES = [
-  /^(?:Delegated task |Update on (?:delegated task |pull request #\d+ )|Note: the T3 server restarted)/i,
-  /^Continue (?:from )?where you left off\.(?:$| Your last turn)/i,
-  /^(?:\[Request interrupted|<task-notification>|<local-command-|<command-(?:name|message)>|<teammate-message|\[T3 Code)/i,
-];
-const NO_PROMPT = 'no standalone user text in the recorded request';
-
-function promptText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) throw new Error(NO_PROMPT);
-  return content.map(block => {
-    if (!object(block) || !['text', 'input_text'].includes(String(block.type)) || typeof block.text !== 'string') throw new Error(NO_PROMPT);
-    return block.text;
-  }).join('\n');
-}
-
-/** Only the latest user message. Never fall back to a previous prompt for tool continuations or attachments. */
-export function capturedPrompt(d: TestExchange | null): string {
-  if (!d) throw new Error(NOT_RECORDED);
-  if (d.format === 'websocket') throw new Error('WebSocket request');
-  if (!d.request || d.state !== 'complete' || d.requestCut || d.previewOnly) throw new Error('body incomplete');
-  if (d.method !== 'POST' || !TEST_ROUTES.includes(d.path)) throw new Error('unsupported request route');
-  if (!d.requestDecoded && !['', 'identity'].includes(d.requestEncoding)) throw new Error('body encoding unsupported');
-  let body: unknown;
-  try { body = JSON.parse(d.request); } catch { throw new Error('body incomplete'); }
-  if (!object(body)) throw new Error('body incomplete');
-  const responses = d.path.includes('responses');
-  const input = responses ? body.input : body.messages;
-  const last = Array.isArray(input) ? input.at(-1) : undefined;
-  const text = responses && typeof input === 'string' ? input
-    : object(last) && last.role === 'user' ? promptText(last.content) : '';
-  return standalonePrompt(text);
-}
-
-function standalonePrompt(text: string): string {
-  const prompt = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim();
-  if (!prompt || /^(?:<environment_context>|<user_instructions>|# AGENTS\.md instructions for )/i.test(prompt)) throw new Error(NO_PROMPT);
-  if (prompt.length > PROMPT_CHARS) throw new Error('prompt too long to grade in full');
-  if (CLIENT_NOTICES.some(pattern => pattern.test(prompt))) throw new Error('automated client message');
-  if (/<assistant_citation|\[assistant-quote-\d+\]|<t3_context\b|\[Attached image|Untrusted captured-window data/i.test(prompt)) throw new Error('prompt includes attached context');
-  if (containsCredential(prompt)) throw new Error('possible credential in prompt');
-  return prompt;
 }
 export function stratify<T extends { kind: TurnKind }>(items: T[], count: number, random = Math.random): T[] {
   const pools = TURN_KINDS.map((kind) => items.filter((x) => x.kind === kind));
@@ -112,20 +65,28 @@ type Skip = { reason: string; cause?: CaptureGap };
 export interface TestCapture {
   metadata?: Pick<TestExchange, 'format' | 'state' | 'method' | 'path'>;
   gap?: Skip;
-  detail?: () => Promise<TestExchange>;
+  detail?: (reply?: boolean) => Promise<TestExchange>;
 }
 interface Candidate { event: ActivityEvent; capture: TestCapture }
-interface TestTurn { turnAt: string; kind: TurnKind; candidates: Candidate[] }
+interface TestTurn { turnAt: string; kind: TurnKind; candidates: Candidate[]; exclusion?: string }
 export interface SharedCaptures {
   origin(e: ActivityEvent): string | undefined;
   queue(origin: string | undefined, trace: string, capture: TestCapture): void;
   load(): Promise<void>;
 }
 
+async function readCandidate(archive: TestArchive, { capture, event }: Candidate, contextual: boolean, reply: boolean) {
+  const d = capture.detail ? await capture.detail(reply) : archive.detail(event.traceId!);
+  if (!d) throw new Error(NOT_RECORDED);
+  if (contextual && ((d.sessionId && d.sessionId !== event.sessionId) || (d.traceId && d.traceId !== event.traceId))) throw new Error(AMBIGUOUS);
+  return d;
+}
+
 export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanRequest, retained: Pick<RetainedTurns, 'snapshot'>, shared?: SharedCaptures): Promise<PreparedTest> {
   if (!req || !TEST_TURN_CHOICES.some((n) => n === req.turns) || !req.alternatives.length || !Number.isFinite(req.query.from) || !Number.isFinite(req.query.to) || req.query.from > req.query.to) throw new Error('Invalid thinking test request');
   if (req.alternatives.some((a) => a.provider !== req.setting.provider) || new Set([req.setting, ...req.alternatives].map(settingKey)).size !== req.alternatives.length + 1) throw new Error('Alternatives must be distinct settings from the same provider');
-  if (req.assessment !== undefined && req.assessment !== 'reply' && req.assessment !== 'completion') throw new Error('Invalid test assessment');
+  const contextual = req.assessment === 'contextual';
+  if (!contextual && req.assessment !== undefined && req.assessment !== 'reply' && req.assessment !== 'completion') throw new Error('Invalid test assessment');
   const localLogs = req.source === 'claude-code';
   if (localLogs && (req.setting.provider !== 'claude' || shared)) throw new Error('Claude Code history requires local Claude turns');
   const scope = normalizeScope(req.query.scope);
@@ -138,12 +99,25 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
       if (!Number.isFinite(at) || at < req.query.from || at > req.query.to || settingKey(setting(t.first)) !== settingKey(req.setting)) continue;
       const scoped = scopedTurnRequests(t, scope);
       if (!scoped.length) continue;
+      const summary = { turnAt: t.first.at, kind: kind({ first: t.first, requests: scoped }) };
+      let requests = scoped;
+      if (contextual) {
+        const root = t.requests.filter(e => e.sessionId === t.first.sessionId);
+        const origin = shared?.origin(t.first);
+        const allowed = new Set(scoped);
+        if (root.some(e => !allowed.has(e) || e.sessionKind === 'compaction' || e.failed || e.outcome?.interrupted ||
+          shared?.origin(e) !== origin || settingKey(setting(e)) !== settingKey(req.setting))) {
+          selected.push({ ...summary, candidates: [], exclusion: 'incomplete or mixed-source turn' });
+          continue;
+        }
+        requests = localLogs || root.length === 1 ? root : [t.first, root.at(-1)!];
+      }
       if (localLogs) {
-        selected.push({ turnAt: t.first.at, kind: kind({ first: t.first, requests: scoped }), candidates: [{ event: t.first, capture: {} }] });
+        selected.push({ ...summary, candidates: (contextual ? requests : [t.first]).map(event => ({ event, capture: {} })) });
         continue;
       }
       const candidates: Candidate[] = [];
-      for (const e of scoped) {
+      for (const e of requests) {
         if (e.sessionKind === 'subagent' || e.sessionId !== t.first.sessionId || settingKey(setting(e)) !== settingKey(req.setting)) continue;
         const capture: TestCapture = {};
         candidates.push({ event: e, capture });
@@ -161,7 +135,7 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
           if (e.traceId) shared?.queue(origin, e.traceId, capture);
         }
       }
-      selected.push({ turnAt: t.first.at, kind: kind({ first: t.first, requests: scoped }), candidates });
+      selected.push({ ...summary, candidates });
     }
     return selected;
   });
@@ -169,22 +143,28 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
   const available: TestTurn[] = [], skipped = new Map<string, { turns: number; cause?: CaptureGap }>();
   const skip = (reason: string, cause?: CaptureGap) => skipped.set(reason, { turns: (skipped.get(reason)?.turns ?? 0) + 1, cause });
   if (localLogs) {
-    const prompts = await claudeTestPrompts(turns.map(t => t.candidates[0]!.event));
+    const roots = turns.filter(t => !t.exclusion).map(t => t.candidates.map(c => c.event));
+    const contexts = contextual ? await claudeContextTasks(roots) : undefined;
+    const prompts = contextual ? undefined : await claudeTestPrompts(roots.map(events => events[0]!));
     const unique = new Map<string, TestSample>();
     for (const turn of turns) {
+      if (turn.exclusion) { skip(turn.exclusion); continue; }
       const e = turn.candidates[0]!.event;
       if (e.failed) { skip('failed request'); continue; }
-      const content = prompts.get(e);
+      const task = contexts?.get(e);
+      if (typeof task === 'string') { skip(task); continue; }
+      const content = task?.prompt ?? prompts?.get(e);
       if (content === undefined) { skip('no matching local Claude Code prompt'); continue; }
       try {
-        const prompt = standalonePrompt(promptText(content));
+        const prompt = task?.prompt ?? standalonePrompt(promptText(content));
         if (unique.has(prompt)) { skip('duplicate prompt'); continue; }
-        unique.set(prompt, { prompt, kind: turn.kind, turnAt: turn.turnAt, traceId: e.traceId ?? null, outputTokens: e.outputTokens });
+        unique.set(prompt, { ...task, prompt, kind: turn.kind, turnAt: turn.turnAt, traceId: e.traceId ?? null, outputTokens: turn.candidates.at(-1)!.event.outputTokens });
       } catch (error) { skip((error as Error).message); }
     }
     return finishPlan(req, turns, stratify([...unique.values()], req.turns), unique.size, 0, skipped);
   }
   for (const turn of turns) {
+    if (turn.exclusion) { skip(turn.exclusion); continue; }
     const candidates = [];
     let why: Skip = { reason: NOT_RECORDED, cause: 'not-recorded' };
     for (const candidate of turn.candidates) {
@@ -195,7 +175,7 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
       if (metadata.method !== 'POST' || !TEST_ROUTES.includes(metadata.path)) { why = { reason: 'unsupported request route' }; continue; }
       candidates.push(candidate);
     }
-    if (candidates.length) available.push({ ...turn, candidates });
+    if (candidates.length && (!contextual || candidates.length === turn.candidates.length)) available.push({ ...turn, candidates });
     else skip(why.reason, why.cause);
   }
   const samples: TestSample[] = [];
@@ -209,14 +189,16 @@ export async function prepareTest(db: Db, archive: TestArchive, req: TestPlanReq
       while (pool.length) {
         const candidate = pool.pop()!;
         let sample: TestSample | undefined, reason = 'body incomplete';
-        for (const e of candidate.candidates) {
+        for (const e of contextual ? candidate.candidates.slice(0, 1) : candidate.candidates) {
           try {
-            const detail = e.capture.detail ? await e.capture.detail() : archive.detail(e.event.traceId!);
-            const prompt = capturedPrompt(detail);
+            const last = contextual ? candidate.candidates.at(-1)! : e;
+            const detail = await readCandidate(archive, e, contextual, contextual && e === last);
+            const task = contextual ? capturedContext(detail, e === last ? detail : await readCandidate(archive, last, true, true)) : undefined;
+            const prompt = task?.prompt ?? capturedPrompt(detail);
             if (seen.has(prompt)) { reason = 'duplicate prompt'; break; }
             seen.add(prompt);
-            sample = { prompt, turnAt: candidate.turnAt, traceId: e.event.traceId!, kind: candidate.kind, outputTokens: e.event.outputTokens };
-            if (e.capture.detail) clickhouseTurns++;
+            sample = { ...task, prompt, turnAt: candidate.turnAt, traceId: e.event.traceId!, kind: candidate.kind, outputTokens: last.event.outputTokens };
+            if (e.capture.detail || last.capture.detail) clickhouseTurns++;
             break;
           } catch (error) { reason = (error as Error).message; }
         }
@@ -233,6 +215,10 @@ function finishPlan(req: TestPlanRequest, turns: TestTurn[], samples: TestSample
   const shares = Object.fromEntries(TURN_KINDS.map((k) => [k, turns.length ? turns.filter(t => t.kind === k).length / turns.length : 0])) as Record<TurnKind, number>;
   const settings = [req.setting, ...req.alternatives];
   const estimatedCostUsd = samples.reduce((total, sample) => {
+    if (sample.context) {
+      const chars = JSON.stringify({ prompt: sample.prompt, ...sample.context }).length;
+      return total + coldCost(judgeSetting(req.setting), Math.ceil(chars / CHARS_PER_TOKEN) + JUDGE_INSTRUCTION_TOKENS, ESTIMATED_JUDGE_TOKENS);
+    }
     const input = Math.ceil(sample.prompt.length / CHARS_PER_TOKEN);
     const output = Math.min(sample.outputTokens, REPLY_TOKENS);
     // Budget one shared screening call and its requirements in each grade. Exclusions cost only the screening call.

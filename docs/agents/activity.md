@@ -13,3 +13,8 @@
 - Antigravity conversation databases (`src/main/antigravityConversation.ts`): `conversations/<id>.db` beside `brain/`, opened read-only. A step's thinking, timing, tool outcome and model code apply only when its type and input/output/cache-read counts match the transcript; else they stay null. Database-only steps (canceled, interrupted, failed) take the transcript's request identity. agy records no thinking level; effort stays the model-name suffix.
 - Timing aggregates (`aggregatesTiming`, `src/shared/activityCounts.ts`): latency and TTFT totals, trace metrics and drift measure the proxy's span only. Client-log timing (agy step timestamps, canceled steps included) stays on its request row.
 - Drift (Activity → Drift) reads local and shared requests. Canary probes (`src/main/canaryService.ts`) send `X-CPA-Purpose: canary`, which the fork marks `purpose: "canary"` so they stay out of Activity.
+
+## Contextual Thinking tests
+
+- Keep preview and dispatch on the same masked samples. Only explicit selections reach derivation. Only the original judge sees accepted outcomes. Start consumes a separate single-use approval.
+- Keep case revisions in the local writer's `thinking_context_cases`. The run ID deduplicates retried writes. Never add pinned text to `thinking_test_runs`, ClickHouse or history readers.

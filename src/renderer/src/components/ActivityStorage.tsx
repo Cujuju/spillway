@@ -117,7 +117,7 @@ export function ActivityStorageSettings() {
             </>
           }
         >
-          <p class="secondary">Every stored request, daily total, recorded body and pinned eval case (all revisions) is deleted. Pending eval exports and replays are canceled. Accounts and settings are kept.</p>
+          <p class="secondary">Every stored request, daily total, recorded body, pinned eval case and saved contextual case (all revisions) is deleted. Pending eval exports and replays are canceled. Accounts and settings are kept.</p>
         </Dialog>
       </Show>
     </>

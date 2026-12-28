@@ -30,16 +30,20 @@ private struct QuotaRows: View {
     private var hero: Bool { allowHero && rows.count == 1 }
 
     private func cell(_ reading: Reading) -> some View {
-        VStack(spacing: dense ? 0 : (hero ? 6 : 3.5)) {
+        let percentText = reading.isCapped ? "0%" : (reading.remaining.map { String(Int($0.rounded())) + "%" } ?? "—")
+        let percentColor = reading.isCapped ? palette.secondary : (reading.remaining.map { $0 <= 20 } == true ? palette.critical : palette.ink)
+        return VStack(spacing: dense ? 0 : (hero ? 6 : 3.5)) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(reading.label).font(.system(size: hero ? 11.5 : 10, weight: .medium)).foregroundStyle(palette.secondary)
                 Spacer(minLength: 0)
-                Text(reading.remaining.map { String(Int($0.rounded())) + "%" } ?? "—")
+                Text(percentText)
                     .font(.system(size: dense ? 11 : (hero ? 18 : 11.5), weight: .bold)).monospacedDigit()
-                    .foregroundStyle(reading.remaining.map { $0 <= 20 } == true ? palette.critical : palette.ink)
+                    .foregroundStyle(percentColor)
             }.lineLimit(1).minimumScaleFactor(0.8)
             QuotaBar(reading: reading, palette: palette, height: dense ? 4.5 : (hero ? 8 : 5.5))
-        }.accessibilityElement(children: .combine)
+        }
+        .opacity(reading.isCapped ? QuotaPalette.cappedOpacity : 1)
+        .accessibilityElement(children: .combine)
     }
 
     private func readings(_ row: Provider) -> some View {

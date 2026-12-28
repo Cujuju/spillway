@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { quotaActivityContent } from '@shared/mobileQuotaActivity';
 import { FIVE_HOUR_MS, WEEK_MS } from '@shared/quotaValue';
 import type { Credential, LimitWindow } from '@shared/types';
 import { QUOTA_FILL_SHARE } from '../renderer/src/lib/quotaColor';
 import { NO_SESSION_VALUES } from '../renderer/src/lib/poolCapacity';
-import { quotaPoolRows } from './mobileProviderQuotaPools';
+import { providerQuotas, quotaPoolRows } from './mobileProviderQuotaPools';
 import { watchQuota } from './watchQuota';
 
 const RESET = '2026-12-24T17:00:00Z';
@@ -85,4 +86,39 @@ it('colours readings from the desktop theme, using a light theme’s dark siblin
 it('fills gauges with the same share as desktop limit bars', () => {
   const tokens = readFileSync(new URL('../renderer/src/styles/tokens.css', import.meta.url), 'utf8');
   expect(tokens).toContain(`--quota-fill: color-mix(in srgb, var(--quota-color) ${QUOTA_FILL_SHARE}%, var(--color-background));`);
+});
+
+it('marks shorter readings as capped when weekly is exhausted across Watch, pools, and Live Activity', () => {
+  const credentials = [
+    account('a', 'claude', [limit('five_hour', FIVE_HOUR_MS, 10), limit('seven_day', WEEK_MS, 100)]),
+  ];
+  const rows = quotaPoolRows({ fetchedAt: '', strategy: '', credentials }, [], NO_SESSION_VALUES);
+  const watch = watchQuota(rows, { quotaAt: RESET, theme: 'dark', showEmails: false });
+  expect(watch.pools[0]!.readings[0]).toMatchObject({ label: '5h', left: 0, exhausted: true, capped: true, color: '#64748b' });
+  expect(watch.pools[0]!.readings[1]).toMatchObject({ label: 'Week', left: 0, exhausted: true });
+  expect(watch.pools[0]!.readings[1]!.capped).toBeUndefined();
+  expect(watch.pools[0]!.accounts[0]!.readings[0]).toMatchObject({ label: '5h', left: 0, exhausted: true, capped: true });
+
+  const pools = providerQuotas(rows);
+  expect(pools[0]!.columns[0]).toMatchObject({ label: '5h', capped: true });
+  expect(pools[0]!.columns[1]!.capped).toBeUndefined();
+
+  const activity = quotaActivityContent({ providerQuotaPools: pools, quotaAt: RESET }, []);
+  expect(activity.providers[0]!.readings).toEqual([
+    { label: '5h', remaining: 0, capped: true },
+    { label: 'Week', remaining: 0 },
+  ]);
+});
+
+it('keeps Antigravity third-party pool uncapped when Gemini weekly is exhausted', () => {
+  const credentials = [account('ag', 'antigravity', [
+    limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 10),
+    limit('ag_summary:gemini-weekly', WEEK_MS, 100),
+    { ...limit('ag_summary:3p-5h', FIVE_HOUR_MS, 10), scoped: true },
+    { ...limit('ag_summary:3p-weekly', WEEK_MS, 30), scoped: true },
+  ])];
+  const { pools: [gemini, thirdParty] } = quota(credentials);
+  expect(gemini!.readings[0]).toMatchObject({ label: '5h', left: 0, capped: true });
+  expect(thirdParty!.readings[0]).toMatchObject({ label: '5h', left: 90 });
+  expect(thirdParty!.readings[0]!.capped).toBeUndefined();
 });

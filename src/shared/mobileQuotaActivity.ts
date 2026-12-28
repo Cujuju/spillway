@@ -26,7 +26,7 @@ export interface MobileDisplayOrder {
 export const EMPTY_DISPLAY_ORDER: MobileDisplayOrder = { providers: [], accounts: {} };
 
 export interface QuotaActivityContent {
-  providers: { name: string; provider?: string; readings: { label: string; remaining: number | null }[] }[];
+  providers: { name: string; provider?: string; readings: { label: string; remaining: number | null; capped?: boolean }[] }[];
   quotaTime: number | null;
   style?: QuotaActivityStyle;
 }
@@ -160,9 +160,13 @@ export function quotaActivityContent(
 ): QuotaActivityContent {
   const orderedRows = orderProviderQuotaPools(snapshot.providerQuotaPools ?? [], providerOrder);
   const providers = orderedRows.flatMap((row) => {
-    const readings = row.columns.filter(({ label }) => !hidden.includes(quotaWindowID(quotaRowID(row), label))).map(({ label, pool }) => {
+    const readings = row.columns.filter(({ label }) => !hidden.includes(quotaWindowID(quotaRowID(row), label))).map(({ label, pool, capped }) => {
       const remaining = pool?.remaining;
-      return { label, remaining: remaining !== undefined && Number.isFinite(remaining) ? Math.max(0, Math.min(100, remaining)) : null };
+      return {
+        label,
+        remaining: capped ? 0 : remaining !== undefined && Number.isFinite(remaining) ? Math.max(0, Math.min(100, remaining)) : null,
+        ...(capped ? { capped: true } : {}),
+      };
     });
     return readings.length ? [{ name: row.label ?? providerLabel(row.provider), provider: row.provider, readings }] : [];
   });

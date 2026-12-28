@@ -12,7 +12,7 @@ export interface QuotaPoolRow {
   id?: string;
   label?: string;
   accounts: Credential[];
-  columns: { label: string; pool: MobileQuotaPool | null; windowOf: WindowOf }[];
+  columns: { label: string; pool: MobileQuotaPool | null; capped?: boolean; windowOf: WindowOf }[];
 }
 
 export function quotaPoolRows(snapshot: UsageSnapshot | null, samples: HistorySample[], values: SessionValues): QuotaPoolRow[] {
@@ -35,7 +35,9 @@ export function quotaPoolRows(snapshot: UsageSnapshot | null, samples: HistorySa
       return { label, pool: summarize(group, measured), windowOf: (c: Credential) => measured(c) ?? rejected(c) };
     };
     const short = column('5h', 'fiveHour');
-    return [...(short.pool ? [short] : []), column('Week', 'weekly')];
+    const week = column('Week', 'weekly');
+    const weekExhausted = week.pool !== null && week.pool.remaining <= 0;
+    return [...(short.pool ? [{ ...short, ...(weekExhausted ? { capped: true } : {}) }] : []), week];
   };
   return [...new Set(credentials.map((c) => c.provider))].flatMap<QuotaPoolRow>((provider) => {
     const group = credentials.filter((c) => c.provider === provider);
@@ -59,4 +61,7 @@ export function quotaPoolRows(snapshot: UsageSnapshot | null, samples: HistorySa
 export const mobileProviderQuotaPools = (...input: Parameters<typeof quotaPoolRows>): MobileProviderQuota[] => providerQuotas(quotaPoolRows(...input));
 
 export const providerQuotas = (rows: QuotaPoolRow[]): MobileProviderQuota[] =>
-  rows.map(({ accounts: _accounts, columns, ...row }) => ({ ...row, columns: columns.map(({ label, pool }) => ({ label, pool })) }));
+  rows.map(({ accounts: _accounts, columns, ...row }) => ({
+    ...row,
+    columns: columns.map(({ label, pool, capped }) => ({ label, pool, ...(capped ? { capped: true } : {}) })),
+  }));

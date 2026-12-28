@@ -39,6 +39,7 @@ export function BandWindow(props: { reading: WindowReading; line: number; chartI
   const shown = () => shownPercent(used(), unit());
   const at = (usedPercent: number) => Math.min(BAR_FULL, shownPercent(usedPercent, unit()) ?? 0);
   const spent = () => spentOf(r());
+  const capped = () => r().cappedBy !== null;
   const pace = () => paceOf(r(), now());
   const tipRows = () => {
     const p = pace();
@@ -51,7 +52,7 @@ export function BandWindow(props: { reading: WindowReading; line: number; chartI
     ];
   };
   return (
-    <span class="band-window" classList={{ empty: used() === null, spent: spent() }} style={{ '--line': props.line }}>
+    <span class="band-window" classList={{ empty: used() === null, spent: spent(), capped: capped() }} style={{ '--line': props.line }}>
       <LineLabel label={w().label} chartId={props.chartId} charted={props.charted} onLine={props.onLine} />
       <HoverTip title={w().label} rows={tipRows()} layout="contents">
         <span class="w-cell w-meter">

@@ -160,6 +160,10 @@ h3 { font-size: .94rem; }
 }
 .meter-meta + .meter-pct { margin-left: 0; }
 .meter-pct.critical { color: var(--color-red); }
+.meter-band.capped,
+.capsule-row.capped { opacity: var(--opacity-dim); }
+.meter-band.capped .meter-pct,
+.capsule-row.capped .meter-pct { color: var(--color-text-muted); }
 .provider-pools { overflow: hidden; }
 .pool-card-head {
   display: flex;
@@ -651,6 +655,12 @@ h3 { font-size: .94rem; }
 .dense .live-glass-band b { font-size: 10px; }
 .dense .live-glass-edge { height: 2px; }
 .live-page b.critical { color: var(--color-red); }
+.live-reading.capped,
+.live-glass-band.capped,
+.live-tile.capped,
+.live-band-btn.capped { opacity: var(--opacity-dim); }
+.live-reading.capped b,
+.live-glass-band.capped b { color: var(--glass-muted); }
 .live-bar, .live-bar i { display: block; height: 5.5px; border-radius: 999px; }
 .live-bar { overflow: hidden; background: var(--track); }
 .live-bar i { height: 100%; }

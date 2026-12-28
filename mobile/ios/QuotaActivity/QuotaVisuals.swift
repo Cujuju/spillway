@@ -11,6 +11,7 @@ extension Provider {
 }
 
 struct QuotaPalette {
+    static let cappedOpacity: Double = 0.45
     let dark: Bool
     var ink: Color { dark ? Color(rgb: 0xf1f4f9) : Color(rgb: 0x0f172a) }
     var secondary: Color { dark ? Color(rgb: 0xd6deee).opacity(0.62) : Color(rgb: 0x1e293b).opacity(0.58) }
@@ -48,7 +49,7 @@ struct QuotaBar: View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
                 Capsule().fill(compact ? Color.white.opacity(0.18) : palette.track)
-                if let left = reading.remaining, left > 0 {
+                if !reading.isCapped, let left = reading.remaining, left > 0 {
                     Capsule().fill(palette.fill(left))
                         .frame(width: space.size.width * min(100, max(compact ? 8 : 4, left)) / 100)
                 }
@@ -64,7 +65,7 @@ struct QuotaBand: View {
     let dense: Bool
 
     private var fraction: CGFloat {
-        guard let left = reading.remaining, left > 0 else { return 0 }
+        guard !reading.isCapped, let left = reading.remaining, left > 0 else { return 0 }
         return min(1, max(0.04, CGFloat(left) / 100))
     }
 
@@ -72,9 +73,11 @@ struct QuotaBand: View {
         let radius: CGFloat = hero ? 9 : 6.5
         let edgeHeight: CGFloat = hero ? 3.5 : (dense ? 2 : 2.5)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let percentText = reading.isCapped ? "0%" : (reading.remaining.map { String(Int($0.rounded())) + "%" } ?? "—")
+        let percentColor = reading.isCapped ? palette.secondary : (reading.remaining.map { $0 <= 20 } == true ? palette.critical : palette.ink)
         ZStack {
             shape.fill(palette.bandSurface)
-            if let left = reading.remaining, left > 0 {
+            if !reading.isCapped, let left = reading.remaining, left > 0 {
                 GeometryReader { space in
                     LinearGradient(
                         colors: [palette.fill(left).opacity(0.14), palette.fill(left).opacity(0.0)],
@@ -87,9 +90,9 @@ struct QuotaBand: View {
                     .font(.system(size: hero ? 11.5 : (dense ? 9 : 9.5), weight: .medium))
                     .foregroundStyle(palette.secondary)
                 Spacer(minLength: 2)
-                Text(reading.remaining.map { String(Int($0.rounded())) + "%" } ?? "—")
+                Text(percentText)
                     .font(.system(size: dense ? 10 : (hero ? 16 : 11), weight: .bold)).monospacedDigit()
-                    .foregroundStyle(reading.remaining.map { $0 <= 20 } == true ? palette.critical : palette.ink)
+                    .foregroundStyle(percentColor)
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, hero ? 9 : 6)
@@ -99,7 +102,7 @@ struct QuotaBand: View {
                 GeometryReader { space in
                     ZStack(alignment: .leading) {
                         Rectangle().fill(palette.track)
-                        if let left = reading.remaining, left > 0 {
+                        if !reading.isCapped, let left = reading.remaining, left > 0 {
                             Rectangle().fill(palette.fill(left))
                                 .frame(width: space.size.width * fraction)
                         }
@@ -109,6 +112,7 @@ struct QuotaBand: View {
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(palette.bandBorder, lineWidth: 1))
+        .opacity(reading.isCapped ? QuotaPalette.cappedOpacity : 1)
         .accessibilityElement(children: .combine)
     }
 }

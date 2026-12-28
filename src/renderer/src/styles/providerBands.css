@@ -272,12 +272,21 @@
 .w-pace {
   white-space: nowrap;
 }
-.band-window.spent .w-pct,
+.band-window.spent:not(.capped) .w-pct,
 .band-limited {
   color: var(--color-red-light);
 }
-.band-window.empty .w-cell {
+.band-window.empty .w-cell,
+.band-window.capped .w-cell,
+.band-pool.capped {
   opacity: var(--opacity-dim);
+}
+.band-window.capped .w-pct,
+.band-pool.capped strong {
+  color: var(--color-text-muted);
+}
+.band-window.capped .limit-fill {
+  background: var(--color-text-muted);
 }
 .pace-mark {
   font-size: var(--text-xxs);

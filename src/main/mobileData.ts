@@ -1,7 +1,7 @@
 import { mobileProviderQuotaPools, providerQuotas, quotaPoolRows, type QuotaPoolRow } from './mobileProviderQuotaPools';
 import { buildMobileQuotaGraphs } from './mobileQuotaGraphs';
 import { addCounts, emptyCounts } from '@shared/activityCounts';
-import { rollPastResets } from '@shared/usageWindows';
+import { exhaustedBlocker, rollPastResets } from '@shared/usageWindows';
 import { appTimeZone } from '@shared/timeFormat';
 import { maskCredential, maskEmails } from '@shared/privacy';
 import type { OlderBuckets, OlderRead } from '@shared/activityOlder';
@@ -28,12 +28,17 @@ export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boole
     label: showEmails ? c.label : maskEmails(c.label),
     plan: c.plan && maskEmails(c.plan.label),
     resetCredits: showEmails ? c.resetCredits : maskCredential(c).resetCredits,
-    windows: c.windows.map(({ key, label, usedPercent, resetsAt, status, scoped }) => ({
-      key,
-      label: c.provider === 'antigravity' && (key === 'ag_summary:gemini-weekly' || key === 'ag_summary:gemini-5h')
-        ? `Gemini · ${maskEmails(label)}` : maskEmails(label),
-      usedPercent, resetsAt, status, scoped,
-    })),
+    windows: c.windows.map((w) => {
+      const { key, label, usedPercent, resetsAt, status, scoped } = w;
+      const capped = exhaustedBlocker(w, c.windows, c.provider) !== null;
+      return {
+        key,
+        label: c.provider === 'antigravity' && (key === 'ag_summary:gemini-weekly' || key === 'ag_summary:gemini-5h')
+          ? `Gemini · ${maskEmails(label)}` : maskEmails(label),
+        usedPercent, resetsAt, status, scoped,
+        ...(capped ? { capped: true } : {}),
+      };
+    }),
   }));
 }
 

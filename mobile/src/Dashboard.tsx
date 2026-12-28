@@ -47,26 +47,28 @@ function MeterBand(props: {
   left: number | null;
   usedPercent: number | null;
   exhausted?: boolean;
+  capped?: boolean;
   scoped?: boolean;
   meta?: string;
   valueLabel?: string;
   compact?: boolean;
 }) {
-  const fillWidth = () => (props.left === null || props.exhausted ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
+  const fillWidth = () => (props.left === null || props.exhausted || props.capped ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
   const color = () => quotaColor(props.usedPercent, !!props.exhausted);
   const reading = () => {
+    if (props.capped) return '0%';
     if (props.left === null) return props.exhausted ? '0%' : '—';
     return quotaPercent(props.left);
   };
   return (
-    <div class="meter-band" classList={{ compact: !!props.compact }}>
+    <div class="meter-band" classList={{ compact: !!props.compact, capped: !!props.capped }}>
       <Show when={fillWidth() > 0}>
         <div class="meter-wash" aria-hidden="true" style={{ width: `${fillWidth()}%`, background: color() }} />
       </Show>
       <span class="meter-label">{props.label}</span>
       <Show when={props.scoped}><span class="scoped-tag">Scoped</span></Show>
       <Show when={props.meta}><span class="meter-meta">{props.meta}</span></Show>
-      <strong class="meter-pct" classList={{ critical: !!props.exhausted }} aria-label={props.valueLabel}>
+      <strong class="meter-pct" classList={{ critical: !!props.exhausted && !props.capped }} aria-label={props.valueLabel}>
         {reading()}
       </strong>
       <div class="meter-bar-bg" aria-hidden="true">
@@ -83,24 +85,26 @@ function CapsuleBar(props: {
   left: number | null;
   usedPercent: number | null;
   exhausted?: boolean;
+  capped?: boolean;
   scoped?: boolean;
   meta?: string;
   valueLabel?: string;
   compact?: boolean;
 }) {
-  const fillWidth = () => (props.left === null || props.exhausted ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
+  const fillWidth = () => (props.left === null || props.exhausted || props.capped ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
   const color = () => quotaColor(props.usedPercent, !!props.exhausted);
   const reading = () => {
+    if (props.capped) return '0%';
     if (props.left === null) return props.exhausted ? '0%' : '—';
     return quotaPercent(props.left);
   };
   return (
-    <div class="capsule-row" classList={{ compact: !!props.compact }}>
+    <div class="capsule-row" classList={{ compact: !!props.compact, capped: !!props.capped }}>
       <div class="capsule-head">
         <span class="meter-label">{props.label}</span>
         <Show when={props.scoped}><span class="scoped-tag">Scoped</span></Show>
         <Show when={props.meta}><span class="meter-meta">{props.meta}</span></Show>
-        <strong class="meter-pct" classList={{ critical: !!props.exhausted }} aria-label={props.valueLabel}>
+        <strong class="meter-pct" classList={{ critical: !!props.exhausted && !props.capped }} aria-label={props.valueLabel}>
           {reading()}
         </strong>
       </div>
@@ -115,18 +119,22 @@ function CapsuleBar(props: {
 
 function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaActivityStyle }) {
   const limit = () => props.limit;
-  const exhausted = () => isExhausted(limit().usedPercent, limit().status === 'rejected');
+  const capped = () => !!limit().capped;
+  const exhausted = () => capped() || isExhausted(limit().usedPercent, limit().status === 'rejected');
   const left = () => {
+    if (capped()) return 0;
     const used = limit().usedPercent;
     return used === null ? null : Math.min(FULL_QUOTA, Math.max(0, FULL_QUOTA - used));
   };
   const meta = () => {
     const reset = limit().resetsAt ? dateTime(limit().resetsAt!) : '';
+    if (capped()) return reset ? `Resets ${reset}` : undefined;
     if (exhausted()) return reset ? `Limit reached · ${reset}` : 'Limit reached';
     if (left() === null) return reset ? `Awaiting data · ${reset}` : 'Awaiting data';
     return reset ? `Resets ${reset}` : undefined;
   };
   const valueLabel = () => {
+    if (capped()) return '0% left, capped by longer limit';
     const remaining = left();
     if (remaining === null) return exhausted() ? 'Limit reached' : 'Awaiting data';
     return `${quotaPercent(remaining)} left${exhausted() ? ', limit reached' : ''}`;
@@ -138,6 +146,7 @@ function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaAct
         left={left()}
         usedPercent={limit().usedPercent}
         exhausted={exhausted()}
+        capped={capped()}
         scoped={limit().scoped}
         meta={meta()}
         valueLabel={valueLabel()}
@@ -148,6 +157,7 @@ function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaAct
         left={left()}
         usedPercent={limit().usedPercent}
         exhausted={exhausted()}
+        capped={capped()}
         scoped={limit().scoped}
         meta={meta()}
         valueLabel={valueLabel()}
@@ -156,16 +166,16 @@ function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaAct
   );
 }
 
-function PoolReading(props: { label: string; pool: MobileQuotaPool | null | undefined; style: QuotaActivityStyle }) {
-  const left = () => props.pool ? Math.min(FULL_QUOTA, Math.max(0, props.pool.remaining)) : null;
-  const exhausted = () => left() !== null && left()! <= 0;
+function PoolReading(props: { label: string; pool: MobileQuotaPool | null | undefined; capped?: boolean; style: QuotaActivityStyle }) {
+  const left = () => (props.capped ? 0 : props.pool ? Math.min(FULL_QUOTA, Math.max(0, props.pool.remaining)) : null);
+  const exhausted = () => !!props.capped || (left() !== null && left()! <= 0);
   const used = () => left() === null ? null : FULL_QUOTA - left()!;
-  const valueLabel = () => props.pool ? `${quotaPercent(props.pool.remaining)} left` : 'No quota data';
+  const valueLabel = () => (props.capped ? '0% left, capped by weekly limit' : props.pool ? `${quotaPercent(props.pool.remaining)} left` : 'No quota data');
   return (
     <Show when={props.style === 'bands'} fallback={
-      <CapsuleBar compact label={props.label} left={left()} usedPercent={used()} exhausted={exhausted()} valueLabel={valueLabel()} />
+      <CapsuleBar compact label={props.label} left={left()} usedPercent={used()} exhausted={exhausted()} capped={props.capped} valueLabel={valueLabel()} />
     }>
-      <MeterBand compact label={props.label} left={left()} usedPercent={used()} exhausted={exhausted()} valueLabel={valueLabel()} />
+      <MeterBand compact label={props.label} left={left()} usedPercent={used()} exhausted={exhausted()} capped={props.capped} valueLabel={valueLabel()} />
     </Show>
   );
 }
@@ -286,7 +296,7 @@ export function Dashboard(props: {
                       <span class="provider-pool-text">{row.label ?? providerLabel(row.provider)}</span>
                     </span>
                     <div class="provider-pool-bands" classList={{ single: row.columns.length === 1, bars: poolStyle() === 'bars' }}>
-                      <For each={row.columns}>{(column) => <PoolReading label={column.label} pool={column.pool} style={poolStyle()} />}</For>
+                      <For each={row.columns}>{(column) => <PoolReading label={column.label} pool={column.pool} capped={column.capped} style={poolStyle()} />}</For>
                     </div>
                   </div>
                 )}</For>

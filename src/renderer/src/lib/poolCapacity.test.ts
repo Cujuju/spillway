@@ -70,8 +70,8 @@ describe('mobile Antigravity quota pools', () => {
       limit('ag_summary:gemini-5h', FIVE_HOUR_MS, 10, false), limit('ag_summary:gemini-weekly', WEEK_MS, 100, false),
       limit('ag_summary:3p-5h', FIVE_HOUR_MS, 10, true), limit('ag_summary:3p-weekly', WEEK_MS, 100, true),
     ])).toEqual([
-      { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns: [column('5h', 0), column('Week', 0)] },
-      { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns: [column('5h', 0), column('Week', 0)] },
+      { provider: 'antigravity', id: 'antigravity:gemini', label: 'Gemini', columns: [{ ...column('5h', 0), capped: true }, column('Week', 0)] },
+      { provider: 'antigravity', id: 'antigravity:thirdParty', label: 'Claude & GPT', columns: [{ ...column('5h', 0), capped: true }, column('Week', 0)] },
     ]);
   });
 

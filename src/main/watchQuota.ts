@@ -5,6 +5,7 @@ import { maskEmails } from '@shared/privacy';
 import { providerColorKey, providerColors } from '@shared/providerColors';
 import { darkTheme, resolveTheme } from '@shared/themes';
 import { providerLabel } from '@shared/trayValues';
+import { exhaustedBlocker } from '@shared/usageWindows';
 import { dashboardProviders } from '../renderer/src/lib/poolWindows';
 import { isExhausted, quotaBlend, QUOTA_FILL_SHARE } from '../renderer/src/lib/quotaColor';
 import type { QuotaPoolRow } from './mobileProviderQuotaPools';
@@ -21,13 +22,14 @@ function unixSeconds(iso: string | null | undefined): number | null {
 export function watchQuota(rows: QuotaPoolRow[], look: { quotaAt: string | null; theme: string; showEmails: boolean }): WatchQuota {
   const { palette } = darkTheme(resolveTheme(look.theme, true));
   const brands = providerColors(palette.text);
-  const reading = (label: string, used: number | null, rejected: boolean, resetsAt?: string | null): WatchReading => {
-    const exhausted = isExhausted(used, rejected);
+  const reading = (label: string, used: number | null, rejected: boolean, resetsAt?: string | null, capped = false): WatchReading => {
+    const exhausted = capped || isExhausted(used, rejected);
     const { from, to, toShare } = quotaBlend(used, rejected);
     return {
       label, exhausted, resetsAt: unixSeconds(resetsAt),
+      ...(capped ? { capped: true } : {}),
       left: exhausted ? 0 : used === null ? null : Math.min(FULL, Math.max(0, FULL - used)),
-      color: mixSrgb(palette.background, mixOklch(palette[from], palette[to], toShare / FULL), QUOTA_FILL_SHARE / FULL),
+      color: capped ? palette.muted : mixSrgb(palette.background, mixOklch(palette[from], palette[to], toShare / FULL), QUOTA_FILL_SHARE / FULL),
     };
   };
   // Antigravity's rows share their accounts, so count each provider once.
@@ -44,13 +46,14 @@ export function watchQuota(rows: QuotaPoolRow[], look: { quotaAt: string | null;
         provider: row.provider,
         name: row.label ?? providerLabel(row.provider),
         color: brands[providerColorKey(row.provider)],
-        readings: columns.map(({ label, pool }) => reading(label, pool && FULL - pool.remaining, false)),
+        readings: columns.map(({ label, pool, capped }) => reading(label, pool && FULL - pool.remaining, false, null, !!capped)),
         accounts: row.accounts.map((c) => ({
           id: c.authIndex,
           label: look.showEmails ? c.label : maskEmails(c.label),
           readings: columns.map(({ label, windowOf }) => {
             const w = windowOf(c);
-            return reading(label, w?.usedPercent ?? null, w?.status === 'rejected', w?.resetsAt);
+            const capped = w ? exhaustedBlocker(w, c.windows, row.provider) !== null : false;
+            return reading(label, w?.usedPercent ?? null, w?.status === 'rejected', w?.resetsAt, capped);
           }),
         })),
       };

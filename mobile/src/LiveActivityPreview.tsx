@@ -22,22 +22,24 @@ export function ActivityMark(props: { provider: string }) {
     <Match when={props.provider === 'codex'}><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#10a37f" /><path d="m8.8 9.7 2 2.3-2 2.3m4.5 0h3.4" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></Match>
   </Switch></span>;
 }
-export function Percent(props: { left: number | null; muted?: boolean }) {
-  return <b classList={{ critical: !props.muted && props.left !== null && props.left <= CRITICAL }}>{props.left === null ? '—' : Math.round(props.left) + '%'}</b>;
+export function Percent(props: { left: number | null; muted?: boolean; capped?: boolean }) {
+  const shown = () => (props.capped ? '0%' : props.left === null ? '—' : Math.round(props.left) + '%');
+  return <b classList={{ critical: !props.muted && !props.capped && props.left !== null && props.left <= CRITICAL }}>{shown()}</b>;
 }
-export function SolidBar(props: { left: number | null; minimum?: number }) {
-  const width = () => props.left === null ? 0 : Math.min(FULL, Math.max(props.left, props.left > 0 ? props.minimum ?? 4 : 0));
+export function SolidBar(props: { left: number | null; minimum?: number; capped?: boolean }) {
+  const width = () => (props.capped || props.left === null ? 0 : Math.min(FULL, Math.max(props.left, props.left > 0 ? props.minimum ?? 4 : 0)));
   return <span class="live-bar" aria-hidden="true"><i style={{ width: width() + '%', background: quotaColor(FULL - (props.left ?? 0), false) }} /></span>;
 }
 function GlassBand(props: { reading: Row['readings'][number] }) {
-  const left = () => props.reading.remaining;
-  const width = () => left() === null ? 0 : Math.min(FULL, Math.max(left()!, left()! > 0 ? 4 : 0));
+  const capped = () => !!props.reading.capped;
+  const left = () => (capped() ? 0 : props.reading.remaining);
+  const width = () => (capped() || left() === null ? 0 : Math.min(FULL, Math.max(left()!, left()! > 0 ? 4 : 0)));
   const color = () => quotaColor(FULL - (left() ?? 0), false);
   return (
-    <div class="live-glass-band">
+    <div class="live-glass-band" classList={{ capped: capped() }}>
       <Show when={width() > 0}><div class="live-glass-wash" aria-hidden="true" style={{ width: `${width()}%`, background: color() }} /></Show>
       <span class="live-glass-label">{props.reading.label}</span>
-      <Percent left={left()} />
+      <Percent left={left()} capped={capped()} />
       <div class="live-glass-edge" aria-hidden="true">
         <Show when={width() > 0}><div class="live-glass-fill" style={{ width: `${width()}%`, background: color() }} /></Show>
       </div>
@@ -53,8 +55,8 @@ function Rows(props: { rows: Row[]; hero: boolean; bands: boolean }) {
       <div class="live-readings" classList={{ single: row.readings.length === 1, bands: props.bands }}>
         <For each={row.readings}>{(reading) => (
           <Show when={props.bands} fallback={
-            <div class="live-reading">
-              <div class="live-line"><span>{reading.label}</span><Percent left={reading.remaining} /></div><SolidBar left={reading.remaining} />
+            <div class="live-reading" classList={{ capped: !!reading.capped }}>
+              <div class="live-line"><span>{reading.label}</span><Percent left={reading.remaining} capped={reading.capped} /></div><SolidBar left={reading.remaining} capped={reading.capped} />
             </div>
           }>
             <GlassBand reading={reading} />

@@ -152,11 +152,12 @@ export function LiveActivityScreen(props: {
           <div class="live-tiles" classList={{ single: row.columns.length === 1 }}><For each={row.columns}>{(column) => {
             const id = quotaWindowID(quotaRowID(row), column.label);
             const shown = () => !hidden().includes(id);
-            const left = () => column.pool?.remaining ?? null;
-            return <button type="button" class="live-tile" aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
+            const capped = () => !!column.capped;
+            const left = () => (capped() ? 0 : column.pool?.remaining ?? null);
+            return <button type="button" class="live-tile" classList={{ capped: capped() }} aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
               aria-pressed={shown()} onClick={() => toggleWindow(id, shown())}>
               <span class="live-line">{column.label}<span class="live-check"><Check size={10} strokeWidth={3} /></span></span>
-              <span class="live-line"><Percent left={left()} muted={!shown()} /><Show when={left() !== null}><small>left</small></Show></span><SolidBar left={left()} />
+              <span class="live-line"><Percent left={left()} muted={!shown()} capped={capped()} /><Show when={left() !== null}><small>left</small></Show></span><SolidBar left={left()} capped={capped()} />
             </button>;
           }}</For></div>
         </div>}</For>
@@ -168,16 +169,17 @@ export function LiveActivityScreen(props: {
               <For each={row.columns}>{(column) => {
                 const id = quotaWindowID(quotaRowID(row), column.label);
                 const shown = () => !hidden().includes(id);
-                const left = () => column.pool?.remaining ?? null;
-                const width = () => left() === null ? 0 : Math.min(FULL, Math.max(left()!, left()! > 0 ? 4 : 0));
+                const capped = () => !!column.capped;
+                const left = () => (capped() ? 0 : column.pool?.remaining ?? null);
+                const width = () => (capped() || left() === null ? 0 : Math.min(FULL, Math.max(left()!, left()! > 0 ? 4 : 0)));
                 const color = () => quotaColor(FULL - (left() ?? 0), false);
                 return (
-                  <button type="button" class="live-band-btn" aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
+                  <button type="button" class="live-band-btn" classList={{ capped: capped() }} aria-label={`${providerTitle(row.provider, row.label)} ${column.label}, ${quotaLabel(left())}`}
                     aria-pressed={shown()} onClick={() => toggleWindow(id, shown())}>
                     <Show when={shown() && width() > 0}><div class="meter-wash" aria-hidden="true" style={{ width: `${width()}%`, background: color() }} /></Show>
                     <span class="live-check"><Check size={9} strokeWidth={3} /></span>
                     <span class="live-band-lbl">{column.label}</span>
-                    <Percent left={left()} muted={!shown()} />
+                    <Percent left={left()} muted={!shown()} capped={capped()} />
                     <div class="meter-bar-bg" aria-hidden="true">
                       <Show when={shown() && width() > 0}><div class="meter-bar" style={{ width: `${width()}%`, background: color() }} /></Show>
                     </div>

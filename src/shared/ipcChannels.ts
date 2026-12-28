@@ -54,6 +54,8 @@ export const INVOKE = {
   usageWindowSummaries: 'usage:window-summaries',
   usageObservedSpans: 'usage:observed-spans',
   clearHistory: 'usage:clear-history',
+  earlyResetDismissals: 'early-resets:list',
+  dismissEarlyResets: 'early-resets:dismiss',
   activityStorageStatus: 'activity:storage-status',
   moveActivityStorage: 'activity:storage-move',
   activityCompactionState: 'activity:compaction-state',
@@ -161,5 +163,6 @@ export const EVENTS = {
   onUpdateStatus: 'update:status-changed',
   onTaskbarDark: 'tray:taskbar-dark-changed',
   onRemoteInstances: 'remote:changed',
+  onEarlyResetDismissals: 'early-resets:dismissals',
   onResync: 'remote:resync',
 } as const satisfies Partial<Record<keyof DesktopApi, string>>;

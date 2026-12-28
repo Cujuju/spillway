@@ -31,6 +31,8 @@ enum CompanionRequest: Sendable {
     case registerActivity(String)
     case useResetCredit(String)
     case linkSpillway(String)
+    case dismissEarlyResets(String)
+    case registerPushToken(String)
 
     var path: String {
         switch self {
@@ -40,12 +42,14 @@ enum CompanionRequest: Sendable {
         case .registerActivity: "/v1/live-activity"
         case .useResetCredit: "/v1/reset-credit"
         case .linkSpillway: "/v1/link"
+        case .dismissEarlyResets: "/v1/early-resets/dismiss"
+        case .registerPushToken: "/v1/push-token"
         }
     }
 
     var method: String {
         switch self {
-        case .confirm, .registerActivity, .useResetCredit, .linkSpillway: "POST"
+        case .confirm, .registerActivity, .useResetCredit, .linkSpillway, .dismissEarlyResets, .registerPushToken: "POST"
         case .overview, .ui: "GET"
         }
     }
@@ -59,6 +63,8 @@ enum CompanionRequest: Sendable {
         case .registerActivity(let payload): ("activity", payload)
         case .useResetCredit(let payload): ("reset-credit", payload)
         case .linkSpillway(let payload): ("link", payload)
+        case .dismissEarlyResets(let payload): ("dismiss-early-resets", payload)
+        case .registerPushToken(let payload): ("push-token", payload)
         }
     }
 }

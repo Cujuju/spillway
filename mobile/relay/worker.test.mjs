@@ -138,3 +138,62 @@ test('ends a Live Activity and dismisses it at once', async context => {
   });
   assert.equal(response.status, 204);
 });
+
+test('delivers an early-reset alert on a Live Activity update at high priority', async context => {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const earlyReset = {
+    title: 'Claude reset early',
+    body: 'Weekly reset 2d ahead of schedule',
+    detectedAt: 1700000000,
+    items: [{ provider: 'claude', accountKey: 'abc123', windowKey: 'seven_day', resetAt: 1700600000000 }],
+  };
+  const content = { quotaTime: 1, providers: [{ name: 'Claude', readings: [{ label: 'Week', remaining: 100 }] }], earlyReset };
+  const token = crypto.randomUUID().replaceAll('-', '');
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers['apns-priority'], '10');
+    const { aps } = JSON.parse(options.body);
+    assert.deepEqual(aps.alert, { title: earlyReset.title, body: earlyReset.body });
+    assert.deepEqual(aps['content-state'].earlyReset, earlyReset);
+    return new Response(null, { status: 200 });
+  });
+  const request = new Request('https://localhost/v1/activity', {
+    method: 'POST',
+    body: JSON.stringify({ token, content, alert: { title: earlyReset.title, body: earlyReset.body } }),
+  });
+  const response = await worker.fetch(request, {
+    PUSH_LIMIT: { limit: () => ({ success: true }) },
+    APNS_KEY_ID: crypto.randomUUID(), APNS_TEAM_ID: crypto.randomUUID(),
+    APNS_KEY_P8: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  });
+  assert.equal(response.status, 204);
+});
+
+test('sends a standard APNs alert push notification via /v1/push', async context => {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const token = crypto.randomUUID().replaceAll('-', '');
+  const earlyResets = [{ provider: 'claude', accountKey: 'abc123', windowKey: 'seven_day', resetAt: 1700600000000 }];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.sandbox.push.apple.com/3/device/' + token);
+    assert.equal(options.headers['apns-topic'], 'com.cujuju.spillway');
+    assert.equal(options.headers['apns-push-type'], 'alert');
+    assert.equal(options.headers['apns-priority'], '10');
+    assert.equal(options.headers['apns-collapse-id'], 'early-reset-1');
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body.aps, { alert: { title: 'Claude reset early', body: 'Weekly reset 2d early' }, sound: 'default', category: 'EARLY_RESET' });
+    assert.deepEqual(body.earlyResets, earlyResets);
+    return new Response(null, { status: 200 });
+  });
+  const request = new Request('https://localhost/v1/push', {
+    method: 'POST',
+    body: JSON.stringify({
+      token, sandbox: true, title: 'Claude reset early', body: 'Weekly reset 2d early',
+      category: 'EARLY_RESET', collapseId: 'early-reset-1', data: { earlyResets },
+    }),
+  });
+  const response = await worker.fetch(request, {
+    PUSH_LIMIT: { limit: () => ({ success: true }) },
+    APNS_KEY_ID: crypto.randomUUID(), APNS_TEAM_ID: crypto.randomUUID(),
+    APNS_KEY_P8: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  });
+  assert.equal(response.status, 204);
+});

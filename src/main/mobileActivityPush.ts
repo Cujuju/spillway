@@ -1,8 +1,11 @@
+import { sameEarlyReset, type EarlyResetAlert, type EarlyResetKey } from '@shared/earlyResets';
+import type { MobilePushTokenRequest } from '@shared/mobileCompanion';
 import { ACTIVITY_ORIGIN, DEFAULT_ACTIVITY_RELAY_URL, MAX_PROVIDER_ORDER, normalizeActivityRelayUrl, quotaActivityContent, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
+import { earlyResets } from './earlyResetStore';
 import { mobileQuotaSnapshot } from './mobileData';
 import { logLiveActivity } from './liveActivityLog';
 import { hostRuntime } from './runtime';
-import { getSecrets, getSettings, setMobileActivities, type LiveActivityRestart } from './settingsStore';
+import { getSecrets, getSettings, setMobileActivities, setMobilePushTokens, type LiveActivityRestart, type StoredMobilePushToken } from './settingsStore';
 import { usage } from './usagePoller';
 
 /** `startToken` starts the next activity, tagged with `origin`. `startedAt` (Unix seconds, from the attributes) starts iOS's lifetime clock. */
@@ -17,7 +20,7 @@ interface Entry {
   restart?: LiveActivityRestart;
   /** A failed end or start push waits until then. */
   nextStartAt?: number;
-  last?: { bars: string; quotaTime: number | null; sentAt: number };
+  last?: { bars: string; earlyResetKeys: EarlyResetKey[]; quotaTime: number | null; sentAt: number };
   sending?: Promise<unknown>;
 }
 /** iOS ends an activity this long after it starts, then leaves it on the Lock Screen for up to 4 hours. */
@@ -42,6 +45,18 @@ function resolveRelayEndpoint(): string {
   return endpoint;
 }
 
+function resolvePushEndpoint(): string {
+  const activityUrl = new URL(resolveRelayEndpoint());
+  activityUrl.pathname = '/v1/push';
+  return activityUrl.toString();
+}
+
+function hasNewEarlyReset(prev: readonly EarlyResetKey[] | undefined, next: EarlyResetAlert | null | undefined): boolean {
+  if (!next?.items.length) return false;
+  if (!prev?.length) return true;
+  return next.items.some((item) => !prev.some((old) => sameEarlyReset(old, item)));
+}
+
 /** Restored registrations stay authorized while their phone (or legacy access, for null) stays paired. */
 function paired(phoneId: string | null): boolean {
   const secrets = getSecrets();
@@ -52,10 +67,14 @@ function paired(phoneId: string | null): boolean {
 export function mobileActivityPush() {
   const activities = new Map<string, Entry>();
   const candidates = new Map<string, Entry>();
+  const pushTokens = new Map<string, StoredMobilePushToken>();
+  /** Per-phone early-reset items already delivered via standard APNs push, to avoid repeat notifications on each poll. */
+  const notifiedPushItems = new Map<string, EarlyResetKey[]>();
   const minSendAtByToken = new Map<string, number>();
   const shutdown = new AbortController();
   let pending = Promise.resolve();
   let wakeTimer: NodeJS.Timeout | undefined;
+  const phoneKey = (phoneId: string | null) => phoneId ?? '__legacy__';
 
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
   const stored = getSecrets().mobileActivities ?? [];
@@ -67,6 +86,16 @@ export function mobileActivityPush() {
     activities.set(id, { registration: { id, token, hidden, providerOrder, style, sandbox, startToken, origin }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires, restart });
     logLiveActivity('restored', id);
   }
+  const storedPushTokens = getSecrets().mobilePushTokens ?? [];
+  for (const entry of storedPushTokens) {
+    if (!paired(entry.phoneId)) continue;
+    pushTokens.set(phoneKey(entry.phoneId), entry);
+  }
+
+  function persistPushTokens() {
+    setMobilePushTokens([...pushTokens.values()]).catch((error: unknown) => console.error('[live-activity] could not save push tokens:', error));
+  }
+  if (pushTokens.size < storedPushTokens.length) persistPushTokens();
 
   function persist() {
     const saved = [...activities.values()].map(({ registration: { id, token, hidden, providerOrder, style, sandbox, startToken, origin }, phoneId, expires, restart }) =>
@@ -117,8 +146,8 @@ export function mobileActivityPush() {
     checkAuthorization(entry);
     signal?.throwIfAborted();
     const { id, hidden, providerOrder, style, token, sandbox } = entry.registration;
-    const content = quotaActivityContent(snapshot, hidden, providerOrder, style);
-    const bars = JSON.stringify({ providers: content.providers, style: content.style ?? 'bars' });
+    const content = quotaActivityContent(snapshot, hidden, providerOrder, style, snapshot.earlyReset);
+    const bars = JSON.stringify({ providers: content.providers, style: content.style ?? 'bars', earlyReset: content.earlyReset ?? null });
     const last = entry.last;
     if (last?.bars === bars && (last.quotaTime === content.quotaTime || Date.now() - last.sentAt < TIMESTAMP_REFRESH_MS)) return content;
     const minSendAt = minSendAtByToken.get(token);
@@ -127,11 +156,15 @@ export function mobileActivityPush() {
       checkAuthorization(entry);
       signal?.throwIfAborted();
     }
+    const alert = hasNewEarlyReset(last?.earlyResetKeys, content.earlyReset) && content.earlyReset
+      ? { title: content.earlyReset.title, body: content.earlyReset.body }
+      : undefined;
     const endpoint = resolveRelayEndpoint();
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error',
       signal: signal ?? AbortSignal.any([shutdown.signal, entry.controller.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, sandbox: sandbox === true, content }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, sandbox: sandbox === true, content, ...(alert ? { alert } : {}) }),
     }).catch((error: unknown) => {
       logLiveActivity('failed', id, error instanceof Error ? error.name : 'error');
       throw error;
@@ -140,8 +173,60 @@ export function mobileActivityPush() {
     if (response.status === 410 && activities.get(id) === entry) ended(id, entry, 'ended');
     if (!response.ok) throw new Error('Live Activity delivery failed.');
     if (minSendAtByToken.get(token) === minSendAt) minSendAtByToken.delete(token);
-    entry.last = { bars, quotaTime: content.quotaTime, sentAt: Date.now() };
+    entry.last = { bars, earlyResetKeys: content.earlyReset?.items ?? [], quotaTime: content.quotaTime, sentAt: Date.now() };
     return content;
+  }
+
+  function hasActiveLiveActivity(phoneId: string | null): boolean {
+    const now = Date.now();
+    for (const entry of activities.values()) {
+      if (entry.phoneId === phoneId && !entry.restart && entry.expires > now) return true;
+    }
+    return false;
+  }
+
+  /** Sends a standard APNs alert push to phones without an active Live Activity when a new early reset arrives. */
+  async function deliverEarlyResetPushes(alert: EarlyResetAlert | null | undefined) {
+    if (!alert?.items.length || !pushTokens.size) return;
+    let endpoint: string;
+    try { endpoint = resolvePushEndpoint(); } catch { return; }
+    for (const [key, entry] of [...pushTokens]) {
+      if (!paired(entry.phoneId)) {
+        pushTokens.delete(key);
+        notifiedPushItems.delete(key);
+        persistPushTokens();
+        continue;
+      }
+      if (hasActiveLiveActivity(entry.phoneId)) continue;
+      const seen = notifiedPushItems.get(key) ?? [];
+      if (!hasNewEarlyReset(seen, alert)) continue;
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST', redirect: 'error',
+          signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: entry.token,
+            sandbox: entry.sandbox,
+            title: alert.title,
+            body: alert.body,
+            category: 'EARLY_RESET',
+            collapseId: `early-reset-${Math.floor(alert.detectedAt)}`,
+            data: { earlyResets: alert.items },
+          }),
+        });
+        logLiveActivity(response.ok ? 'push-delivered' : 'push-failed', key, String(response.status));
+        if (response.status === 410) {
+          pushTokens.delete(key);
+          notifiedPushItems.delete(key);
+          persistPushTokens();
+        } else if (response.ok) {
+          notifiedPushItems.set(key, [...seen, ...alert.items].slice(-50));
+        }
+      } catch (error) {
+        logLiveActivity('push-failed', key, error instanceof Error ? error.name : 'error');
+      }
+    }
   }
 
   function remove(entries: Map<string, Entry>, key: string, entry: Entry, reason: string) {
@@ -180,7 +265,7 @@ export function mobileActivityPush() {
     const { token, hidden, providerOrder, style, sandbox, origin } = entry.registration;
     if ((entry.nextStartAt ?? 0) > Date.now()) return;
     entry.nextStartAt = Date.now() + START_RETRY_MS;
-    const content = quotaActivityContent(snapshot, hidden, providerOrder, style);
+    const content = quotaActivityContent(snapshot, hidden, providerOrder, style, snapshot.earlyReset);
     if (entry.restart === 'retire') {
       const ending = await post(id, entry, 'end', { token, sandbox: sandbox === true, end: true, content });
       if (activities.get(id) !== entry) return;
@@ -225,15 +310,16 @@ export function mobileActivityPush() {
   }
 
   function refresh() {
-    if (!activities.size) return;
+    if (!activities.size && !pushTokens.size) return;
     let refreshedAt = Date.now();
     let readFailed = false;
     pending = pending.then(async () => {
       refreshedAt = Date.now();
       const entries = [...activities];
-      if (!entries.length) return;
+      if (!entries.length && !pushTokens.size) return;
       const snapshot = await mobileQuotaSnapshot();
-      await Promise.allSettled(entries.map(([id, entry]) => refreshEntry(id, entry, snapshot)));
+      if (entries.length) await Promise.allSettled(entries.map(([id, entry]) => refreshEntry(id, entry, snapshot)));
+      await deliverEarlyResetPushes(snapshot.earlyReset);
     }).catch(() => { readFailed = true; })
       // A failed quota read retries due work after START_RETRY_MS rather than waiting for the next poll.
       .finally(() => readFailed ? scheduleWake(undefined, START_RETRY_MS) : scheduleWake(refreshedAt));
@@ -260,9 +346,30 @@ export function mobileActivityPush() {
   }
 
   usage.on('snapshot', refresh);
+  const offEarlyResets = earlyResets.onChange(() => refresh());
   // Timers pause while the computer sleeps; re-arm from the wall clock.
   const offResume = hostRuntime().onResume(() => scheduleWake());
   return {
+    registerPushToken(payload: MobilePushTokenRequest, phoneId: string | null, isAuthorized: () => boolean) {
+      if (!isAuthorized()) throw new Error('Push token authorization revoked.');
+      const key = phoneKey(phoneId);
+      if (payload.token === null) {
+        if (pushTokens.delete(key)) {
+          notifiedPushItems.delete(key);
+          persistPushTokens();
+        }
+        return;
+      }
+      if (typeof payload.token !== 'string' || !HEX_TOKEN.test(payload.token)) {
+        throw new Error('Invalid push token.');
+      }
+      const next: StoredMobilePushToken = { phoneId, token: payload.token, sandbox: payload.sandbox === true };
+      const existing = pushTokens.get(key);
+      if (existing && existing.token === next.token && existing.sandbox === next.sandbox) return;
+      pushTokens.set(key, next);
+      persistPushTokens();
+      logLiveActivity('push-token-registered', key);
+    },
     async register(registration: Registration | { end: true } | { startToken: string }, phoneId: string | null, isAuthorized: () => boolean, signal?: AbortSignal) {
       // The phone's "End Live Activity": stop updates and restarts for that phone.
       if ('end' in registration) {
@@ -350,7 +457,12 @@ export function mobileActivityPush() {
           if (entry.phoneId === phoneId) remove(entries, key, entry, 'revoked');
         }
       }
+      const key = phoneKey(phoneId);
+      if (pushTokens.delete(key)) {
+        notifiedPushItems.delete(key);
+        persistPushTokens();
+      }
     },
-    close() { usage.off('snapshot', refresh); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); minSendAtByToken.clear(); },
+    close() { usage.off('snapshot', refresh); offEarlyResets(); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); pushTokens.clear(); notifiedPushItems.clear(); minSendAtByToken.clear(); },
   };
 }

@@ -1,18 +1,22 @@
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { EarlyResetAlert } from '@shared/earlyResets';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
+import { earlyResets } from './earlyResetStore';
 import { mobileActivityPush } from './mobileActivityPush';
 import { mobileQuotaSnapshot } from './mobileData';
-import type { StoredLiveActivity } from './settingsStore';
+import type { StoredLiveActivity, StoredMobilePushToken } from './settingsStore';
 import { startMobileServer } from './mobileServer';
 import { usage } from './usagePoller';
 
 vi.mock('./mobileData', () => ({ mobileQuotaSnapshot: vi.fn() }));
-const stored = vi.hoisted(() => ({ secrets: {} as { mobileAccess?: string; mobilePhones?: { id: string }[]; mobileActivities?: StoredLiveActivity[] } }));
+const stored = vi.hoisted(() => ({ secrets: {} as { mobileAccess?: string; mobilePhones?: { id: string }[]; mobileActivities?: StoredLiveActivity[]; mobilePushTokens?: StoredMobilePushToken[] } }));
 vi.mock('./settingsStore', () => ({
   getSettings: () => ({ mobile: {} }),
   getSecrets: () => stored.secrets,
   setMobileActivities: async (mobileActivities: StoredLiveActivity[]) => { stored.secrets = { ...stored.secrets, mobileActivities }; },
+  setMobilePushTokens: async (mobilePushTokens: StoredMobilePushToken[]) => { stored.secrets = { ...stored.secrets, mobilePushTokens }; },
+  writeFileAtomic: () => undefined,
 }));
 vi.mock('./liveActivityLog', () => ({ logLiveActivity: () => undefined }));
 vi.mock('electron', () => ({ powerMonitor: { on: vi.fn(), off: vi.fn() } }));
@@ -694,4 +698,50 @@ it('applies and persists style across Live Activity updates and restarts', async
 
   await expect(sender.register({ ...registration, style: 'fancy' as 'bars' }, phone, authorized))
     .rejects.toThrow('Invalid');
+});
+
+it('pushes early-reset alert on Live Activity and clears it immediately when dismissed', async () => {
+  const earlyReset: EarlyResetAlert = {
+    title: 'Claude reset early',
+    body: 'Weekly reset 2d ahead of schedule',
+    detectedAt: Number(start) / 1000,
+    items: [{ provider: 'claude', accountKey: 'acct-1', windowKey: 'seven_day', resetAt: Number(start) + 7 * 86_400_000 }],
+  };
+  await sender.register(registration, phone, authorized);
+  expect(contentAt(0).earlyReset).toBeUndefined();
+
+  takeSnapshot.mockResolvedValue({ ...snapshot(1, 100), earlyReset });
+  await refresh();
+  const alertCall = JSON.parse(String(relay.mock.calls[1]?.[1]?.body));
+  expect(alertCall.content.earlyReset).toEqual(earlyReset);
+  expect(alertCall.alert).toEqual({ title: earlyReset.title, body: earlyReset.body });
+
+  takeSnapshot.mockResolvedValue(snapshot(2, 100));
+  earlyResets.dismiss(earlyReset.items, [], { propagate: false });
+  await setImmediate();
+  await setImmediate();
+  const clearCall = JSON.parse(String(relay.mock.calls[2]?.[1]?.body));
+  expect(clearCall.content.earlyReset).toBeUndefined();
+  expect(clearCall.alert).toBeUndefined();
+});
+
+it('sends standard APNs push via /v1/push once per early reset when no Live Activity is active', async () => {
+  const earlyReset: EarlyResetAlert = {
+    title: 'Codex reset early',
+    body: '5-hour reset 1h ahead of schedule',
+    detectedAt: Number(start) / 1000,
+    items: [{ provider: 'codex', accountKey: 'acct-2', windowKey: 'five_hour', resetAt: Number(start) + 5 * 3_600_000 }],
+  };
+  sender.registerPushToken({ token: 'deadbeef', sandbox: true }, phone, authorized);
+  takeSnapshot.mockResolvedValue({ ...snapshot(1, 100), earlyReset });
+
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
+  expect(String(relay.mock.calls[0]?.[0])).toMatch(/\/v1\/push$/);
+  const pushBody = JSON.parse(String(relay.mock.calls[0]?.[1]?.body));
+  expect(pushBody).toMatchObject({ token: 'deadbeef', sandbox: true, title: earlyReset.title, body: earlyReset.body, category: 'EARLY_RESET' });
+
+  // Repeat poll with the same early reset does not spam duplicate push notifications.
+  await refresh();
+  expect(relay).toHaveBeenCalledTimes(1);
 });

@@ -6,7 +6,8 @@ import {
   type QuotaActivityContent,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
-import type { MobileDesktopInfo, MobileLinkReply, MobileLinkResult, MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
+import type { EarlyResetDismissal, EarlyResetDismissalInput } from '@shared/earlyResets';
+import type { MobileDesktopInfo, MobileDismissEarlyResetsReply, MobileDismissEarlyResetsRequest, MobileLinkReply, MobileLinkResult, MobileRange, MobileResetCreditReply, MobileResetCreditRequest, MobileSnapshot, MobileTransport } from '@shared/mobileCompanion';
 import type { ResetCreditOutcome } from '@shared/types';
 
 export type MobileTab = 'dashboard' | 'graphs' | 'activity' | 'connection';
@@ -48,6 +49,7 @@ type Command =
   | { action: 'pair'; code: string }
   | { action: 'snapshot'; range: MobileRange }
   | { action: 'useResetCredit'; payload: string }
+  | { action: 'dismissEarlyResets'; payload: string }
   | { action: 'linkSpillway'; id: string; link?: string }
   | { action: 'resume' }
   | ({ action: 'chrome' } & Chrome);
@@ -145,6 +147,12 @@ export const desktop = {
     });
     if ('error' in reply) throw new Error(reply.error);
     return reply.outcome;
+  },
+  /** Syncs early-reset dismissals to the active desktop (and across linked instances). */
+  async dismissEarlyResets(items: EarlyResetDismissalInput[]): Promise<EarlyResetDismissal[] | null> {
+    const request: MobileDismissEarlyResetsRequest = { items };
+    const reply = await invoke<MobileDismissEarlyResetsReply>({ action: 'dismissEarlyResets', payload: JSON.stringify(request) }).catch(() => null);
+    return reply && 'dismissed' in reply ? reply.dismissed : null;
   },
   /** Links another Spillway to paired desktop `id`. A null link scans its QR code; resolves null when that is cancelled. */
   async linkSpillway(id: string, link: string | null): Promise<MobileLinkResult | null> {

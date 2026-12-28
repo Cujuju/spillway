@@ -75,6 +75,8 @@ export interface Credential {
   /** Auth file name; the management API addresses credentials by it. */
   name: string;
   authIndex: string;
+  /** Cross-machine stable privacy-safe key (SHA-256 of provider+email, or credential ID hash). */
+  accountKey?: string;
   provider: ProviderId;
   /** User note if set, else the proxy's label, else the email. */
   label: string;

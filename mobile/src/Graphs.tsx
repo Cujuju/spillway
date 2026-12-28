@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
+import { isEarlyResetDismissed } from '@shared/earlyResets';
 import type { MobileAccountGraph, MobileSnapshot } from '@shared/mobileCompanion';
 import { orderAccounts, orderProviders, type MobileDisplayOrder } from '@shared/mobileQuotaActivity';
 import { RESET_GLYPH } from '@shared/resetTime';
@@ -13,6 +14,7 @@ import { providerVar } from '@/lib/providers';
 import { MobilePastWindows } from './MobilePastWindows';
 import { MobileQuotaChart } from './MobileQuotaChart';
 import { DelayNotice } from './Overview';
+import { desktop } from './desktop';
 import {
   availableGraphWindows,
   buildAccountChartSeries,
@@ -84,13 +86,30 @@ export function Graphs(props: { snapshot: MobileSnapshot; order: MobileDisplayOr
   });
 
   const earlyItems = createMemo(() => {
-    const dismissed = new Set(dismissedEarly());
+    const legacyDismissed = new Set(dismissedEarly());
+    const synced = props.snapshot.dismissedEarlyResets ?? [];
     return earlyResetBannerItems(graphs(), providerFilter()).filter(
-      (item) => !dismissed.has(`${item.accountId}\0${item.windowKey}\0${item.newResetAt}`),
+      (item) => !legacyDismissed.has(`${item.accountId}\0${item.windowKey}\0${item.newResetAt}`) && !isEarlyResetDismissed(synced, {
+        provider: item.provider,
+        accountKey: item.accountKey,
+        fallbackKeys: [item.accountId],
+        windowKey: item.windowKey,
+        resetAt: item.newResetAt,
+      }),
     );
   });
-  const dismissEarly = () =>
-    setDismissedEarly([...new Set([...dismissedEarly(), ...earlyItems().map((i) => `${i.accountId}\0${i.windowKey}\0${i.newResetAt}`)])].slice(-MAX_DISMISSED_EARLY_RESETS));
+  const dismissEarly = () => {
+    const items = earlyItems();
+    if (!items.length) return;
+    setDismissedEarly([...new Set([...dismissedEarly(), ...items.map((i) => `${i.accountId}\0${i.windowKey}\0${i.newResetAt}`)])].slice(-MAX_DISMISSED_EARLY_RESETS));
+    void desktop.dismissEarlyResets(items.map((i) => ({
+      provider: i.provider,
+      accountKey: i.accountKey,
+      credentialId: i.accountId,
+      windowKey: i.windowKey,
+      resetAt: i.newResetAt,
+    })));
+  };
 
   const accounts = createMemo((): MobileAccountGraph[] => {
     const list = graphs()?.accounts ?? [];

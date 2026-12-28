@@ -1,11 +1,69 @@
 import CryptoKit
 import SwiftUI
+import UIKit
+import UserNotifications
 import WebKit
+
+final class SpillwayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    static let earlyResetCategory = "EARLY_RESET"
+    static let acknowledgeAction = "ACKNOWLEDGE_EARLY_RESET"
+    private var pendingToken: Data?
+    var onPushToken: ((Data) -> Void)? {
+        didSet {
+            if let token = pendingToken, let handler = onPushToken {
+                pendingToken = nil
+                handler(token)
+            }
+        }
+    }
+    var onAcknowledgeEarlyResets: (([QuotaAttributes.EarlyResetItem]) async -> Void)?
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let ack = UNNotificationAction(identifier: Self.acknowledgeAction, title: "Acknowledge", options: [])
+        let category = UNNotificationCategory(identifier: Self.earlyResetCategory, actions: [ack], intentIdentifiers: [], options: [])
+        center.setNotificationCategories([category])
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            DispatchQueue.main.async { application.registerForRemoteNotifications() }
+        }
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        if let onPushToken { onPushToken(deviceToken) }
+        else { pendingToken = deviceToken }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let userInfo = response.notification.request.content.userInfo
+        guard let raw = userInfo["earlyResets"],
+              let data = try? JSONSerialization.data(withJSONObject: raw),
+              let items = try? JSONDecoder().decode([QuotaAttributes.EarlyResetItem].self, from: data) else { return }
+        await onAcknowledgeEarlyResets?(items)
+    }
+}
 
 @main
 struct SpillwayApp: App {
+    @UIApplicationDelegateAdaptor(SpillwayAppDelegate.self) private var appDelegate
     private let bridge = CompanionBridge()
     @Environment(\.scenePhase) private var phase
+
+    init() {
+        let bridge = self.bridge
+        appDelegate.onPushToken = { token in
+            Task { @MainActor in bridge.updatePushToken(token) }
+        }
+        appDelegate.onAcknowledgeEarlyResets = { items in
+            await bridge.acknowledgeEarlyResets(items)
+        }
+    }
 
     var body: some Scene {
         WindowGroup {

@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -107,19 +108,73 @@ private struct QuotaRows: View {
     }
 }
 
+private struct EarlyResetLockScreen: View {
+    let alert: QuotaAttributes.EarlyResetAlert
+    let palette: QuotaPalette
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("Early reset")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.accentColor))
+                Spacer(minLength: 4)
+                Text(Date(timeIntervalSince1970: alert.detectedAt), style: .time)
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(palette.secondary)
+            }
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(alert.title)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                    Text(alert.body)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button(intent: AcknowledgeEarlyResetIntent(items: alert.items)) {
+                    Text("Acknowledge")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.accentColor))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .activityBackgroundTint(palette.glass)
+    }
+}
+
 private struct LockScreen: View {
     @Environment(\.colorScheme) var scheme
     let state: QuotaAttributes.ContentState
     var body: some View {
         let palette = QuotaPalette(dark: scheme == .dark)
-        let rows = QuotaRows(rows: state.providers, palette: palette, allowHero: true, bands: state.style == "bands")
-        VStack(spacing: rows.dense ? 0 : 7) {
-            HStack { Brand(palette: palette); Spacer(); Timestamp(state: state, palette: palette) }
-                .frame(height: rows.dense ? 12 : nil)
-                .padding(.bottom, rows.dense ? 4 : 6).overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 1) }
-            rows
-        }.padding(.horizontal, 12).padding(.top, rows.dense ? 8 : 10).padding(.bottom, rows.dense ? 8 : 11)
-            .activityBackgroundTint(palette.glass)
+        if let alert = state.earlyReset {
+            EarlyResetLockScreen(alert: alert, palette: palette)
+        } else {
+            let rows = QuotaRows(rows: state.providers, palette: palette, allowHero: true, bands: state.style == "bands")
+            VStack(spacing: rows.dense ? 0 : 7) {
+                HStack { Brand(palette: palette); Spacer(); Timestamp(state: state, palette: palette) }
+                    .frame(height: rows.dense ? 12 : nil)
+                    .padding(.bottom, rows.dense ? 4 : 6).overlay(alignment: .bottom) { Rectangle().fill(palette.rule).frame(height: 1) }
+                rows
+            }.padding(.horizontal, 12).padding(.top, rows.dense ? 8 : 10).padding(.bottom, rows.dense ? 8 : 11)
+                .activityBackgroundTint(palette.glass)
+        }
     }
 }
 
@@ -159,13 +214,67 @@ struct QuotaWidget: Widget {
             LockScreen(state: context.state)
         } dynamicIsland: { context in
             let palette = QuotaPalette(dark: true)
+            let alert = context.state.earlyReset
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Brand(palette: palette) }
-                DynamicIslandExpandedRegion(.trailing) { Timestamp(state: context.state, palette: palette) }
-                DynamicIslandExpandedRegion(.bottom) { QuotaRows(rows: context.state.providers, palette: palette, allowHero: false, bands: context.state.style == "bands") }
+                DynamicIslandExpandedRegion(.leading) {
+                    if alert != nil {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .bold))
+                            Text("Early reset").font(.system(size: 11, weight: .bold))
+                        }.foregroundStyle(Color.accentColor)
+                    } else {
+                        Brand(palette: palette)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if let alert {
+                        Text(Date(timeIntervalSince1970: alert.detectedAt), style: .time)
+                            .font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(palette.secondary)
+                    } else {
+                        Timestamp(state: context.state, palette: palette)
+                    }
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if let alert {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(alert.title).font(.system(size: 13.5, weight: .bold)).foregroundStyle(palette.ink).lineLimit(1)
+                                Text(alert.body).font(.system(size: 11.5, weight: .medium)).foregroundStyle(palette.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 4)
+                            Button(intent: AcknowledgeEarlyResetIntent(items: alert.items)) {
+                                Text("Acknowledge")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color.accentColor))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        QuotaRows(rows: context.state.providers, palette: palette, allowHero: false, bands: context.state.style == "bands")
+                    }
+                }
             } compactLeading: { SpillwayMark() }
-              compactTrailing: { WeeklyStack(rows: context.state.providers, minimal: false) }
-              minimal: { WeeklyStack(rows: context.state.providers, minimal: true) }
+              compactTrailing: {
+                  if alert != nil {
+                      Image(systemName: "arrow.counterclockwise.circle.fill")
+                          .font(.system(size: 14, weight: .semibold))
+                          .foregroundStyle(Color.accentColor)
+                  } else {
+                      WeeklyStack(rows: context.state.providers, minimal: false)
+                  }
+              }
+              minimal: {
+                  if alert != nil {
+                      Image(systemName: "arrow.counterclockwise.circle.fill")
+                          .font(.system(size: 14, weight: .semibold))
+                          .foregroundStyle(Color.accentColor)
+                  } else {
+                      WeeklyStack(rows: context.state.providers, minimal: true)
+                  }
+              }
         }
     }
 }

@@ -48,7 +48,7 @@ final class QuotaActivityController {
         let desktopID: UUID
     }
 
-    private static let sandbox: Bool = {
+    static let sandbox: Bool = {
         guard let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") else {
             #if DEBUG
             return true
@@ -397,6 +397,16 @@ final class QuotaActivityController {
     private func optOut(_ desktopID: UUID) {
         guard let target = resolve?(desktopID), target.desktopID == desktopID else { return }
         Task { _ = try? await target.register(Self.optOut) }
+    }
+
+    func clearEarlyResetAlert() async {
+        for current in Quota.activities {
+            var state = current.content.state
+            if state.earlyReset != nil {
+                state.earlyReset = nil
+                await current.update(ActivityContent(state: state, staleDate: nil))
+            }
+        }
     }
 
     /// `declined`: the user ended it, so the app stops starting one on its own.

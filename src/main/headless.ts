@@ -29,6 +29,7 @@ async function main(): Promise<void> {
     { createHeadlessLinks },
     { pinnedFetch, readPin },
     { createPairingHost },
+    { attachEarlyResetSync },
   ] = await Promise.all([
     import('@shared/timeFormat'),
     import('./hourCycle'),
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
     import('./headlessLinks'),
     import('./pinnedFetch'),
     import('./webPairing'),
+    import('./earlyResetStore'),
   ]);
 
   const host = runtime.cliSwitch('host') ?? process.env.SPILLWAY_WEB_HOST?.trim() ?? DEFAULT_WEB_HOST;
@@ -225,6 +227,7 @@ async function main(): Promise<void> {
   endpoint = bound;
   saveWebEndpoint(bound);
   core.wire();
+  attachEarlyResetSync(links);
   core.start();
   updater.setAutoCheck(getSettings().updates.autoCheck);
   core.startProxyIfConfigured();

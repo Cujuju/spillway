@@ -23,6 +23,13 @@ export interface StoredLiveActivity {
   restart?: LiveActivityRestart;
 }
 
+/** APNs device token for standard push notifications (early resets when no Live Activity is active). */
+export interface StoredMobilePushToken {
+  phoneId: string | null;
+  token: string;
+  sandbox: boolean;
+}
+
 /** Stored using the platform's existing secrets mechanism; destination credentials stay in the main process. */
 interface Secrets {
   /** Key clients such as Claude Code send to the proxy. */
@@ -35,6 +42,7 @@ interface Secrets {
   mobileLegacyRevoked?: boolean;
   mobilePhones?: StoredMobilePhone[];
   mobileActivities?: StoredLiveActivity[];
+  mobilePushTokens?: StoredMobilePushToken[];
   mobileTailcat?: Record<string, unknown>;
   /** LAN listener certificate and key (`mobile/transport/lan.go`); its pin is in every pairing code. */
   mobileLan?: Record<string, unknown>;
@@ -138,6 +146,12 @@ function validWebLink(link: StoredWebLink | null): link is StoredWebLink {
     && typeof link.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(link.tokenHash);
 }
 
+function validMobilePushToken(entry: StoredMobilePushToken | null): entry is StoredMobilePushToken {
+  return !!entry && (entry.phoneId === null || present(entry.phoneId))
+    && typeof entry.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(entry.token)
+    && typeof entry.sandbox === 'boolean';
+}
+
 function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
   return !!activity && present(activity.id) && typeof activity.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(activity.token)
     && Array.isArray(activity.hidden) && activity.hidden.every((v) => typeof v === 'string') && typeof activity.sandbox === 'boolean'
@@ -179,6 +193,7 @@ function parseSecrets(json: string): { value: Secrets; complete: boolean } | nul
       ...(parsed.mobileLegacyRevoked === true ? { mobileLegacyRevoked: true } : {}),
       ...(Array.isArray(parsed.mobilePhones) ? { mobilePhones: parsed.mobilePhones.filter(validMobilePhone) } : {}),
       ...(Array.isArray(parsed.mobileActivities) ? { mobileActivities: parsed.mobileActivities.filter(validLiveActivity) } : {}),
+      ...(Array.isArray(parsed.mobilePushTokens) ? { mobilePushTokens: parsed.mobilePushTokens.filter(validMobilePushToken) } : {}),
       ...(present(parsed.mobileAccess) ? { mobileAccess: parsed.mobileAccess } : {}),
       ...(present(parsed.webAccessToken) ? { webAccessToken: parsed.webAccessToken } : {}),
       ...(present(parsed.webInstanceId) ? { webInstanceId: parsed.webInstanceId } : {}),
@@ -276,7 +291,7 @@ export function setRemoteInstances(remoteInstances: StoredRemoteInstance[]): Pro
 
 export function setMobileAccess(mobileAccess: string | undefined): Promise<void> {
   return mutateSecrets((value) => {
-    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobileLan: undefined, mobilePhones: undefined, mobileActivities: undefined, mobileLegacyRevoked: undefined };
+    if (!mobileAccess) return { ...value, mobileAccess, mobileTailcat: undefined, mobileLan: undefined, mobilePhones: undefined, mobileActivities: undefined, mobilePushTokens: undefined, mobileLegacyRevoked: undefined };
     return { ...value, mobileAccess, mobileLegacyRevoked: value.mobileAccess ? value.mobileLegacyRevoked : true };
   });
 }
@@ -290,13 +305,24 @@ export function saveMobilePhone(epoch: string, phone: StoredMobilePhone): Promis
 
 export function revokeMobilePhone(id: string | null): Promise<void> {
   return mutateSecrets((value) => id === null
-    ? { ...value, mobileLegacyRevoked: true, mobileActivities: value.mobileActivities?.filter((a) => a.phoneId !== null) }
-    : { ...value, mobilePhones: value.mobilePhones?.filter((phone) => phone.id !== id),
-      mobileActivities: value.mobileActivities?.filter((a) => a.phoneId !== id) });
+    ? {
+      ...value, mobileLegacyRevoked: true,
+      mobileActivities: value.mobileActivities?.filter((a) => a.phoneId !== null),
+      mobilePushTokens: value.mobilePushTokens?.filter((t) => t.phoneId !== null),
+    }
+    : {
+      ...value, mobilePhones: value.mobilePhones?.filter((phone) => phone.id !== id),
+      mobileActivities: value.mobileActivities?.filter((a) => a.phoneId !== id),
+      mobilePushTokens: value.mobilePushTokens?.filter((t) => t.phoneId !== id),
+    });
 }
 
 export function setMobileActivities(mobileActivities: StoredLiveActivity[]): Promise<void> {
   return mutateSecrets((value) => ({ ...value, mobileActivities: value.mobileAccess ? mobileActivities : undefined }));
+}
+
+export function setMobilePushTokens(mobilePushTokens: StoredMobilePushToken[]): Promise<void> {
+  return mutateSecrets((value) => ({ ...value, mobilePushTokens: value.mobileAccess ? mobilePushTokens : undefined }));
 }
 
 export function setMobileTailcat(mobileTailcat: Record<string, unknown>): Promise<void> {

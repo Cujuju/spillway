@@ -1,6 +1,7 @@
 import Foundation
 import LocalAuthentication
 import UIKit
+import UserNotifications
 import WebKit
 import VisionKit
 
@@ -58,6 +59,9 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     /// Pairing addresses whose last answer came over the LAN route.
     private var localAddresses: Set<String> = []
     private let pairingScanner = PairingScanner()
+    private let pendingDismissalsKey = EarlyResetAcknowledgeRouter.pendingKey
+    private let pushTokenKey = "apnsDeviceTokenHex"
+    private var syncedPushTokenDesktops: Set<UUID> = []
     private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -71,7 +75,10 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         _ = watch
         warmActiveDesktop()
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.warmActiveDesktop() }
+            MainActor.assumeIsolated {
+                self?.warmActiveDesktop()
+                Task { [weak self] in await self?.flushPendingDismissals() }
+            }
         }
         quotaActivity.watchRemoteStarts { [weak self] preferred in
             guard let self, let desktops = try? PairingStore.load(),
@@ -80,6 +87,95 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             return (desktop.id, self.registrar(desktop))
         }
         quotaActivity.onAutoStart = { [weak self] in self?.controller?.refreshData() }
+        EarlyResetAcknowledgeRouter.handler = { [weak self] items in
+            await self?.acknowledgeEarlyResets(items)
+        }
+        Task { [weak self] in await self?.flushPendingDismissals() }
+    }
+
+    func updatePushToken(_ data: Data) {
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        let previous = UserDefaults.standard.string(forKey: pushTokenKey)
+        if previous != hex {
+            UserDefaults.standard.set(hex, forKey: pushTokenKey)
+            syncedPushTokenDesktops.removeAll()
+        }
+        guard let desktops = try? PairingStore.load() else { return }
+        for desktop in desktops {
+            syncPushTokenIfNeeded(desktop)
+        }
+    }
+
+    private func syncPushTokenIfNeeded(_ desktop: PairedDesktop) {
+        guard !syncedPushTokenDesktops.contains(desktop.id),
+              let token = UserDefaults.standard.string(forKey: pushTokenKey), !token.isEmpty else { return }
+        syncedPushTokenDesktops.insert(desktop.id)
+        let payload = "{\"token\":\"\(token)\",\"sandbox\":\(QuotaActivityController.sandbox ? "true" : "false")}"
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let ready = try await self.confirmIfNeeded(desktop)
+                _ = try await self.request(ready.pairing, operation: .registerPushToken(payload))
+            } catch {
+                self.syncedPushTokenDesktops.remove(desktop.id)
+            }
+        }
+    }
+
+    /// Clears the Live Activity early-reset view and delivered notifications, then syncs dismissal to desktop (and linked instances).
+    func acknowledgeEarlyResets(_ items: [QuotaAttributes.EarlyResetItem]) async {
+        await quotaActivity.clearEarlyResetAlert()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        guard !items.isEmpty else { return }
+        mergePendingDismissals(items)
+        await flushPendingDismissals()
+        controller?.refreshData()
+    }
+
+    private func loadPendingDismissals() -> [QuotaAttributes.EarlyResetItem] {
+        guard let data = UserDefaults.standard.data(forKey: pendingDismissalsKey),
+              let decoded = try? JSONDecoder().decode([QuotaAttributes.EarlyResetItem].self, from: data) else { return [] }
+        return decoded
+    }
+
+    private func savePendingDismissals(_ items: [QuotaAttributes.EarlyResetItem]) {
+        if items.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pendingDismissalsKey)
+        } else if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: pendingDismissalsKey)
+        }
+    }
+
+    private func mergePendingDismissals(_ incoming: [QuotaAttributes.EarlyResetItem]) {
+        var existing = loadPendingDismissals()
+        for item in incoming where !existing.contains(item) { existing.append(item) }
+        savePendingDismissals(Array(existing.suffix(50)))
+    }
+
+    private func flushPendingDismissals() async {
+        let pending = loadPendingDismissals()
+        guard !pending.isEmpty else { return }
+        struct Payload: Encodable { let items: [QuotaAttributes.EarlyResetItem] }
+        guard let body = try? json(Payload(items: pending)),
+              let desktops = try? PairingStore.load(), !desktops.isEmpty else { return }
+        let ordered = desktops.sorted { lhs, rhs in
+            if lhs.id == quotaActivity.boundDesktopID { return true }
+            if rhs.id == quotaActivity.boundDesktopID { return false }
+            if lhs.id == activeID { return true }
+            if rhs.id == activeID { return false }
+            return false
+        }
+        for desktop in ordered {
+            do {
+                let ready = try await confirmIfNeeded(desktop)
+                _ = try await request(ready.pairing, operation: .dismissEarlyResets(body))
+                let remaining = loadPendingDismissals().filter { !pending.contains($0) }
+                savePendingDismissals(remaining)
+                return
+            } catch {
+                continue
+            }
+        }
     }
 
     /// Starts the active desktop's Tailcat tunnel while the page loads, so its first request skips setup.
@@ -248,6 +344,16 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
                 }
                 let ready = try await confirmIfNeeded(current)
                 return (try await request(ready.pairing, operation: .useResetCredit(payload)), nil)
+            case "dismissEarlyResets":
+                guard let payload = body["payload"] else { return (nil, "Invalid early-reset dismissal request.") }
+                await quotaActivity.clearEarlyResetAlert()
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+                let desktops = try PairingStore.load()
+                guard let current = desktops.first(where: { $0.id == activeID }) ?? desktops.first else {
+                    throw CompanionError.notPaired
+                }
+                let ready = try await confirmIfNeeded(current)
+                return (try await request(ready.pairing, operation: .dismissEarlyResets(payload)), nil)
             case "linkSpillway":
                 guard let id = body["id"].flatMap(UUID.init(uuidString:)), let desktop = try PairingStore.desktop(id) else {
                     throw CompanionError.listChanged
@@ -585,6 +691,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         // iOS refuses to start an activity from the background, and a refused start isn't retried until the next launch.
         let canStart = UIApplication.shared.applicationState != .background
         quotaActivity.sync(desktopID: desktop.id, hasQuota: canStart && Self.hasQuota(payload), register: registrar(desktop))
+        syncPushTokenIfNeeded(desktop)
+        Task { [weak self] in await self?.flushPendingDismissals() }
         if payload != "null" { watch.publish(payload: payload) }
     }
 
@@ -659,7 +767,8 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         switch operation {
         case .confirm:
             request.setValue(pairing.invitation, forHTTPHeaderField: "X-Spillway-Pairing-Code")
-        case .registerActivity(let payload), .useResetCredit(let payload), .linkSpillway(let payload):
+        case .registerActivity(let payload), .useResetCredit(let payload), .linkSpillway(let payload),
+             .dismissEarlyResets(let payload), .registerPushToken(let payload):
             request.httpBody = Data(payload.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         case .overview, .ui:

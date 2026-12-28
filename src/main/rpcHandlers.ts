@@ -12,6 +12,7 @@ import { canaryService } from './canaryService';
 import { checkClientDrift, clientIntent, clientMonitored, clientTarget } from './clientDriftService';
 import { applyClient, CLIENT_IDS, clientConfigFiles, clientStatus, undoClient } from './clientSetup';
 import { runningCodexApps } from './codexProcesses';
+import { earlyResets } from './earlyResetStore';
 import { evalReplay, forgetEvalExport, invalidateEval, prepareEvalExport, prepareEvalReplay } from './evalService';
 import { MAX_VACUUM_FREELIST_PAGES } from './freelistVacuum';
 import { activityRead } from './historyService';
@@ -187,6 +188,8 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
     appBuild: () => parseBuildInfo(hostRuntime().appVersion(), __APP_BUILD__, null),
     getSettings: () => getSettings(),
     setSettings: (next) => applySettings(next),
+    earlyResetDismissals: () => earlyResets.list(),
+    dismissEarlyResets: (entries, propagate) => earlyResets.dismiss(entries, usage.latest()?.credentials ?? [], { propagate }),
     mobileStatus, mobileEnable: setMobileEnabled, mobileRetryTailcat: retryMobileTailcat, mobilePairingCode, mobileRevokePhone, mobileTailscaleAddress,
     proxyStatus: () => proxy.getStatus(),
     proxyStart: () => proxy.start(REPORT_CONFIG_FAILURE),

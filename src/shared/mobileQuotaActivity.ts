@@ -1,3 +1,4 @@
+import type { EarlyResetAlert } from './earlyResets';
 import type { MobileAccount, MobileProviderQuota, MobileSnapshot } from './mobileCompanion';
 import { providerLabel } from './trayValues';
 
@@ -29,6 +30,8 @@ export interface QuotaActivityContent {
   providers: { name: string; provider?: string; readings: { label: string; remaining: number | null; capped?: boolean }[] }[];
   quotaTime: number | null;
   style?: QuotaActivityStyle;
+  /** Prominent early-reset alert; replaces the regular live view on iOS until acknowledged. */
+  earlyReset?: EarlyResetAlert;
 }
 
 /** The phone's ID (a UUID) for the desktop it registered with; push-started activities carry it back. */
@@ -157,6 +160,7 @@ export function quotaActivityContent(
   hidden: readonly string[],
   providerOrder?: readonly string[],
   style?: QuotaActivityStyle,
+  earlyReset?: EarlyResetAlert | null,
 ): QuotaActivityContent {
   const orderedRows = orderProviderQuotaPools(snapshot.providerQuotaPools ?? [], providerOrder);
   const providers = orderedRows.flatMap((row) => {
@@ -175,5 +179,6 @@ export function quotaActivityContent(
     providers,
     quotaTime: Number.isFinite(milliseconds) ? milliseconds / 1000 : null,
     ...(style === 'bands' ? { style } : {}),
+    ...(earlyReset ? { earlyReset } : {}),
   };
 }

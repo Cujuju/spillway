@@ -1,4 +1,5 @@
 import type { BuildInfo } from './buildInfo';
+import type { EarlyResetDismissal, EarlyResetDismissalInput } from './earlyResets';
 import type { ActivityBucket, LimitWindow, ProxyState, ResetCreditOutcome, ResetCredits } from './types';
 
 export const MOBILE_INVITE_HEADER = 'x-spillway-pairing-code';
@@ -20,6 +21,11 @@ export const MOBILE_RESET_CREDIT_PATH = '/v1/reset-credit';
 export interface MobileResetCreditRequest { desktopId: string; accountId: string; grantId?: string }
 export type MobileResetCreditReply = { outcome: ResetCreditOutcome } | { error: string };
 export const MOBILE_LINK_PATH = '/v1/link';
+export const MOBILE_DISMISS_EARLY_RESETS_PATH = '/v1/early-resets/dismiss';
+export interface MobileDismissEarlyResetsRequest { items: EarlyResetDismissalInput[] }
+export type MobileDismissEarlyResetsReply = { dismissed: EarlyResetDismissal[] } | { error: string };
+export const MOBILE_PUSH_TOKEN_PATH = '/v1/push-token';
+export interface MobilePushTokenRequest { token: string | null; sandbox?: boolean }
 /** A sign-in link from the Spillway to add, for the desktop that receives it. */
 export interface MobileLinkRequest { link: string }
 /** `problems`: machines it couldn't be linked to; null while the desktop is still linking them. */
@@ -128,6 +134,8 @@ export interface MobileQuotaMarker {
   t: number;
   provider: string;
   accountId: string;
+  /** Cross-machine stable account key, matching `dismissedEarlyResets`. */
+  accountKey?: string;
   windowKey: string;
   label: string;
   aheadByMs: number;
@@ -248,6 +256,8 @@ export interface MobileSnapshot {
   delayed?: { activity?: MobilePartDelay; olderActivity?: MobilePartDelay; poolEstimates?: MobilePartDelay };
   /** Keeps a phone's LAN route current, and gives it to pairings made before LAN routes. */
   lan?: MobileLan;
+  /** Synced early-reset dismissals from this desktop and its linked instances. */
+  dismissedEarlyResets?: EarlyResetDismissal[];
 }
 
 export function encodeMobilePairing(pairing: MobilePairing): string {

@@ -1,5 +1,5 @@
 import type { HistorySample, ObservedSpan, WindowSummary } from '@shared/types';
-import { sameReset, windowEnd } from '@shared/usageWindows';
+import { isDefiniteInPlaceReset, isExtraSpendWindow, sameReset, windowEnd } from '@shared/usageWindows';
 
 /** Keep one year of windows so past weeks survive raw-history trimming without unbounded storage. */
 const SUMMARY_RETENTION_MS = 365 * 24 * 60 * 60_000;
@@ -22,7 +22,12 @@ export function foldSample(summaries: WindowSummary[], sample: HistorySample): W
       const current = out[index];
       const opened: WindowSummary = { credentialId, key, firstSampleAt: at, lastSampleAt: at, resetAt, endedAt: null, peak: used, exhaustedAt: used >= FULL ? at : null };
       if (current && sameReset(current.resetAt, resetAt)) {
-        out[index] = { ...current, lastSampleAt: at, peak: Math.max(current.peak, used), exhaustedAt: current.exhaustedAt ?? opened.exhaustedAt };
+        if (!isExtraSpendWindow(key) && current.peak > 0 && isDefiniteInPlaceReset(current.peak, used)) {
+          out[index] = { ...current, endedAt: at };
+          out.push(opened);
+        } else {
+          out[index] = { ...current, lastSampleAt: at, peak: Math.max(current.peak, used), exhaustedAt: current.exhaustedAt ?? opened.exhaustedAt };
+        }
       } else if (current && current.peak === 0) {
         out[index] = opened;
       } else {

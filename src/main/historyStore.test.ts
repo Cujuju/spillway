@@ -82,6 +82,17 @@ describe('appendSample', () => {
     expect(times(appendSample(two, sample('2026-10-25T00:03:00Z', 1)))).toEqual(['00:00', '00:01', '00:03']);
   });
 
+  it('preserves a post-reset 0% valley sample even when usage resumes within the spacing window', () => {
+    const reset = '2026-11-01T00:00:00Z';
+    const afterReset = appendSample(
+      [sample('2026-10-25T00:00:00Z', 3, reset)],
+      sample('2026-10-25T00:01:00Z', 0, reset),
+    );
+    const afterResume = appendSample(afterReset, sample('2026-10-25T00:02:00Z', 2, reset));
+    expect(times(afterResume)).toEqual(['00:00', '00:01', '00:02']);
+    expect(afterResume.map((s) => s.used.a?.seven_day)).toEqual([3, 0, 2]);
+  });
+
   it('trims past retention', () => {
     const old = sample('2026-10-01T00:00:00Z', 5);
     const recent = sample('2026-10-24T00:00:00Z', 6);

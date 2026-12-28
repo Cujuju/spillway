@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HistorySample, ObservedSpan, WindowSummary } from '@shared/types';
+import { mergeHistory } from './historyMerge';
 import { foldObserved, foldSample, pruneObserved, pruneSummaries } from './windowSummaries';
 
 const HOUR = 3_600_000;
@@ -45,6 +46,25 @@ describe('foldSample', () => {
       window('2026-10-26T17:55:00Z', '2026-10-26T17:55:00Z', '2026-10-27T01:59:43Z', 3, null, '2026-10-26T17:59:27Z'),
       window('2026-10-26T17:59:27Z', '2026-10-26T17:59:27Z', '2026-10-26T22:49:30Z', 0),
     ]);
+  });
+
+  it('splits a window summary on an in-place reset and keeps both summaries distinct across history merges', () => {
+    const points = [
+      sample('2026-12-28T21:16:30Z', 85.26, '2027-01-02T22:43:55Z'),
+      sample('2026-12-28T21:20:30Z', 0, '2027-01-02T22:43:55Z'),
+      sample('2026-12-28T22:00:00Z', 12, '2027-01-02T22:43:55Z'),
+    ];
+    const summaries = fold(points);
+    expect(summaries).toEqual([
+      window('2026-12-28T21:16:30Z', '2026-12-28T21:16:30Z', '2027-01-02T22:43:55Z', 85.26, null, '2026-12-28T21:20:30Z'),
+      window('2026-12-28T21:20:30Z', '2026-12-28T22:00:00Z', '2027-01-02T22:43:55Z', 12),
+    ]);
+    const merged = mergeHistory(
+      { samples: [], summaries, observed: [] },
+      { samples: [], summaries: structuredClone(summaries), observed: [] },
+      t('2026-12-28T22:00:00Z'),
+    );
+    expect(merged.summaries).toEqual(summaries);
   });
 
   it('skips keys without a recorded reset and does not mutate its input', () => {

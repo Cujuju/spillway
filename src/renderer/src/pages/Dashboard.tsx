@@ -8,7 +8,7 @@ import { RESET_GLYPH } from '@shared/resetTime';
 import type { AppSettings } from '@shared/settings';
 import type { Credential } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
-import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
+import { earlyResetFor, isExtraSpendWindow, type EarlyReset } from '@shared/usageWindows';
 import { AccountPanel } from '../components/AccountPanel';
 import { refreshFailureNotice } from '../components/BandRow';
 import { HoverTip } from '../components/ChartTip';
@@ -102,6 +102,7 @@ export function Dashboard() {
     const readAt = Date.parse(s.fetchedAt);
     for (const c of creds()) {
       for (const w of c.windows) {
+        if (isExtraSpendWindow(w.key)) continue;
         const er = earlyResetFor(h, c.id, w.key, w.resetsAt, readAt, at, w.usedPercent);
         if (er) map.set(`${c.id}\0${w.key}`, { credential: c, label: earlyResetWindowLabel(c.provider, w.key, w.label), early: er });
       }

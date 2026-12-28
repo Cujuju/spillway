@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Credential, LimitWindow, UsageSnapshot } from './types';
+import type { Credential, HistorySample, LimitWindow, UsageSnapshot } from './types';
 import { consumedBetween, earlyResetFor, exhaustedBlocker, resetBetween, rollPastResets } from './usageWindows';
 
 const NOW = Date.parse('2026-10-25T12:00:00Z');
@@ -305,5 +305,68 @@ describe('earlyResetFor', () => {
       at('2026-12-26T22:45:30Z', '2027-01-02T22:43:55Z', 0),
     ];
     expect(earlyResetFor(history, 'a', 'w', '2027-01-02T22:43:55Z', last(history), last(history), 0)).toBeNull();
+  });
+
+  it('bridges a transient missing-reset sample without losing an early reset', () => {
+    const history: HistorySample[] = [
+      at('2026-12-28T21:16:30Z', '2027-01-02T22:43:55Z', 85),
+      { at: '2026-12-28T21:18:30Z', used: {}, resets: {} }, // transient lookup hiccup
+      at('2026-12-28T21:20:30Z', '2027-01-02T22:43:55Z', 0),
+    ];
+    expect(earlyResetFor(history, 'a', 'w', '2027-01-02T22:43:55Z', last(history), last(history), 0)).toMatchObject({
+      detectedAt: Date.parse('2026-12-28T21:20:30Z'),
+      previousUsedPercent: 85,
+      newUsedPercent: 0,
+      inPlace: true,
+    });
+  });
+
+  it('ignores stale out-of-order observedAt readings and mid-window plan upgrades', () => {
+    const staleHistory: HistorySample[] = [
+      { ...at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 50), observed: { a: { w: Date.parse('2026-12-28T10:00:00Z') } } },
+      { ...at('2026-12-28T10:02:00Z', '2027-01-02T10:00:00Z', 40), observed: { a: { w: Date.parse('2026-12-28T09:50:00Z') } } },
+    ];
+    expect(earlyResetFor(staleHistory, 'a', 'w', '2027-01-02T10:00:00Z', last(staleHistory), last(staleHistory), 40, Date.parse('2026-12-28T09:50:00Z'))).toBeNull();
+    expect(resetBetween(staleHistory[0]!, staleHistory[1]!, 'a', 'w')).toBe(false);
+
+    const upgradedHistory: HistorySample[] = [
+      { ...at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 80), plans: { a: 'pro:5' } },
+      { ...at('2026-12-28T10:05:00Z', '2027-01-02T10:00:00Z', 20), plans: { a: 'max:20' } },
+    ];
+    expect(earlyResetFor(upgradedHistory, 'a', 'w', '2027-01-02T10:00:00Z', last(upgradedHistory), last(upgradedHistory), 20, null, 'max:20')).toBeNull();
+    expect(resetBetween(upgradedHistory[0]!, upgradedHistory[1]!, 'a', 'w')).toBe(false);
+  });
+
+  it('catches near-zero small drops (>=3% to <1%) and reflects in-place resets in consumedBetween while ignoring overage', () => {
+    const smallNearZero = [
+      at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 3.5),
+      at('2026-12-28T10:05:00Z', '2027-01-02T10:00:00Z', 0.2),
+    ];
+    expect(earlyResetFor(smallNearZero, 'a', 'w', '2027-01-02T10:00:00Z', last(smallNearZero), last(smallNearZero), 0.2)?.inPlace).toBe(true);
+
+    const smallRefund = [
+      at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 2.5),
+      at('2026-12-28T10:05:00Z', '2027-01-02T10:00:00Z', 0.5),
+    ];
+    expect(earlyResetFor(smallRefund, 'a', 'w', '2027-01-02T10:00:00Z', last(smallRefund), last(smallRefund), 0.5)).toBeNull();
+
+    // In-place reset followed by immediate usage counts post-reset consumption instead of 0.
+    const a = at('2026-12-28T21:16:30Z', '2027-01-02T22:43:55Z', 85);
+    const b = at('2026-12-28T21:20:30Z', '2027-01-02T22:43:55Z', 10);
+    expect(consumedBetween(a, b, 'a', 'w')).toBe(10);
+
+    // Transient poll dip (81 -> 70 -> 82) is NOT treated as an early reset or a consumption jump.
+    const dipHistory = [
+      at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 81),
+      at('2026-12-28T10:15:00Z', '2027-01-02T10:00:00Z', 70),
+      at('2026-12-28T10:30:00Z', '2027-01-02T10:00:00Z', 82),
+    ];
+    expect(earlyResetFor(dipHistory, 'a', 'w', '2027-01-02T10:00:00Z', last(dipHistory), last(dipHistory), 82)).toBeNull();
+    expect(consumedBetween(dipHistory[0]!, dipHistory[1]!, 'a', 'w')).toBe(0);
+
+    // Extra-spend (overage) cap increases are not resets.
+    const overA: HistorySample = { at: a.at, used: { a: { overage: 50 } }, resets: { a: { overage: Date.parse('2027-01-02T22:43:55Z') } } };
+    const overB: HistorySample = { at: b.at, used: { a: { overage: 25 } }, resets: { a: { overage: Date.parse('2027-01-02T22:43:55Z') } } };
+    expect(consumedBetween(overA, overB, 'a', 'overage')).toBe(0);
   });
 });

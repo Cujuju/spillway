@@ -76,8 +76,13 @@ export function consumedBetween(a: HistorySample, b: HistorySample, id: string, 
   const before = a.used[id]?.[key];
   const after = b.used[id]?.[key];
   if (before === undefined || after === undefined) return null;
-  // Without a recorded reset, a drop is a reset in old samples or a source correction, not use.
-  return resetBetween(a, b, id, key) ? after : Math.max(0, after - before);
+  if (resetBetween(a, b, id, key)) return after;
+  // Unambiguous in-place reset (e.g. 85% → 10%): count post-reset consumption without mistaking small transient dips for resets.
+  if (!isExtraSpendWindow(key) && !isStaleObservation(a.observed?.[id]?.[key], b.observed?.[id]?.[key])
+    && !planChanged(a.plans?.[id], b.plans?.[id]) && isDefiniteInPlaceReset(before, after)) {
+    return after;
+  }
+  return Math.max(0, after - before);
 }
 
 /** When a summarised window stops counting: its reset, or earlier when a new window replaced it. */
@@ -99,6 +104,9 @@ export const isWindowExhausted = (w: LimitWindow): boolean =>
 const INDEPENDENT_SCOPE_PROVIDERS: ReadonlySet<string> = new Set(['antigravity', 'antigravity-cli', 'gemini', 'gemini-cli']);
 /** Scoped windows that remain usable after subscription quota runs out (pay-as-you-go / extra spend). */
 const EXTRA_SPEND_KEYS: ReadonlySet<string> = new Set(['overage', 'spend']);
+
+/** True when a window tracks pay-as-you-go spend caps rather than provider subscription quota. */
+export const isExtraSpendWindow = (key: string): boolean => EXTRA_SPEND_KEYS.has(key);
 
 /** True when a scoped window's quota is independent of account-wide limits (e.g. Antigravity/Gemini pools or overage spend). */
 export const isIndependentScopedWindow = (key: string, provider?: string): boolean =>
@@ -130,8 +138,16 @@ export function exhaustedBlocker(target: LimitWindow, windows: readonly LimitWin
 const MIN_EARLY_RESET_MS = 10 * 60_000;
 /** Minimum prior usage to count an in-place reset to exact 0% (exceeds Claude's 1% header/lookup rounding bounce). */
 const IN_PLACE_ZERO_MIN_USED = 2;
-/** Minimum usage drop for an in-place reset when usage already ticked up above 0% before the next poll (exceeds Antigravity's ~2% in-flight reservation refunds). */
+/** Post-reset usage ceiling for near-zero drops when one small request landed before the poll. */
+const IN_PLACE_NEAR_ZERO_MAX_USED = 1;
+/** Minimum drop for a near-zero in-place reset (exceeds Antigravity's ~2% in-flight reservation refunds). */
+const IN_PLACE_NEAR_ZERO_MIN_DELTA = 3;
+/** Minimum usage drop for an in-place reset when usage already climbed above 1% before the next poll. */
 const IN_PLACE_DROP_MIN_DELTA = 5;
+/** Drop threshold for analytics (summaries/consumption) so transient mid-window poll dips (e.g. 81%→70%→82%) never split windows. */
+const IN_PLACE_DEFINITE_DROP_MIN_DELTA = 20;
+/** Max elapsed time for a transient mid-window poll dip to rebound back to its pre-dip usage. */
+const TRANSIENT_DIP_REBOUND_MS = 30 * 60_000;
 
 export interface EarlyReset {
   detectedAt: number;
@@ -153,11 +169,29 @@ function usagePair(prevUsed: number | undefined, nextUsed: number | undefined | 
   };
 }
 
-function isInPlaceUsageReset(prevUsed: number | undefined, nextUsed: number | undefined | null): boolean {
+function isStaleObservation(prevObs: number | undefined, nextObs: number | undefined | null): boolean {
+  return typeof prevObs === 'number' && typeof nextObs === 'number'
+    && Number.isFinite(prevObs) && Number.isFinite(nextObs) && nextObs < prevObs;
+}
+
+function planChanged(prevPlan: string | undefined, nextPlan: string | undefined | null): boolean {
+  return typeof prevPlan === 'string' && typeof nextPlan === 'string' && prevPlan !== nextPlan;
+}
+
+export function isInPlaceUsageReset(prevUsed: number | undefined, nextUsed: number | undefined | null): boolean {
   if (prevUsed === undefined || nextUsed === undefined || nextUsed === null) return false;
   const clampedPrev = Math.min(FULL_PERCENT, prevUsed);
   if (nextUsed === 0 && clampedPrev >= IN_PLACE_ZERO_MIN_USED) return true;
+  if (nextUsed < IN_PLACE_NEAR_ZERO_MAX_USED && clampedPrev - nextUsed >= IN_PLACE_NEAR_ZERO_MIN_DELTA) return true;
   return clampedPrev - nextUsed >= IN_PLACE_DROP_MIN_DELTA;
+}
+
+/** Stricter in-place reset test for analytics/summaries that cannot inspect a subsequent rebound sample. */
+export function isDefiniteInPlaceReset(prevUsed: number | undefined, nextUsed: number | undefined | null): boolean {
+  if (prevUsed === undefined || nextUsed === undefined || nextUsed === null) return false;
+  const clampedPrev = Math.min(FULL_PERCENT, prevUsed);
+  if (nextUsed === 0 && clampedPrev >= IN_PLACE_ZERO_MIN_USED) return true;
+  return clampedPrev - nextUsed >= IN_PLACE_DEFINITE_DROP_MIN_DELTA;
 }
 
 /** Early provider reset that opened the window ending at `currentResetsAt`, or null. The live reading, fetched at `readAt`, is timed like the sample it becomes. */
@@ -169,59 +203,100 @@ export function earlyResetFor(
   readAt: number,
   now: number,
   currentUsedPercent?: number | null,
+  currentObservedAt?: number | null,
+  currentPlan?: string | null,
 ): EarlyReset | null {
   if (!currentResetsAt) {
     // An idle on_use window whose prior active reset was still well in the future may clear `resetsAt` to null on an early reset.
     if (currentUsedPercent !== undefined && currentUsedPercent !== null && currentUsedPercent > 0) return null;
+    let clearedAfter = {
+      at: readAt,
+      used: currentUsedPercent ?? 0,
+      obs: currentObservedAt ?? undefined,
+      plan: currentPlan ?? undefined,
+    };
     for (let i = history.length - 1; i >= 0; i--) {
       const prev = history[i]!;
-      const next = history[i + 1];
       const prevReset = prev.resets?.[id]?.[key];
-      if (prevReset === undefined) continue;
-      if (prevReset <= now) return null;
-      const detectedAt = next ? Date.parse(next.at) : readAt;
-      const aheadByMs = prevReset - detectedAt;
-      if (aheadByMs < MIN_EARLY_RESET_MS) return null;
       const prevUsed = prev.used[id]?.[key];
-      const nextUsed = next ? next.used[id]?.[key] : (currentUsedPercent ?? 0);
-      if (!isInPlaceUsageReset(prevUsed, nextUsed)) return null;
-      return { detectedAt, previousResetAt: prevReset, newResetAt: prevReset, aheadByMs, ...usagePair(prevUsed, nextUsed), inPlace: true };
+      if (prevReset === undefined) {
+        if (prevUsed !== undefined) {
+          clearedAfter = {
+            at: Date.parse(prev.at),
+            used: prevUsed,
+            obs: prev.observed?.[id]?.[key],
+            plan: prev.plans?.[id],
+          };
+        }
+        continue;
+      }
+      if (prevReset <= now) return null;
+      if (isStaleObservation(prev.observed?.[id]?.[key], clearedAfter.obs)) return null;
+      if (planChanged(prev.plans?.[id], clearedAfter.plan)) return null;
+      const aheadByMs = prevReset - clearedAfter.at;
+      if (aheadByMs < MIN_EARLY_RESET_MS) return null;
+      if (!isInPlaceUsageReset(prevUsed, clearedAfter.used)) return null;
+      return { detectedAt: clearedAfter.at, previousResetAt: prevReset, newResetAt: prevReset, aheadByMs, ...usagePair(prevUsed, clearedAfter.used), inPlace: true };
     }
     return null;
   }
   let windowResetAt = Date.parse(currentResetsAt);
+  type Cursor = { at: number; resetAt: number; used: number | undefined | null; obs: number | undefined | null; plan: string | undefined | null; isLive: boolean };
+  let after: Cursor = {
+    at: readAt,
+    resetAt: windowResetAt,
+    used: currentUsedPercent,
+    obs: currentObservedAt,
+    plan: currentPlan,
+    isLive: true,
+  };
+  let following: Cursor | null = null;
   for (let i = history.length - 1; i >= 0; i--) {
     const prev = history[i]!;
-    const next = history[i + 1];
     const prevReset = prev.resets?.[id]?.[key];
-    const nextReset = next ? next.resets?.[id]?.[key] : windowResetAt;
-    if (prevReset === undefined || nextReset === undefined) continue;
-    if (!sameReset(nextReset, windowResetAt)) return null;
+    // Skip transient samples where this window had no reset reading so one failed poll cannot sever the chain.
+    if (prevReset === undefined) continue;
+    if (!sameReset(after.resetAt, windowResetAt)) return null;
     // Follow small reading shifts too, so they can't add up past the tolerance.
     windowResetAt = prevReset;
-    if (sameReset(prevReset, nextReset)) {
-      const detectedAt = next ? Date.parse(next.at) : readAt;
-      const aheadByMs = prevReset - detectedAt;
-      if (aheadByMs >= MIN_EARLY_RESET_MS) {
-        const prevUsed = prev.used[id]?.[key];
-        const nextUsed = next ? next.used[id]?.[key] : currentUsedPercent;
-        if (isInPlaceUsageReset(prevUsed, nextUsed)) {
-          return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs, ...usagePair(prevUsed, nextUsed), inPlace: true };
+    const prevAt = Date.parse(prev.at);
+    const prevUsed = prev.used[id]?.[key];
+    const prevObs = prev.observed?.[id]?.[key];
+    const prevPlan = prev.plans?.[id];
+    const stale = isStaleObservation(prevObs, after.obs);
+    if (sameReset(prevReset, after.resetAt)) {
+      const reboundedDip = typeof prevUsed === 'number' && typeof after.used === 'number' && after.used > 0
+        && following !== null && typeof following.used === 'number'
+        && sameReset(following.resetAt, after.resetAt)
+        && following.at - after.at <= TRANSIENT_DIP_REBOUND_MS
+        && following.used >= Math.min(FULL_PERCENT, prevUsed);
+      if (!stale && !reboundedDip && !planChanged(prevPlan, after.plan)) {
+        const aheadByMs = prevReset - after.at;
+        if (aheadByMs >= MIN_EARLY_RESET_MS && isInPlaceUsageReset(prevUsed, after.used)) {
+          return { detectedAt: after.at, previousResetAt: prevReset, newResetAt: after.resetAt, aheadByMs, ...usagePair(prevUsed, after.used), inPlace: true };
         }
       }
+      if (!after.isLive) following = after;
+      after = { at: prevAt, resetAt: prevReset, used: prevUsed, obs: prevObs, plan: prevPlan, isLive: false };
       continue;
     }
     // Live window changed after its old reset passed: rolled locally or on time. A real early reset reached history first (5-min refresh, 10-min lead).
-    if (!next && prevReset <= now) return null;
-    const detectedAt = next ? Date.parse(next.at) : readAt;
-    const aheadByMs = prevReset - detectedAt;
+    if (after.isLive && prevReset <= now) return null;
+    const aheadByMs = prevReset - after.at;
     // Reached its scheduled reset, used or idle: the current window opened on time.
     if (aheadByMs < MIN_EARLY_RESET_MS) return null;
     // An unused window is provisional: idle windows report `now + duration`, which moves every reading. Nothing reset.
-    const prevUsed = prev.used[id]?.[key];
-    if (!((prevUsed ?? 0) > 0)) continue;
-    const nextUsed = next ? next.used[id]?.[key] : currentUsedPercent;
-    return { detectedAt, previousResetAt: prevReset, newResetAt: nextReset, aheadByMs, ...usagePair(prevUsed, nextUsed) };
+    if (!((prevUsed ?? 0) > 0)) {
+      if (!after.isLive) following = after;
+      after = { at: prevAt, resetAt: prevReset, used: prevUsed, obs: prevObs, plan: prevPlan, isLive: false };
+      continue;
+    }
+    if (stale) {
+      if (!after.isLive) following = after;
+      after = { at: prevAt, resetAt: prevReset, used: prevUsed, obs: prevObs, plan: prevPlan, isLive: false };
+      continue;
+    }
+    return { detectedAt: after.at, previousResetAt: prevReset, newResetAt: after.resetAt, aheadByMs, ...usagePair(prevUsed, after.used) };
   }
   return null;
 }

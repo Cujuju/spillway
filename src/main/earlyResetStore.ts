@@ -12,7 +12,7 @@ import {
   type EarlyResetDismissalInput,
 } from '@shared/earlyResets';
 import type { Credential, HistorySample, UsageSnapshot } from '@shared/types';
-import { earlyResetFor } from '@shared/usageWindows';
+import { earlyResetFor, isExtraSpendWindow, windowObservationMs } from '@shared/usageWindows';
 import { appPaths } from './paths';
 import { credentialIdHash } from './planAccounts';
 import { resetCreditLog } from './resetCreditLog';
@@ -50,7 +50,7 @@ export type EarlyResetPropagator = (added: EarlyResetDismissal[]) => void;
 
 export function createEarlyResetStore(
   filePath: () => string,
-  wasManualCreditSpend: (credentialId: string, detectedAt: number) => boolean = (id, at) => resetCreditLog.wasManualSpend(id, at),
+  wasManualCreditSpend: (credentialId: string, detectedAt: number, windowKey?: string) => boolean = (id, at, key) => resetCreditLog.wasManualSpend(id, at, key),
 ) {
   const events = new EventEmitter();
   let cache: EarlyResetDismissal[] | null = null;
@@ -126,10 +126,13 @@ export function createEarlyResetStore(
       for (const c of snapshot.credentials) {
         if (c.disabled || c.apiKey) continue;
         const accountKey = accountKeyForCredential(c);
+        const planSig = c.plan ? `${c.plan.tier}:${c.plan.multiplier ?? ''}` : null;
         for (const w of c.windows) {
-          const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now, w.usedPercent);
+          if (isExtraSpendWindow(w.key)) continue;
+          const obsAt = windowObservationMs(c, w);
+          const er = earlyResetFor(samples, c.id, w.key, w.resetsAt, readAt, now, w.usedPercent, Number.isFinite(obsAt) ? obsAt : null, planSig);
           if (!er) continue;
-          if (wasManualCreditSpend(c.id, er.detectedAt)) continue;
+          if (wasManualCreditSpend(c.id, er.detectedAt, w.key)) continue;
           out.push({
             provider: c.provider,
             accountKey,

@@ -17,7 +17,9 @@ export function toSample(snapshot: UsageSnapshot): HistorySample {
   const used: HistorySample['used'] = {};
   const resets: NonNullable<HistorySample['resets']> = {};
   const observed: NonNullable<HistorySample['observed']> = {};
+  const plans: NonNullable<HistorySample['plans']> = {};
   for (const c of snapshot.credentials) {
+    if (c.plan) plans[c.id] = `${c.plan.tier}:${c.plan.multiplier ?? ''}`;
     for (const w of c.windows) {
       if (w.usedPercent === null) continue;
       (used[c.id] ??= {})[w.key] = w.usedPercent;
@@ -32,29 +34,28 @@ export function toSample(snapshot: UsageSnapshot): HistorySample {
   const accounts = planAccounts(snapshot.credentials);
   return { at: snapshot.fetchedAt, used, resets,
     ...(Object.keys(observed).length ? { observed } : {}),
+    ...(Object.keys(plans).length ? { plans } : {}),
     ...(Object.keys(accounts).length ? { accounts } : {}) };
 }
 
-/** True when any window dropped or passed its reset; both sides of it must be kept. */
+/** True when any window dropped, passed its reset, or cleared its reset timestamp; both sides of it must be kept. */
 function hasReset(prev: HistorySample, next: HistorySample): boolean {
   for (const [id, windows] of Object.entries(next.used)) {
     for (const [key, value] of Object.entries(windows)) {
       const before = prev.used[id]?.[key];
-      if (before !== undefined && (value < before || resetBetween(prev, next, id, key))) return true;
+      const clearedReset = prev.resets?.[id]?.[key] !== undefined && next.resets?.[id]?.[key] === undefined;
+      if (before !== undefined && (value < before || clearedReset || resetBetween(prev, next, id, key))) return true;
     }
   }
   return false;
 }
 
-/**
- * Appends `next` and trims past retention. The newest point always lands; it replaces the previous
- * newest when that one is within spacing of its predecessor and no reset lies between.
- */
+/** Appends `next` and trims past retention; replaces `last` only when within spacing and no reset borders it. */
 export function appendSample(samples: HistorySample[], next: HistorySample, now = Date.parse(next.at)): HistorySample[] {
   const last = samples.at(-1);
   const anchor = samples.at(-2);
   const provisional = last && anchor && Date.parse(last.at) - Date.parse(anchor.at) < HISTORY_SAMPLE_SPACING_MS;
-  const out = provisional && !hasReset(last, next) ? [...samples.slice(0, -1), next] : [...samples, next];
+  const out = provisional && !hasReset(anchor, last) && !hasReset(last, next) ? [...samples.slice(0, -1), next] : [...samples, next];
   const cutoff = now - HISTORY_RETENTION_MS;
   const firstKept = out.findIndex((s) => Date.parse(s.at) >= cutoff);
   return firstKept <= 0 ? out : out.slice(firstKept);

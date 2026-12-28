@@ -143,6 +143,8 @@ export interface HistorySample {
   resets?: Record<string, Record<string, number>>;
   /** credential id → window key → provider observation time (epoch ms), when known per window. */
   observed?: Record<string, Record<string, number>>;
+  /** credential id → plan tier/multiplier signature, when known. */
+  plans?: Record<string, string>;
 }
 
 /** A stretch in which the app read one account's window with no missed reading (epoch ms). */

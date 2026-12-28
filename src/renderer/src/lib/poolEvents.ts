@@ -29,7 +29,8 @@ export function pastResets(samples: HistorySample[], shares: Map<string, Account
     for (const s of samples) {
       if (s.used[id]?.[key] === undefined) continue;
       if (prev && (prev.used[id]?.[key] ?? 0) > 0 && resetBetween(prev, s, id, key)) {
-        const at = Math.min(prev.resets![id]![key]!, Date.parse(s.at));
+        const prevReset = prev.resets?.[id]?.[key];
+        const at = prevReset !== undefined ? Math.min(prevReset, Date.parse(s.at)) : Date.parse(s.at);
         if (at >= from) out.push(at);
       }
       prev = s;

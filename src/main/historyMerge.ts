@@ -24,16 +24,17 @@ export function mergeHistory(a: TransferHistory, b: TransferHistory, now = Date.
       ...((prev?.accounts || s.accounts) ? { accounts: { ...prev?.accounts, ...s.accounts } } : {}),
       used: mergeReadings(prev?.used ?? {}, s.used),
       ...((prev?.resets || s.resets) ? { resets: mergeReadings(prev?.resets ?? {}, s.resets ?? {}) } : {}),
-      ...((prev?.observed || s.observed) ? { observed: mergeReadings(prev?.observed ?? {}, s.observed ?? {}) } : {}) });
+      ...((prev?.observed || s.observed) ? { observed: mergeReadings(prev?.observed ?? {}, s.observed ?? {}) } : {}),
+      ...((prev?.plans || s.plans) ? { plans: { ...prev?.plans, ...s.plans } } : {}) });
   }
   const samples = [...byTime.values()].filter((s) => Date.parse(s.at) >= now - HISTORY_RETENTION_MS)
     .sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
   const summaries: WindowSummary[] = [];
-  const windows = [...a.summaries, ...b.summaries].sort((x, y) => pairKey(x).localeCompare(pairKey(y)) || x.resetAt - y.resetAt);
+  const windows = [...a.summaries, ...b.summaries].sort((x, y) => pairKey(x).localeCompare(pairKey(y)) || x.resetAt - y.resetAt || x.firstSampleAt - y.firstSampleAt);
   for (const s of windows) {
     const prev = summaries.at(-1);
-    // Keep the group's first reset as its anchor, so a chain of jitter cannot join distinct windows.
-    if (prev && pairKey(prev) === pairKey(s) && sameReset(prev.resetAt, s.resetAt)) {
+    // Keep the group's first reset as its anchor, and keep summaries separated when an in-place reset closed the prior cycle.
+    if (prev && pairKey(prev) === pairKey(s) && sameReset(prev.resetAt, s.resetAt) && (prev.endedAt === null || s.firstSampleAt < prev.endedAt)) {
       summaries[summaries.length - 1] = { ...prev, firstSampleAt: Math.min(prev.firstSampleAt, s.firstSampleAt),
         lastSampleAt: Math.max(prev.lastSampleAt, s.lastSampleAt), peak: Math.max(prev.peak, s.peak),
         endedAt: earliest(prev.endedAt, s.endedAt), exhaustedAt: earliest(prev.exhaustedAt, s.exhaustedAt) };

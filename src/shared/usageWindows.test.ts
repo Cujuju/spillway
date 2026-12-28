@@ -235,4 +235,75 @@ describe('earlyResetFor', () => {
     ];
     expect(earlyResetFor(history, 'a', 'w', '2026-11-27T10:01:40Z', last(history), last(history))?.previousResetAt).toBe(Date.parse('2026-11-22T10:00:00Z'));
   });
+
+  it('detects in-place early resets when used drops to 0 or >=5% without changing resetsAt', () => {
+    // Recorded Dec 28 Antigravity Gemini weekly: 85.26% -> 0% with unchanged 2027-01-02T22:43:55Z reset.
+    const geminiWeekly = [
+      at('2026-12-28T21:16:30Z', '2027-01-02T22:43:55Z', 85.26),
+      at('2026-12-28T21:20:30Z', '2027-01-02T22:43:55Z', 0),
+    ];
+    const erWeekly = earlyResetFor(geminiWeekly, 'a', 'w', '2027-01-02T22:43:55Z', last(geminiWeekly), last(geminiWeekly), 0);
+    expect(erWeekly).toMatchObject({
+      detectedAt: Date.parse('2026-12-28T21:20:30Z'),
+      previousResetAt: Date.parse('2027-01-02T22:43:55Z'),
+      newResetAt: Date.parse('2027-01-02T22:43:55Z'),
+      inPlace: true,
+    });
+
+    // Recorded Dec 25 Antigravity Gemini 5h: 6.00% -> 0.22% with unchanged reset.
+    const gemini5h = [
+      at('2026-12-25T00:00:43Z', '2026-12-25T02:30:53Z', 6.0),
+      at('2026-12-25T00:05:43Z', '2026-12-25T02:30:53Z', 0.22),
+    ];
+    expect(earlyResetFor(gemini5h, 'a', 'w', '2026-12-25T02:30:53Z', last(gemini5h), last(gemini5h), 0.22)?.inPlace).toBe(true);
+
+    // Claude 98% remaining -> 100% remaining (2% -> 0% used) in-place reset.
+    const claudeSmall = [
+      at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 2),
+      at('2026-12-28T10:05:00Z', '2027-01-02T10:00:00Z', 0),
+    ];
+    expect(earlyResetFor(claudeSmall, 'a', 'w', '2027-01-02T10:00:00Z', last(claudeSmall), last(claudeSmall), 0)?.inPlace).toBe(true);
+  });
+
+  it('ignores reservation refunds, 1% rounding bounces, and >100% clamping on unchanged resetsAt', () => {
+    const cases: [number, number][] = [
+      [56.39, 54.44], // Antigravity 1.94% reservation refund
+      [1.0, 0.02],    // Antigravity 0.98% reservation refund settling to real cost
+      [1, 0],         // Claude 1% -> 0% integer rounding wobble
+      [68, 67],       // Claude 1% wobble
+      [102, 100],     // Claude over-limit clamping
+    ];
+    for (const [prevUsed, nextUsed] of cases) {
+      const history = [
+        at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', prevUsed),
+        at('2026-12-28T10:05:00Z', '2027-01-02T10:00:00Z', nextUsed),
+      ];
+      expect(earlyResetFor(history, 'a', 'w', '2027-01-02T10:00:00Z', last(history), last(history), nextUsed)).toBeNull();
+    }
+  });
+
+  it('detects an early reset when an active on_use window clears resetsAt to null', () => {
+    const history = [
+      at('2026-12-28T10:00:00Z', '2026-12-28T13:00:00Z', 40),
+      { at: '2026-12-28T10:05:00Z', used: { a: { w: 0 } }, resets: {} },
+    ];
+    const er = earlyResetFor(history, 'a', 'w', null, last(history), last(history), 0);
+    expect(er).toMatchObject({
+      detectedAt: Date.parse('2026-12-28T10:05:00Z'),
+      previousResetAt: Date.parse('2026-12-28T13:00:00Z'),
+      inPlace: true,
+    });
+    // Expires once the original reset time passes even if the window stays idle.
+    expect(earlyResetFor(history, 'a', 'w', null, last(history), Date.parse('2026-12-28T13:05:00Z'), 0)).toBeNull();
+  });
+
+  it('clears an earlier in-place early reset once the window rolls over on schedule', () => {
+    const history = [
+      at('2026-12-24T23:19:00Z', '2026-12-26T22:43:55Z', 89.3),
+      at('2026-12-24T23:24:00Z', '2026-12-26T22:43:55Z', 0),
+      at('2026-12-26T22:43:30Z', '2026-12-26T22:43:55Z', 50),
+      at('2026-12-26T22:45:30Z', '2027-01-02T22:43:55Z', 0),
+    ];
+    expect(earlyResetFor(history, 'a', 'w', '2027-01-02T22:43:55Z', last(history), last(history), 0)).toBeNull();
+  });
 });

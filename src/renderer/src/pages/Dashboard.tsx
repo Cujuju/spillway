@@ -3,7 +3,7 @@ import Plus from 'lucide-solid/icons/plus';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Search from 'lucide-solid/icons/search';
 import { batch, createMemo, createSignal, Show } from 'solid-js';
-import { isEarlyResetDismissed } from '@shared/earlyResets';
+import { earlyResetWindowLabel, isEarlyResetDismissed } from '@shared/earlyResets';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { AppSettings } from '@shared/settings';
 import type { Credential } from '@shared/types';
@@ -80,8 +80,8 @@ export function Dashboard() {
     const readAt = Date.parse(s.fetchedAt);
     for (const c of creds()) {
       for (const w of c.windows) {
-        const er = earlyResetFor(h, c.id, w.key, w.resetsAt, readAt, at);
-        if (er) map.set(`${c.id}\0${w.key}`, { credential: c, label: w.label, early: er });
+        const er = earlyResetFor(h, c.id, w.key, w.resetsAt, readAt, at, w.usedPercent);
+        if (er) map.set(`${c.id}\0${w.key}`, { credential: c, label: earlyResetWindowLabel(c.provider, w.key, w.label), early: er });
       }
     }
     return map;
@@ -92,13 +92,19 @@ export function Dashboard() {
     const synced = earlyResetDismissals();
     return [...earlyResetMap().entries()]
       .filter(([, v]) => provider() === ALL || v.credential.provider === provider())
-      .map(([k, v]) => ({ id: `${k}\0${v.early.newResetAt}`, key: k.split('\0')[1]!, ...v }))
+      .map(([k, v]) => ({
+        id: v.early.inPlace ? `${k}\0${v.early.newResetAt}\0${v.early.detectedAt}` : `${k}\0${v.early.newResetAt}`,
+        key: k.split('\0')[1]!,
+        ...v,
+      }))
       .filter((item) => !legacyDismissed.has(item.id) && !isEarlyResetDismissed(synced, {
         provider: item.credential.provider,
         accountKey: item.credential.accountKey,
         fallbackKeys: [item.credential.id, item.credential.authIndex],
         windowKey: item.key,
         resetAt: item.early.newResetAt,
+        detectedAt: item.early.detectedAt,
+        inPlace: item.early.inPlace,
       }));
   });
   const dismissEarlyBanner = () => {
@@ -111,6 +117,7 @@ export function Dashboard() {
       credentialId: i.credential.id,
       windowKey: i.key,
       resetAt: i.early.newResetAt,
+      ...(i.early.inPlace ? { detectedAt: i.early.detectedAt, inPlace: true } : {}),
     })));
   };
   const credsByProvider = createMemo<Map<string, Credential[]>>((prev) => {

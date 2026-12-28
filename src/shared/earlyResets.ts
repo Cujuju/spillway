@@ -8,9 +8,21 @@ export const MAX_DISMISSED_EARLY_RESETS = 50;
 /** Maximum early-reset items carried inside one Live Activity / APNs alert payload. */
 export const MAX_EARLY_RESET_ALERT_ITEMS = 8;
 
+/** Tolerance for matching an in-place early reset's `detectedAt` across linked machines polling at different cadences. */
+export const IN_PLACE_DETECTED_TOLERANCE_MS = 30 * 60_000;
+
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+
+/** User-facing window label with Antigravity Gemini disambiguated from Claude & GPT. */
+export function earlyResetWindowLabel(provider: string, windowKey: string, label: string): string {
+  const masked = maskEmails(label);
+  if (provider === 'antigravity' && (windowKey === 'ag_summary:gemini-weekly' || windowKey === 'ag_summary:gemini-5h')) {
+    return /^gemini\b/i.test(masked) ? masked : `Gemini · ${masked}`;
+  }
+  return masked;
+}
 
 export interface EarlyResetKey {
   provider: string;
@@ -19,6 +31,10 @@ export interface EarlyResetKey {
   windowKey: string;
   /** New window reset timestamp in Unix ms (compared with `sameReset` tolerance). */
   resetAt: number;
+  /** Detection timestamp in Unix ms; distinguishes multiple in-place resets sharing the same `resetAt`. */
+  detectedAt?: number;
+  /** True when the reset cleared usage without moving `resetsAt`. */
+  inPlace?: boolean;
 }
 
 export interface EarlyResetDismissal extends EarlyResetKey {
@@ -32,6 +48,8 @@ export interface EarlyResetDismissalInput {
   credentialId?: string;
   windowKey: string;
   resetAt: number;
+  detectedAt?: number;
+  inPlace?: boolean;
   dismissedAt?: number;
 }
 
@@ -46,6 +64,7 @@ export interface ActiveEarlyReset {
   previousResetAt: number;
   newResetAt: number;
   aheadByMs: number;
+  inPlace?: boolean;
 }
 
 /** Compact early-reset alert embedded in iOS Live Activity state and APNs push payloads. */
@@ -63,7 +82,9 @@ export function isValidEarlyResetKey(value: unknown): value is EarlyResetKey {
   return typeof v.provider === 'string' && v.provider.length > 0 && v.provider.length <= 64
     && typeof v.accountKey === 'string' && v.accountKey.length > 0 && v.accountKey.length <= 128
     && typeof v.windowKey === 'string' && v.windowKey.length > 0 && v.windowKey.length <= 128
-    && typeof v.resetAt === 'number' && Number.isFinite(v.resetAt) && v.resetAt > 0;
+    && typeof v.resetAt === 'number' && Number.isFinite(v.resetAt) && v.resetAt > 0
+    && (v.detectedAt === undefined || (typeof v.detectedAt === 'number' && Number.isFinite(v.detectedAt) && v.detectedAt > 0))
+    && (v.inPlace === undefined || typeof v.inPlace === 'boolean');
 }
 
 export function isValidEarlyResetDismissal(value: unknown): value is EarlyResetDismissal {
@@ -72,17 +93,32 @@ export function isValidEarlyResetDismissal(value: unknown): value is EarlyResetD
   return typeof dismissedAt === 'number' && Number.isFinite(dismissedAt) && dismissedAt > 0;
 }
 
+function sameEventTime(a: Pick<EarlyResetKey, 'detectedAt' | 'inPlace'>, b: Pick<EarlyResetKey, 'detectedAt' | 'inPlace'>): boolean {
+  if (!a.inPlace && !b.inPlace) return true;
+  if (a.detectedAt === undefined || b.detectedAt === undefined) return true;
+  return Math.abs(a.detectedAt - b.detectedAt) <= IN_PLACE_DETECTED_TOLERANCE_MS;
+}
+
 export function sameEarlyReset(a: EarlyResetKey, b: EarlyResetKey): boolean {
   return a.provider === b.provider
     && a.windowKey === b.windowKey
     && a.accountKey === b.accountKey
-    && sameReset(a.resetAt, b.resetAt);
+    && sameReset(a.resetAt, b.resetAt)
+    && sameEventTime(a, b);
 }
 
 /** True when any stored dismissal matches the early reset (by cross-machine key or optional fallback IDs). */
 export function isEarlyResetDismissed(
   dismissals: readonly EarlyResetDismissal[],
-  candidate: { provider: string; accountKey?: string; fallbackKeys?: readonly string[]; windowKey: string; resetAt: number },
+  candidate: {
+    provider: string;
+    accountKey?: string;
+    fallbackKeys?: readonly string[];
+    windowKey: string;
+    resetAt: number;
+    detectedAt?: number;
+    inPlace?: boolean;
+  },
 ): boolean {
   const keys = new Set<string>();
   if (candidate.accountKey) keys.add(candidate.accountKey);
@@ -94,7 +130,8 @@ export function isEarlyResetDismissed(
     d.provider === candidate.provider
     && d.windowKey === candidate.windowKey
     && keys.has(d.accountKey)
-    && sameReset(d.resetAt, candidate.resetAt),
+    && sameReset(d.resetAt, candidate.resetAt)
+    && sameEventTime(d, candidate),
   );
 }
 
@@ -137,8 +174,8 @@ export function buildEarlyResetAlert(resets: readonly ActiveEarlyReset[]): Early
   const deduped: ActiveEarlyReset[] = [];
   for (const r of resets) {
     if (!deduped.some((existing) => sameEarlyReset(
-      { provider: existing.provider, accountKey: existing.accountKey, windowKey: existing.windowKey, resetAt: existing.newResetAt },
-      { provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt },
+      { provider: existing.provider, accountKey: existing.accountKey, windowKey: existing.windowKey, resetAt: existing.newResetAt, detectedAt: existing.detectedAt, inPlace: existing.inPlace },
+      { provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt, detectedAt: r.detectedAt, inPlace: r.inPlace },
     ))) {
       deduped.push(r);
     }
@@ -149,6 +186,7 @@ export function buildEarlyResetAlert(resets: readonly ActiveEarlyReset[]): Early
     accountKey: r.accountKey,
     windowKey: r.windowKey,
     resetAt: r.newResetAt,
+    ...(r.inPlace ? { detectedAt: r.detectedAt, inPlace: true } : {}),
   }));
   const detectedAt = Math.max(...shown.map((r) => r.detectedAt)) / 1000;
   if (shown.length === 1) {

@@ -19,7 +19,9 @@ function validEarlyResetItem(item) {
   return item && typeof item.provider === 'string' && item.provider.length > 0 && item.provider.length <= 64 &&
     typeof item.accountKey === 'string' && item.accountKey.length > 0 && item.accountKey.length <= 128 &&
     typeof item.windowKey === 'string' && item.windowKey.length > 0 && item.windowKey.length <= 128 &&
-    typeof item.resetAt === 'number' && Number.isFinite(item.resetAt) && item.resetAt > 0;
+    typeof item.resetAt === 'number' && Number.isFinite(item.resetAt) && item.resetAt > 0 &&
+    (item.detectedAt === undefined || (typeof item.detectedAt === 'number' && Number.isFinite(item.detectedAt) && item.detectedAt > 0)) &&
+    (item.inPlace === undefined || typeof item.inPlace === 'boolean');
 }
 
 function validEarlyReset(er) {
@@ -31,7 +33,8 @@ function validEarlyReset(er) {
 
 function validAlert(alert) {
   return alert === undefined || (alert && typeof alert.title === 'string' && alert.title.length > 0 && alert.title.length <= 160 &&
-    typeof alert.body === 'string' && alert.body.length > 0 && alert.body.length <= 320);
+    typeof alert.body === 'string' && alert.body.length > 0 && alert.body.length <= 320 &&
+    (alert.sound === undefined || typeof alert.sound === 'boolean'));
 }
 
 function valid(content) {
@@ -146,12 +149,12 @@ export default {
           alert: { title: 'Spillway', body: 'Quota bars are back on your Lock Screen.' }, 'input-push-token': 1 }
         : end ? { timestamp: now, event: 'end', 'content-state': input.content, 'dismissal-date': now }
         : { timestamp: now, event: 'update', 'content-state': input.content,
-          ...(input.alert ? { alert: { title: input.alert.title, body: input.alert.body } } : {}) };
+          ...(input.alert ? { alert: { title: input.alert.title, body: input.alert.body, ...(input.alert.sound === false ? {} : { sound: 'default' }) } } : {}) };
       payload = JSON.stringify({ aps });
       headers = {
         'apns-topic': 'com.cujuju.spillway.push-type.liveactivity',
         'apns-push-type': 'liveactivity',
-        'apns-priority': start || end || input.alert ? '10' : '5',
+        'apns-priority': start || end || input.alert || input.content.earlyReset ? '10' : '5',
       };
     }
     if (new TextEncoder().encode(payload).length > 4096) return empty(413);

@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Credential } from '@shared/types';
-vi.mock('./historyStore', () => ({ history: { add: vi.fn() } }));
-vi.mock('./resetCreditLog', () => ({ resetCreditLog: { observe: vi.fn(), use: vi.fn() } }));
+vi.mock('./historyStore', () => ({ history: { add: vi.fn(), all: vi.fn(() => []) } }));
+vi.mock('./resetCreditLog', () => ({ resetCreditLog: { observe: vi.fn(), use: vi.fn(), wasManualSpend: vi.fn(() => false) } }));
 vi.mock('./managementClient', async (original) => ({
   ...await original<typeof import('./managementClient')>(),
   management: { usage: vi.fn(), refreshUsage: vi.fn(), useResetCredit: vi.fn(), startWindow: vi.fn() },
 }));
 vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true } }));
-vi.mock('./settingsStore', () => ({ getSettings: vi.fn() }));
+vi.mock('./settingsStore', () => ({ getSettings: vi.fn(), writeFileAtomic: vi.fn() }));
 vi.mock('./usageEvents', () => ({ diffUsage: () => [] }));
 const { usage, usageNotice } = await import('./usagePoller');
 const { management, ManagementError, UsageRefreshError } = await import('./managementClient');

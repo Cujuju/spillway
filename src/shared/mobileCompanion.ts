@@ -140,6 +140,7 @@ export interface MobileQuotaMarker {
   label: string;
   aheadByMs: number;
   newResetAt: number;
+  inPlace?: boolean;
 }
 
 export interface MobilePoolLineGraph {

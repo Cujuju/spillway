@@ -745,3 +745,28 @@ it('sends standard APNs push via /v1/push once per early reset when no Live Acti
   await refresh();
   expect(relay).toHaveBeenCalledTimes(1);
 });
+
+it('delivers BOTH Live Activity alert and /v1/push when a phone has both registered', async () => {
+  const earlyReset: EarlyResetAlert = {
+    title: 'Antigravity reset early',
+    body: 'Gemini · Weekly reset 5d 1h ahead of schedule',
+    detectedAt: Number(start) / 1000,
+    items: [{
+      provider: 'antigravity', accountKey: 'acct-ag', windowKey: 'ag_summary:gemini-weekly',
+      resetAt: Number(start) + 5 * 86_400_000, detectedAt: Number(start), inPlace: true,
+    }],
+  };
+  await sender.register(registration, phone, authorized);
+  sender.registerPushToken({ token: 'cafebabe', sandbox: true }, phone, authorized);
+  await setImmediate();
+  relay.mockClear();
+
+  takeSnapshot.mockResolvedValue({ ...snapshot(1, 100), earlyReset });
+  await refresh();
+  const calls = relay.mock.calls.map(([url, init]) => ({ url: String(url), body: JSON.parse(String(init?.body)) }));
+  const activityCall = calls.find((c) => c.url.endsWith('/v1/activity'));
+  const pushCall = calls.find((c) => c.url.endsWith('/v1/push'));
+  expect(pushCall).toBeDefined();
+  expect(activityCall).toBeDefined();
+  expect(activityCall?.body.alert).toMatchObject({ title: earlyReset.title, body: earlyReset.body, sound: false });
+});

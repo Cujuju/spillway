@@ -114,4 +114,36 @@ describe('earlyResetStore', () => {
     const reloaded = createEarlyResetStore(() => fileB);
     expect(reloaded.active(snapB, histB, Date.parse('2026-12-01T12:01:02Z'))).toEqual([]);
   });
+
+  it('excludes manual reset-credit spends and prefixes Antigravity Gemini window labels', () => {
+    const file = tempFile();
+    const spentAt = Date.parse('2026-12-28T21:20:30Z');
+    const store = createEarlyResetStore(() => file, (id, at) => id === 'claude-manual' && at === spentAt);
+
+    const claudeCred = credential({
+      id: 'claude-manual',
+      windows: [{ ...credential().windows[0]!, usedPercent: 0, resetsAt: '2027-01-02T22:43:55Z' }],
+    });
+    const agCred = credential({
+      id: 'ag-1',
+      provider: 'antigravity',
+      windows: [{ ...credential().windows[0]!, key: 'ag_summary:gemini-weekly', label: 'Weekly', usedPercent: 0, resetsAt: '2027-01-02T22:43:55Z' }],
+    });
+    const history: HistorySample[] = [
+      {
+        at: '2026-12-28T21:16:30Z',
+        used: { 'claude-manual': { seven_day: 100 }, 'ag-1': { 'ag_summary:gemini-weekly': 85.26 } },
+        resets: { 'claude-manual': { seven_day: Date.parse('2027-01-02T22:43:55Z') }, 'ag-1': { 'ag_summary:gemini-weekly': Date.parse('2027-01-02T22:43:55Z') } },
+      },
+      {
+        at: '2026-12-28T21:20:30Z',
+        used: { 'claude-manual': { seven_day: 0 }, 'ag-1': { 'ag_summary:gemini-weekly': 0 } },
+        resets: { 'claude-manual': { seven_day: Date.parse('2027-01-02T22:43:55Z') }, 'ag-1': { 'ag_summary:gemini-weekly': Date.parse('2027-01-02T22:43:55Z') } },
+      },
+    ];
+    const snap: UsageSnapshot = { fetchedAt: '2026-12-28T21:20:30Z', strategy: 'soonest-reset', credentials: [claudeCred, agCred] };
+    const active = store.active(snap, history, Date.parse('2026-12-28T21:20:30Z'));
+    expect(active).toHaveLength(1);
+    expect(active[0]).toMatchObject({ provider: 'antigravity', label: 'Gemini · Weekly', inPlace: true });
+  });
 });

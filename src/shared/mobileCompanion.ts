@@ -103,7 +103,7 @@ export interface MobileAccount {
   label: string;
   plan: string | null;
   resetCredits?: ResetCredits | null;
-  windows: Pick<LimitWindow, 'key' | 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'>[];
+  windows: (Pick<LimitWindow, 'key' | 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'> & { capped?: boolean })[];
 }
 export interface MobileActivityAccount {
   authIndex: string;
@@ -119,7 +119,7 @@ export interface MobileProviderQuota {
   provider: string;
   id?: string;
   label?: string;
-  columns: { label: string; pool: MobileQuotaPool | null }[];
+  columns: { label: string; pool: MobileQuotaPool | null; capped?: boolean }[];
 }
 
 export type MobileSeriesTuple = readonly [number, number];
@@ -197,6 +197,8 @@ export interface WatchReading {
   label: string;
   left: number | null;
   exhausted: boolean;
+  /** True when a longer exhausted window (e.g. weekly) makes this reading unusable. */
+  capped?: boolean;
   /** Hex fill, blended as desktop limit bars are. */
   color: string;
   /** Unix seconds. */

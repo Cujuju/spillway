@@ -109,7 +109,8 @@ struct PoolComplicationView: View {
                 }
                 ForEach(pool.readings.reversed(), id: \.label) { reading in
                     Text("\(reading.label) \(reading.percent)").font(.body).monospacedDigit()
-                        .foregroundStyle(reading.exhausted ? Color(hex: colors.critical) : .primary)
+                        .foregroundStyle(reading.isCapped ? .secondary : (reading.exhausted ? Color(hex: colors.critical) : .primary))
+                        .opacity(reading.isCapped ? QuotaGauge.cappedOpacity : 1)
                 }
             }.lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)

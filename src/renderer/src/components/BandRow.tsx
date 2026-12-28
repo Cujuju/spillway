@@ -5,7 +5,7 @@ import { createMemo, createSignal, Index, Match, Show, Switch, type JSX } from '
 import { accountState } from '@shared/accountState';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { Credential, LimitWindow } from '@shared/types';
-import { exhaustedBlocker, type EarlyReset } from '@shared/usageWindows';
+import { exhaustedBlocker, isIndependentScopedWindow, type EarlyReset } from '@shared/usageWindows';
 import { appLocale } from '@shared/timeFormat';
 import type { AccountForecast } from '../lib/forecast';
 import { compactDuration, dateTime, quotaPercent, timeAgo } from '../lib/format';
@@ -99,13 +99,26 @@ export function RowActions(props: { credential: Credential; selected: boolean; o
   );
 }
 
+/** True when an exhausted longer account-wide pool line makes `line` unusable. */
+function isPoolLineCapped(line: PoolLine | null, pool: readonly PoolLine[], provider: string): boolean {
+  if (!line) return false;
+  const scopedKey = line.scoped ? line.id.replace(/^scoped:/, '') : '';
+  const blockableScoped = line.scoped && !isIndependentScopedWindow(scopedKey, provider);
+  return pool.some((other) => {
+    if (other.id === line.id || other.scoped || other.lengthMs === null) return false;
+    const left = other.model.summary()?.remaining;
+    if (left === undefined || left > 0) return false;
+    return !line.scoped ? (line.lengthMs !== null && other.lengthMs > line.lengthMs) : blockableScoped;
+  });
+}
+
 /**
  * One account on its provider's band: provider and pool (first row only), account, a line per window, then status.
  * Given `pool`, adds the pool lines it lacks.
  */
 export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: PoolLine[]; chosenLine: string | null }) {
   const c = () => props.credential;
-  const reading = (w: LimitWindow): WindowReading => ({ window: w, cappedBy: exhaustedBlocker(w, c().windows), forecast: props.forecastOf(w.key) });
+  const reading = (w: LimitWindow): WindowReading => ({ window: w, cappedBy: exhaustedBlocker(w, c().windows, c().provider), forecast: props.forecastOf(w.key) });
   const lines = createMemo(() => (c().apiKey ? [] : bandSlots(c().windows, props.pool ?? [])));
   const state = () => accountState(c(), now());
   const email = () => bandEmail(c());
@@ -126,7 +139,10 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: PoolL
     >
       <div class="band-prov-cell">{props.provider}</div>
       <Show when={props.pool}>
-        <Index each={lines()}>{(slot, i) => <span class="band-pool" style={{ '--line': i + 1 }}><PoolCell line={slot().pool} /></span>}</Index>
+        <Index each={lines()}>{(slot, i) => {
+          const capped = () => isPoolLineCapped(slot().pool, props.pool!, c().provider);
+          return <span class="band-pool" classList={{ capped: capped() }} style={{ '--line': i + 1 }}><PoolCell line={slot().pool} capped={capped()} /></span>;
+        }}</Index>
       </Show>
       <HoverTip title={c().label} rows={accountRows(c(), now())} layout="contents">
         <span class="band-acct">
@@ -189,8 +205,8 @@ export function BandRow(props: RowProps & { provider?: JSX.Element; pool?: PoolL
 }
 
 /** The provider's pool left and drain rate for one window line; a dash when the pool has no reading for it. */
-function PoolCell(props: { line: PoolLine | null }) {
-  const left = () => props.line?.model.summary()?.remaining ?? null;
+function PoolCell(props: { line: PoolLine | null; capped?: boolean }) {
+  const left = () => (props.capped ? 0 : props.line?.model.summary()?.remaining ?? null);
   const rate = () => props.line?.model.rate() ?? null;
   const rateText = () => `~${rate()!.toFixed(RATE_DIGITS)}%/h`;
   const rows = () => [

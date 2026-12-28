@@ -11,8 +11,11 @@ struct WatchQuota: Codable, Equatable, Sendable {
         /// Percent left; nil when the provider hasn't reported it.
         let left: Double?
         let exhausted: Bool
+        var capped: Bool? = nil
         let color: String
         let resetsAt: Double?
+
+        var isCapped: Bool { capped == true }
     }
 
     struct Account: Codable, Equatable, Identifiable, Sendable {

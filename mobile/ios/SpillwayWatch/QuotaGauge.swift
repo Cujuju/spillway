@@ -35,6 +35,8 @@ private struct GaugeArc: Shape {
 
 /// Nested gauges, one ring per window: the longest outside, the shortest inside.
 struct QuotaGauge: View {
+    /// Dimmed opacity for a window capped by an exhausted longer window (e.g. weekly = 0%).
+    static let cappedOpacity: Double = 0.45
     /// Ring thickness and the gap between rings, as shares of the gauge's width.
     private static let ringShare: CGFloat = 0.085
     private static let gapShare: CGFloat = 0.03
@@ -49,8 +51,9 @@ struct QuotaGauge: View {
             ZStack {
                 ForEach(Array(readings.reversed().enumerated()), id: \.offset) { index, reading in
                     let inset = ring / 2 + CGFloat(index) * (ring + size * Self.gapShare)
-                    GaugeArc(fraction: 1, inset: inset).stroke(track, style: stroke)
-                    if let left = reading.left, left > 0 {
+                    GaugeArc(fraction: 1, inset: inset)
+                        .stroke(track.opacity(reading.isCapped ? Self.cappedOpacity : 1), style: stroke)
+                    if !reading.isCapped, let left = reading.left, left > 0 {
                         GaugeArc(fraction: left / 100, inset: inset).stroke(Color(hex: reading.color), style: stroke)
                     }
                 }

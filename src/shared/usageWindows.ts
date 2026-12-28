@@ -95,15 +95,33 @@ const scopePrefix = (label: string): string | null => {
 export const isWindowExhausted = (w: LimitWindow): boolean =>
   w.status === 'rejected' || (w.usedPercent !== null && w.usedPercent >= FULL_PERCENT);
 
-/** Longer exhausted window in the same scope capping `target`, or null. */
-export function exhaustedBlocker(target: LimitWindow, windows: readonly LimitWindow[]): LimitWindow | null {
+/** Providers whose scoped windows are independent model-family pools, not subsets of an account-wide weekly quota. */
+const INDEPENDENT_SCOPE_PROVIDERS: ReadonlySet<string> = new Set(['antigravity', 'antigravity-cli', 'gemini', 'gemini-cli']);
+/** Scoped windows that remain usable after subscription quota runs out (pay-as-you-go / extra spend). */
+const EXTRA_SPEND_KEYS: ReadonlySet<string> = new Set(['overage', 'spend']);
+
+/** True when a scoped window's quota is independent of account-wide limits (e.g. Antigravity/Gemini pools or overage spend). */
+export const isIndependentScopedWindow = (key: string, provider?: string): boolean =>
+  (provider !== undefined && INDEPENDENT_SCOPE_PROVIDERS.has(provider))
+  || key.startsWith('ag_')
+  || EXTRA_SPEND_KEYS.has(key);
+
+/**
+ * Exhausted window capping `target`, or null:
+ * a longer exhausted window in the same scope, or an exhausted account-wide window at least as long as a dependent scoped window.
+ */
+export function exhaustedBlocker(target: LimitWindow, windows: readonly LimitWindow[], provider?: string): LimitWindow | null {
   if (target.durationMs === null) return null;
   const targetScope = target.scoped ? scopePrefix(target.label) : null;
+  const blockableByAccountWide = target.scoped && !isIndependentScopedWindow(target.key, provider);
   for (const other of windows) {
-    if (other.key === target.key || other.scoped !== target.scoped) continue;
-    if (other.durationMs === null || other.durationMs <= target.durationMs) continue;
-    if (target.scoped && (!targetScope || scopePrefix(other.label) !== targetScope)) continue;
-    if (isWindowExhausted(other)) return other;
+    if (other.key === target.key || other.durationMs === null || !isWindowExhausted(other)) continue;
+    if (other.scoped === target.scoped) {
+      if (other.durationMs <= target.durationMs) continue;
+      if (target.scoped && (!targetScope || scopePrefix(other.label) !== targetScope)) continue;
+      return other;
+    }
+    if (blockableByAccountWide && !other.scoped && other.durationMs >= target.durationMs) return other;
   }
   return null;
 }

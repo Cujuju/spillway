@@ -9,6 +9,9 @@ struct QuotaAttributes: ActivityAttributes {
     struct Reading: Codable, Hashable {
         let label: String
         let remaining: Double?
+        var capped: Bool? = nil
+
+        var isCapped: Bool { capped == true }
     }
 
     struct Provider: Codable, Hashable {

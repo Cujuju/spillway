@@ -92,8 +92,35 @@ describe('exhaustedBlocker', () => {
     const p5 = mk('ag_summary:3p-5h', 'Claude & GPT · 5-hour', H5, 0, true);
     const pw = mk('ag_summary:3p-weekly', 'Claude & GPT · Weekly', D7, 100, true);
     const all = [g5, gw, p5, pw];
-    expect(exhaustedBlocker(p5, all)).toBe(pw);
-    expect(exhaustedBlocker(g5, all)).toBeNull();
+    expect(exhaustedBlocker(p5, all, 'antigravity')).toBe(pw);
+    expect(exhaustedBlocker(g5, all, 'antigravity')).toBeNull();
+  });
+
+  it('caps model-scoped sub-windows when an account-wide weekly window is exhausted', () => {
+    const five = mk('five_hour', '5-hour', H5, 10, false);
+    const week = mk('seven_day', 'Weekly', D7, 100, false);
+    const fable = mk('seven_day_fable', 'Weekly · Fable', D7, 22, true);
+    const overage = mk('overage', 'Overage', D7, 15, true);
+    const all = [five, week, fable, overage];
+    expect(exhaustedBlocker(fable, all, 'claude')).toBe(week);
+    expect(exhaustedBlocker(overage, all, 'claude')).toBeNull();
+  });
+
+  it('does not cap a scoped weekly window when only the 5-hour window is exhausted', () => {
+    const five = mk('five_hour', '5-hour', H5, 100, false);
+    const week = mk('seven_day', 'Weekly', D7, 40, false);
+    const fable = mk('seven_day_fable', 'Weekly · Fable', D7, 22, true);
+    expect(exhaustedBlocker(fable, [five, week, fable], 'claude')).toBeNull();
+  });
+
+  it('does not let an exhausted Antigravity or Gemini weekly cap independent scoped pools', () => {
+    const gw = mk('ag_summary:gemini-weekly', 'Weekly', D7, 100, false);
+    const pw = mk('ag_summary:3p-weekly', 'Claude & GPT · Weekly', D7, 20, true);
+    const p5 = mk('ag_summary:3p-5h', 'Claude & GPT · 5-hour', H5, 10, true);
+    expect(exhaustedBlocker(pw, [gw, pw, p5], 'antigravity')).toBeNull();
+    expect(exhaustedBlocker(p5, [gw, pw, p5], 'antigravity')).toBeNull();
+    const gemScoped = mk('gemini_pro_weekly', 'Pro · Weekly', D7, 20, true);
+    expect(exhaustedBlocker(gemScoped, [mk('weekly', 'Weekly', D7, 100, false), gemScoped], 'gemini')).toBeNull();
   });
 });
 

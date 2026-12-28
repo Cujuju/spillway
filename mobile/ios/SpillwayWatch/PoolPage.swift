@@ -39,9 +39,11 @@ struct PoolPage: View {
                         Text(outer.label).font(.system(size: size * 0.085)).foregroundStyle(Color(hex: colors.secondary))
                     }
                     ForEach(pool.readings.dropLast(), id: \.label) { reading in
+                        let valueColor = reading.isCapped ? colors.secondary : (reading.exhausted ? colors.critical : colors.text)
                         (Text(reading.label + " ").foregroundStyle(Color(hex: colors.secondary))
-                            + Text(reading.percent).bold().foregroundStyle(Color(hex: reading.exhausted ? colors.critical : colors.text)))
+                            + Text(reading.percent).bold().foregroundStyle(Color(hex: valueColor)))
                             .font(.system(size: size * 0.1, design: .rounded))
+                            .opacity(reading.isCapped ? QuotaGauge.cappedOpacity : 1)
                             .padding(.top, 2)
                     }
                 }.monospacedDigit().lineLimit(1)
@@ -63,10 +65,11 @@ private struct AccountCard: View {
     let account: WatchQuota.Account
     let colors: WatchQuota.Colors
 
-    /// The reset that matters next: a used-up window's, else the longest window's.
+    /// The reset that matters next: a used-up blocking window's, else the longest window's.
     private var reset: (label: String, at: Date)? {
         let known = account.readings.reversed().filter { $0.resetsAt != nil }
-        guard let reading = known.last(where: \.exhausted) ?? known.first, let at = reading.resetsAt else { return nil }
+        guard let reading = known.last(where: { $0.exhausted && !$0.isCapped }) ?? known.last(where: \.exhausted) ?? known.first,
+              let at = reading.resetsAt else { return nil }
         return (reading.shortLabel, Date(timeIntervalSince1970: at))
     }
 
@@ -97,8 +100,11 @@ private struct AccountCard: View {
     /// One text, so a narrow watch shrinks every reading alike instead of cutting one off.
     private var readings: Text {
         account.readings.reversed().enumerated().reduce(Text(verbatim: "")) { line, item in
-            let reading = Text(verbatim: "\(item.element.shortLabel) \(item.element.percent)")
-                .foregroundStyle(Color(hex: item.element.exhausted ? colors.critical : colors.text))
+            let element = item.element
+            let color = element.isCapped
+                ? Color(hex: colors.secondary).opacity(QuotaGauge.cappedOpacity)
+                : Color(hex: element.exhausted ? colors.critical : colors.text)
+            let reading = Text(verbatim: "\(element.shortLabel) \(element.percent)").foregroundStyle(color)
             return item.offset == 0 ? reading : Text("\(line)  \(reading)")
         }
     }

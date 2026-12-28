@@ -1,6 +1,11 @@
 import { createSignal } from 'solid-js';
 import { maskEmails } from '@shared/privacy';
-import type { ContextSelection, ContextStart, TestPlan } from '@shared/thinkingTest';
+import type { ContextMessage, ContextSelection, ContextStart, TestPlan } from '@shared/thinkingTest';
+
+/** Cut points that leave either no prior messages or a conversation starting with a user message. */
+export function validOmitStarts(messages: ContextMessage[]) {
+  return [...messages.flatMap((m, i) => m.role === 'user' ? [i] : []), messages.length];
+}
 
 export function validatePreview(plan: TestPlan, prepared: boolean) {
   const count = plan.prompts?.length;
@@ -31,7 +36,7 @@ export function createContextReview(plan: TestPlan, restored = false) {
     windows, selections, criteria, ready, confirmed, setConfirmed, save, setSave, valid, options, canSave,
     omit(index: number, start: number) {
       const messages = plan.contexts?.[index]?.messages;
-      if (!messages || !Number.isInteger(start) || start < 0 || start > messages.length) return;
+      if (!messages || !validOmitStarts(messages).includes(start)) return;
       setWindows(rows => rows.with(index, { start, accepted: false }));
     },
     accept(index: number, accepted: boolean) {

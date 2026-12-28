@@ -199,6 +199,11 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
     if (req.method === 'POST' && ['/v1/messages', '/v1/chat/completions'].includes(req.url ?? '')) {
       const body = await readBody(req), messages = body.messages as { role: string; content: string }[];
       if (req.headers['x-cpa-purpose'] === 'thinking-test') {
+        if (req.url === '/v1/messages' && messages[0]?.role !== 'user') {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'messages: first message must use the "user" role' } }));
+          return;
+        }
         const prompt = JSON.stringify(messages), instructions = body.system ?? messages.find((m) => m.role === 'system')?.content;
         const screen = typeof instructions === 'string' && instructions.startsWith('Assess one historical task');
         const judge = typeof instructions === 'string' && (instructions.startsWith('Grade one standalone reply') || instructions.startsWith('Grade one reply using'));

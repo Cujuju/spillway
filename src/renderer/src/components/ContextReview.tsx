@@ -1,7 +1,7 @@
 import { createResource, createSignal, For, Show, untrack } from 'solid-js';
 import { maskEmails } from '@shared/privacy';
 import { MAX_CRITERIA_CHARS, type ContextCaseSummary, type ContextMessage, type ContextSelection, type ContextStart, type TestPlan } from '@shared/thinkingTest';
-import { createContextReview } from '../lib/contextReview';
+import { createContextReview, validOmitStarts } from '../lib/contextReview';
 import { dateTime, usd } from '../lib/format';
 import { Dialog } from './ui';
 
@@ -81,7 +81,7 @@ export function ContextReview(props: {
     <p class="think-dialog-lede">Start sends the displayed messages and prompt for each ready task to every setting through your accounts. Only the judge sees the criteria and grades the replies. Emails stay masked. No tools run.</p>
     <div class="think-dialog-group">
       <button class="btn" disabled={!index()} onClick={() => setIndex(i => i - 1)}>Previous</button>
-      <select class="input" aria-label="Review prompt" onChange={e => setIndex(Number(e.currentTarget.value))}>
+      <select class="input" aria-label="Review prompt" value={index()} onChange={e => setIndex(Number(e.currentTarget.value))}>
         <For each={props.plan.prompts}>{(_, i) =>
           <option value={i()} selected={i() === index()}>Prompt {i() + 1} of {count()}{props.plan.checks ? ` · ${statuses[props.plan.checks[i()]!.status]}` : review.windows()[i()]?.accepted ? ' · Verified' : ''}</option>
         }</For>
@@ -89,8 +89,8 @@ export function ContextReview(props: {
       <button class="btn" disabled={index() + 1 >= count()} onClick={() => setIndex(i => i + 1)}>Next</button>
       <Show when={!check()}>
         <label class="think-check">Earlier messages to omit
-          <select class="input" onChange={e => review.omit(index(), Number(e.currentTarget.value))}>
-            <For each={Array.from({ length: sample().messages.length + 1 }, (_, i) => i)}>{i => <option value={i} selected={i === row().start}>{i}</option>}</For>
+          <select class="input" value={row().start} onChange={e => review.omit(index(), Number(e.currentTarget.value))}>
+            <For each={validOmitStarts(sample().messages)}>{i => <option value={i} selected={i === row().start}>{i}</option>}</For>
           </select>
         </label>
       </Show>

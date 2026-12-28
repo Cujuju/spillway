@@ -82,7 +82,8 @@ async function contextSession(file: string, session: string, turns: ActivityEven
   const input = transcript(file);
   let previous: ContextMessage[] = [];
   let active: Exchange | undefined;
-  let parent: string | undefined;
+  // Track linear tip UUIDs across benign turn-end/progress metadata without bridging compactions or branches.
+  let chain = new Set<string>();
   function finish() {
     const current = active;
     active = undefined;
@@ -110,12 +111,23 @@ async function contextSession(file: string, session: string, turns: ActivityEven
       if (!row) {
         if (active) active.problem = AMBIGUOUS;
         previous = [];
+        chain.clear();
+        continue;
+      }
+      if (row.sessionId !== session || row.isSidechain || row.agentId) continue;
+      if (row.type === 'progress' || (row.type === 'system' && (row.subtype === 'turn_duration' || row.subtype === 'stop_hook_summary'))) {
+        if (typeof row.uuid === 'string' && typeof row.parentUuid === 'string' && chain.has(row.parentUuid)) chain.add(row.uuid);
+        continue;
+      }
+      if (row.type === 'system') {
+        if (active) active.problem = AMBIGUOUS;
+        previous = [];
+        chain.clear();
         continue;
       }
       if (row.type !== 'user' && row.type !== 'assistant') continue;
-      if (row.sessionId !== session || row.isSidechain || row.agentId) continue;
-      const linked = !('parentUuid' in row) || row.parentUuid === parent;
-      parent = row.uuid;
+      const linked = !('parentUuid' in row) || (typeof row.parentUuid === 'string' && chain.has(row.parentUuid));
+      chain = new Set(typeof row.uuid === 'string' ? [row.uuid] : []);
       const message = row.message;
       if (row.type === 'user') {
         const blocks = message?.content;

@@ -12,7 +12,8 @@ import { ThinkingTestRunner } from './thinkingTestRunner';
 const setting = { provider: 'claude', model: 'claude-sonnet-4-6', effort: 'high' };
 const target = { endpoint: 'http://localhost:1234', clientApiKey: 'synthetic' };
 const options = { criteria: ['Require two sentences.'], save: false };
-const selections = [{ index: 0, start: 1 }];
+const selections = [{ index: 0, start: 0 }];
+const omitAll = [{ index: 0, start: 2 }];
 function prepared(count = 1): PreparedTest {
   return {
     plan: { assessment: 'contextual', source: 'captures', mode: 'prompt', setting, alternatives: [{ ...setting, effort: 'low' }],
@@ -53,7 +54,7 @@ it('derives only selected tasks, isolates frozen checks from candidates, and acc
   expect(preview.id).not.toBe(first.id);
   expect(preview.estimatedCostUsd).toBeGreaterThan(0);
   expect(requests).toHaveLength(1);
-  const messages = [{ role: 'assistant', text: 'Draft for •••@example.org' }];
+  const messages = [{ role: 'user', text: 'Omit me' }, { role: 'assistant', text: 'Draft for •••@example.org' }];
   const prompt = 'Rewrite 0 for •••@example.org';
   expect(JSON.parse(requests[0]!.messages[0]!.content)).toEqual({ messages, prompt, outcome: 'Accepted secret prose' });
   expect(preview.contexts).toEqual([{ messages, outcome: '' }]);
@@ -75,7 +76,11 @@ it('derives only selected tasks, isolates frozen checks from candidates, and acc
   expect(candidates).toHaveLength(2);
   for (const body of candidates) {
     expect(body).not.toHaveProperty('tools');
-    expect(body.messages).toEqual([{ role: 'assistant', content: messages[0]!.text }, { role: 'user', content: prompt }]);
+    expect(body.messages).toEqual([
+      { role: 'user', content: messages[0]!.text },
+      { role: 'assistant', content: messages[1]!.text },
+      { role: 'user', content: prompt },
+    ]);
   }
   const grades = requests.filter(r => r.system === GRADE_CONTEXT);
   expect(grades).toHaveLength(2);
@@ -96,7 +101,7 @@ it('keeps exclusions out of both answer lanes, including malformed checks', asyn
 it('rejects bypass, stale authorization, malformed selections and edits before dispatch', async () => {
   const { runner, requests } = harness();
   expect(() => runner.start(runner.prepare(prepared()).id, options)).toThrow(/Review/);
-  for (const rows of [[], [...selections, ...selections], [{ index: -1, start: 0 }], [{ index: 0, start: 3 }]]) {
+  for (const rows of [[], [...selections, ...selections], [{ index: -1, start: 0 }], [{ index: 0, start: 1 }], [{ index: 0, start: 3 }]]) {
     await expect(runner.prepareContext(runner.prepare(prepared(2)).id, rows)).rejects.toThrow();
   }
   const stale = prepared();
@@ -116,10 +121,19 @@ it('rejects bypass, stale authorization, malformed selections and edits before d
   expect(requests.every(r => r.system === DERIVE_CONTEXT)).toBe(true);
 });
 
-it.each(['cancel', 'clear'])('aborts pending derivation on %s', async action => {
-  const fetcher = vi.fn<typeof fetch>(async (_, init) => new Promise<Response>((_, reject) => {
-    init!.signal!.addEventListener('abort', () => reject(new Error('aborted')));
-  }));
+it.each(['cancel', 'clear'])('aborts pending derivation on %s and releases the active lock before resolving', async action => {
+  let finishAbort!: () => void;
+  const fetcher = vi.fn<typeof fetch>(async (_, init) => {
+    if (fetcher.mock.calls.length === 1) {
+      return new Promise<Response>((_, reject) => {
+        init!.signal!.addEventListener('abort', () => {
+          finishAbort = () => reject(new Error('aborted'));
+          setTimeout(finishAbort, 10);
+        });
+      });
+    }
+    return reply(JSON.stringify(check));
+  });
   const runner = new ThinkingTestRunner(() => target, async () => undefined, fetcher);
   const { id } = runner.prepare(prepared(2));
   const pending = runner.prepareContext(id, [{ index: 0, start: 0 }, { index: 1, start: 0 }]);
@@ -128,15 +142,17 @@ it.each(['cancel', 'clear'])('aborts pending derivation on %s', async action => 
   await expect(pending).rejects.toThrow();
   expect(fetcher).toHaveBeenCalledOnce();
   await expect(runner.prepareContext(id, selections)).rejects.toThrow(/used/);
+  const next = await runner.prepareContext(runner.prepare(prepared()).id, omitAll);
+  expect(next.contexts).toEqual([{ messages: [], outcome: '' }]);
 });
 
 it('pins only approved inputs, retries idempotently, and reruns immutable local revisions after restart', async () => {
   const { runner, pin, saved, requests } = harness();
-  const preview = await runner.prepareContext(runner.prepare(prepared()).id, selections);
+  const preview = await runner.prepareContext(runner.prepare(prepared()).id, omitAll);
   runner.start(preview.id, { ...options, save: true });
   await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
   const [id, operation, snapshot] = pin.mock.calls[0]!;
-  expect(JSON.stringify(snapshot)).not.toMatch(/Omit me|Accepted secret|Fresh private|Private judgment/);
+  expect(JSON.stringify(snapshot)).not.toMatch(/Omit me|Draft for|Accepted secret|Fresh private|Private judgment/);
   const dir = mkdtempSync(path.join(tmpdir(), 'context-test-'));
   const config = { activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 };
   let log = new ActivityLog(config);

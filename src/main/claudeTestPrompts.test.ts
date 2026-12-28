@@ -120,3 +120,33 @@ it('requires matching Claude tool continuations and the retained terminal respon
   transcript([...exchange('b', 'Prior', 'Answer'), task, step, final]);
   expect((await contextual(events)).samples).toEqual([]);
 });
+
+it('bridges benign turn metadata and progress records in parentUuid chains while breaking on compaction', async () => {
+  const [priorU, priorA] = exchange('b', 'Prior', 'Answer');
+  const [taskU, taskA] = exchange('c', 'Follow up', 'Done');
+  transcript([
+    { ...priorU, uuid: 'u1', parentUuid: null },
+    { ...priorA, uuid: 'a1', parentUuid: 'u1' },
+    { type: 'system', subtype: 'turn_duration', sessionId: session, uuid: 's1', parentUuid: 'a1' },
+    { type: 'system', subtype: 'stop_hook_summary', sessionId: session, uuid: 's2', parentUuid: 's1' },
+    { ...taskU, uuid: 'u2', parentUuid: 's2' },
+    { type: 'assistant', sessionId: session, uuid: 'a2', parentUuid: 'u2', message: { role: 'assistant', id: 'c', stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'tool', input: 'private' }] } },
+    { type: 'progress', sessionId: session, uuid: 'p1', parentUuid: 'a2' },
+    { ...pair('unused', [{ type: 'tool_result', tool_use_id: 'tool', content: 'ok' }])[0], uuid: 'u3', parentUuid: 'p1' },
+    { ...taskA, uuid: 'a3', parentUuid: 'u3', message: { ...taskA!.message, id: 'final' } },
+  ]);
+  const events = [event('c'), { ...event('final'), turnKey: 'claude:c' }];
+  expect((await contextual(events)).samples[0]?.context).toEqual({
+    messages: [{ role: 'user', text: 'Prior' }, { role: 'assistant', text: 'Answer' }],
+    outcome: 'Done',
+  });
+  transcript([
+    { ...priorU, uuid: 'u1', parentUuid: null },
+    { ...priorA, uuid: 'a1', parentUuid: 'u1' },
+    { type: 'system', subtype: 'compact_boundary', sessionId: session, uuid: 'cb1', parentUuid: 'a1' },
+    { ...taskU, uuid: 'u2', parentUuid: 'cb1' },
+    { ...taskA, uuid: 'a2', parentUuid: 'u2' },
+  ]);
+  expect((await contextual([event('c')])).samples).toEqual([]);
+});

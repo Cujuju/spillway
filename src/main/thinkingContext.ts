@@ -31,6 +31,9 @@ export function maskedSample(sample: TestSample): TestSample {
   return { ...sample, prompt: maskEmails(sample.prompt), context: { messages, outcome: maskEmails(sample.context.outcome) } };
 }
 
+const validCut = (messages: { role: 'user' | 'assistant' }[], start: number) =>
+  Number.isInteger(start) && start >= 0 && start <= messages.length && (start === messages.length || messages[start]!.role === 'user');
+
 export function selectContext({ samples, plan }: PreparedTest, selections: ContextSelection[]) {
   if (plan.assessment !== 'contextual' || plan.checks || !Array.isArray(selections) || !selections.length ||
       selections.length > samples.length || selections.length > Math.max(...TEST_TURN_CHOICES) || plan.alternatives.length > MAX_ALTERNATIVES) {
@@ -39,8 +42,9 @@ export function selectContext({ samples, plan }: PreparedTest, selections: Conte
   const seen = new Set<number>();
   return selections.map(({ index, start }) => {
     const sample = samples[index];
-    if (!Number.isInteger(index) || seen.has(index) || !sample?.context || !Number.isInteger(start) ||
-        start < 0 || start > sample.context.messages.length) throw new Error('Invalid context selection');
+    if (!Number.isInteger(index) || seen.has(index) || !sample?.context || !validCut(sample.context.messages, start)) {
+      throw new Error('Invalid context selection');
+    }
     seen.add(index);
     const messages = sample.context.messages.slice(start);
     const content = JSON.stringify({ messages, prompt: sample.prompt, outcome: sample.context.outcome });
@@ -80,6 +84,7 @@ export function approveCriteria(prepared: PreparedTest, options?: ContextStart) 
 }
 
 export function reviewedPlan({ plan, samples, checks }: ContextSnapshot): PreparedTest {
+  if (samples.some(s => s.messages.length && s.messages[0]!.role !== 'user')) throw new Error('Invalid context message');
   const judge = judgeSetting(plan.setting);
   const estimatedCostUsd = samples.reduce((sum, { prompt, messages, outputTokens }, index) => {
     if (checks[index]?.status !== 'ready') return sum;

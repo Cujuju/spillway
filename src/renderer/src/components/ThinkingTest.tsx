@@ -65,7 +65,7 @@ export function TestDialog(props: { s: SettingReport; query: ThinkingQuery; onSt
       const row = revision();
       if (row) void window.api.thinkingContextLoad(row.id, row.revision).then(p => {
         if (id === request) setPlan(validatePreview(p, true));
-      }).catch(() => { if (id === request) setError('Could not load this version. Return to saved cases and try again.'); });
+      }).catch((err: unknown) => { if (id === request) setError(err instanceof Error ? err.message : 'Could not load this version. Return to saved cases and try again.'); });
       return;
     }
     if (!chosen().length) return;

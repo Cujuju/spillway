@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TestPlan } from '@shared/thinkingTest';
-import { createContextReview, validatePreview } from './contextReview';
+import { createContextReview, validatePreview, validOmitStarts } from './contextReview';
 
 const plan: TestPlan = {
   id: 'test', assessment: 'contextual', mode: 'prompt', prompts: ['first', 'second'],
@@ -28,16 +28,19 @@ describe('contextual review', () => {
     expect(() => validatePreview({ ...prepared, checks: [] }, true)).toThrow();
   });
 
-  it('sends only approved indexes and resets approval on window or plan changes', () => {
+  it('sends only approved indexes, allows only user-start cut points, and resets approval on window or plan changes', () => {
+    expect(validOmitStarts(plan.contexts![0]!.messages)).toEqual([0, 2]);
     const review = createContextReview(plan);
     expect(review.selections()).toEqual([]);
     review.accept(1, true);
     review.accept(0, true);
     review.omit(0, 1);
+    expect(review.selections()).toEqual([{ index: 0, start: 0 }, { index: 1, start: 0 }]);
+    review.omit(0, 2);
     expect(review.selections()).toEqual([{ index: 1, start: 0 }]);
     review.accept(0, true);
     review.accept(1, false);
-    expect(review.selections()).toEqual([{ index: 0, start: 1 }]);
+    expect(review.selections()).toEqual([{ index: 0, start: 2 }]);
     expect(createContextReview(plan).selections()).toEqual([]);
     expect(review.options()).toBeUndefined();
   });

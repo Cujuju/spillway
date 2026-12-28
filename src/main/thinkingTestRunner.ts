@@ -46,7 +46,7 @@ export function testResults(test: ThinkingTest, prepared: PreparedTest): Alterna
 type Charges = Pick<ThinkingTest, 'costUsd' | 'gradingCostUsd' | 'tasks'>;
 type Approval = { prepared: PreparedTest; targetHash: string; charges: Charges; caseId?: string };
 export class ThinkingTestRunner {
-  private deriving?: { id: string; controller: AbortController };
+  private deriving?: { id: string; controller: AbortController; settled: Promise<void> };
   private plans = new Map<string, Approval>();
   private jobs = new Map<string, { test: ThinkingTest; caseId?: string; prompts: PromptReplies[]; controller: AbortController; settled: Promise<void> }>();
   constructor(private target: () => ReplayTarget, private persist: (test: ThinkingTest) => Promise<unknown>, private fetcher: typeof fetch = fetch,
@@ -71,7 +71,9 @@ export class ThinkingTestRunner {
     const { plan, target } = this.consume(id);
     const selected = selectContext(plan.prepared, selections);
     const controller = new AbortController();
-    this.deriving = { id, controller };
+    let done!: () => void;
+    const settled = new Promise<void>(resolve => { done = resolve; });
+    this.deriving = { id, controller, settled };
     try {
       const checks: ContextCriteria[] = [];
       for (const { content } of selected) {
@@ -91,7 +93,7 @@ export class ThinkingTestRunner {
       const reviewed = reviewedPlan(snapshot);
       reviewed.plan.preparationCostUsd = plan.charges.gradingCostUsd;
       return this.bind(reviewed, undefined, plan.charges);
-    } finally { this.deriving = undefined; }
+    } finally { this.deriving = undefined; done(); }
   }
   private verifyTarget(plan: Approval) {
     const target = this.target();
@@ -144,11 +146,21 @@ export class ThinkingTestRunner {
   }
   async cancel(id: string): Promise<void> {
     this.plans.delete(id);
-    if (this.deriving?.id === id) this.deriving.controller.abort();
+    if (this.deriving?.id === id) {
+      const { controller, settled } = this.deriving;
+      controller.abort();
+      await settled;
+    }
     const job = this.jobs.get(id); if (!job || job.test.state !== 'running') return;
     job.test.state = 'canceled'; job.controller.abort(); await job.settled;
   }
-  async clear(): Promise<void> { this.plans.clear(); this.deriving?.controller.abort(); await Promise.all([...this.jobs.keys()].map((id) => this.cancel(id))); this.jobs.clear(); }
+  async clear(): Promise<void> {
+    this.plans.clear();
+    const deriving = this.deriving;
+    if (deriving) { deriving.controller.abort(); await deriving.settled; }
+    await Promise.all([...this.jobs.keys()].map((id) => this.cancel(id)));
+    this.jobs.clear();
+  }
   private async call(content: string, setting: ThinkingSetting, target: ReplayTarget, signal: AbortSignal, test: Charges, purpose: TurnGrade | string, history?: ContextMessage[]) {
     const grade = typeof purpose === 'string' ? undefined : purpose;
     const { route, body } = request(setting, content, typeof purpose === 'string' ? purpose : undefined, history);

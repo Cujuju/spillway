@@ -8,7 +8,7 @@ import { RESET_GLYPH } from '@shared/resetTime';
 import type { AppSettings } from '@shared/settings';
 import type { Credential } from '@shared/types';
 import { providerLabel } from '@shared/trayValues';
-import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
+import { earlyResetFor, isExtraSpendWindow, type EarlyReset } from '@shared/usageWindows';
 import { AccountPanel } from '../components/AccountPanel';
 import { refreshFailureNotice } from '../components/BandRow';
 import { HoverTip } from '../components/ChartTip';
@@ -24,7 +24,7 @@ import { isString, isStringOrNull, persistedSignal } from '../lib/persisted';
 import { dashboardProviders, durationChoices, lengthLineId } from '../lib/poolWindows';
 import { ALL_PROVIDERS as ALL } from '../lib/providerBands';
 import { providerVar } from '../lib/providers';
-import { dismissEarlyResets, earlyResetDismissals, history, now, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
+import { detectedEarlyResets, dismissEarlyResets, earlyResetDismissals, history, now, proxyStatus, setPage, settings, shownText, snapshot, updateSettings } from '../store';
 import { PageHeader } from '../components/PageHeader';
 import { DashboardProxyNotice } from '../components/DashboardProxyNotice';
 
@@ -72,14 +72,38 @@ export function Dashboard() {
     return multi() ? ALL : (providers()[0]?.id ?? null);
   };
   const earlyResetMap = createMemo(() => {
-    const h = history();
-    const at = now();
-    const map = new Map<string, { credential: Credential; label: string; early: EarlyReset }>();
+    const map = new Map<string, { credential: Credential; accountLabel?: string; label: string; early: EarlyReset }>();
     const s = snapshot();
     if (!s) return map;
+    const byId = new Map(creds().map((c) => [c.id, c]));
+    const detected = detectedEarlyResets();
+    if (detected !== null) {
+      for (const r of detected) {
+        const credential = byId.get(r.credentialId);
+        if (!credential) continue;
+        map.set(`${r.credentialId}\0${r.windowKey}`, {
+          credential,
+          ...(r.accountLabel ? { accountLabel: r.accountLabel } : {}),
+          label: r.label,
+          early: {
+            detectedAt: r.detectedAt,
+            previousResetAt: r.previousResetAt,
+            newResetAt: r.newResetAt,
+            aheadByMs: r.aheadByMs,
+            ...(r.previousUsedPercent !== undefined ? { previousUsedPercent: r.previousUsedPercent } : {}),
+            ...(r.newUsedPercent !== undefined ? { newUsedPercent: r.newUsedPercent } : {}),
+            ...(r.inPlace ? { inPlace: true } : {}),
+          },
+        });
+      }
+      return map;
+    }
+    const h = history();
+    const at = now();
     const readAt = Date.parse(s.fetchedAt);
     for (const c of creds()) {
       for (const w of c.windows) {
+        if (isExtraSpendWindow(w.key)) continue;
         const er = earlyResetFor(h, c.id, w.key, w.resetsAt, readAt, at, w.usedPercent);
         if (er) map.set(`${c.id}\0${w.key}`, { credential: c, label: earlyResetWindowLabel(c.provider, w.key, w.label), early: er });
       }
@@ -97,6 +121,8 @@ export function Dashboard() {
         key: k.split('\0')[1]!,
         provider: v.credential.provider,
         aheadByMs: v.early.aheadByMs,
+        previousUsedPercent: v.early.previousUsedPercent,
+        newUsedPercent: v.early.newUsedPercent,
         ...v,
       }))
       .filter((item) => !legacyDismissed.has(item.id) && !isEarlyResetDismissed(synced, {
@@ -335,7 +361,7 @@ export function Dashboard() {
           }
         >
           {(c) => (
-            <Show when={c().apiKey} fallback={<AccountPanel credential={c()} onClose={() => setChosenAccount(null)} />}>
+            <Show when={c().apiKey} fallback={<AccountPanel credential={c()} earlyResetOf={earlyResetOf} onClose={() => setChosenAccount(null)} />}>
               <KeyConsumptionPanel credential={c()} onClose={canShowPool() ? () => setChosenAccount(null) : undefined} />
             </Show>
           )}

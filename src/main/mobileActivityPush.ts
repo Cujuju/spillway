@@ -1,4 +1,4 @@
-import { sameEarlyReset, type EarlyResetAlert, type EarlyResetKey } from '@shared/earlyResets';
+import { earlyResetCollapseId, MAX_DISMISSED_EARLY_RESETS, sameEarlyReset, type EarlyResetAlert, type EarlyResetKey } from '@shared/earlyResets';
 import type { MobilePushTokenRequest } from '@shared/mobileCompanion';
 import { ACTIVITY_ORIGIN, DEFAULT_ACTIVITY_RELAY_URL, MAX_PROVIDER_ORDER, normalizeActivityRelayUrl, quotaActivityContent, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 import { earlyResets } from './earlyResetStore';
@@ -68,20 +68,34 @@ export function mobileActivityPush() {
   const activities = new Map<string, Entry>();
   const candidates = new Map<string, Entry>();
   const pushTokens = new Map<string, StoredMobilePushToken>();
-  /** Per-phone early-reset items already delivered via standard APNs push, to avoid repeat notifications on each poll. */
+  /** Per-phone early-reset items already delivered via standard APNs push, persisted to avoid repeat buzzes across restarts. */
   const notifiedPushItems = new Map<string, EarlyResetKey[]>();
+  /** Per-phone early-reset items already alerted via Live Activity, persisted so restarts/8h rotations update silently. */
+  const notifiedActivityItems = new Map<string, EarlyResetKey[]>();
   const minSendAtByToken = new Map<string, number>();
   const shutdown = new AbortController();
   let pending = Promise.resolve();
   let wakeTimer: NodeJS.Timeout | undefined;
   const phoneKey = (phoneId: string | null) => phoneId ?? '__legacy__';
 
+  function mergeNotified(existing: readonly EarlyResetKey[] | undefined, incoming: readonly EarlyResetKey[]): EarlyResetKey[] {
+    const out = [...(existing ?? [])];
+    for (const item of incoming) {
+      if (!out.some((old) => sameEarlyReset(old, item))) out.push(item);
+    }
+    return out.slice(-MAX_DISMISSED_EARLY_RESETS);
+  }
+
   // Survives restarts and updates: pushes resume on the next usage snapshot without the phone registering again.
   const stored = getSecrets().mobileActivities ?? [];
-  for (const { id, token, hidden, providerOrder, style, sandbox, startToken, origin, phoneId, expires, restart } of stored) {
+  for (const { id, token, hidden, providerOrder, style, sandbox, startToken, origin, phoneId, expires, restart, notifiedEarlyResets } of stored) {
     if (!paired(phoneId) || (expires <= Date.now() && !startToken)) {
       logLiveActivity('removed', id, paired(phoneId) ? 'expired' : 'unpaired');
       continue;
+    }
+    if (notifiedEarlyResets?.length) {
+      const pKey = phoneKey(phoneId);
+      notifiedActivityItems.set(pKey, mergeNotified(notifiedActivityItems.get(pKey), notifiedEarlyResets));
     }
     activities.set(id, { registration: { id, token, hidden, providerOrder, style, sandbox, startToken, origin }, phoneId, isAuthorized: () => paired(phoneId), controller: new AbortController(), expires, restart });
     logLiveActivity('restored', id);
@@ -89,17 +103,25 @@ export function mobileActivityPush() {
   const storedPushTokens = getSecrets().mobilePushTokens ?? [];
   for (const entry of storedPushTokens) {
     if (!paired(entry.phoneId)) continue;
-    pushTokens.set(phoneKey(entry.phoneId), entry);
+    const pKey = phoneKey(entry.phoneId);
+    pushTokens.set(pKey, entry);
+    if (entry.notified?.length) notifiedPushItems.set(pKey, entry.notified.slice(-MAX_DISMISSED_EARLY_RESETS));
   }
 
   function persistPushTokens() {
-    setMobilePushTokens([...pushTokens.values()]).catch((error: unknown) => console.error('[live-activity] could not save push tokens:', error));
+    const saved = [...pushTokens.entries()].map(([key, entry]) => {
+      const notified = notifiedPushItems.get(key);
+      return { phoneId: entry.phoneId, token: entry.token, sandbox: entry.sandbox, ...(notified?.length ? { notified } : {}) };
+    });
+    setMobilePushTokens(saved).catch((error: unknown) => console.error('[live-activity] could not save push tokens:', error));
   }
   if (pushTokens.size < storedPushTokens.length) persistPushTokens();
 
   function persist() {
-    const saved = [...activities.values()].map(({ registration: { id, token, hidden, providerOrder, style, sandbox, startToken, origin }, phoneId, expires, restart }) =>
-      ({ id, token, hidden, ...(providerOrder?.length ? { providerOrder } : {}), ...(style === 'bands' ? { style } : {}), sandbox: sandbox === true, startToken, origin, phoneId, expires, restart }));
+    const saved = [...activities.values()].map(({ registration: { id, token, hidden, providerOrder, style, sandbox, startToken, origin }, phoneId, expires, restart }) => {
+      const notified = notifiedActivityItems.get(phoneKey(phoneId));
+      return { id, token, hidden, ...(providerOrder?.length ? { providerOrder } : {}), ...(style === 'bands' ? { style } : {}), sandbox: sandbox === true, startToken, origin, phoneId, expires, restart, ...(notified?.length ? { notifiedEarlyResets: notified } : {}) };
+    });
     setMobileActivities(saved).catch((error: unknown) => console.error('[live-activity] could not save registrations:', error));
     scheduleWake();
   }
@@ -156,7 +178,9 @@ export function mobileActivityPush() {
       checkAuthorization(entry);
       signal?.throwIfAborted();
     }
-    const alert = hasNewEarlyReset(last?.earlyResetKeys, content.earlyReset) && content.earlyReset
+    const pKey = phoneKey(entry.phoneId);
+    const seenActivity = notifiedActivityItems.get(pKey) ?? last?.earlyResetKeys;
+    const alert = hasNewEarlyReset(seenActivity, content.earlyReset) && content.earlyReset
       ? { title: content.earlyReset.title, body: content.earlyReset.body, ...(pushDelivered ? { sound: false } : {}) }
       : undefined;
     const endpoint = resolveRelayEndpoint();
@@ -174,6 +198,10 @@ export function mobileActivityPush() {
     if (!response.ok) throw new Error('Live Activity delivery failed.');
     if (minSendAtByToken.get(token) === minSendAt) minSendAtByToken.delete(token);
     entry.last = { bars, earlyResetKeys: content.earlyReset?.items ?? [], quotaTime: content.quotaTime, sentAt: Date.now() };
+    if (alert && content.earlyReset?.items.length) {
+      notifiedActivityItems.set(pKey, mergeNotified(notifiedActivityItems.get(pKey), content.earlyReset.items));
+      if (activities.get(id) === entry) persist();
+    }
     return content;
   }
 
@@ -203,7 +231,7 @@ export function mobileActivityPush() {
             title: alert.title,
             body: alert.body,
             category: 'EARLY_RESET',
-            collapseId: `early-reset-${Math.floor(alert.detectedAt)}`,
+            collapseId: earlyResetCollapseId(alert),
             data: { earlyResets: alert.items },
           }),
         });
@@ -213,7 +241,8 @@ export function mobileActivityPush() {
           notifiedPushItems.delete(key);
           persistPushTokens();
         } else if (response.ok) {
-          notifiedPushItems.set(key, [...seen, ...alert.items].slice(-50));
+          notifiedPushItems.set(key, mergeNotified(seen, alert.items));
+          persistPushTokens();
           delivered.add(key);
         }
       } catch (error) {
@@ -341,6 +370,7 @@ export function mobileActivityPush() {
 
   usage.on('snapshot', refresh);
   const offEarlyResets = earlyResets.onChange(() => refresh());
+  const offEarlyResetRecords = earlyResets.onRecordsChange(() => refresh());
   // Timers pause while the computer sleeps; re-arm from the wall clock.
   const offResume = hostRuntime().onResume(() => scheduleWake());
   return {
@@ -453,11 +483,12 @@ export function mobileActivityPush() {
         }
       }
       const key = phoneKey(phoneId);
+      notifiedActivityItems.delete(key);
       if (pushTokens.delete(key)) {
         notifiedPushItems.delete(key);
         persistPushTokens();
       }
     },
-    close() { usage.off('snapshot', refresh); offEarlyResets(); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); pushTokens.clear(); notifiedPushItems.clear(); minSendAtByToken.clear(); },
+    close() { usage.off('snapshot', refresh); offEarlyResets(); offEarlyResetRecords(); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); pushTokens.clear(); notifiedPushItems.clear(); notifiedActivityItems.clear(); minSendAtByToken.clear(); },
   };
 }

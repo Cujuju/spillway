@@ -16,7 +16,7 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...fs, writeSync: vi.fn(fs.writeSync) };
 });
 const actualFs = await vi.importActual<typeof import('node:fs')>('node:fs');
-const { balanceChanges, mergeResetCreditLogs, resetCreditLog } = await import('./resetCreditLog');
+const { balanceChanges, mergeResetCreditLogs, resetCreditLog, wasResetCreditSpend } = await import('./resetCreditLog');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const credits = (available: number, applicable = 0, grants?: ResetCredits['grants']): ResetCredits =>
@@ -77,4 +77,35 @@ it('keeps entries through failed and short writes without repeating or splitting
   reloaded.observe(snap('2026-12-01T10:20:00Z', { ...codex, resetCredits: credits(1) }));
   const lines = readFileSync(file, 'utf8').split('\n');
   expect(lines.filter((l) => l.endsWith('}')).map((l) => JSON.parse(l).balance?.available ?? JSON.parse(l).outcome)).toEqual([3, 'reset', 2, 1]);
+});
+
+it('ignores expired credits, scopes spends to grant.clears, and covers external spend balance-check intervals', () => {
+  const t = (iso: string) => Date.parse(iso);
+  // Credit expired between 10:00 and 10:10 -> NOT a manual spend.
+  const expiredEntries = [
+    { at: '2026-12-28T10:00:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:00:00Z',
+      balance: { available: 1, applicable: 0, expiries: ['2026-12-28T10:05:00Z'] } },
+    { at: '2026-12-28T10:10:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:10:00Z',
+      balance: { available: 0, applicable: 0, expiries: [] } },
+  ];
+  expect(wasResetCreditSpend(expiredEntries, 'c', t('2026-12-28T10:06:00Z'), 'seven_day')).toBe(false);
+
+  // External 5-hour credit spend observed 45 minutes later: suppresses five_hour inside [10:00, 10:45], not seven_day.
+  const scopedEntries = [
+    { at: '2026-12-28T10:00:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:00:00Z',
+      balance: { available: 1, applicable: 1, expiries: [], grants: [{ id: 'g5h', label: '5h', available: 1, applicable: 1, expiresAt: null, clears: ['five_hour'] }] } },
+    { at: '2026-12-28T10:45:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:45:00Z',
+      balance: { available: 0, applicable: 0, expiries: [], grants: [{ id: 'g5h', label: '5h', available: 0, applicable: 0, expiresAt: null, clears: ['five_hour'] }] } },
+  ];
+  expect(wasResetCreditSpend(scopedEntries, 'c', t('2026-12-28T10:15:00Z'), 'five_hour')).toBe(true);
+  expect(wasResetCreditSpend(scopedEntries, 'c', t('2026-12-28T10:15:00Z'), 'seven_day')).toBe(false);
+
+  // S8: grant-only expiry (empty aggregate `expiries`, including when next balance omits `grants`) must not be mistaken for a manual spend.
+  const grantOnlyExpiry = [
+    { at: '2026-12-28T10:00:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:00:00Z',
+      balance: { available: 1, applicable: 0, expiries: [], grants: [{ id: 'g1', label: 'Promo', available: 1, applicable: 0, expiresAt: '2026-12-28T10:05:00Z', clears: ['seven_day'] }] } },
+    { at: '2026-12-28T10:10:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:10:00Z',
+      balance: { available: 0, applicable: 0, expiries: [] } },
+  ];
+  expect(wasResetCreditSpend(grantOnlyExpiry, 'c', t('2026-12-28T10:06:00Z'), 'seven_day')).toBe(false);
 });

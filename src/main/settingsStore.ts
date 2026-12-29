@@ -9,6 +9,7 @@ import { hostRuntime } from './runtime';
 import { validateClickHouseCredentials, type ClickHouseCredentials } from '@shared/clickhouse';
 import type { WebLanIdentity } from './webLan';
 import type { StoredWebLink } from './webLinks';
+import { isValidEarlyResetKey, type EarlyResetKey } from '@shared/earlyResets';
 import { ACTIVITY_ORIGIN, type QuotaActivityStyle } from '@shared/mobileQuotaActivity';
 
 type StoredMobilePhone = MobilePhone & { tokenHash: string };
@@ -21,13 +22,15 @@ export interface StoredLiveActivity {
   id: string; token: string; hidden: string[]; providerOrder?: string[]; style?: QuotaActivityStyle;
   sandbox: boolean; startToken?: string; origin?: string; phoneId: string | null; expires: number;
   restart?: LiveActivityRestart;
+  notifiedEarlyResets?: EarlyResetKey[];
 }
 
-/** APNs device token for standard push notifications (early resets when no Live Activity is active). */
+/** APNs device token for standard push notifications (early resets). */
 export interface StoredMobilePushToken {
   phoneId: string | null;
   token: string;
   sandbox: boolean;
+  notified?: EarlyResetKey[];
 }
 
 /** Stored using the platform's existing secrets mechanism; destination credentials stay in the main process. */
@@ -149,7 +152,8 @@ function validWebLink(link: StoredWebLink | null): link is StoredWebLink {
 function validMobilePushToken(entry: StoredMobilePushToken | null): entry is StoredMobilePushToken {
   return !!entry && (entry.phoneId === null || present(entry.phoneId))
     && typeof entry.token === 'string' && /^(?:[0-9a-f]{2})+$/.test(entry.token)
-    && typeof entry.sandbox === 'boolean';
+    && typeof entry.sandbox === 'boolean'
+    && (entry.notified === undefined || (Array.isArray(entry.notified) && entry.notified.every(isValidEarlyResetKey)));
 }
 
 function validLiveActivity(activity: StoredLiveActivity | null): activity is StoredLiveActivity {
@@ -160,7 +164,8 @@ function validLiveActivity(activity: StoredLiveActivity | null): activity is Sto
     && (activity.phoneId === null || present(activity.phoneId)) && Number.isSafeInteger(activity.expires)
     && (activity.startToken === undefined || /^(?:[0-9a-f]{2})+$/.test(activity.startToken))
     && (activity.origin === undefined || (typeof activity.origin === 'string' && ACTIVITY_ORIGIN.test(activity.origin)))
-    && (activity.restart === undefined || LIVE_ACTIVITY_RESTARTS.includes(activity.restart));
+    && (activity.restart === undefined || LIVE_ACTIVITY_RESTARTS.includes(activity.restart))
+    && (activity.notifiedEarlyResets === undefined || (Array.isArray(activity.notifiedEarlyResets) && activity.notifiedEarlyResets.every(isValidEarlyResetKey)));
 }
 
 async function encode(value: Secrets): Promise<Buffer> {

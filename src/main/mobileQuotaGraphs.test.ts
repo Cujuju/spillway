@@ -221,7 +221,7 @@ describe('buildMobileQuotaGraphs', () => {
     }]);
     expect(graphs.earlyResets).toEqual([{
       t: readAt, provider: 'claude', accountId: 'phone-id', accountKey: accountKeyForCredential(credential), windowKey: WEEKLY, label: 'Week •••@example.com',
-      aheadByMs: resetAt - readAt, newResetAt: readAt + WEEK,
+      aheadByMs: resetAt - readAt, newResetAt: readAt + WEEK, previousUsedPercent: 100, newUsedPercent: 11.125,
     }]);
     const json = JSON.stringify(graphs);
     for (const privateText of [credential.id, 'person@example.com', 'plan@example.com', 'window@example.com']) {

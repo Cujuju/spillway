@@ -769,4 +769,17 @@ it('delivers BOTH Live Activity alert and /v1/push when a phone has both registe
   expect(pushCall).toBeDefined();
   expect(activityCall).toBeDefined();
   expect(activityCall?.body.alert).toMatchObject({ title: earlyReset.title, body: earlyReset.body, sound: false });
+  expect(pushCall?.body.collapseId).toMatch(/^er-antigravity-/);
+
+  // Recreating the push manager (simulated desktop restart) preserves notified keys:
+  // /v1/push is NOT re-sent, and /v1/activity updates content.earlyReset silently (no alert re-buzz).
+  sender.close();
+  relay.mockClear();
+  sender = mobileActivityPush();
+  await refresh();
+  const afterRestart = relay.mock.calls.map(([url, init]) => ({ url: String(url), body: JSON.parse(String(init?.body)) }));
+  expect(afterRestart.some((c) => c.url.endsWith('/v1/push'))).toBe(false);
+  const restartedActivity = afterRestart.find((c) => c.url.endsWith('/v1/activity'));
+  expect(restartedActivity?.body.content.earlyReset).toEqual(earlyReset);
+  expect(restartedActivity?.body.alert).toBeUndefined();
 });

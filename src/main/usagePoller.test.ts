@@ -8,8 +8,10 @@ vi.mock('./managementClient', async (original) => ({
 }));
 vi.mock('./proxySupervisor', () => ({ proxy: { isRunning: () => true } }));
 vi.mock('./settingsStore', () => ({ getSettings: vi.fn(), writeFileAtomic: vi.fn() }));
-vi.mock('./usageEvents', () => ({ diffUsage: () => [] }));
+vi.mock('./usageEvents', () => ({ diffUsage: vi.fn(() => []) }));
 const { usage, usageNotice } = await import('./usagePoller');
+const { diffUsage } = await import('./usageEvents');
+const { history } = await import('./historyStore');
 const { management, ManagementError, UsageRefreshError } = await import('./managementClient');
 const { getSettings } = await import('./settingsStore');
 const { resetCreditLog } = await import('./resetCreditLog');
@@ -31,7 +33,7 @@ it.each([
   vi.mocked(getSettings).mockReturnValue({ notifications: { limitHit: true, limitReset: true }, dashboard: { showEmails: true } } as ReturnType<typeof getSettings>);
   const credential = { label: 'a' } as Credential;
   expect(usageNotice({ kind: 'limitHit', credential, windowLabel: 'Overage', scoped, resetsAt: null })?.body).toBe(hit);
-  expect(usageNotice({ kind: 'limitReset', credential, windowLabel: 'Overage', scoped })?.body).toBe(reset);
+  expect(usageNotice({ kind: 'limitReset', credential, windowKey: 'overage', windowLabel: 'Overage', scoped })?.body).toBe(reset);
 });
 
 it('coalesces triggers during a poll into one follow-up after it completes', async () => {
@@ -210,4 +212,70 @@ it('does not publish a stale read error after a successful refresh', async () =>
   await vi.waitFor(() => expect(management.usage).toHaveBeenCalledTimes(2));
   expect(usage.lastError).toBeNull();
   expect(usage.latest()).toEqual(newer);
+});
+
+it('suppresses duplicate generic limitReset toast when an exhausted window resets early', async () => {
+  vi.mocked(getSettings).mockReturnValue({ notifications: { limitHit: true, limitReset: true }, dashboard: { showEmails: true } } as ReturnType<typeof getSettings>);
+  const resetAt = '2027-01-02T22:43:55Z';
+  const t1 = '2026-12-28T21:16:30Z';
+  const t2 = '2026-12-28T21:20:30Z';
+  const credAt = (usedPercent: number) => ({
+    id: 'ag-dup', authIndex: 'ag-dup', provider: 'antigravity', label: 'AG',
+    windows: [{ key: 'ag_summary:gemini-weekly', label: 'Weekly', usedPercent, resetsAt: resetAt, scoped: false, status: 'allowed' }],
+  }) as unknown as Credential;
+  const firstSnap = { strategy: 'soonest-reset', fetchedAt: t1, credentials: [credAt(100)] };
+  const secondSnap = { strategy: 'soonest-reset', fetchedAt: t2, credentials: [credAt(0)] };
+  vi.mocked(history.all)
+    .mockReturnValueOnce([{ at: t1, used: { 'ag-dup': { 'ag_summary:gemini-weekly': 100 } }, resets: { 'ag-dup': { 'ag_summary:gemini-weekly': Date.parse(resetAt) } } }])
+    .mockReturnValueOnce([
+      { at: t1, used: { 'ag-dup': { 'ag_summary:gemini-weekly': 100 } }, resets: { 'ag-dup': { 'ag_summary:gemini-weekly': Date.parse(resetAt) } } },
+      { at: t2, used: { 'ag-dup': { 'ag_summary:gemini-weekly': 0 } }, resets: { 'ag-dup': { 'ag_summary:gemini-weekly': Date.parse(resetAt) } } },
+    ]);
+  vi.mocked(diffUsage)
+    .mockReturnValueOnce([])
+    .mockReturnValueOnce([{ kind: 'limitReset', credential: credAt(0), windowKey: 'ag_summary:gemini-weekly', windowLabel: 'Weekly', scoped: false }]);
+
+  const notices: unknown[] = [];
+  const onNotice = (n: unknown) => notices.push(n);
+  usage.on('notice', onNotice);
+  try {
+    vi.mocked(management.usage).mockResolvedValueOnce(firstSnap).mockResolvedValueOnce(secondSnap);
+    await usage.poll();
+    await usage.poll();
+  } finally {
+    usage.off('notice', onNotice);
+  }
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatchObject({ title: 'Antigravity reset early' });
+});
+
+it('immediately probes idle sibling accounts on the same provider when a new early reset is detected', async () => {
+  vi.mocked(getSettings).mockReturnValue({ notifications: { limitHit: true, limitReset: true }, dashboard: { showEmails: true } } as ReturnType<typeof getSettings>);
+  const resetAt = '2027-01-02T22:43:55Z';
+  const t1 = '2026-12-28T21:16:30Z';
+  const t2 = '2026-12-28T21:20:30Z';
+  const claudeA = (usedPercent: number) => ({
+    id: 'claude-probe-a', authIndex: 'auth-a', provider: 'claude', label: 'A', canRefresh: true, disabled: false, apiKey: null,
+    windows: [{ key: 'seven_day', label: 'Weekly', usedPercent, resetsAt: resetAt, scoped: false, status: 'allowed' }],
+  }) as unknown as Credential;
+  const claudeB = {
+    id: 'claude-probe-b', authIndex: 'auth-b', provider: 'claude', label: 'B', canRefresh: true, disabled: false, apiKey: null,
+    windows: [{ key: 'seven_day', label: 'Weekly', usedPercent: 100, resetsAt: resetAt, scoped: false, status: 'rejected' }],
+  } as unknown as Credential;
+  const firstSnap = { strategy: 'soonest-reset', fetchedAt: t1, credentials: [claudeA(80), claudeB] };
+  const secondSnap = { strategy: 'soonest-reset', fetchedAt: t2, credentials: [claudeA(0), claudeB] };
+  vi.mocked(history.all)
+    .mockReturnValueOnce([{ at: t1, used: { 'claude-probe-a': { seven_day: 80 }, 'claude-probe-b': { seven_day: 100 } }, resets: { 'claude-probe-a': { seven_day: Date.parse(resetAt) }, 'claude-probe-b': { seven_day: Date.parse(resetAt) } } }])
+    .mockReturnValue([
+      { at: t1, used: { 'claude-probe-a': { seven_day: 80 }, 'claude-probe-b': { seven_day: 100 } }, resets: { 'claude-probe-a': { seven_day: Date.parse(resetAt) }, 'claude-probe-b': { seven_day: Date.parse(resetAt) } } },
+      { at: t2, used: { 'claude-probe-a': { seven_day: 0 }, 'claude-probe-b': { seven_day: 100 } }, resets: { 'claude-probe-a': { seven_day: Date.parse(resetAt) }, 'claude-probe-b': { seven_day: Date.parse(resetAt) } } },
+    ]);
+  vi.mocked(diffUsage).mockReturnValue([]);
+  vi.mocked(management.usage).mockResolvedValueOnce(firstSnap).mockResolvedValueOnce(secondSnap);
+  vi.mocked(management.refreshUsage).mockResolvedValue(secondSnap);
+
+  await usage.poll();
+  await usage.poll();
+  await vi.waitFor(() => expect(management.refreshUsage).toHaveBeenCalledWith('auth-b'));
+  expect(management.refreshUsage).toHaveBeenCalledTimes(1);
 });

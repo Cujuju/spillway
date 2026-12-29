@@ -15,6 +15,8 @@ import { getSettings } from './settingsStore';
 import { diffUsage, type UsageEvent } from './usageEvents';
 
 const MS_PER_SECOND = 1000;
+/** Cooldown between automatic sibling-account refreshes triggered by an early reset on one provider. */
+const PEER_PROBE_COOLDOWN_MS = 10 * 60_000;
 
 /** Scoped windows don't drive routing and say nothing about the account, so their notices make no account claim. */
 const limitHitBody = (scoped: boolean) => (scoped ? 'No reset time reported.' : 'Switching to the next account.');
@@ -54,6 +56,8 @@ class UsagePoller extends EventEmitter {
   private awaitingRefresh = new Map<string, number>();
   /** Early resets already toasted on desktop so repeated polls don't repeat the notice. */
   private notifiedEarlyResets: EarlyResetKey[] = [];
+  /** Last timestamp we probed sibling accounts on a provider after detecting an early reset. */
+  private lastPeerProbeByProvider = new Map<string, number>();
   lastError: string | null = null;
 
   latest(): UsageSnapshot | null {
@@ -88,19 +92,30 @@ class UsagePoller extends EventEmitter {
 
   private accept(fetched: UsageSnapshot): UsageSnapshot {
     const snapshot = stampAccountKeys(this.flagAwaitingRefresh(rollPastResets(fetched, Date.parse(fetched.fetchedAt))));
-    const hadPrevious = this.last !== null;
-    for (const event of diffUsage(this.last, snapshot)) {
-      const notice = usageNotice(event);
-      if (notice) this.emit('notice', notice);
-    }
+    const prev = this.last;
+    const hadPrevious = prev !== null;
     this.last = snapshot;
     this.lastError = null;
     history.add(snapshot);
     resetCreditLog.observe(snapshot);
-    const activeEarly = earlyResets.active(snapshot, history.all(), Date.parse(snapshot.fetchedAt));
+    const samples = history.all();
+    const snapshotNow = Date.parse(snapshot.fetchedAt);
+    earlyResets.retractRebounded(snapshot, samples, snapshotNow);
+    const detectedEarly = earlyResets.detected(snapshot, samples, snapshotNow);
+    if (detectedEarly.length) earlyResets.record(detectedEarly, { now: snapshotNow });
+    const activeEarly = earlyResets.active(snapshot, samples, snapshotNow);
     const unseenEarly = activeEarly.filter((r) => !this.notifiedEarlyResets.some((seen) => sameEarlyReset(seen, {
       provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt, detectedAt: r.detectedAt, inPlace: r.inPlace,
     })));
+    const emitEarlyNotice = unseenEarly.length > 0 && hadPrevious && getSettings().notifications.limitReset;
+    const earlyResetKeys = emitEarlyNotice
+      ? new Set(unseenEarly.map((r) => `${r.credentialId}\0${r.windowKey}`))
+      : null;
+    for (const event of diffUsage(prev, snapshot)) {
+      if (event.kind === 'limitReset' && earlyResetKeys?.has(`${event.credential.id}\0${event.windowKey}`)) continue;
+      const notice = usageNotice(event);
+      if (notice) this.emit('notice', notice);
+    }
     if (unseenEarly.length) {
       this.notifiedEarlyResets = [
         ...this.notifiedEarlyResets,
@@ -109,15 +124,34 @@ class UsagePoller extends EventEmitter {
           ...(r.inPlace ? { detectedAt: r.detectedAt, inPlace: true } : {}),
         })),
       ].slice(-50);
-      if (hadPrevious && getSettings().notifications.limitReset) {
+      if (emitEarlyNotice) {
         const alert = buildEarlyResetAlert(unseenEarly);
         if (alert) {
           this.emit('notice', spillwayNotice('limitReset', { target: 'usage', title: alert.title, body: alert.body, short: alert.title }));
         }
       }
+      if (hadPrevious) this.probeSiblingAccounts(snapshot, unseenEarly, snapshotNow);
     }
     this.emit('snapshot', snapshot);
     return snapshot;
+  }
+
+  /** Immediately refreshes idle/exhausted sibling accounts on the same provider so platform-wide resets aren't delayed 15m. */
+  private probeSiblingAccounts(snapshot: UsageSnapshot, detected: readonly { provider: string; credentialId: string }[], now: number): void {
+    const detectedCredIds = new Set(detected.map((r) => r.credentialId));
+    const providers = new Set(detected.map((r) => r.provider));
+    for (const provider of providers) {
+      const lastProbe = this.lastPeerProbeByProvider.get(provider) ?? 0;
+      if (now - lastProbe < PEER_PROBE_COOLDOWN_MS) continue;
+      const siblings = snapshot.credentials.filter((c) =>
+        c.provider === provider && !c.disabled && !c.apiKey && c.canRefresh && !detectedCredIds.has(c.id),
+      );
+      if (!siblings.length) continue;
+      this.lastPeerProbeByProvider.set(provider, now);
+      for (const sibling of siblings) {
+        void this.refresh(sibling.authIndex).catch(() => undefined);
+      }
+    }
   }
 
   async poll(): Promise<UsageSnapshot | null> {

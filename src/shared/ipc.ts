@@ -1,4 +1,4 @@
-import type { EarlyResetDismissal, EarlyResetDismissalInput } from './earlyResets';
+import type { ActiveEarlyReset, EarlyResetDismissal, EarlyResetDismissalInput, RecordedEarlyReset } from './earlyResets';
 import type { MobileLanFirewall, MobilePairingCode, MobileServerStatus, MobileTransport } from './mobileCompanion';
 import type { HourCycle } from './timeFormat';
 import type { WebAccess, WebInvite } from './webAccess';
@@ -295,6 +295,11 @@ export interface DesktopApi {
   /** Signals main that initial startup data loaded and the UI is ready to reveal. */
   appReady(): void;
 
+  /** Authoritative early resets detected by main (excluding manual reset-credit spends). */
+  detectedEarlyResets(): Promise<ActiveEarlyReset[]>;
+  /** Recent early resets persisted across restarts and synced across linked instances. */
+  earlyResetRecords(): Promise<RecordedEarlyReset[]>;
+  recordEarlyResets(entries: RecordedEarlyReset[], propagate?: boolean): Promise<RecordedEarlyReset[]>;
   /** Dismissed early resets synced across this instance, linked instances, and paired phones. */
   earlyResetDismissals(): Promise<EarlyResetDismissal[]>;
   dismissEarlyResets(entries: EarlyResetDismissalInput[], propagate?: boolean): Promise<EarlyResetDismissal[]>;

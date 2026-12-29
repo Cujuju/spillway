@@ -146,7 +146,10 @@ export default {
       const aps = start
         ? { timestamp: now, event: 'start', 'content-state': input.content, 'attributes-type': 'QuotaAttributes',
           attributes: { ...(origin ? { origin } : {}), startedAt: now },
-          alert: { title: 'Spillway', body: 'Quota bars are back on your Lock Screen.' }, 'input-push-token': 1 }
+          alert: input.content.earlyReset
+            ? { title: input.content.earlyReset.title, body: input.content.earlyReset.body }
+            : { title: 'Spillway', body: 'Quota bars are back on your Lock Screen.' },
+          'input-push-token': 1 }
         : end ? { timestamp: now, event: 'end', 'content-state': input.content, 'dismissal-date': now }
         : { timestamp: now, event: 'update', 'content-state': input.content,
           ...(input.alert ? { alert: { title: input.alert.title, body: input.alert.body, ...(input.alert.sound === false ? {} : { sound: 'default' }) } } : {}) };

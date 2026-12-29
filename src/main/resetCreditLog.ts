@@ -7,7 +7,7 @@ export interface LoggedBalance {
   available: number;
   applicable: number;
   expiries: string[];
-  grants?: { id: string; label: string; available: number; applicable: number; expiresAt: string | null }[];
+  grants?: { id: string; label: string; available: number; applicable: number; expiresAt: string | null; clears?: string[] }[];
 }
 
 /** One line of `reset-credits.jsonl`: a changed balance, or one attempt to spend a credit. */
@@ -20,7 +20,12 @@ export function balanceOf(c: Credential): LoggedBalance | null {
   if (!r) return null;
   return {
     available: r.available, applicable: r.applicable, expiries: r.expiries,
-    ...(r.grants ? { grants: r.grants.map((g) => ({ id: g.id, label: g.label, available: g.available, applicable: g.applicable, expiresAt: g.expiresAt })) } : {}),
+    ...(r.grants ? {
+      grants: r.grants.map((g) => ({
+        id: g.id, label: g.label, available: g.available, applicable: g.applicable, expiresAt: g.expiresAt,
+        ...(g.clears.length ? { clears: g.clears } : {}),
+      })),
+    } : {}),
   };
 }
 
@@ -79,31 +84,94 @@ export function mergeResetCreditLogs(local: readonly ResetCreditEntry[], incomin
 
 /** Window around a reset-credit balance drop or spend within which an account's quota drop is attributed to that credit. */
 export const RESET_CREDIT_SPEND_WINDOW_MS = 15 * 60_000;
+/** Maximum interval between two balance checks treated as a single external spend window. */
+const MAX_EXTERNAL_SPEND_GAP_MS = 24 * 60 * 60_000;
 
-/** Extracts timestamps when `credentialId` spent a reset credit (either via Spillway `use` or an external balance drop). */
-export function resetCreditSpendTimes(entries: readonly ResetCreditEntry[], credentialId: string): number[] {
-  const times: number[] = [];
-  let prevAvailable: number | null = null;
+export interface ResetCreditSpend {
+  from: number;
+  to: number;
+  /** Window keys cleared by the spent grant(s); null when unknown (applies to any window on the credential). */
+  clears: string[] | null;
+}
+
+function expiredBetween(expiries: readonly string[], from: number, to: number): number {
+  let count = 0;
+  for (const iso of expiries) {
+    const exp = Date.parse(iso);
+    if (Number.isFinite(exp) && exp > from && exp <= to) count++;
+  }
+  return count;
+}
+
+/** Extracts spend intervals for `credentialId` (via Spillway `use` or non-expired external balance drops), scoped by grant `clears` when known. */
+export function resetCreditSpends(entries: readonly ResetCreditEntry[], credentialId: string): ResetCreditSpend[] {
+  const spends: ResetCreditSpend[] = [];
+  let prevBalance: LoggedBalance | null = null;
+  let prevCheckedAt: number | null = null;
+  const grantClears = new Map<string, string[]>();
+
   for (const entry of entries) {
     if (entry.credentialId !== credentialId) continue;
     const at = Date.parse(entry.at);
     if (!Number.isFinite(at)) continue;
     if (entry.kind === 'use') {
-      if (entry.outcome === 'reset') times.push(at);
+      if (entry.outcome === 'reset') {
+        const clears = entry.grantId ? grantClears.get(entry.grantId) ?? null : null;
+        spends.push({ from: at - RESET_CREDIT_SPEND_WINDOW_MS, to: at + RESET_CREDIT_SPEND_WINDOW_MS, clears: clears?.length ? clears : null });
+      }
       continue;
     }
-    if (prevAvailable !== null && entry.balance.available < prevAvailable) {
-      const checked = Date.parse(entry.checkedAt);
-      times.push(Number.isFinite(checked) ? checked : at);
+    for (const g of entry.balance.grants ?? []) {
+      if (g.clears?.length) grantClears.set(g.id, g.clears);
     }
-    prevAvailable = entry.balance.available;
+    const checked = Date.parse(entry.checkedAt);
+    const checkedAt = Number.isFinite(checked) ? checked : at;
+    if (prevBalance !== null && prevCheckedAt !== null && entry.balance.available < prevBalance.available) {
+      const drop = prevBalance.available - entry.balance.available;
+      const gapFrom = checkedAt - prevCheckedAt <= MAX_EXTERNAL_SPEND_GAP_MS
+        ? prevCheckedAt - RESET_CREDIT_SPEND_WINDOW_MS
+        : checkedAt - RESET_CREDIT_SPEND_WINDOW_MS;
+      const nextGrants = entry.balance.grants ?? (entry.balance.available === 0 ? [] : undefined);
+      if (prevBalance.grants?.length && nextGrants !== undefined) {
+        const nextById = new Map(nextGrants.map((g) => [g.id, g.available]));
+        let expiredGrantCredits = 0;
+        const spentGrants: NonNullable<LoggedBalance['grants']> = [];
+        for (const g of prevBalance.grants) {
+          const grantDrop = Math.max(0, g.available - (nextById.get(g.id) ?? 0));
+          if (grantDrop === 0) continue;
+          const exp = g.expiresAt ? Date.parse(g.expiresAt) : NaN;
+          if (Number.isFinite(exp) && exp > prevCheckedAt && exp <= checkedAt) {
+            expiredGrantCredits += grantDrop;
+          } else {
+            spentGrants.push(g);
+          }
+        }
+        const expired = Math.max(expiredGrantCredits, expiredBetween(prevBalance.expiries, prevCheckedAt, checkedAt));
+        if (drop > expired && spentGrants.length > 0) {
+          const clears = spentGrants.every((g) => g.clears?.length)
+            ? [...new Set(spentGrants.flatMap((g) => g.clears!))]
+            : null;
+          spends.push({ from: gapFrom, to: checkedAt + RESET_CREDIT_SPEND_WINDOW_MS, clears });
+        }
+      } else {
+        const expired = expiredBetween(prevBalance.expiries, prevCheckedAt, checkedAt);
+        if (drop > expired) {
+          spends.push({ from: gapFrom, to: checkedAt + RESET_CREDIT_SPEND_WINDOW_MS, clears: null });
+        }
+      }
+    }
+    prevBalance = entry.balance;
+    prevCheckedAt = checkedAt;
   }
-  return times;
+  return spends;
 }
 
-/** True when a manual reset credit spend occurred near `detectedAt` for `credentialId`. */
-export function wasResetCreditSpend(entries: readonly ResetCreditEntry[], credentialId: string, detectedAt: number): boolean {
-  return resetCreditSpendTimes(entries, credentialId).some((t) => Math.abs(detectedAt - t) <= RESET_CREDIT_SPEND_WINDOW_MS);
+/** True when a manual reset credit spend occurred near `detectedAt` for `credentialId` (and matching `windowKey` when grant scope is known). */
+export function wasResetCreditSpend(entries: readonly ResetCreditEntry[], credentialId: string, detectedAt: number, windowKey?: string): boolean {
+  return resetCreditSpends(entries, credentialId).some((spend) =>
+    detectedAt >= spend.from && detectedAt <= spend.to
+    && (spend.clears === null || windowKey === undefined || spend.clears.includes(windowKey)),
+  );
 }
 
 /** Append-only log of reset-credit balances and spends, beside the usage history. Never pruned: it grows only on changes. */
@@ -165,9 +233,9 @@ class ResetCreditLog {
   }
 
   /** True when `credentialId` spent a reset credit near `detectedAt`, excluding manual spends from provider early-reset alerts. */
-  wasManualSpend(credentialId: string, detectedAt: number): boolean {
+  wasManualSpend(credentialId: string, detectedAt: number, windowKey?: string): boolean {
     this.cachedEntries ??= readResetCreditLog();
-    return wasResetCreditSpend(this.cachedEntries, credentialId, detectedAt);
+    return wasResetCreditSpend(this.cachedEntries, credentialId, detectedAt, windowKey);
   }
 }
 

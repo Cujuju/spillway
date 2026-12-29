@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { UsageSnapshot } from '@shared/types';
+import type { HistorySample, UsageSnapshot } from '@shared/types';
+import { earlyResetFor } from '@shared/usageWindows';
 
 vi.mock('./paths', () => ({ activityStorage: () => ({ verifyActive: vi.fn() }),
   appPaths: { historyFile: 'unused', windowSummariesFile: 'unused-summaries', observedSpansFile: 'unused-spans' } }));
@@ -80,6 +81,103 @@ describe('appendSample', () => {
   it('keeps the last point before a reset', () => {
     const two = [sample('2026-10-25T00:00:00Z', 80, '2026-10-25T00:02:00Z'), sample('2026-10-25T00:01:00Z', 90, '2026-10-25T00:02:00Z')];
     expect(times(appendSample(two, sample('2026-10-25T00:03:00Z', 1)))).toEqual(['00:00', '00:01', '00:03']);
+  });
+
+  it('preserves a post-reset 0% valley sample even when usage resumes within the spacing window', () => {
+    const reset = '2026-11-01T00:00:00Z';
+    const afterReset = appendSample(
+      [sample('2026-10-25T00:00:00Z', 3, reset)],
+      sample('2026-10-25T00:01:00Z', 0, reset),
+    );
+    const afterResume = appendSample(afterReset, sample('2026-10-25T00:02:00Z', 2, reset));
+    expect(times(afterResume)).toEqual(['00:00', '00:01', '00:02']);
+    expect(afterResume.map((s) => s.used.a?.seven_day)).toEqual([3, 0, 2]);
+  });
+
+  it('keeps fresher observedAt readings when 1-minute compaction encounters a stale regression', () => {
+    const reset = '2026-11-01T00:00:00Z';
+    const base = { ...sample('2026-10-25T10:00:00Z', 50, reset), observed: { a: { seven_day: Date.parse('2026-10-25T10:00:00Z') } } };
+    const mid = { ...sample('2026-10-25T10:01:00Z', 50, reset), observed: { a: { seven_day: Date.parse('2026-10-25T10:01:00Z') } } };
+    const stale = { ...sample('2026-10-25T10:02:00Z', 100, reset), observed: { a: { seven_day: Date.parse('2026-10-25T09:50:00Z') } } };
+    const out = appendSample([base, mid], stale);
+    expect(out.at(-1)?.used.a?.seven_day).toBe(50);
+    expect(out.at(-1)?.observed?.a?.seven_day).toBe(Date.parse('2026-10-25T10:01:00Z'));
+  });
+
+  it('preserves the first qualifying rebound across compaction so rejected dips cannot resurface', () => {
+    const reset = '2026-11-01T00:00:00Z';
+    let samples: HistorySample[] = [sample('2026-10-25T10:00:00Z', 81, reset)];
+    for (const [at, used] of [
+      ['2026-10-25T10:05:00Z', 70],
+      ['2026-10-25T10:10:00Z', 71],
+      ['2026-10-25T10:15:00Z', 71],
+      ['2026-10-25T10:20:00Z', 71],
+      ['2026-10-25T10:25:00Z', 71],
+      ['2026-10-25T10:30:00Z', 71],
+      ['2026-10-25T10:31:00Z', 71],
+      ['2026-10-25T10:34:00Z', 82],
+      ['2026-10-25T10:36:00Z', 82],
+    ] as const) {
+      samples = appendSample(samples, sample(at, used, reset));
+    }
+    expect(samples.some((s) => s.at === '2026-10-25T10:34:00Z' && s.used.a?.seven_day === 82)).toBe(true);
+    const t = Date.parse('2026-10-25T10:36:00Z');
+    expect(earlyResetFor(samples, 'a', 'seven_day', reset, t, t, 82)).toBeNull();
+  });
+
+  it('preserves first rebound across compaction even when a missing sample let a stale reading land before the dip', () => {
+    history.clear();
+    try {
+      const reset = '2026-11-01T00:00:00Z';
+      const mk = (fetchedAt: string, used: number | null, resetsAt: string | null, observedAt?: string): UsageSnapshot => {
+        const snap = snapshot(fetchedAt, used, resetsAt);
+        if (observedAt) snap.credentials[0]!.windows[0]!.observedAt = observedAt;
+        return snap;
+      };
+      history.add(mk('2026-10-25T10:00:00Z', 81, reset, '2026-10-25T10:00:00Z'));
+      history.add(mk('2026-10-25T10:01:00Z', null, null));
+      history.add(mk('2026-10-25T10:03:00Z', 71, reset, '2026-10-25T09:59:00Z'));
+      for (const [at, used] of [
+        ['2026-10-25T10:05:00Z', 70],
+        ['2026-10-25T10:10:00Z', 71],
+        ['2026-10-25T10:15:00Z', 71],
+        ['2026-10-25T10:20:00Z', 71],
+        ['2026-10-25T10:25:00Z', 71],
+        ['2026-10-25T10:30:00Z', 71],
+        ['2026-10-25T10:31:00Z', 71],
+        ['2026-10-25T10:34:00Z', 82],
+        ['2026-10-25T10:36:00Z', 82],
+      ] as const) {
+        history.add(mk(at, used, reset, at));
+      }
+      const all = history.all();
+      expect(all.some((s) => s.at === '2026-10-25T10:34:00Z' && s.used.a?.seven_day === 82)).toBe(true);
+      const t = Date.parse('2026-10-25T10:36:00Z');
+      expect(earlyResetFor(all, 'a', 'seven_day', reset, t, t, 82, t)).toBeNull();
+    } finally {
+      history.clear();
+    }
+  });
+
+  it('preserves the previous plan when stale observations carry forward usage across a plan upgrade', () => {
+    history.clear();
+    try {
+      const reset = '2026-11-01T17:00:00Z';
+      const mk = (fetchedAt: string, used: number, observedAt: string, tier: string, multiplier: number): UsageSnapshot => {
+        const snap = snapshot(fetchedAt, used, reset);
+        snap.credentials[0]!.plan = { tier, multiplier, label: tier };
+        snap.credentials[0]!.windows[0]!.observedAt = observedAt;
+        return snap;
+      };
+      history.add(mk('2026-10-25T10:00:00Z', 85, '2026-10-25T10:00:00Z', 'pro', 1));
+      history.add(mk('2026-10-25T10:01:00Z', 10, '2026-10-25T09:50:00Z', 'max', 5));
+      history.add(mk('2026-10-25T10:02:00Z', 11, '2026-10-25T10:02:00Z', 'max', 5));
+      expect(history.summaries()).toHaveLength(1);
+      const t = Date.parse('2026-10-25T10:02:00Z');
+      expect(earlyResetFor(history.all(), 'a', 'seven_day', reset, t, t, 11, t, 'max:5')).toBeNull();
+    } finally {
+      history.clear();
+    }
   });
 
   it('trims past retention', () => {

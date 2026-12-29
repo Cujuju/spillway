@@ -179,3 +179,26 @@ it('drops the empty Codex slot while weekly usage starts at zero and increases',
     expect(parseOne({ provider: 'codex', windows: [{ ...empty, ...patch }] }).windows).toHaveLength(1);
   }
 });
+
+it('parses optional proxy-reported last_reset watermarks on windows', () => {
+  const parsed = parseOne({
+    provider: 'claude',
+    windows: [{
+      key: 'seven_day', label: 'Weekly', used_percent: 12, resets_at: '2027-01-02T22:43:55Z',
+      last_reset: {
+        detected_at: '2026-12-28T21:20:30Z',
+        previous_reset_at: '2027-01-02T22:43:55Z',
+        new_reset_at: '2027-01-02T22:43:55Z',
+        previous_used_percent: 85,
+        new_used_percent: 0,
+      },
+    }],
+  });
+  expect(parsed.windows[0]?.lastReset).toEqual({
+    detectedAt: '2026-12-28T21:20:30Z',
+    previousResetAt: '2027-01-02T22:43:55Z',
+    newResetAt: '2027-01-02T22:43:55Z',
+    previousUsedPercent: 85,
+    newUsedPercent: 0,
+  });
+});

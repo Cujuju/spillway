@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { mergeHistory, type TransferHistory } from './historyMerge';
 import type { WindowSummary } from '@shared/types';
-import { RESET_READING_TOLERANCE_MS } from '@shared/usageWindows';
+import { RESET_READING_TOLERANCE_MS, samplePlan } from '@shared/usageWindows';
 
 const now = Date.parse('2026-10-31T12:00:00Z');
 const at = (offset: number) => new Date(now + offset).toISOString();
@@ -59,4 +59,19 @@ it('anchors jitter groups at their first reset and never merges accounts or wind
     { ...summary, credentialId: 'b' }, { ...summary, key: 'daily' }] };
   expect(mergeHistory(a, empty, now).summaries).toHaveLength(4);
   expect(mergeHistory(empty, a, now)).toEqual(mergeHistory(a, empty, now));
+});
+
+it('retains the effective plan of the winning usage reading on equal-timestamp merges', () => {
+  const carried: TransferHistory = {
+    ...empty,
+    samples: [{ at: at(0), used: { a: { weekly: 85 } }, plans: { a: 'max:5' }, windowPlans: { a: { weekly: 'pro:1' } } }],
+  };
+  const fresh: TransferHistory = {
+    ...empty,
+    samples: [{ at: at(0), used: { a: { weekly: 90 } }, plans: { a: 'max:5' } }],
+  };
+  const merged = mergeHistory(carried, fresh, now);
+  expect(merged.samples[0]?.used.a?.weekly).toBe(90);
+  expect(samplePlan(merged.samples[0], 'a', 'weekly')).toBe('max:5');
+  expect(mergeHistory(fresh, carried, now)).toEqual(merged);
 });

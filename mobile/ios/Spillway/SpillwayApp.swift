@@ -19,6 +19,14 @@ final class SpillwayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
     var onAcknowledgeEarlyResets: (([QuotaAttributes.EarlyResetItem]) async -> Void)?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Ensure CompanionBridge registers EarlyResetAcknowledgeRouter.handler even on cold background LiveActivityIntent launches.
+        let bridge = CompanionBridge.shared
+        onPushToken = { token in
+            Task { @MainActor in bridge.updatePushToken(token) }
+        }
+        onAcknowledgeEarlyResets = { items in
+            await bridge.acknowledgeEarlyResets(items)
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let ack = UNNotificationAction(identifier: Self.acknowledgeAction, title: "Acknowledge", options: [])
@@ -52,18 +60,10 @@ final class SpillwayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
 @main
 struct SpillwayApp: App {
     @UIApplicationDelegateAdaptor(SpillwayAppDelegate.self) private var appDelegate
-    private let bridge = CompanionBridge()
+    private let bridge = CompanionBridge.shared
     @Environment(\.scenePhase) private var phase
 
-    init() {
-        let bridge = self.bridge
-        appDelegate.onPushToken = { token in
-            Task { @MainActor in bridge.updatePushToken(token) }
-        }
-        appDelegate.onAcknowledgeEarlyResets = { items in
-            await bridge.acknowledgeEarlyResets(items)
-        }
-    }
+    init() {}
 
     var body: some Scene {
         WindowGroup {

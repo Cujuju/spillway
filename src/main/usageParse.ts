@@ -1,4 +1,4 @@
-import type { Credential, CredentialPlan, LimitWindow, ResetCreditGrant, ResetCredits, UsageSnapshot } from '@shared/types';
+import type { Credential, CredentialPlan, LimitWindow, ResetCreditGrant, ResetCredits, UsageSnapshot, WindowLastReset } from '@shared/types';
 import { parseRateLimitHeaders } from './rateLimitHeaders';
 
 /** Maps the proxy's snake_case /usage/windows payload to the app's types, dropping malformed entries. */
@@ -26,6 +26,20 @@ function legacyDurationMs(key: string): number | null {
   return null;
 }
 
+function parseLastReset(raw: unknown): WindowLastReset | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = obj(raw);
+  const detectedAt = s(r.detected_at);
+  if (!detectedAt || !Number.isFinite(Date.parse(detectedAt))) return null;
+  return {
+    detectedAt,
+    previousResetAt: s(r.previous_reset_at),
+    newResetAt: s(r.new_reset_at),
+    previousUsedPercent: n(r.previous_used_percent),
+    newUsedPercent: n(r.new_used_percent),
+  };
+}
+
 function parseWindow(raw: unknown): LimitWindow | null {
   const w = obj(raw);
   const key = s(w.key);
@@ -33,6 +47,7 @@ function parseWindow(raw: unknown): LimitWindow | null {
   const status = STATUSES.find((st) => st === w.status) ?? null;
   const seconds = n(w.duration_seconds);
   const observedAt = s(w.observed_at);
+  const lastReset = parseLastReset(w.last_reset);
   return {
     key,
     label: s(w.label) ?? key,
@@ -43,6 +58,7 @@ function parseWindow(raw: unknown): LimitWindow | null {
     scoped: w.scoped === true,
     resetCadence: CADENCES.find((c) => c === w.reset_cadence) ?? null,
     ...(observedAt ? { observedAt } : {}),
+    ...(lastReset ? { lastReset } : {}),
   };
 }
 

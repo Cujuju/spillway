@@ -1,5 +1,5 @@
 import type { HistorySample, ObservedSpan, WindowSummary } from '@shared/types';
-import { sameReset, windowEnd } from '@shared/usageWindows';
+import { isDefiniteInPlaceReset, isExtraSpendWindow, isStaleObservation, planChanged, sameReset, samplePlan, windowEnd } from '@shared/usageWindows';
 
 /** Keep one year of windows so past weeks survive raw-history trimming without unbounded storage. */
 const SUMMARY_RETENTION_MS = 365 * 24 * 60 * 60_000;
@@ -10,7 +10,7 @@ const currentIndex = (summaries: WindowSummary[], credentialId: string, key: str
   summaries.findLastIndex((s) => s.credentialId === credentialId && s.key === key);
 
 /** Folds each reading into the window whose reset it reports. Unused windows are provisional (idle Codex reports a reset a window ahead): a new reset replaces them. */
-export function foldSample(summaries: WindowSummary[], sample: HistorySample): WindowSummary[] {
+export function foldSample(summaries: WindowSummary[], sample: HistorySample, prevSample?: HistorySample): WindowSummary[] {
   const out = [...summaries];
   const at = Date.parse(sample.at);
   for (const [credentialId, windows] of Object.entries(sample.used)) {
@@ -18,11 +18,19 @@ export function foldSample(summaries: WindowSummary[], sample: HistorySample): W
       const resetAt = sample.resets?.[credentialId]?.[key];
       // An idle on_use window reports no reset: there is no window to record.
       if (resetAt === undefined) continue;
+      if (isStaleObservation(prevSample?.observed?.[credentialId]?.[key], sample.observed?.[credentialId]?.[key])) continue;
       const index = currentIndex(out, credentialId, key);
       const current = out[index];
       const opened: WindowSummary = { credentialId, key, firstSampleAt: at, lastSampleAt: at, resetAt, endedAt: null, peak: used, exhaustedAt: used >= FULL ? at : null };
       if (current && sameReset(current.resetAt, resetAt)) {
-        out[index] = { ...current, lastSampleAt: at, peak: Math.max(current.peak, used), exhaustedAt: current.exhaustedAt ?? opened.exhaustedAt };
+        const upgraded = planChanged(samplePlan(prevSample, credentialId, key), samplePlan(sample, credentialId, key));
+        const baseline = prevSample?.used[credentialId]?.[key] ?? current.peak;
+        if (!upgraded && !isExtraSpendWindow(key) && baseline > 0 && isDefiniteInPlaceReset(baseline, used)) {
+          out[index] = { ...current, endedAt: at };
+          out.push(opened);
+        } else {
+          out[index] = { ...current, lastSampleAt: at, peak: Math.max(current.peak, used), exhaustedAt: current.exhaustedAt ?? opened.exhaustedAt };
+        }
       } else if (current && current.peak === 0) {
         out[index] = opened;
       } else {

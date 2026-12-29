@@ -4,6 +4,10 @@ import { sameReset } from './usageWindows';
 
 /** Maximum number of dismissed early resets retained per instance. */
 export const MAX_DISMISSED_EARLY_RESETS = 50;
+/** Maximum recorded early resets retained for cross-machine sync and recent-reset history. */
+export const MAX_RECORDED_EARLY_RESETS = 50;
+/** Retention horizon for recent early-reset records (matches quota history). */
+export const EARLY_RESET_HISTORY_RETENTION_MS = 14 * 24 * 60 * 60_000;
 
 /** Maximum early-reset items carried inside one Live Activity / APNs alert payload. */
 export const MAX_EARLY_RESET_ALERT_ITEMS = 8;
@@ -14,6 +18,48 @@ export const IN_PLACE_DETECTED_TOLERANCE_MS = 30 * 60_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+const FULL_PERCENT = 100;
+const FNV_OFFSET_BASIS = 0x811c9dc5;
+const FNV_PRIME = 0x01000193;
+/** Relay payload limits (`mobile/relay/worker.mjs`). */
+const MAX_ALERT_TITLE_CHARS = 160;
+const MAX_ALERT_BODY_CHARS = 320;
+
+function truncateAlertText(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/** Remaining-quota recovery label (e.g. `15% → 100%`) when both pre- and post-reset usage were observed. */
+export function earlyResetRecoveryText(previousUsedPercent?: number, newUsedPercent?: number): string | null {
+  if (typeof previousUsedPercent !== 'number' || !Number.isFinite(previousUsedPercent)) return null;
+  if (typeof newUsedPercent !== 'number' || !Number.isFinite(newUsedPercent)) return null;
+  const beforeRem = Math.max(0, Math.min(FULL_PERCENT, Math.round(FULL_PERCENT - previousUsedPercent)));
+  const afterRem = Math.max(0, Math.min(FULL_PERCENT, Math.round(FULL_PERCENT - newUsedPercent)));
+  return afterRem > beforeRem ? `${beforeRem}% → ${afterRem}%` : null;
+}
+
+function shortHashHex(value: string): string {
+  let hash = FNV_OFFSET_BASIS;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, FNV_PRIME) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/** Deterministic, boundary-free cross-machine APNs collapse ID keyed on the canonical window identity. */
+export function earlyResetCollapseId(alert: EarlyResetAlert): string {
+  const sorted = [...alert.items].sort((a, b) =>
+    a.provider.localeCompare(b.provider) || a.accountKey.localeCompare(b.accountKey) || a.windowKey.localeCompare(b.windowKey),
+  );
+  const first = sorted[0];
+  if (!first) return `er-${Math.floor(alert.detectedAt)}`;
+  const prov = first.provider.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12) || 'p';
+  const acct = first.accountKey.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8) || shortHashHex(first.accountKey);
+  const win = shortHashHex(first.windowKey);
+  const suffix = sorted.length > 1 ? `-${sorted.length}` : '';
+  return `er-${prov}-${acct}-${win}${suffix}`;
+}
 
 /** User-facing window label with Antigravity Gemini disambiguated from Claude & GPT. */
 export function earlyResetWindowLabel(provider: string, windowKey: string, label: string): string {
@@ -58,12 +104,32 @@ export interface ActiveEarlyReset {
   accountKey: string;
   credentialId: string;
   accountId: string;
+  /** Masked account label shown when a provider has multiple accounts. */
+  accountLabel?: string;
   windowKey: string;
   label: string;
   detectedAt: number;
   previousResetAt: number;
   newResetAt: number;
   aheadByMs: number;
+  previousUsedPercent?: number;
+  newUsedPercent?: number;
+  inPlace?: boolean;
+}
+
+/** Cross-machine portable early-reset record synced across linked instances and retained after dismissal. */
+export interface RecordedEarlyReset {
+  provider: string;
+  accountKey: string;
+  accountLabel?: string;
+  windowKey: string;
+  label: string;
+  detectedAt: number;
+  previousResetAt: number;
+  newResetAt: number;
+  aheadByMs: number;
+  previousUsedPercent?: number;
+  newUsedPercent?: number;
   inPlace?: boolean;
 }
 
@@ -91,6 +157,52 @@ export function isValidEarlyResetDismissal(value: unknown): value is EarlyResetD
   if (!isValidEarlyResetKey(value)) return false;
   const { dismissedAt } = value as Partial<EarlyResetDismissal>;
   return typeof dismissedAt === 'number' && Number.isFinite(dismissedAt) && dismissedAt > 0;
+}
+
+export function isValidRecordedEarlyReset(value: unknown): value is RecordedEarlyReset {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.provider === 'string' && v.provider.length > 0 && v.provider.length <= 64
+    && typeof v.accountKey === 'string' && v.accountKey.length > 0 && v.accountKey.length <= 128
+    && typeof v.windowKey === 'string' && v.windowKey.length > 0 && v.windowKey.length <= 128
+    && typeof v.label === 'string' && v.label.length > 0 && v.label.length <= 160
+    && (v.accountLabel === undefined || (typeof v.accountLabel === 'string' && v.accountLabel.length <= 160))
+    && typeof v.detectedAt === 'number' && Number.isFinite(v.detectedAt) && v.detectedAt > 0
+    && typeof v.previousResetAt === 'number' && Number.isFinite(v.previousResetAt) && v.previousResetAt > 0
+    && typeof v.newResetAt === 'number' && Number.isFinite(v.newResetAt) && v.newResetAt > 0
+    && typeof v.aheadByMs === 'number' && Number.isFinite(v.aheadByMs) && v.aheadByMs > 0
+    && (v.previousUsedPercent === undefined || (typeof v.previousUsedPercent === 'number' && Number.isFinite(v.previousUsedPercent)))
+    && (v.newUsedPercent === undefined || (typeof v.newUsedPercent === 'number' && Number.isFinite(v.newUsedPercent)))
+    && (v.inPlace === undefined || typeof v.inPlace === 'boolean');
+}
+
+function recordKey(r: RecordedEarlyReset): EarlyResetKey {
+  return {
+    provider: r.provider, accountKey: r.accountKey, windowKey: r.windowKey, resetAt: r.newResetAt,
+    ...(r.inPlace ? { detectedAt: r.detectedAt, inPlace: true } : {}),
+  };
+}
+
+/** Commutative, idempotent union of recorded early resets, pruned by retention and cap; returns only newly retained entries. */
+export function mergeRecordedEarlyResets(
+  existing: readonly RecordedEarlyReset[],
+  incoming: readonly RecordedEarlyReset[],
+  now = Date.now(),
+  limit = MAX_RECORDED_EARLY_RESETS,
+): { merged: RecordedEarlyReset[]; added: RecordedEarlyReset[] } {
+  const cutoff = now - EARLY_RESET_HISTORY_RETENTION_MS;
+  const out = existing.filter((e) => isValidRecordedEarlyReset(e) && e.detectedAt >= cutoff);
+  const added: RecordedEarlyReset[] = [];
+  for (const entry of incoming) {
+    if (!isValidRecordedEarlyReset(entry) || entry.detectedAt < cutoff) continue;
+    if (out.some((item) => sameEarlyReset(recordKey(item), recordKey(entry)))) continue;
+    out.push(entry);
+    added.push(entry);
+  }
+  out.sort((a, b) => a.detectedAt - b.detectedAt);
+  const merged = out.length > limit ? out.slice(-limit) : out;
+  const kept = new Set(merged);
+  return { merged, added: added.filter((entry) => kept.has(entry)) };
 }
 
 function sameEventTime(a: Pick<EarlyResetKey, 'detectedAt' | 'inPlace'>, b: Pick<EarlyResetKey, 'detectedAt' | 'inPlace'>): boolean {
@@ -152,7 +264,8 @@ export function mergeEarlyResetDismissals(
   }
   out.sort((a, b) => a.dismissedAt - b.dismissedAt);
   const merged = out.length > limit ? out.slice(-limit) : out;
-  return { merged, added };
+  const kept = new Set(merged);
+  return { merged, added: added.filter((entry) => kept.has(entry)) };
 }
 
 function compactAhead(ms: number): string {
@@ -188,21 +301,39 @@ export function buildEarlyResetAlert(resets: readonly ActiveEarlyReset[]): Early
     resetAt: r.newResetAt,
     ...(r.inPlace ? { detectedAt: r.detectedAt, inPlace: true } : {}),
   }));
+  const targetLabel = (r: Pick<ActiveEarlyReset, 'accountLabel' | 'label'>) => {
+    const win = maskEmails(r.label);
+    const acct = r.accountLabel ? maskEmails(r.accountLabel).trim() : '';
+    return acct ? `${acct} · ${win}` : win;
+  };
   const detectedAt = Math.max(...shown.map((r) => r.detectedAt)) / 1000;
   if (shown.length === 1) {
     const only = shown[0]!;
+    const recovery = earlyResetRecoveryText(only.previousUsedPercent, only.newUsedPercent);
+    const target = targetLabel(only);
     return {
-      title: `${providerLabel(only.provider)} reset early`,
-      body: `${maskEmails(only.label)} reset ${compactAhead(only.aheadByMs)} early`,
+      title: truncateAlertText(`${providerLabel(only.provider)} reset early`, MAX_ALERT_TITLE_CHARS),
+      body: truncateAlertText(
+        recovery
+          ? `${target} restored ${recovery} (${compactAhead(only.aheadByMs)} early)`
+          : `${target} reset ${compactAhead(only.aheadByMs)} early`,
+        MAX_ALERT_BODY_CHARS,
+      ),
       detectedAt,
       items,
     };
   }
-  const parts = shown.slice(0, 3).map((r) => `${providerLabel(r.provider)} ${maskEmails(r.label)} (${compactAhead(r.aheadByMs)} early)`);
+  const parts = shown.slice(0, 3).map((r) => {
+    const recovery = earlyResetRecoveryText(r.previousUsedPercent, r.newUsedPercent);
+    const target = targetLabel(r);
+    return recovery
+      ? `${providerLabel(r.provider)} ${target} (${recovery}, ${compactAhead(r.aheadByMs)} early)`
+      : `${providerLabel(r.provider)} ${target} (${compactAhead(r.aheadByMs)} early)`;
+  });
   const extra = deduped.length > 3 ? ` +${deduped.length - 3} more` : '';
   return {
-    title: `${deduped.length} early resets`,
-    body: `${parts.join(' · ')}${extra}`,
+    title: truncateAlertText(`${deduped.length} early resets`, MAX_ALERT_TITLE_CHARS),
+    body: truncateAlertText(`${parts.join(' · ')}${extra}`, MAX_ALERT_BODY_CHARS),
     detectedAt,
     items,
   };

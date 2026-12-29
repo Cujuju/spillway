@@ -2,7 +2,7 @@ import type { Credential, LimitWindow, UsageSnapshot } from '@shared/types';
 
 export type UsageEvent =
   | { kind: 'limitHit'; credential: Credential; windowLabel: string; scoped: boolean; resetsAt: string | null }
-  | { kind: 'limitReset'; credential: Credential; windowLabel: string; scoped: boolean }
+  | { kind: 'limitReset'; credential: Credential; windowKey: string; windowLabel: string; scoped: boolean }
   | { kind: 'accountSwitched'; provider: string; from: Credential | null; to: Credential };
 
 const FULL = 100;
@@ -23,7 +23,7 @@ export function diffUsage(prev: UsageSnapshot | null, next: UsageSnapshot): Usag
         if (!previous || !isExhausted(previous)) events.push({ kind: 'limitHit', credential: c, windowLabel: w.label, scoped: w.scoped, resetsAt: w.resetsAt });
       } else if (previous && isExhausted(previous) && (w.status !== null || w.usedPercent !== null)) {
         // Lookups can omit status; missing data is not evidence of recovery.
-        events.push({ kind: 'limitReset', credential: c, windowLabel: w.label, scoped: w.scoped });
+        events.push({ kind: 'limitReset', credential: c, windowKey: w.key, windowLabel: w.label, scoped: w.scoped });
       }
     }
   }

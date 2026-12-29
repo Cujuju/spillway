@@ -8,7 +8,7 @@ const sample = (at: string, used: number, reset?: string | number): HistorySampl
   at, used: { a: { seven_day: used } },
   resets: reset === undefined ? undefined : { a: { seven_day: typeof reset === 'number' ? reset : Date.parse(reset) } },
 });
-const fold = (points: HistorySample[]) => points.reduce(foldSample, [] as WindowSummary[]);
+const fold = (points: HistorySample[]) => points.reduce((acc, p, i) => foldSample(acc, p, points[i - 1]), [] as WindowSummary[]);
 const t = (iso: string) => Date.parse(iso);
 const window = (first: string, last: string, reset: string, peak: number, exhausted: string | null = null, ended: string | null = null): WindowSummary => ({
   credentialId: 'a', key: 'seven_day', firstSampleAt: t(first), lastSampleAt: t(last), resetAt: t(reset),
@@ -65,6 +65,32 @@ describe('foldSample', () => {
       t('2026-12-28T22:00:00Z'),
     );
     expect(merged.summaries).toEqual(summaries);
+
+    // S7: reset timestamp jitter (cycle 2 resetAt 2s earlier than cycle 1) must still keep both cycles distinct.
+    const jitteredB = [
+      { ...summaries[0]! },
+      { ...summaries[1]!, resetAt: summaries[1]!.resetAt - 2_000 },
+    ];
+    const mergedJitter = mergeHistory(
+      { samples: [], summaries, observed: [] },
+      { samples: [], summaries: jitteredB, observed: [] },
+      t('2026-12-28T22:00:00Z'),
+    );
+    expect(mergedJitter.summaries).toHaveLength(2);
+
+    // S6: plan upgrade (Pro 85% -> Max 10% -> Max 11%) and two consecutive stale readings do NOT split a summary.
+    const upgraded = fold([
+      { ...sample('2026-12-28T10:00:00Z', 85, '2027-01-02T22:43:55Z'), plans: { a: 'pro:1' } },
+      { ...sample('2026-12-28T10:05:00Z', 10, '2027-01-02T22:43:55Z'), plans: { a: 'max:5' } },
+      { ...sample('2026-12-28T10:10:00Z', 11, '2027-01-02T22:43:55Z'), plans: { a: 'max:5' } },
+    ]);
+    expect(upgraded).toHaveLength(1);
+    const staleObs = fold([
+      { ...sample('2026-12-28T10:00:00Z', 85, '2027-01-02T22:43:55Z'), observed: { a: { seven_day: t('2026-12-28T10:00:00Z') } } },
+      { ...sample('2026-12-28T10:05:00Z', 10, '2027-01-02T22:43:55Z'), observed: { a: { seven_day: t('2026-12-28T09:50:00Z') } } },
+      { ...sample('2026-12-28T10:10:00Z', 10, '2027-01-02T22:43:55Z'), observed: { a: { seven_day: t('2026-12-28T09:50:00Z') } } },
+    ]);
+    expect(staleObs).toHaveLength(1);
   });
 
   it('skips keys without a recorded reset and does not mutate its input', () => {

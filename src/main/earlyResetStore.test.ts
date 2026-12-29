@@ -230,4 +230,83 @@ describe('earlyResetStore', () => {
     const macDetected = mac.detected(macSnap, [], Date.parse(t2));
     expect(macDetected.map((r) => r.accountLabel).sort()).toEqual(['Backup', 'Primary']);
   });
+
+  it('retracts rebounded dips from stored records, prunes expired records on read, and prefers newer synced resets over older local ones', () => {
+    const historyFile = tempFile();
+    const store = createEarlyResetStore(() => tempFile(), () => false, () => historyFile);
+    const resetIso = '2027-01-02T22:43:55Z';
+    const c = credential({ id: 'c-1', authIndex: 'c-1', email: 'u@example.com', windows: [{ ...credential().windows[0]!, usedPercent: 70, resetsAt: resetIso }] });
+
+    // S1: dip 81 -> 70 -> 71 -> 82 within 15m stays provisional (never recorded/synced) and is rejected on rebound.
+    const dipSamples: HistorySample[] = [
+      { at: '2026-12-28T10:00:00Z', used: { 'c-1': { seven_day: 81 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+      { at: '2026-12-28T10:05:00Z', used: { 'c-1': { seven_day: 70 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+    ];
+    const dipSnap: UsageSnapshot = { fetchedAt: '2026-12-28T10:05:00Z', strategy: 'soonest-reset', credentials: [c] };
+    const dipDetected = store.detected(dipSnap, dipSamples, Date.parse('2026-12-28T10:05:00Z'));
+    expect(dipDetected).toHaveLength(1);
+    store.record(dipDetected, { now: Date.parse('2026-12-28T10:05:00Z') });
+    expect(store.records(Date.parse('2026-12-28T10:05:00Z'))).toEqual([]);
+
+    const reboundSamples: HistorySample[] = [
+      ...dipSamples,
+      { at: '2026-12-28T10:10:00Z', used: { 'c-1': { seven_day: 71 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+      { at: '2026-12-28T10:15:00Z', used: { 'c-1': { seven_day: 82 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+    ];
+    const reboundSnap: UsageSnapshot = { fetchedAt: '2026-12-28T10:15:00Z', strategy: 'soonest-reset', credentials: [{ ...c, windows: [{ ...c.windows[0]!, usedPercent: 82 }] }] };
+    store.retractRebounded(reboundSnap, reboundSamples, Date.parse('2026-12-28T10:15:00Z'));
+    expect(store.detected(reboundSnap, reboundSamples, Date.parse('2026-12-28T10:15:00Z'))).toEqual([]);
+    expect(store.records(Date.parse('2026-12-28T10:15:00Z'))).toEqual([]);
+
+    // S14: genuine peer reset (81 -> 10 at 10:10) is NOT retracted by earlier pre-reset local growth (80 at 10:00 -> 81 at 10:05).
+    const preGrowthSamples: HistorySample[] = [
+      { at: '2026-12-28T10:00:00Z', used: { 'c-1': { seven_day: 80 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+      { at: '2026-12-28T10:05:00Z', used: { 'c-1': { seven_day: 81 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+    ];
+    const peerSnap: UsageSnapshot = { fetchedAt: '2026-12-28T10:10:00Z', strategy: 'soonest-reset', credentials: [{ ...c, windows: [{ ...c.windows[0]!, usedPercent: 10 }] }] };
+    const peerRecord = {
+      provider: 'claude', accountKey: accountKeyForCredential(c), windowKey: 'seven_day', label: 'Weekly',
+      detectedAt: Date.parse('2026-12-28T10:10:00Z'), previousResetAt: Date.parse(resetIso), newResetAt: Date.parse(resetIso),
+      aheadByMs: Date.parse(resetIso) - Date.parse('2026-12-28T10:10:00Z'), previousUsedPercent: 81, newUsedPercent: 10, inPlace: true,
+    };
+    const peerStore = createEarlyResetStore(() => tempFile(), () => false, () => tempFile());
+    peerStore.record([peerRecord], { now: Date.parse('2026-12-28T10:10:00Z') });
+    peerStore.retractRebounded(peerSnap, preGrowthSamples, Date.parse('2026-12-28T10:10:00Z'));
+    expect(peerStore.records(Date.parse('2026-12-28T10:10:00Z'))).toHaveLength(1);
+    expect(peerStore.detected(peerSnap, preGrowthSamples, Date.parse('2026-12-28T10:10:00Z'))).toHaveLength(1);
+
+    // S14 (cached observation): local 81% observed at 10:05 and re-fetched at 10:11 does NOT retract peer's 10:10 reset.
+    const cachedAfterPeer: HistorySample[] = [
+      ...preGrowthSamples,
+      {
+        at: '2026-12-28T10:11:00Z',
+        used: { 'c-1': { seven_day: 81 } },
+        resets: { 'c-1': { seven_day: Date.parse(resetIso) } },
+        observed: { 'c-1': { seven_day: Date.parse('2026-12-28T10:05:00Z') } },
+      },
+    ];
+    peerStore.retractRebounded(peerSnap, cachedAfterPeer, Date.parse('2026-12-28T10:11:00Z'));
+    expect(peerStore.records(Date.parse('2026-12-28T10:11:00Z'))).toHaveLength(1);
+
+    // S10: local saw 10:05 reset (already dismissed), peer synced newer 10:55 reset sharing same resetAt -> active returns 10:55.
+    const localSamples: HistorySample[] = [
+      { at: '2026-12-28T10:00:00Z', used: { 'c-1': { seven_day: 80 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+      { at: '2026-12-28T10:05:00Z', used: { 'c-1': { seven_day: 0 } }, resets: { 'c-1': { seven_day: Date.parse(resetIso) } } },
+    ];
+    const snap1055: UsageSnapshot = { fetchedAt: '2026-12-28T10:55:00Z', strategy: 'soonest-reset', credentials: [{ ...c, windows: [{ ...c.windows[0]!, usedPercent: 5 }] }] };
+    const acctKey = accountKeyForCredential(c);
+    store.dismiss([{ provider: 'claude', accountKey: acctKey, windowKey: 'seven_day', resetAt: Date.parse(resetIso), detectedAt: Date.parse('2026-12-28T10:05:00Z'), inPlace: true }]);
+    store.record([{
+      provider: 'claude', accountKey: acctKey, windowKey: 'seven_day', label: 'Weekly',
+      detectedAt: Date.parse('2026-12-28T10:55:00Z'), previousResetAt: Date.parse(resetIso), newResetAt: Date.parse(resetIso),
+      aheadByMs: Date.parse(resetIso) - Date.parse('2026-12-28T10:55:00Z'), previousUsedPercent: 40, newUsedPercent: 0, inPlace: true,
+    }], { now: Date.parse('2026-12-28T10:55:00Z') });
+    const active = store.active(snap1055, localSamples, Date.parse('2026-12-28T10:55:00Z'));
+    expect(active).toHaveLength(1);
+    expect(active[0]?.detectedAt).toBe(Date.parse('2026-12-28T10:55:00Z'));
+
+    // S9: 16 days later with no new reset, records() prunes the expired entry automatically.
+    const sixteenDaysLater = Date.parse('2026-12-28T10:55:00Z') + 16 * 86_400_000;
+    expect(store.records(sixteenDaysLater)).toEqual([]);
+  });
 });

@@ -361,7 +361,7 @@ export function Dashboard() {
           }
         >
           {(c) => (
-            <Show when={c().apiKey} fallback={<AccountPanel credential={c()} onClose={() => setChosenAccount(null)} />}>
+            <Show when={c().apiKey} fallback={<AccountPanel credential={c()} earlyResetOf={earlyResetOf} onClose={() => setChosenAccount(null)} />}>
               <KeyConsumptionPanel credential={c()} onClose={canShowPool() ? () => setChosenAccount(null) : undefined} />
             </Show>
           )}

@@ -128,25 +128,36 @@ export function resetCreditSpends(entries: readonly ResetCreditEntry[], credenti
     const checkedAt = Number.isFinite(checked) ? checked : at;
     if (prevBalance !== null && prevCheckedAt !== null && entry.balance.available < prevBalance.available) {
       const drop = prevBalance.available - entry.balance.available;
-      const expired = expiredBetween(prevBalance.expiries, prevCheckedAt, checkedAt);
-      if (drop > expired) {
-        const gapFrom = checkedAt - prevCheckedAt <= MAX_EXTERNAL_SPEND_GAP_MS
-          ? prevCheckedAt - RESET_CREDIT_SPEND_WINDOW_MS
-          : checkedAt - RESET_CREDIT_SPEND_WINDOW_MS;
-        let clears: string[] | null = null;
-        if (prevBalance.grants?.length && entry.balance.grants) {
-          const nextById = new Map(entry.balance.grants.map((g) => [g.id, g.available]));
-          const spentGrants = prevBalance.grants.filter((g) => {
-            const after = nextById.get(g.id) ?? 0;
-            if (after >= g.available) return false;
-            const exp = g.expiresAt ? Date.parse(g.expiresAt) : NaN;
-            return !(Number.isFinite(exp) && exp > prevCheckedAt! && exp <= checkedAt);
-          });
-          if (spentGrants.length > 0 && spentGrants.every((g) => g.clears?.length)) {
-            clears = [...new Set(spentGrants.flatMap((g) => g.clears!))];
+      const gapFrom = checkedAt - prevCheckedAt <= MAX_EXTERNAL_SPEND_GAP_MS
+        ? prevCheckedAt - RESET_CREDIT_SPEND_WINDOW_MS
+        : checkedAt - RESET_CREDIT_SPEND_WINDOW_MS;
+      const nextGrants = entry.balance.grants ?? (entry.balance.available === 0 ? [] : undefined);
+      if (prevBalance.grants?.length && nextGrants !== undefined) {
+        const nextById = new Map(nextGrants.map((g) => [g.id, g.available]));
+        let expiredGrantCredits = 0;
+        const spentGrants: NonNullable<LoggedBalance['grants']> = [];
+        for (const g of prevBalance.grants) {
+          const grantDrop = Math.max(0, g.available - (nextById.get(g.id) ?? 0));
+          if (grantDrop === 0) continue;
+          const exp = g.expiresAt ? Date.parse(g.expiresAt) : NaN;
+          if (Number.isFinite(exp) && exp > prevCheckedAt && exp <= checkedAt) {
+            expiredGrantCredits += grantDrop;
+          } else {
+            spentGrants.push(g);
           }
         }
-        spends.push({ from: gapFrom, to: checkedAt + RESET_CREDIT_SPEND_WINDOW_MS, clears });
+        const expired = Math.max(expiredGrantCredits, expiredBetween(prevBalance.expiries, prevCheckedAt, checkedAt));
+        if (drop > expired && spentGrants.length > 0) {
+          const clears = spentGrants.every((g) => g.clears?.length)
+            ? [...new Set(spentGrants.flatMap((g) => g.clears!))]
+            : null;
+          spends.push({ from: gapFrom, to: checkedAt + RESET_CREDIT_SPEND_WINDOW_MS, clears });
+        }
+      } else {
+        const expired = expiredBetween(prevBalance.expiries, prevCheckedAt, checkedAt);
+        if (drop > expired) {
+          spends.push({ from: gapFrom, to: checkedAt + RESET_CREDIT_SPEND_WINDOW_MS, clears: null });
+        }
       }
     }
     prevBalance = entry.balance;

@@ -156,6 +156,8 @@ export interface HistorySample {
   observed?: Record<string, Record<string, number>>;
   /** credential id → plan tier/multiplier signature, when known. */
   plans?: Record<string, string>;
+  /** Per-window plan overrides retained when stale observations carry forward an earlier window reading. */
+  windowPlans?: Record<string, Record<string, string>>;
 }
 
 /** A stretch in which the app read one account's window with no missed reading (epoch ms). */

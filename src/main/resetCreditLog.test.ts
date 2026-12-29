@@ -99,4 +99,13 @@ it('ignores expired credits, scopes spends to grant.clears, and covers external 
   ];
   expect(wasResetCreditSpend(scopedEntries, 'c', t('2026-12-28T10:15:00Z'), 'five_hour')).toBe(true);
   expect(wasResetCreditSpend(scopedEntries, 'c', t('2026-12-28T10:15:00Z'), 'seven_day')).toBe(false);
+
+  // S8: grant-only expiry (empty aggregate `expiries`, including when next balance omits `grants`) must not be mistaken for a manual spend.
+  const grantOnlyExpiry = [
+    { at: '2026-12-28T10:00:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:00:00Z',
+      balance: { available: 1, applicable: 0, expiries: [], grants: [{ id: 'g1', label: 'Promo', available: 1, applicable: 0, expiresAt: '2026-12-28T10:05:00Z', clears: ['seven_day'] }] } },
+    { at: '2026-12-28T10:10:00Z', kind: 'balance' as const, credentialId: 'c', provider: 'claude', checkedAt: '2026-12-28T10:10:00Z',
+      balance: { available: 0, applicable: 0, expiries: [] } },
+  ];
+  expect(wasResetCreditSpend(grantOnlyExpiry, 'c', t('2026-12-28T10:06:00Z'), 'seven_day')).toBe(false);
 });

@@ -2,7 +2,7 @@ import X from 'lucide-solid/icons/x';
 import { createMemo, For, Show } from 'solid-js';
 import { RESET_GLYPH } from '@shared/resetTime';
 import type { Credential } from '@shared/types';
-import { earlyResetFor } from '@shared/usageWindows';
+import { earlyResetFor, type EarlyReset } from '@shared/usageWindows';
 import { persistedSignal } from '../lib/persisted';
 import { pastSeries } from '../lib/poolHistory';
 import { appendLivePoint } from '../lib/poolWindows';
@@ -28,7 +28,7 @@ const accountWindows = (c: Credential) =>
   c.windows.filter((w) => !w.scoped && w.usedPercent !== null).sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0));
 
 /** One account's quota: a remaining line per window, and how its past windows ended. Replaces the pool chart while an account is picked. */
-export function AccountPanel(props: { credential: Credential; onClose: () => void }) {
+export function AccountPanel(props: { credential: Credential; earlyResetOf?: (c: Credential, key: string) => EarlyReset | null; onClose: () => void }) {
   const [tab, setTab] = persistedSignal('dashboard.accountTab', 'remaining', TABS.map((t) => t.value));
   const windows = createMemo(() => accountWindows(props.credential));
   const color = (i: number) => (i === 0 ? providerVar(props.credential.provider) : SHORTER_WINDOW_COLORS[(i - 1) % SHORTER_WINDOW_COLORS.length]!);
@@ -47,7 +47,9 @@ export function AccountPanel(props: { credential: Credential; onClose: () => voi
     const s = snapshot();
     if (!s) return [];
     return windows().flatMap((w, i) => {
-      const er = earlyResetFor(history(), c.id, w.key, w.resetsAt, Date.parse(s.fetchedAt), now());
+      const er = props.earlyResetOf
+        ? props.earlyResetOf(c, w.key)
+        : earlyResetFor(history(), c.id, w.key, w.resetsAt, Date.parse(s.fetchedAt), now(), w.usedPercent);
       return er ? [{ t: er.detectedAt, label: `${RESET_GLYPH} Early reset`, color: color(i) }] : [];
     });
   });

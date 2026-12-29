@@ -61,6 +61,7 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var localAddresses: Set<String> = []
     private let pairingScanner = PairingScanner()
     private let pendingDismissalsKey = EarlyResetAcknowledgeRouter.pendingKey
+    private let pendingDismissalsByDesktopKey = "pendingEarlyResetDismissalsByDesktop"
     private let pushTokenKey = "apnsDeviceTokenHex"
     private var syncedPushTokenDesktops: Set<UUID> = []
     private let ranges: Set<String> = ["24h", defaultRange, "30d", "90d"]
@@ -153,12 +154,43 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         savePendingDismissals(Array(existing.suffix(50)))
     }
 
+    private func loadPendingDismissalsByDesktop() -> [String: [QuotaAttributes.EarlyResetItem]] {
+        guard let data = UserDefaults.standard.data(forKey: pendingDismissalsByDesktopKey),
+              let decoded = try? JSONDecoder().decode([String: [QuotaAttributes.EarlyResetItem]].self, from: data) else { return [:] }
+        return decoded
+    }
+
+    private func savePendingDismissalsByDesktop(_ map: [String: [QuotaAttributes.EarlyResetItem]]) {
+        let nonEmpty = map.filter { !$0.value.isEmpty }
+        if nonEmpty.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pendingDismissalsByDesktopKey)
+        } else if let data = try? JSONEncoder().encode(nonEmpty) {
+            UserDefaults.standard.set(data, forKey: pendingDismissalsByDesktopKey)
+        }
+    }
+
     private func flushPendingDismissals() async {
-        let pending = loadPendingDismissals()
-        guard !pending.isEmpty else { return }
+        // Never wipe pending queues on a transient Keychain read error; only prune when PairingStore explicitly loads empty.
+        guard let desktops = try? PairingStore.load() else { return }
+        guard !desktops.isEmpty else {
+            savePendingDismissalsByDesktop([:])
+            return
+        }
+        let validIDs = Set(desktops.map { $0.id.uuidString })
+        var byDesktop = loadPendingDismissalsByDesktop().filter { validIDs.contains($0.key) }
+        let globalPending = loadPendingDismissals()
+        if !globalPending.isEmpty {
+            for desktop in desktops {
+                let key = desktop.id.uuidString
+                var queue = byDesktop[key] ?? []
+                for item in globalPending where !queue.contains(item) { queue.append(item) }
+                byDesktop[key] = Array(queue.suffix(50))
+            }
+            savePendingDismissalsByDesktop(byDesktop)
+            savePendingDismissals([])
+        }
+        guard !byDesktop.isEmpty else { return }
         struct Payload: Encodable { let items: [QuotaAttributes.EarlyResetItem] }
-        guard let body = try? json(Payload(items: pending)),
-              let desktops = try? PairingStore.load(), !desktops.isEmpty else { return }
         let ordered = desktops.sorted { lhs, rhs in
             if lhs.id == quotaActivity.boundDesktopID { return true }
             if rhs.id == quotaActivity.boundDesktopID { return false }
@@ -166,19 +198,19 @@ final class CompanionBridge: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
             if rhs.id == activeID { return false }
             return false
         }
-        var anySucceeded = false
         for desktop in ordered {
+            let key = desktop.id.uuidString
+            guard let queue = byDesktop[key], !queue.isEmpty,
+                  let body = try? json(Payload(items: queue)) else { continue }
             do {
                 let ready = try await confirmIfNeeded(desktop)
                 _ = try await request(ready.pairing, operation: .dismissEarlyResets(body))
-                anySucceeded = true
+                var latest = loadPendingDismissalsByDesktop()
+                latest[key] = (latest[key] ?? []).filter { !queue.contains($0) }
+                savePendingDismissalsByDesktop(latest)
             } catch {
                 continue
             }
-        }
-        if anySucceeded {
-            let remaining = loadPendingDismissals().filter { !pending.contains($0) }
-            savePendingDismissals(remaining)
         }
     }
 

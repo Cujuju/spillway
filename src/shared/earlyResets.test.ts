@@ -145,5 +145,34 @@ describe('earlyResets', () => {
     const mergedRecs = mergeRecordedEarlyResets([oldRec], [freshRec, { ...freshRec }], BASE, 5);
     expect(mergedRecs.merged.map((r) => r.windowKey)).toEqual(['fresh']);
     expect(mergedRecs.added).toHaveLength(1);
+
+    // S3: collapse IDs stay identical even across :30 and :00 polling boundaries.
+    const t29 = Date.parse('2026-12-28T10:29:00Z');
+    const t31 = Date.parse('2026-12-28T10:31:00Z');
+    const boundaryA = buildEarlyResetAlert([{
+      provider: 'antigravity', accountKey: 'abcdef1234567890', credentialId: 'ag-1', accountId: 'ag-1',
+      windowKey: 'ag_summary:gemini-weekly', label: 'Gemini · Weekly',
+      detectedAt: t29, previousResetAt: t29 + 5 * 86_400_000, newResetAt: t29 + 5 * 86_400_000,
+      aheadByMs: 5 * 86_400_000, previousUsedPercent: 85, newUsedPercent: 0, inPlace: true,
+    }])!;
+    const boundaryB = buildEarlyResetAlert([{
+      provider: 'antigravity', accountKey: 'abcdef1234567890', credentialId: 'ag-2', accountId: 'ag-2',
+      windowKey: 'ag_summary:gemini-weekly', label: 'Gemini · Weekly',
+      detectedAt: t31, previousResetAt: t31 + 5 * 86_400_000, newResetAt: t31 + 5 * 86_400_000,
+      aheadByMs: 5 * 86_400_000, previousUsedPercent: 85, newUsedPercent: 0, inPlace: true,
+    }])!;
+    expect(earlyResetCollapseId(boundaryA)).toBe(earlyResetCollapseId(boundaryB));
+
+    // S11: multi-account recovery copy stays within the relay's 320-char body cap while keeping all items.
+    const longLabel = 'VeryLongAccountNameForProductionWorkspaceEnvironment123456';
+    const longAlert = buildEarlyResetAlert([1, 2, 3].map((n) => ({
+      provider: 'antigravity', accountKey: `acct-${n}`, accountLabel: `${longLabel}-${n}`, credentialId: `c-${n}`, accountId: `c-${n}`,
+      windowKey: 'ag_summary:gemini-weekly', label: 'Gemini · Weekly',
+      detectedAt: BASE, previousResetAt: BASE + 5 * 86_400_000, newResetAt: BASE + 5 * 86_400_000,
+      aheadByMs: 5 * 86_400_000 + 3_600_000, previousUsedPercent: 85, newUsedPercent: 0, inPlace: true,
+    })))!;
+    expect(longAlert.body.length).toBeLessThanOrEqual(320);
+    expect(longAlert.title.length).toBeLessThanOrEqual(160);
+    expect(longAlert.items).toHaveLength(3);
   });
 });

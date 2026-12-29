@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { HistorySample, ObservedSpan, UsageSnapshot, WindowSummary } from '@shared/types';
-import { HISTORY_SAMPLE_SPACING_MS, missedReadingGapMs, resetBetween, windowObservationMs } from '@shared/usageWindows';
+import { HISTORY_SAMPLE_SPACING_MS, isFirstReboundSample, isStaleObservation, missedReadingGapMs, resetBetween, samplePlan, windowObservationMs } from '@shared/usageWindows';
 import { activityStorage, appPaths } from './paths';
 import { getSettings, writeFileAtomic } from './settingsStore';
 import { planAccounts } from './planAccounts';
@@ -50,12 +50,52 @@ function hasReset(prev: HistorySample, next: HistorySample): boolean {
   return false;
 }
 
-/** Appends `next` and trims past retention; replaces `last` only when within spacing and no reset borders it. */
+/** Carries forward `prev`'s fresher window reading and plan when `next` reports an older `observedAt`. */
+function keepFresherObservations(prev: HistorySample | undefined, next: HistorySample): HistorySample {
+  if (!prev?.observed || !next.observed) return next;
+  let changed = false;
+  const used: HistorySample['used'] = {};
+  for (const [id, wins] of Object.entries(next.used)) used[id] = { ...wins };
+  const resets: NonNullable<HistorySample['resets']> = {};
+  if (next.resets) for (const [id, wins] of Object.entries(next.resets)) resets[id] = { ...wins };
+  const observed: NonNullable<HistorySample['observed']> = {};
+  for (const [id, wins] of Object.entries(next.observed)) observed[id] = { ...wins };
+  const windowPlans: NonNullable<HistorySample['windowPlans']> = {};
+  if (next.windowPlans) for (const [id, wins] of Object.entries(next.windowPlans)) windowPlans[id] = { ...wins };
+
+  for (const [id, wins] of Object.entries(next.observed)) {
+    for (const [key, nextObs] of Object.entries(wins)) {
+      const prevObs = prev.observed[id]?.[key];
+      if (!isStaleObservation(prevObs, nextObs)) continue;
+      changed = true;
+      observed[id]![key] = prevObs!;
+      const prevUsed = prev.used[id]?.[key];
+      if (prevUsed !== undefined) (used[id] ??= {})[key] = prevUsed;
+      const prevReset = prev.resets?.[id]?.[key];
+      if (prevReset !== undefined) (resets[id] ??= {})[key] = prevReset;
+      else if (resets[id]) delete resets[id]![key];
+      const prevPlan = samplePlan(prev, id, key);
+      if (prevPlan !== next.plans?.[id]) (windowPlans[id] ??= {})[key] = prevPlan ?? '';
+    }
+  }
+  if (!changed) return next;
+  return {
+    ...next,
+    used,
+    ...(Object.keys(resets).length ? { resets } : {}),
+    observed,
+    ...(Object.keys(windowPlans).length ? { windowPlans } : {}),
+  };
+}
+
+/** Appends `next` and trims past retention; replaces `last` only when within spacing and no reset or first rebound borders it. */
 export function appendSample(samples: HistorySample[], next: HistorySample, now = Date.parse(next.at)): HistorySample[] {
   const last = samples.at(-1);
   const anchor = samples.at(-2);
+  const sanitized = keepFresherObservations(last, next);
   const provisional = last && anchor && Date.parse(last.at) - Date.parse(anchor.at) < HISTORY_SAMPLE_SPACING_MS;
-  const out = provisional && !hasReset(anchor, last) && !hasReset(last, next) ? [...samples.slice(0, -1), next] : [...samples, next];
+  const preserveLast = !provisional || hasReset(anchor, last) || hasReset(last, sanitized) || isFirstReboundSample(samples);
+  const out = preserveLast ? [...samples, sanitized] : [...samples.slice(0, -1), sanitized];
   const cutoff = now - HISTORY_RETENTION_MS;
   const firstKept = out.findIndex((s) => Date.parse(s.at) >= cutoff);
   return firstKept <= 0 ? out : out.slice(firstKept);
@@ -99,7 +139,10 @@ class HistoryStore {
   }
 
   summaries(): WindowSummary[] {
-    this.windowSummaries ??= loadList(appPaths.windowSummariesFile, isWindowSummary, () => this.all().reduce(foldSample, [] as WindowSummary[]));
+    this.windowSummaries ??= loadList(appPaths.windowSummariesFile, isWindowSummary, () => {
+      const all = this.all();
+      return all.reduce((acc, s, i) => foldSample(acc, s, all[i - 1]), [] as WindowSummary[]);
+    });
     return this.windowSummaries;
   }
 
@@ -113,9 +156,9 @@ class HistoryStore {
 
   add(snapshot: UsageSnapshot): void {
     const before = this.all();
-    const next = toSample(snapshot);
+    const next = keepFresherObservations(before.at(-1), toSample(snapshot));
     const now = Date.parse(snapshot.fetchedAt);
-    this.windowSummaries = pruneSummaries(foldSample(this.summaries(), next), now);
+    this.windowSummaries = pruneSummaries(foldSample(this.summaries(), next, before.at(-1)), now);
     this.observedSpans = pruneObserved(foldObserved(this.observed(), next, maxReadingGapMs()), now);
     this.samples = appendSample(before, next);
     this.scheduleSave();

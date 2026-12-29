@@ -1,6 +1,6 @@
 import { QUOTA_HISTORY_DAYS } from '@shared/planValue';
 import type { HistorySample, ObservedSpan, WindowSummary } from '@shared/types';
-import { sameReset } from '@shared/usageWindows';
+import { sameReset, samplePlan } from '@shared/usageWindows';
 import { pruneObserved, pruneSummaries } from './windowSummaries';
 
 /** Sample retention: longest forecast lookback plus the chart's past range. */
@@ -20,22 +20,42 @@ export function mergeHistory(a: TransferHistory, b: TransferHistory, now = Date.
       }
       return out;
     };
+    const mergedUsed = mergeReadings(prev?.used ?? {}, s.used);
+    const mergedPlans = (prev?.plans || s.plans) ? { ...prev?.plans, ...s.plans } : undefined;
+    const windowPlans: NonNullable<HistorySample['windowPlans']> = {};
+    if (prev ? (prev.plans || s.plans || prev.windowPlans || s.windowPlans) : s.windowPlans) {
+      for (const [id, wins] of Object.entries(mergedUsed)) {
+        for (const key of Object.keys(wins)) {
+          const leftUsed = prev?.used[id]?.[key];
+          const rightUsed = s.used[id]?.[key];
+          const winner = rightUsed !== undefined && (leftUsed === undefined || rightUsed >= leftUsed) ? s : prev;
+          const plan = samplePlan(winner, id, key);
+          if (plan !== mergedPlans?.[id]) (windowPlans[id] ??= {})[key] = plan ?? '';
+        }
+      }
+    }
     byTime.set(s.at, { at: s.at,
       ...((prev?.accounts || s.accounts) ? { accounts: { ...prev?.accounts, ...s.accounts } } : {}),
-      used: mergeReadings(prev?.used ?? {}, s.used),
+      used: mergedUsed,
       ...((prev?.resets || s.resets) ? { resets: mergeReadings(prev?.resets ?? {}, s.resets ?? {}) } : {}),
       ...((prev?.observed || s.observed) ? { observed: mergeReadings(prev?.observed ?? {}, s.observed ?? {}) } : {}),
-      ...((prev?.plans || s.plans) ? { plans: { ...prev?.plans, ...s.plans } } : {}) });
+      ...(mergedPlans ? { plans: mergedPlans } : {}),
+      ...(Object.keys(windowPlans).length ? { windowPlans } : {}) });
   }
   const samples = [...byTime.values()].filter((s) => Date.parse(s.at) >= now - HISTORY_RETENTION_MS)
     .sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
   const summaries: WindowSummary[] = [];
-  const windows = [...a.summaries, ...b.summaries].sort((x, y) => pairKey(x).localeCompare(pairKey(y)) || x.resetAt - y.resetAt || x.firstSampleAt - y.firstSampleAt);
+  const windows = [...a.summaries, ...b.summaries].sort((x, y) =>
+    pairKey(x).localeCompare(pairKey(y)) || x.firstSampleAt - y.firstSampleAt || x.resetAt - y.resetAt,
+  );
   for (const s of windows) {
     const prev = summaries.at(-1);
-    // Keep the group's first reset as its anchor, and keep summaries separated when an in-place reset closed the prior cycle.
-    if (prev && pairKey(prev) === pairKey(s) && sameReset(prev.resetAt, s.resetAt) && (prev.endedAt === null || s.firstSampleAt < prev.endedAt)) {
-      summaries[summaries.length - 1] = { ...prev, firstSampleAt: Math.min(prev.firstSampleAt, s.firstSampleAt),
+    // Order chronologically within each pair so reset jitter cannot collapse two distinct in-place cycles.
+    if (prev && pairKey(prev) === pairKey(s) && sameReset(prev.resetAt, s.resetAt)
+      && (prev.endedAt === null || s.firstSampleAt < prev.endedAt)
+      && (s.endedAt === null || prev.firstSampleAt < s.endedAt)) {
+      summaries[summaries.length - 1] = { ...prev, resetAt: Math.min(prev.resetAt, s.resetAt),
+        firstSampleAt: Math.min(prev.firstSampleAt, s.firstSampleAt),
         lastSampleAt: Math.max(prev.lastSampleAt, s.lastSampleAt), peak: Math.max(prev.peak, s.peak),
         endedAt: earliest(prev.endedAt, s.endedAt), exhaustedAt: earliest(prev.exhaustedAt, s.exhaustedAt) };
     } else summaries.push({ ...s });

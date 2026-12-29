@@ -390,4 +390,27 @@ describe('earlyResetFor', () => {
     expect(earlyResetFor(onePercent, 'a', 'w', resetIso, last(onePercent), last(onePercent), 0, null, null, false)).toBeNull();
     expect(earlyResetFor(onePercent, 'a', 'w', resetIso, last(onePercent), last(onePercent), 0, null, null, true)?.inPlace).toBe(true);
   });
+
+  it('preserves original idle early-reset identity when an on_use window reopens and drops regressing observedAt baselines', () => {
+    // S2: 40% (13:00) -> 0% (null at 10:05) -> 1% (15:10 at 10:10) stays the exact 10:05 event.
+    const idleHistory: HistorySample[] = [
+      at('2026-12-28T10:00:00Z', '2026-12-28T13:00:00Z', 40),
+      { at: '2026-12-28T10:05:00Z', used: { a: { w: 0 } }, resets: {} },
+    ];
+    const atIdle = earlyResetFor(idleHistory, 'a', 'w', null, Date.parse('2026-12-28T10:05:00Z'), Date.parse('2026-12-28T10:05:00Z'), 0);
+    const reopenedHistory: HistorySample[] = [
+      ...idleHistory,
+      at('2026-12-28T10:10:00Z', '2026-12-28T15:10:00Z', 1),
+    ];
+    const atReopen = earlyResetFor(reopenedHistory, 'a', 'w', '2026-12-28T15:10:00Z', Date.parse('2026-12-28T10:10:00Z'), Date.parse('2026-12-28T10:10:00Z'), 1);
+    expect(atReopen).toEqual(atIdle);
+
+    // S5: 50% (obs 10:00) -> stale 100% (obs 09:50) -> 52% (obs 10:10) must not use stale 100% as baseline.
+    const regressedBaseline: HistorySample[] = [
+      { ...at('2026-12-28T10:00:00Z', '2027-01-02T10:00:00Z', 50), observed: { a: { w: Date.parse('2026-12-28T10:00:00Z') } } },
+      { ...at('2026-12-28T10:05:00Z', '2027-01-02T10:00:00Z', 100), observed: { a: { w: Date.parse('2026-12-28T09:50:00Z') } } },
+      { ...at('2026-12-28T10:10:00Z', '2027-01-02T10:00:00Z', 52), observed: { a: { w: Date.parse('2026-12-28T10:10:00Z') } } },
+    ];
+    expect(earlyResetFor(regressedBaseline, 'a', 'w', '2027-01-02T10:00:00Z', last(regressedBaseline), last(regressedBaseline), 52, Date.parse('2026-12-28T10:10:00Z'))).toBeNull();
+  });
 });

@@ -100,6 +100,7 @@ class UsagePoller extends EventEmitter {
     resetCreditLog.observe(snapshot);
     const samples = history.all();
     const snapshotNow = Date.parse(snapshot.fetchedAt);
+    earlyResets.retractRebounded(snapshot, samples, snapshotNow);
     const detectedEarly = earlyResets.detected(snapshot, samples, snapshotNow);
     if (detectedEarly.length) earlyResets.record(detectedEarly, { now: snapshotNow });
     const activeEarly = earlyResets.active(snapshot, samples, snapshotNow);

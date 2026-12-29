@@ -1,5 +1,5 @@
 import { createEffect, createMemo, For, onCleanup, Show } from 'solid-js';
-import { createReorderList } from '@cujuju/solid-reorder-list';
+import { createReorderList } from '@cujuju/solidjs-reorder-list';
 import type { MobileAccount, MobileSnapshot } from '@shared/mobileCompanion';
 import {
   accountOrderKey,

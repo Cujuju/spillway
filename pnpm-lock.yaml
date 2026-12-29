@@ -175,15 +175,12 @@ importers:
       '@cujuju/electron-updates':
         specifier: link:../solidjs-toolkit/packages/electron-updates
         version: link:../solidjs-toolkit/packages/electron-updates
-      '@cujuju/solid-reorder-list':
-        specifier: 0.4.0
-        version: 0.4.0(solid-js@1.9.17)
       '@cujuju/solidjs-anchored-popover':
         specifier: link:../solidjs-toolkit/packages/anchored-popover
         version: link:../solidjs-toolkit/packages/anchored-popover
       '@cujuju/solidjs-color-picker':
-        specifier: 0.3.0
-        version: 0.3.0(solid-js@1.9.17)
+        specifier: link:../solidjs-toolkit/packages/color-picker
+        version: link:../solidjs-toolkit/packages/color-picker
       '@cujuju/solidjs-glass':
         specifier: link:../solidjs-toolkit/packages/glass
         version: link:../solidjs-toolkit/packages/glass
@@ -199,6 +196,9 @@ importers:
       '@cujuju/solidjs-kv-tooltip':
         specifier: link:../solidjs-toolkit/packages/kv-tooltip
         version: link:../solidjs-toolkit/packages/kv-tooltip
+      '@cujuju/solidjs-reorder-list':
+        specifier: link:../solidjs-toolkit/packages/reorder-list
+        version: link:../solidjs-toolkit/packages/reorder-list
       '@cujuju/solidjs-select-flyout':
         specifier: link:../solidjs-toolkit/packages/select-flyout
         version: link:../solidjs-toolkit/packages/select-flyout
@@ -365,16 +365,6 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
-
-  '@cujuju/solid-reorder-list@0.4.0':
-    resolution: {integrity: sha512-vy2QFrDWdtrUu79YoO2XeKKah+m0PDVaQccnNbmhXGgzMDUk9enAZHkCPhg5RiUy231+/KCUXlfOyv3Z376A4g==}
-    peerDependencies:
-      solid-js: ^1.8.0
-
-  '@cujuju/solidjs-color-picker@0.3.0':
-    resolution: {integrity: sha512-ETPit9BjLft6QkiKyx1DERheAJylpaF0cjgbE6/OwTmzxZHUrKfEYFGLO55u9EQGLUISinKVbu/GfecdHUcnpw==}
-    peerDependencies:
-      solid-js: '>=1.7.0'
 
   '@electron-internal/extract-zip@1.0.6':
     resolution: {integrity: sha512-/aQLgFDdCSnwChfUwqekSmE1q2dCTzhUy5saIHBb5vyYn5LzWaKPaIz1wM0lDMCZYBoIG4svJNvAJb6vkI8BuA==}
@@ -2981,14 +2971,6 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
-
-  '@cujuju/solid-reorder-list@0.4.0(solid-js@1.9.17)':
-    dependencies:
-      solid-js: 1.9.17
-
-  '@cujuju/solidjs-color-picker@0.3.0(solid-js@1.9.17)':
-    dependencies:
-      solid-js: 1.9.17
 
   '@electron-internal/extract-zip@1.0.6': {}
 

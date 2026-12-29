@@ -89,6 +89,17 @@ const json = (res: ServerResponse, body: unknown, status = 200) => {
   res.end(JSON.stringify(body));
 };
 
+export function thinkingDemoEvents(events: DemoData['events']) {
+  // Standalone transcripts need a single request across the entire replay, including failed attempts.
+  const counts = new Map<string, number>();
+  for (const { turn_key } of events) {
+    if (turn_key) counts.set(turn_key, (counts.get(turn_key) ?? 0) + 1);
+  }
+  // The final request already owns the partial archive capture.
+  return events.filter(e => e !== events.at(-1) && e.provider === 'claude' && e.session_kind === 'root'
+    && !e.failed && e.turn_key && counts.get(e.turn_key) === 1).slice(-THINKING_DEMO_TURNS);
+}
+
 /** The demo reads API-key and plugin settings from the profile's config.user.yaml. */
 export async function startDemoProxy(data: DemoData, userConfigPath?: string): Promise<DemoProxy> {
   const preferred = new Map<string, string>();
@@ -165,7 +176,7 @@ export async function startDemoProxy(data: DemoData, userConfigPath?: string): P
         stop_reason: 'tool_use', usage: { input_tokens: 70000, output_tokens: 80 } }),
       requestType: 'application/json', responseType: 'application/json', requestEncoding: '', responseEncoding: '' };
   };
-  const thinkingCaptures = data.events.filter((e) => e.provider === 'claude' && !e.failed && e.session_kind === 'root' && e.turn_key).slice(-THINKING_DEMO_TURNS).map((e, index) => ({
+  const thinkingCaptures = thinkingDemoEvents(data.events).map((e, index) => ({
     id: `demo-thinking-${index}`, traceId: demoTrace(e.request_id), epoch: captureEpoch, sequence: index + 2, startedAt: e.at,
     method: 'POST', path: '/v1/messages', status: 200, state: 'complete', reason: '', requestCut: null, responseCut: null,
     request: JSON.stringify({ model: e.model, max_tokens: 1024, output_config: { effort: e.reasoning_effort }, messages: [

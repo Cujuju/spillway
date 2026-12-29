@@ -153,6 +153,7 @@ export function buildMobileQuotaGraphs({
     .filter((er) => allowedIds.has(er.credentialId))
     .map((er) => ({
       t: er.detectedAt, provider: er.provider, accountId: er.accountId, accountKey: er.accountKey,
+      ...(er.accountLabel ? { accountLabel: er.accountLabel } : {}),
       windowKey: er.windowKey, label: er.label, aheadByMs: er.aheadByMs, newResetAt: er.newResetAt,
       ...(er.previousUsedPercent !== undefined ? { previousUsedPercent: er.previousUsedPercent } : {}),
       ...(er.newUsedPercent !== undefined ? { newUsedPercent: er.newUsedPercent } : {}),

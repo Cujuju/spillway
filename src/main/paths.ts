@@ -22,6 +22,10 @@ export const appPaths = {
   get earlyResetsFile() {
     return path.join(this.root, 'early-resets.json');
   },
+  /** Synced recent early-reset records retained past dismissal (earlyResetStore.ts). */
+  get earlyResetHistoryFile() {
+    return path.join(this.root, 'early-reset-history.json');
+  },
   get secretsFile() {
     return path.join(this.root, 'secrets.bin');
   },

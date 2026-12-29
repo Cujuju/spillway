@@ -57,6 +57,8 @@ export const INVOKE = {
   usageObservedSpans: 'usage:observed-spans',
   clearHistory: 'usage:clear-history',
   detectedEarlyResets: 'early-resets:detected',
+  earlyResetRecords: 'early-resets:records',
+  recordEarlyResets: 'early-resets:record',
   earlyResetDismissals: 'early-resets:list',
   dismissEarlyResets: 'early-resets:dismiss',
   activityStorageStatus: 'activity:storage-status',

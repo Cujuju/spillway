@@ -370,6 +370,7 @@ export function mobileActivityPush() {
 
   usage.on('snapshot', refresh);
   const offEarlyResets = earlyResets.onChange(() => refresh());
+  const offEarlyResetRecords = earlyResets.onRecordsChange(() => refresh());
   // Timers pause while the computer sleeps; re-arm from the wall clock.
   const offResume = hostRuntime().onResume(() => scheduleWake());
   return {
@@ -488,6 +489,6 @@ export function mobileActivityPush() {
         persistPushTokens();
       }
     },
-    close() { usage.off('snapshot', refresh); offEarlyResets(); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); pushTokens.clear(); notifiedPushItems.clear(); notifiedActivityItems.clear(); minSendAtByToken.clear(); },
+    close() { usage.off('snapshot', refresh); offEarlyResets(); offEarlyResetRecords(); offResume(); shutdown.abort(); clearTimeout(wakeTimer); activities.clear(); candidates.clear(); pushTokens.clear(); notifiedPushItems.clear(); notifiedActivityItems.clear(); minSendAtByToken.clear(); },
   };
 }

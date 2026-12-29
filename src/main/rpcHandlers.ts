@@ -193,6 +193,8 @@ export function createRpcHandlers(ui: UiHandlers): Handlers {
     getSettings: () => getSettings(),
     setSettings: (next) => applySettings(next),
     detectedEarlyResets: () => earlyResets.detected(usage.latest(), history.all()),
+    earlyResetRecords: () => earlyResets.records(),
+    recordEarlyResets: (entries, propagate) => earlyResets.record(entries, { propagate }),
     earlyResetDismissals: () => earlyResets.list(),
     dismissEarlyResets: (entries, propagate) => earlyResets.dismiss(entries, usage.latest()?.credentials ?? [], { propagate }),
     mobileStatus, mobileEnable: setMobileEnabled, mobileRetryTailcat: retryMobileTailcat, mobilePairingCode, mobileRevokePhone, mobileTailscaleAddress,

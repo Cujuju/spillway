@@ -1,4 +1,4 @@
-import type { Credential, HistorySample, LimitWindow, UsageSnapshot, WindowSummary } from './types';
+import type { Credential, HistorySample, LimitWindow, UsageSnapshot, WindowLastReset, WindowSummary } from './types';
 
 /** Providers whose proxy merges response headers with older lookups cannot share one credential timestamp across windows. */
 const MERGED_WINDOW_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex']);
@@ -138,6 +138,8 @@ export function exhaustedBlocker(target: LimitWindow, windows: readonly LimitWin
 const MIN_EARLY_RESET_MS = 10 * 60_000;
 /** Minimum prior usage to count an in-place reset to exact 0% (exceeds Claude's 1% header/lookup rounding bounce). */
 const IN_PLACE_ZERO_MIN_USED = 2;
+/** Lower 0% reset floor when a sibling account on the same provider already had an unambiguous early reset. */
+const IN_PLACE_CORROBORATED_ZERO_MIN_USED = 1;
 /** Post-reset usage ceiling for near-zero drops when one small request landed before the poll. */
 const IN_PLACE_NEAR_ZERO_MAX_USED = 1;
 /** Minimum drop for a near-zero in-place reset (exceeds Antigravity's ~2% in-flight reservation refunds). */
@@ -178,12 +180,46 @@ function planChanged(prevPlan: string | undefined, nextPlan: string | undefined 
   return typeof prevPlan === 'string' && typeof nextPlan === 'string' && prevPlan !== nextPlan;
 }
 
-export function isInPlaceUsageReset(prevUsed: number | undefined, nextUsed: number | undefined | null): boolean {
+export function isInPlaceUsageReset(prevUsed: number | undefined, nextUsed: number | undefined | null, corroborated = false): boolean {
   if (prevUsed === undefined || nextUsed === undefined || nextUsed === null) return false;
   const clampedPrev = Math.min(FULL_PERCENT, prevUsed);
-  if (nextUsed === 0 && clampedPrev >= IN_PLACE_ZERO_MIN_USED) return true;
+  const zeroMin = corroborated ? IN_PLACE_CORROBORATED_ZERO_MIN_USED : IN_PLACE_ZERO_MIN_USED;
+  if (nextUsed === 0 && clampedPrev >= zeroMin) return true;
   if (nextUsed < IN_PLACE_NEAR_ZERO_MAX_USED && clampedPrev - nextUsed >= IN_PLACE_NEAR_ZERO_MIN_DELTA) return true;
   return clampedPrev - nextUsed >= IN_PLACE_DROP_MIN_DELTA;
+}
+
+/** Converts a proxy-reported `lastReset` watermark into an `EarlyReset` when it applies to the current window. */
+export function earlyResetFromWatermark(
+  watermark: WindowLastReset | null | undefined,
+  currentResetsAt: string | null,
+  now: number,
+  corroborated = false,
+): EarlyReset | null {
+  if (!watermark?.previousResetAt) return null;
+  const detectedAt = Date.parse(watermark.detectedAt);
+  const prevReset = Date.parse(watermark.previousResetAt);
+  if (!Number.isFinite(detectedAt) || !Number.isFinite(prevReset)) return null;
+  const aheadByMs = prevReset - detectedAt;
+  if (aheadByMs < MIN_EARLY_RESET_MS) return null;
+  const wmNewReset = watermark.newResetAt ? Date.parse(watermark.newResetAt) : NaN;
+  const curReset = currentResetsAt ? Date.parse(currentResetsAt) : NaN;
+  if (Number.isFinite(curReset)) {
+    const targetReset = Number.isFinite(wmNewReset) ? wmNewReset : prevReset;
+    if (!sameReset(targetReset, curReset)) return null;
+  } else if (prevReset <= now) {
+    return null;
+  }
+  const prevUsed = watermark.previousUsedPercent ?? undefined;
+  const nextUsed = watermark.newUsedPercent;
+  const movedReset = Number.isFinite(wmNewReset) && !sameReset(prevReset, wmNewReset);
+  if (movedReset) {
+    if (!((prevUsed ?? 0) > 0)) return null;
+    return { detectedAt, previousResetAt: prevReset, newResetAt: wmNewReset, aheadByMs, ...usagePair(prevUsed, nextUsed) };
+  }
+  if (!isInPlaceUsageReset(prevUsed, nextUsed, corroborated)) return null;
+  const effectiveNewReset = Number.isFinite(wmNewReset) ? wmNewReset : (Number.isFinite(curReset) ? curReset : prevReset);
+  return { detectedAt, previousResetAt: prevReset, newResetAt: effectiveNewReset, aheadByMs, ...usagePair(prevUsed, nextUsed), inPlace: true };
 }
 
 /** Stricter in-place reset test for analytics/summaries that cannot inspect a subsequent rebound sample. */
@@ -205,6 +241,7 @@ export function earlyResetFor(
   currentUsedPercent?: number | null,
   currentObservedAt?: number | null,
   currentPlan?: string | null,
+  corroborated = false,
 ): EarlyReset | null {
   if (!currentResetsAt) {
     // An idle on_use window whose prior active reset was still well in the future may clear `resetsAt` to null on an early reset.
@@ -235,7 +272,7 @@ export function earlyResetFor(
       if (planChanged(prev.plans?.[id], clearedAfter.plan)) return null;
       const aheadByMs = prevReset - clearedAfter.at;
       if (aheadByMs < MIN_EARLY_RESET_MS) return null;
-      if (!isInPlaceUsageReset(prevUsed, clearedAfter.used)) return null;
+      if (!isInPlaceUsageReset(prevUsed, clearedAfter.used, corroborated)) return null;
       return { detectedAt: clearedAfter.at, previousResetAt: prevReset, newResetAt: prevReset, aheadByMs, ...usagePair(prevUsed, clearedAfter.used), inPlace: true };
     }
     return null;
@@ -272,7 +309,7 @@ export function earlyResetFor(
         && following.used >= Math.min(FULL_PERCENT, prevUsed);
       if (!stale && !reboundedDip && !planChanged(prevPlan, after.plan)) {
         const aheadByMs = prevReset - after.at;
-        if (aheadByMs >= MIN_EARLY_RESET_MS && isInPlaceUsageReset(prevUsed, after.used)) {
+        if (aheadByMs >= MIN_EARLY_RESET_MS && isInPlaceUsageReset(prevUsed, after.used, corroborated)) {
           return { detectedAt: after.at, previousResetAt: prevReset, newResetAt: after.resetAt, aheadByMs, ...usagePair(prevUsed, after.used), inPlace: true };
         }
       }

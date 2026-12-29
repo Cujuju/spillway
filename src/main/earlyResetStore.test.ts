@@ -183,4 +183,51 @@ describe('earlyResetStore', () => {
     // Finite, bounded propagation (each of 3 nodes broadcasts once to 2 peers = 6 calls, zero loops).
     expect(calls).toBe(6);
   });
+
+  it('corroborates sibling 1%→0% drops, tags multi-account labels, accepts proxy lastReset watermarks, and unions synced peer records', () => {
+    const amd = createEarlyResetStore(() => tempFile(), () => false, () => tempFile());
+    const mac = createEarlyResetStore(() => tempFile(), () => false, () => tempFile());
+    const resetIso = '2027-01-02T22:43:55Z';
+    const t1 = '2026-12-28T21:16:30Z';
+    const t2 = '2026-12-28T21:20:30Z';
+    const credA = credential({
+      id: 'claude-a', authIndex: 'a', label: 'Primary', email: 'a@example.com',
+      windows: [{ ...credential().windows[0]!, usedPercent: 0, resetsAt: resetIso }],
+    });
+    const credB = credential({
+      id: 'claude-b', authIndex: 'b', label: 'Backup', email: 'b@example.com',
+      windows: [{ ...credential().windows[0]!, usedPercent: 0, resetsAt: resetIso }],
+    });
+    const credC = credential({
+      id: 'codex-wm', provider: 'codex', authIndex: 'c', label: 'Codex', email: 'c@example.com',
+      windows: [{
+        ...credential().windows[0]!, key: 'primary', label: 'Weekly', usedPercent: 12, resetsAt: resetIso,
+        lastReset: { detectedAt: t2, previousResetAt: resetIso, newResetAt: resetIso, previousUsedPercent: 80, newUsedPercent: 0 },
+      }],
+    });
+    const history: HistorySample[] = [
+      { at: t1, used: { 'claude-a': { seven_day: 80 }, 'claude-b': { seven_day: 1 } }, resets: { 'claude-a': { seven_day: Date.parse(resetIso) }, 'claude-b': { seven_day: Date.parse(resetIso) } } },
+      { at: t2, used: { 'claude-a': { seven_day: 0 }, 'claude-b': { seven_day: 0 } }, resets: { 'claude-a': { seven_day: Date.parse(resetIso) }, 'claude-b': { seven_day: Date.parse(resetIso) } } },
+    ];
+    const snap: UsageSnapshot = { fetchedAt: t2, strategy: 'soonest-reset', credentials: [credA, credB, credC] };
+    const amdDetected = amd.detected(snap, history, Date.parse(t2));
+    expect(amdDetected).toHaveLength(3);
+    // Multi-account Claude credentials get accountLabel; single-account Codex does not.
+    expect(amdDetected.find((r) => r.credentialId === 'claude-a')?.accountLabel).toBe('Primary');
+    expect(amdDetected.find((r) => r.credentialId === 'claude-b')?.accountLabel).toBe('Backup');
+    expect(amdDetected.find((r) => r.credentialId === 'codex-wm')?.accountLabel).toBeUndefined();
+
+    // Syncing AMD's recorded resets lets a waking MacBook with empty local history surface the active resets.
+    amd.record(amdDetected, { now: Date.parse(t2) });
+    mac.record(amd.records(), { propagate: false, now: Date.parse(t2) });
+    const macSnap: UsageSnapshot = {
+      fetchedAt: t2, strategy: 'soonest-reset',
+      credentials: [
+        { ...credA, id: 'mac-claude-a', windows: [{ ...credA.windows[0]!, usedPercent: 15 }] },
+        { ...credB, id: 'mac-claude-b', windows: [{ ...credB.windows[0]!, usedPercent: 5 }] },
+      ],
+    };
+    const macDetected = mac.detected(macSnap, [], Date.parse(t2));
+    expect(macDetected.map((r) => r.accountLabel).sort()).toEqual(['Backup', 'Primary']);
+  });
 });

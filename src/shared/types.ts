@@ -4,6 +4,15 @@ import type { BuildInfo } from './buildInfo';
 
 export type ProviderId = string;
 
+/** Exact window reset transition recorded by the proxy before any poll debounce. */
+export interface WindowLastReset {
+  detectedAt: string;
+  previousResetAt: string | null;
+  newResetAt: string | null;
+  previousUsedPercent: number | null;
+  newUsedPercent: number | null;
+}
+
 export interface LimitWindow {
   /** Stable key from the proxy, e.g. five_hour, seven_day, monthly. */
   key: string;
@@ -20,6 +29,8 @@ export interface LimitWindow {
   resetCadence: 'fixed' | 'on_use' | null;
   /** Time this specific window reading was observed from the provider, when reported separately. */
   observedAt?: string | null;
+  /** Most recent reset transition observed directly by the proxy, when supported. */
+  lastReset?: WindowLastReset | null;
 }
 
 export interface CredentialPlan {

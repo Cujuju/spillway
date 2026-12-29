@@ -6,8 +6,10 @@ import {
   earlyResetWindowLabel,
   isEarlyResetDismissed,
   mergeEarlyResetDismissals,
+  mergeRecordedEarlyResets,
   type ActiveEarlyReset,
   type EarlyResetDismissal,
+  type RecordedEarlyReset,
 } from './earlyResets';
 
 const BASE = Date.parse('2026-12-01T12:00:00Z');
@@ -122,5 +124,26 @@ describe('earlyResets', () => {
     const { merged, added } = mergeEarlyResetDismissals(existing, [stale], 2);
     expect(merged).toHaveLength(2);
     expect(added).toEqual([]);
+
+    // Multi-account alerts include masked account label.
+    const namedAlert = buildEarlyResetAlert([{
+      provider: 'claude', accountKey: 'acct-work', accountLabel: 'work@example.com', credentialId: 'c-1', accountId: 'c-1',
+      windowKey: 'seven_day', label: 'Weekly',
+      detectedAt: BASE, previousResetAt: BASE + 2 * 86_400_000, newResetAt: BASE + 7 * 86_400_000,
+      aheadByMs: 2 * 86_400_000, previousUsedPercent: 80, newUsedPercent: 0,
+    }])!;
+    expect(namedAlert.body).toContain('•••@example.com · Weekly restored 20% → 100%');
+    expect(namedAlert.body).not.toContain('work@example.com');
+
+    // Recorded early resets merge idempotently and prune expired entries.
+    const rec = (detectedAt: number, windowKey = 'seven_day'): RecordedEarlyReset => ({
+      provider: 'claude', accountKey: 'acct-1', windowKey, label: 'Weekly',
+      detectedAt, previousResetAt: detectedAt + 86_400_000, newResetAt: detectedAt + 7 * 86_400_000, aheadByMs: 86_400_000,
+    });
+    const oldRec = rec(BASE - 20 * 86_400_000, 'old');
+    const freshRec = rec(BASE - 1000, 'fresh');
+    const mergedRecs = mergeRecordedEarlyResets([oldRec], [freshRec, { ...freshRec }], BASE, 5);
+    expect(mergedRecs.merged.map((r) => r.windowKey)).toEqual(['fresh']);
+    expect(mergedRecs.added).toHaveLength(1);
   });
 });

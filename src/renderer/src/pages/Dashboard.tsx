@@ -72,7 +72,7 @@ export function Dashboard() {
     return multi() ? ALL : (providers()[0]?.id ?? null);
   };
   const earlyResetMap = createMemo(() => {
-    const map = new Map<string, { credential: Credential; label: string; early: EarlyReset }>();
+    const map = new Map<string, { credential: Credential; accountLabel?: string; label: string; early: EarlyReset }>();
     const s = snapshot();
     if (!s) return map;
     const byId = new Map(creds().map((c) => [c.id, c]));
@@ -83,6 +83,7 @@ export function Dashboard() {
         if (!credential) continue;
         map.set(`${r.credentialId}\0${r.windowKey}`, {
           credential,
+          ...(r.accountLabel ? { accountLabel: r.accountLabel } : {}),
           label: r.label,
           early: {
             detectedAt: r.detectedAt,
@@ -120,6 +121,8 @@ export function Dashboard() {
         key: k.split('\0')[1]!,
         provider: v.credential.provider,
         aheadByMs: v.early.aheadByMs,
+        previousUsedPercent: v.early.previousUsedPercent,
+        newUsedPercent: v.early.newUsedPercent,
         ...v,
       }))
       .filter((item) => !legacyDismissed.has(item.id) && !isEarlyResetDismissed(synced, {

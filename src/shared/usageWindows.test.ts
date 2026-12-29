@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Credential, HistorySample, LimitWindow, UsageSnapshot } from './types';
-import { consumedBetween, earlyResetFor, exhaustedBlocker, resetBetween, rollPastResets } from './usageWindows';
+import { consumedBetween, earlyResetFor, earlyResetFromWatermark, exhaustedBlocker, resetBetween, rollPastResets } from './usageWindows';
 
 const NOW = Date.parse('2026-10-25T12:00:00Z');
 const win = (resetsAt: string | null, status: LimitWindow['status'] = 'rejected'): LimitWindow => ({
@@ -368,5 +368,26 @@ describe('earlyResetFor', () => {
     const overA: HistorySample = { at: a.at, used: { a: { overage: 50 } }, resets: { a: { overage: Date.parse('2027-01-02T22:43:55Z') } } };
     const overB: HistorySample = { at: b.at, used: { a: { overage: 25 } }, resets: { a: { overage: Date.parse('2027-01-02T22:43:55Z') } } };
     expect(consumedBetween(overA, overB, 'a', 'overage')).toBe(0);
+  });
+
+  it('supports proxy lastReset watermarks and sibling-corroborated 1%→0% resets', () => {
+    const resetIso = '2027-01-02T22:43:55Z';
+    const detectedIso = '2026-12-28T21:20:30Z';
+    const now = Date.parse('2026-12-28T21:25:00Z');
+    const fromWatermark = earlyResetFromWatermark({
+      detectedAt: detectedIso, previousResetAt: resetIso, newResetAt: resetIso, previousUsedPercent: 85, newUsedPercent: 0,
+    }, resetIso, now);
+    expect(fromWatermark).toMatchObject({
+      detectedAt: Date.parse(detectedIso), previousUsedPercent: 85, newUsedPercent: 0, inPlace: true,
+    });
+    // Watermark from an older window is ignored once the window rolls to a new resetsAt.
+    expect(earlyResetFromWatermark({
+      detectedAt: detectedIso, previousResetAt: resetIso, newResetAt: resetIso, previousUsedPercent: 85, newUsedPercent: 0,
+    }, '2027-01-09T22:43:55Z', now)).toBeNull();
+
+    // 1% -> 0% requires sibling corroboration.
+    const onePercent = [at('2026-12-28T10:00:00Z', resetIso, 1), at('2026-12-28T10:05:00Z', resetIso, 0)];
+    expect(earlyResetFor(onePercent, 'a', 'w', resetIso, last(onePercent), last(onePercent), 0, null, null, false)).toBeNull();
+    expect(earlyResetFor(onePercent, 'a', 'w', resetIso, last(onePercent), last(onePercent), 0, null, null, true)?.inPlace).toBe(true);
   });
 });

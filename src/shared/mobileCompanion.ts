@@ -136,6 +136,8 @@ export interface MobileQuotaMarker {
   accountId: string;
   /** Cross-machine stable account key, matching `dismissedEarlyResets`. */
   accountKey?: string;
+  /** Masked account label shown when a provider has multiple accounts. */
+  accountLabel?: string;
   windowKey: string;
   label: string;
   aheadByMs: number;

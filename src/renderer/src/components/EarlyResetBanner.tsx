@@ -1,5 +1,6 @@
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { For, Show } from 'solid-js';
+import { earlyResetRecoveryText } from '@shared/earlyResets';
 import { providerLabel } from '@shared/trayValues';
 import { compactDuration } from '../lib/format';
 import { providerVar } from '../lib/providers';
@@ -9,8 +10,11 @@ const EARLY_ICON_PX = 12;
 
 export interface EarlyResetBannerItem {
   provider: string;
+  accountLabel?: string;
   label: string;
   aheadByMs: number;
+  previousUsedPercent?: number;
+  newUsedPercent?: number;
 }
 
 /** Dismissible banner listing active early resets as a scannable bullet list. */
@@ -38,16 +42,22 @@ export function EarlyResetBanner(props: {
         </div>
         <ul class="early-notice-list" role="list">
           <For each={props.items}>
-            {(item) => (
-              <li class="early-notice-item">
-                <span class="early-notice-bullet" aria-hidden="true" style={{ background: providerVar(item.provider) }} />
-                <span class="early-notice-target">
-                  <span class="early-notice-provider">{providerLabel(item.provider)}</span>{' '}
-                  <span class="early-notice-window">{item.label}</span>
-                </span>{' '}
-                <span class="early-notice-ahead">{compactDuration(item.aheadByMs)} early</span>
-              </li>
-            )}
+            {(item) => {
+              const recovery = () => earlyResetRecoveryText(item.previousUsedPercent, item.newUsedPercent);
+              return (
+                <li class="early-notice-item">
+                  <span class="early-notice-bullet" aria-hidden="true" style={{ background: providerVar(item.provider) }} />
+                  <span class="early-notice-target">
+                    <span class="early-notice-provider">{providerLabel(item.provider)}</span>{' '}
+                    <span class="early-notice-window">{item.accountLabel ? `${item.accountLabel} · ${item.label}` : item.label}</span>
+                  </span>{' '}
+                  <span class="early-notice-ahead">
+                    <Show when={recovery()}>{(text) => <>{text()} · </>}</Show>
+                    {compactDuration(item.aheadByMs)} early
+                  </span>
+                </li>
+              );
+            }}
           </For>
         </ul>
       </div>

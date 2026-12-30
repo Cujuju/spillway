@@ -100,8 +100,8 @@ const INSTALL_LIKE = /\b(pnpm|npm|yarn|bun)\s+(?:--?[\w-]+(?:[= ]\S+)?\s+)*(inst
 const PACKAGE_MANAGER = /(?:^|[\s;&|])(pnpm|npm|yarn|bun)(?:\.cmd)?(?=\s|$)/i;
 const DELETES = /(?:^|[\s;&|])(rm|Remove-Item|rmdir|rd|del)\s/i;
 const DELETE_NODE_MODULES = /(?:^|[\s;&|])(rm|Remove-Item|rmdir|rd|del)\s[^;&|]*node_modules/i;
-/** This repository's cleanup command. */
-const CLEANUP = 'node scripts/remove-worktree.mts';
+/** Shared cujujuStack cleanup. Git for Windows can delete through junctions; other platforms do not need it. */
+const CLEANUP = 'pwsh -NoProfile -File ~/.claude/skills/cujuju/worktree/finish.ps1 -Mode Remove -Target <path>';
 
 function check(rawCmd, cwd) {
   const flat = rawCmd.replace(/\s+/g, ' ');
@@ -135,9 +135,10 @@ Ask the user to close the app first.`;
     }
   }
 
-  if (/\bgit\s+(-C\s+\S+\s+)?worktree\s+remove\b/i.test(verbs)) {
+  if (process.platform === 'win32' && /\bgit\s+(-C\s+\S+\s+)?worktree\s+remove\b/i.test(verbs)) {
     return `BLOCKED — use the link-safe cleanup instead of 'git worktree remove'.
-${CLEANUP} <path> --delete-branch   (add --orphan for a leftover folder git no longer tracks)`;
+${CLEANUP}
+It unlinks junctions and symlinks without touching their targets, and keeps the worktree if work could be lost.`;
   }
   return null;
 }

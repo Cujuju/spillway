@@ -50,7 +50,7 @@ Never report done, or commit, without a passing `pnpm smoke` this session; quote
 `.claude/hooks/guard.mjs` enforces these.
 - Every worktree runs its own `pnpm install --frozen-lockfile`. Never link `node_modules` from another checkout: a pnpm run through the link rewrites that checkout's package links, and deleting the worktree strands them.
 - Never purge or delete the main checkout's `node_modules`, and never install there while Electron runs from it: an install can wipe the folder, stop at the locked `electron.exe`, and leave packages half deleted.
-- Remove worktrees with `node scripts/remove-worktree.mts <path> --delete-branch`, never `git worktree remove`. It unlinks every link inside first (targets untouched), then deletes, and names any process holding a locked file. `--orphan` removes a folder git no longer tracks.
+- Settling a T3 thread removes its worktree. For any other removal on Windows, run `pwsh -NoProfile -File ~/.claude/skills/cujuju/worktree/finish.ps1 -Mode Remove -Target <path>` from outside the worktree, never `git worktree remove`. It unlinks links without touching their targets and keeps the worktree, with a logged reason, if work could be lost.
 
 ## Commits
 

@@ -7,3 +7,15 @@ allowBuilds:
 # Its "exports" hides index.d.ts from TypeScript; the patch adds a "types" condition.
 patchedDependencies:
   better-sqlite3-multiple-ciphers: patches/better-sqlite3-multiple-ciphers.patch
+
+# Security floors for parents with no release on the fixed major. Remove each once its parent declares it.
+overrides:
+  app-builder-lib>tar: ^8.2.2
+  # node-gyp 12 streams into tar.extract(), which tar 8 removed.
+  '@electron/rebuild>node-gyp': ^13.2.0
+  app-builder-lib>minimatch: ^11.0.25
+  '@electron/universal>minimatch': ^11.0.25
+  babel-plugin-jsx-dom-expressions>parse5: ^8.1.1
+
+minimumReleaseAgeExclude:
+  - electron@45.8.3

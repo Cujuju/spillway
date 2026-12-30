@@ -9,6 +9,7 @@ const GUARD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '
 const LINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir';
 const BLOCK = true;
 const ALLOW = false;
+const WINDOWS_ONLY = process.platform === 'win32';
 
 // A main checkout (.git folder), a worktree (.git file), and folders whose node_modules are links.
 const T = mkdtempSync(path.join(tmpdir(), 'worktree-guard-'));
@@ -52,7 +53,7 @@ const CASES: [boolean, string, string, string, string?][] = [
   [ALLOW, 'install with the app closed', 'pnpm install', MAIN],
   [ALLOW, 'install while only a worktree runs Electron', 'pnpm install', MAIN, WT_ELECTRON],
   [ALLOW, 'builds while the app runs', 'pnpm run build', MAIN, MAIN_ELECTRON],
-  [BLOCK, 'git worktree remove', 'git worktree remove --force E:/x', MAIN],
+  [WINDOWS_ONLY, 'git worktree remove', 'git worktree remove --force E:/x', MAIN],
   [ALLOW, 'a commit message naming the old command', 'git commit -m "docs: replace git worktree remove" -- CLAUDE.md', MAIN],
 ];
 

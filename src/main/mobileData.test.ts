@@ -109,6 +109,11 @@ describe('quota graphs between requests', () => {
   });
   afterEach(() => { Object.assign(state, { usage: null, dashboard: {} }); });
 
+  it('sends each window length, so the phone can judge pace', async () => {
+    const { accounts } = await mobileOverview('7d');
+    expect(accounts[0]!.windows.map((w) => w.durationMs)).toEqual([FIVE_H, WEEK]);
+  });
+
   it('reuses them for other ranges and phones, whatever the running hour adds', async () => {
     const first = await mobileOverview('7d');
     vi.advanceTimersByTime(20_000);

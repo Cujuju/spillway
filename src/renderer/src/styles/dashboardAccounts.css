@@ -35,17 +35,6 @@
   background: var(--color-surface-input);
   margin: var(--spacing-2) 0;
 }
-/* Even pace: where the fill would sit if usage were spread evenly over the window. */
-.pace-tick {
-  --pace-tick-overhang: var(--spacing-0_5);
-  position: absolute;
-  top: calc(-1 * var(--pace-tick-overhang));
-  bottom: calc(-1 * var(--pace-tick-overhang));
-  width: var(--border-width-strong);
-  transform: translateX(-50%);
-  border-radius: var(--radius-pill);
-  background: var(--color-text);
-}
 /* Forecast: striped span to the projected figure at reset. */
 .pace-forecast {
   position: absolute;

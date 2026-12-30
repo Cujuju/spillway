@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ON_PACE_BAND, windowPace } from './pace';
+import { ON_PACE_BAND, paceText, windowPace } from './pace';
 import type { LimitWindow } from './types';
 
 const H = 60 * 60_000;
@@ -53,4 +53,12 @@ describe('windowPace', () => {
       elapsedPercent: 50, deltaPercent: -50, state: 'under',
     });
   });
+});
+
+it.each([
+  [62.4, { mark: '▲12', title: '12 points over pace' }],
+  [52, { mark: 'On', title: 'On pace' }],
+  [30, { mark: '▼20', title: '20 points under pace' }],
+])('words the pace of a half-elapsed window at %d%% used', (usedPercent, text) => {
+  expect(paceText(windowPace(window({ usedPercent }), NOW)!)).toEqual(text);
 });

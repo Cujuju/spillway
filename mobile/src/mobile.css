@@ -159,6 +159,8 @@ h3 { font-size: .94rem; }
   text-align: right;
 }
 .meter-meta + .meter-pct { margin-left: 0; }
+.pace-mark { position: relative; flex: none; margin-left: auto; font-size: .7rem; white-space: nowrap; }
+.meter-meta + .pace-mark, .pace-mark + .meter-pct { margin-left: 0; }
 .meter-pct.critical { color: var(--color-red); }
 .meter-band.capped,
 .capsule-row.capped { opacity: var(--opacity-dim); }
@@ -219,8 +221,8 @@ h3 { font-size: .94rem; }
 .capsule-track {
   height: 5px;
   border-radius: var(--radius-pill);
+  position: relative;
   background: var(--color-background);
-  overflow: hidden;
 }
 .capsule-fill { height: 100%; border-radius: inherit; }
 .quota-as-of { font-variant-numeric: tabular-nums; }

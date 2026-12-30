@@ -109,7 +109,11 @@ export interface MobileAccount {
   label: string;
   plan: string | null;
   resetCredits?: ResetCredits | null;
-  windows: (Pick<LimitWindow, 'key' | 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'> & { capped?: boolean })[];
+  windows: (Pick<LimitWindow, 'key' | 'label' | 'usedPercent' | 'resetsAt' | 'status' | 'scoped'> & {
+    capped?: boolean;
+    /** Null when the provider gives no length; absent from desktops that predate it. */
+    durationMs?: LimitWindow['durationMs'];
+  })[];
 }
 export interface MobileActivityAccount {
   authIndex: string;

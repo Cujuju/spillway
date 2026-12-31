@@ -26,7 +26,7 @@ it.each(['reply', 'completion', 'contextual'] as const)('runs a captured demo tu
     const events = data.events.filter((e) => ids.has(`demo-inbound-${e.request_id}`)).map((e) => parseActivityEvent(JSON.stringify({ ...e, trace_id: `demo-inbound-${e.request_id}` }))!);
     for (const e of events) { log.append(e); log.archiveObserve(e); }
     log.archivePolicy({ captureBodies: true, retentionDays: 7, maxBytes: 1024 * 1024 }); for (const record of captures.records) log.archiveIngest({ ...captures, records: [record] });
-    const first = events[0]!, setting = { provider: first.provider, model: first.effectiveModel ?? first.model, effort: first.reasoningEffort! };
+    const first = events.find(e => e.reasoningEffort === 'high')!, setting = { provider: first.provider, model: first.effectiveModel ?? first.model, effort: first.reasoningEffort! };
     const prepared = await log.thinkingTestPrepare({ assessment, query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }, { ...setting, model: 'claude-haiku-5-5' }], turns: 10 });
     expect(prepared.samples.length).toBeGreaterThan(0);
     // The runner saves once, when the test ends: wait on that, not a poll.

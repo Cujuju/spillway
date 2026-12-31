@@ -6,7 +6,7 @@ vi.mock('node:worker_threads', () => ({ parentPort: Object.assign(new EventEmitt
 vi.mock('./activityStore', () => ({ ActivityLog: class {
   prune = state.prune; archiveExportReset = state.exportReset; archiveExportStartupError = state.exportError;
   archivePruneBackground = state.archivePruneBackground; vacuumFreelist = state.vacuumFreelist;
-  appendTogether = state.together; append = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
+  appendTogether = state.together; appendForStream = state.append; archiveObserve = vi.fn(); archiveExportDispose = vi.fn(); close = vi.fn();
   clickhouseCdcPrune = state.clickhouseCdcPrune;
   get revision() { return state.revision; }
   get lastAppendBuckets() { return state.buckets; }

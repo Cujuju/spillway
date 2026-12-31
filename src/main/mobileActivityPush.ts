@@ -235,6 +235,7 @@ export function mobileActivityPush() {
             data: { earlyResets: alert.items },
           }),
         });
+        if (pushTokens.get(key) !== entry) continue;
         logLiveActivity(response.ok ? 'push-delivered' : 'push-failed', key, String(response.status));
         if (response.status === 410) {
           pushTokens.delete(key);

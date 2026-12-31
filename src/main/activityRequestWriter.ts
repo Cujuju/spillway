@@ -14,7 +14,7 @@ import type { ImportedEvent } from './clientLogImport';
 import { connectionStatements } from './connectionStatements';
 import { matchLegacyUsage } from './legacyUsage';
 import { accountLinkKey, API_KEY_ACCOUNT, credentialIdHash, type PlanAccounts } from './planAccounts';
-import { markExpired, requestPrune } from './requestPrune';
+import { markExpired, pruningBefore, requestPrune } from './requestPrune';
 import { identityKey, isNewUsage, reconcileUsage, rememberUsage, type AccountedActivityEvent } from './usageLedger';
 import { relinkRequestParents, relinkAntigravityAccounts, unattributedAntigravityCheckpoints } from './activityRelink';
 
@@ -270,7 +270,11 @@ export class ActivityRequestWriter {
       this.appendedWatermark = 0;
       throw err;
     }
-    if (this.prunedOn !== localDay(Date.now())) this.pruneRequests();
+    if (!batch) {
+      const now = Date.now();
+      const late = day < oldestKeptDay(now, this.retentionDays());
+      if (late || this.prunedOn !== localDay(now)) this.pruneRequests();
+    }
     if (e.sessionId) this.conversationAccounts.set(conversationKey(e), e.authIndex);
     return { ...e, id };
   }
@@ -306,7 +310,10 @@ export class ActivityRequestWriter {
   /** Hides requests outside the retention setting now; resolves once bounded steps delete them. Their totals stay. */
   prune(): Promise<void> {
     this.prunedOn = localDay(Date.now());
-    return markExpired(this.db, oldestKeptDay(Date.now(), this.retentionDays())) ? requestPrune(this.db) : Promise.resolve();
+    const previous = pruningBefore(this.db);
+    if (!markExpired(this.db, oldestKeptDay(Date.now(), this.retentionDays()))) return Promise.resolve();
+    if (previous !== pruningBefore(this.db)) this.revise();
+    return requestPrune(this.db);
   }
 
   clearRelinks(): void {

@@ -230,6 +230,7 @@ let receivedImportEvent = false;
 let receivedMigrationEvent = false;
 let receivedCompactionEvent = false;
 let receivedSnapshotEvent = false;
+let receivedDismissalEvent = false;
 let receivedUsageErrorEvent = false;
 let receivedStatusEvent = false;
 let receivedTaskbarEvent = false;
@@ -325,7 +326,7 @@ export async function initStore(): Promise<void> {
     stopProxyLog = api.onProxyLog(enqueueProxyLog);
     api.onTaskbarDark((dark) => { receivedTaskbarEvent = true; setTaskbarDark(dark); });
     api.onSettings((s) => { receivedSettingsEvent = true; receiveSettings(s); });
-    api.onEarlyResetDismissals?.((list) => { setEarlyResetDismissals(list); });
+    api.onEarlyResetDismissals?.((list) => { receivedDismissalEvent = true; setEarlyResetDismissals(list); });
     await runStartup();
   } catch (err) {
     reportStartupError(err);
@@ -342,6 +343,7 @@ async function runStartup(): Promise<void> {
   missedDuringStartup = false;
   // Each attempt reads again, so only events from here on are newer.
   receivedCatalogEvent = receivedImportEvent = receivedMigrationEvent = receivedCompactionEvent = false;
+  receivedDismissalEvent = false;
   receivedSnapshotEvent = receivedUsageErrorEvent = receivedStatusEvent = receivedTaskbarEvent = receivedSettingsEvent = false;
   const [initialImport, initialMigration, initialCompaction, initialCatalog] = await Promise.all([
     api.activityImportState(), api.archiveMigrationState(), api.activityCompactionState(), api.priceCatalog(),
@@ -361,7 +363,7 @@ async function runStartup(): Promise<void> {
   if (!receivedSnapshotEvent && !receivedUsageErrorEvent) setUsageError(latest.error);
   if (!receivedStatusEvent) setProxyStatus(status);
   setHistory(hist);
-  setEarlyResetDismissals(dismissals);
+  if (!receivedDismissalEvent) setEarlyResetDismissals(dismissals);
   if (!receivedSnapshotEvent) setDetectedEarlyResets(detected);
   setWindowSummaries(summaries);
   setObservedSpans(spans);

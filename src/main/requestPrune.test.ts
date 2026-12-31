@@ -179,3 +179,49 @@ it('is the only code that deletes expired requests', () => {
     .filter((file) => /DELETE FROM requests WHERE day\b/.test(readFileSync(file, 'utf8')));
   expect(offenders).toEqual([]);
 });
+
+it('hides expired turns and drift immediately, including cached reports', async () => {
+  const { log } = openLog();
+  try {
+    log.append({ ...event(5, 1), source: 'proxy', turnKey: 'one', reasoningEffort: 'high', thinkingTokens: 1 });
+    const day = log.days()[0]!;
+    const turns = () => log.thinking({ from: Date.now() - 6 * MS_PER_DAY, to: Date.now(), scope: EVERY_REQUEST }, [])!.settings;
+    const drift = () => log.driftQuery({ from: day, to: day, scope: EVERY_REQUEST }).series;
+    expect(turns()).toHaveLength(1);
+    expect(drift()).toHaveLength(1);
+    const deleting = log.setRetention(1);
+    expect(rows(log.db, oldestKeptDay(Date.now(), 1))).toBe(1);
+    expect.soft(turns()).toEqual([]);
+    expect.soft(drift()).toEqual([]);
+    await deleting;
+    expect(turns()).toEqual([]);
+    expect(drift()).toEqual([]);
+  } finally { log.close(); }
+});
+
+it('advances the revision once when a new cutoff hides requests', async () => {
+  const { log } = openLog();
+  try {
+    seed(log, 1);
+    const revision = log.revision;
+    const deleting = log.setRetention(1);
+    expect(log.revision).toBe(revision + 1);
+    await deleting;
+    await log.prune();
+    expect(log.revision).toBe(revision + 1);
+  } finally { log.close(); }
+});
+
+it('accounts for late proxy arrivals without publishing or retaining expired details', async () => {
+  const { log } = openLog(1);
+  try {
+    const late = { ...event(2, 1), source: 'proxy' as const };
+    log.append({ ...event(0, 0), source: 'proxy' });
+    expect(log.appendForStream(late)).toBeNull();
+    expect(log.appendForStream(late)).toBeNull();
+    expect(log.days()).toEqual([localDay(Date.now())]);
+    await requestPrune(log.db);
+    expect(rows(log.db, oldestKeptDay(Date.now(), 1))).toBe(0);
+    expect(log.totalsList().map((t) => t.requests)).toEqual([1, 1]);
+  } finally { log.close(); }
+});

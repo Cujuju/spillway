@@ -8,7 +8,7 @@ import {
   type MobileRange, type MobileResetCreditReply, type MobileResetCreditRequest,
   type MobileDesktopInfo, type MobileLinkReply, type MobileLinkRequest, type MobileLinkResult, type MobileSnapshot, type MobileUIBundle, type MobileUIReply,
 } from '@shared/mobileCompanion';
-import type { EarlyResetDismissal, EarlyResetDismissalInput } from '@shared/earlyResets';
+import { MAX_DISMISSED_EARLY_RESETS, type EarlyResetDismissal, type EarlyResetDismissalInput } from '@shared/earlyResets';
 import type { QuotaActivityContent } from '@shared/mobileQuotaActivity';
 import type { ResetCreditOutcome } from '@shared/types';
 
@@ -16,6 +16,9 @@ const LOOPBACK = '127.0.0.1';
 const HEADER_TIMEOUT_MS = 5_000;
 const ACTIVITY_PATH = '/v1/live-activity';
 const MAX_POST_BYTES = 8_192;
+// iOS flushes its entire queue. Allow 320 escaped identifier characters plus timestamps, field names and JSON framing per entry.
+const DISMISSAL_BYTES_PER_ITEM = 3 * 1024;
+const MAX_DISMISSAL_BYTES = MAX_DISMISSED_EARLY_RESETS * DISMISSAL_BYTES_PER_ITEM;
 
 export function acceptsGzip(header: string | undefined): boolean {
   return header?.toLowerCase().split(',').some((entry) => {
@@ -47,13 +50,13 @@ function versionUI({ javascript, stylesheet }: MobileUIBundle): Required<MobileU
 
 const unauthorized = (res: ServerResponse) => reply(res, 401, { error: 'Pair with Spillway again.' });
 
-async function readPostBody(req: IncomingMessage): Promise<Buffer | null> {
+async function readPostBody(req: IncomingMessage, limit = MAX_POST_BYTES): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > MAX_POST_BYTES) return null;
+    if (size > limit) return null;
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
@@ -160,7 +163,7 @@ async function acceptDismissEarlyResets(
   const invalid = () => reply(res, 400, { error: 'Invalid early-reset dismissal request.' });
   let payload: unknown;
   try {
-    const body = await readPostBody(req);
+    const body = await readPostBody(req, MAX_DISMISSAL_BYTES);
     if (!isAuthorized()) return unauthorized(res);
     if (!body) return reply(res, 413, {});
     payload = JSON.parse(body.toString('utf8'));

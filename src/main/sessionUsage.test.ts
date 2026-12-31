@@ -13,6 +13,8 @@ import { USAGE_MATCH_TOLERANCE_MS } from './usageMerge';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'spillway-session-usage-'));
 const RETENTION_DAYS = 30;
+// Replayed events from five days before the cutoff must stay visible after their predecessors are pruned.
+const REPLAY_RETENTION_DAYS = RETENTION_DAYS + 7;
 const DAY_MINUTES = 24 * 60;
 let log: ActivityLog;
 let sequence = 0;
@@ -242,6 +244,7 @@ describe('sessionSetReport', () => {
     const oldClient = event(old, { sessionId: 'claude:s1', upstreamId: 'msg_old', source: 'client-log' });
     log.append(oldClient);
     await log.prune();
+    await log.setRetention(REPLAY_RETENTION_DAYS);
     const nearProxy = log.append(event(old - 1, { sessionId: 'claude:s1', upstreamId: null }))!;
     expect(nearProxy.id).toBe(oldProxy.id);
     expect(log.append(event(old - 1, { sessionId: 'claude:s1', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -256,6 +259,7 @@ describe('sessionSetReport', () => {
     const oldProxy = log.append(event(old, { sessionId: 'claude:s:agent:old', upstreamId: 'msg_old' }))!;
     log.append(event(old, { sessionId: 'claude:s:agent:old', upstreamId: 'msg_old', source: 'client-log' }));
     await log.prune();
+    await log.setRetention(REPLAY_RETENTION_DAYS);
     const newProxy = log.append(event(old - 2, { sessionId: 'claude:s:agent:new', upstreamId: null }))!;
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(old - 2, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -290,6 +294,7 @@ describe('sessionSetReport', () => {
     const oldProxy = log.append(event(cutoff + 1, { sessionId: 'claude:s:agent:old', upstreamId: null }))!;
     log.append(event(cutoff, { sessionId: 'claude:s:agent:old', upstreamId: null, source: 'client-log' }));
     await log.prune();
+    await log.setRetention(REPLAY_RETENTION_DAYS);
     const newProxy = log.append(event(cutoff - 3, { sessionId: 'claude:s:agent:new', upstreamId: null }))!;
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(cutoff - 7, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -307,6 +312,7 @@ describe('sessionSetReport', () => {
     const oldProxy = log.append(event(cutoff + 1, { sessionId: 'claude:s:agent:old', upstreamId: null }))!;
     log.append(event(cutoff, { sessionId: 'claude:s:agent:old', upstreamId: null, source: 'client-log' }));
     await log.prune();
+    await log.setRetention(REPLAY_RETENTION_DAYS);
     const newProxy = log.append(event(cutoff - 1, { sessionId: 'claude:s:agent:new', upstreamId: null }))!;
     expect(newProxy.id).toBe(oldProxy.id);
     expect(log.append(event(cutoff - 2, { sessionId: 'claude:s:agent:new', upstreamId: null, source: 'client-log' }))?.id).toBe(oldProxy.id);
@@ -323,6 +329,7 @@ describe('sessionSetReport', () => {
     const oldClient = event(0, { at: at(USAGE_MATCH_TOLERANCE_MS, '001'), sessionId: 'claude:s1', upstreamId: null, source: 'client-log' });
     log.append(oldClient);
     await log.prune();
+    await log.setRetention(REPLAY_RETENTION_DAYS);
     // The sibling client log is within tolerance of both proxies; the sibling proxy is beyond it from the old client log.
     const sibling = { sessionId: 'claude:s1:agent:new', upstreamId: null };
     expect(log.append(event(0, { ...sibling, at: at(-60_000, '000') }))?.id).toBe(oldProxy.id);

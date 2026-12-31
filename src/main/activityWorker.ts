@@ -108,12 +108,12 @@ const archiveMaintenance = setInterval(() => {
 /** Stores one event. What it changed is announced through `committed`, which the caller runs once other connections can read it. */
 function appendOne(e: AccountedActivityEvent, committed: (() => void)[]): StoredActivityEvent | null {
   const revision = log.revision;
-  const stored = log.append(e);
+  const stored = log.appendForStream(e);
   try { log.archiveObserve(e); }
   finally {
     const { lastAppendBuckets: buckets, lastAppendWatermark: watermark } = log;
     if (revision !== log.revision) committed.push(queueReset);
-    else if (stored && buckets.length) committed.push(() => queueBuckets(buckets, watermark));
+    else if (buckets.length) committed.push(() => queueBuckets(buckets, watermark));
   }
   return stored;
 }

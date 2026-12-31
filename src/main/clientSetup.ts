@@ -84,7 +84,9 @@ export function applyClient(client: ClientId, file: string, target: ClientTarget
 /** Reverses the apply and removes the backup. A file the apply created is deleted when nothing else was added. */
 export function undoClient(client: ClientId, file: string, target?: ClientTarget): void {
   const backupFile = `${file}${BACKUP_SUFFIX}`;
-  if (target && clientStatus(client, file, target).state === 'not-applied') {
+  const status = target && clientStatus(client, file, target);
+  if (status?.error) throw new Error(status.error);
+  if (status?.state === 'not-applied') {
     rmSync(backupFile, { force: true });
     return;
   }

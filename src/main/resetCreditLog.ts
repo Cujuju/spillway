@@ -177,7 +177,7 @@ export function wasResetCreditSpend(entries: readonly ResetCreditEntry[], creden
 /** Append-only log of reset-credit balances and spends, beside the usage history. Never pruned: it grows only on changes. */
 class ResetCreditLog {
   private lastHeld: Map<string, string> | null = null;
-  private cachedEntries: ResetCreditEntry[] | null = null;
+  private entries: ResetCreditEntry[] = [];
   /** Bytes a failed or short write left behind (storage folder offline, disk full), written first on the next append. */
   private unwritten = Buffer.alloc(0);
   /** The file ended mid-line at startup (a write cut short by exit); the next write starts a new line. */
@@ -192,6 +192,7 @@ class ResetCreditLog {
       this.lineOpen = text.length > 0 && !text.endsWith('\n');
       for (const line of text.split('\n')) {
         const entry = parseLine(line);
+        if (entry) this.entries.push(entry);
         if (entry?.kind === 'balance') this.lastHeld.set(entry.credentialId, heldKey(entry.balance));
       }
     } catch (err) {
@@ -202,7 +203,7 @@ class ResetCreditLog {
 
   private append(entries: ResetCreditEntry[]): void {
     this.held();
-    if (this.cachedEntries && entries.length) this.cachedEntries.push(...entries);
+    this.entries.push(...entries);
     if (this.lineOpen) {
       this.unwritten = Buffer.concat([this.unwritten, Buffer.from('\n')]);
       this.lineOpen = false;
@@ -234,8 +235,8 @@ class ResetCreditLog {
 
   /** True when `credentialId` spent a reset credit near `detectedAt`, excluding manual spends from provider early-reset alerts. */
   wasManualSpend(credentialId: string, detectedAt: number, windowKey?: string): boolean {
-    this.cachedEntries ??= readResetCreditLog();
-    return wasResetCreditSpend(this.cachedEntries, credentialId, detectedAt, windowKey);
+    this.held();
+    return wasResetCreditSpend(this.entries, credentialId, detectedAt, windowKey);
   }
 }
 

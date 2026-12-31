@@ -1,8 +1,109 @@
 import { expect, it, vi } from 'vitest';
-import { type TraceAttemptQuery } from '@shared/sessionTrace';
+import { TRACE_PAGE_SIZE, type TraceAttemptQuery } from '@shared/sessionTrace';
 import { parseOutputTiming } from '@shared/outputTiming';
+import { installCatalogPrices } from '@shared/modelPrices';
 import { ActivityLog } from './activityStore';
+import { TraceStore } from './traceStore';
 import { at, event, logs, query, sequence, setup } from './traceStore.fixture';
+
+it('reuses the local trace graph across pages and sorts, but only for unchanged observations', () => {
+  const { log, config, observe } = setup();
+  for (let i = 0; i <= TRACE_PAGE_SIZE; i++) observe(event({ sessionId: `session-${i}`, failed: i % 2 === 0 }));
+  const future = new Date(Date.parse(query.to!) + 1).toISOString();
+  observe(event({ at: future, sessionId: 'next' }));
+  const reader = new ActivityLog({ ...config, readonly: true });
+  logs.unshift(reader);
+  const read = TraceStore.localReader(() => reader.db);
+  const prepare = vi.spyOn(reader.db, 'prepare');
+  const first = read(query);
+  const statement = prepare.mock.results[prepare.mock.calls.findIndex(([sql]) => sql.includes("'activity' AS origin"))]!.value;
+  const scan = vi.spyOn(statement, 'all');
+  expect(first).toEqual(log.traceQuery(query));
+  const page = { ...query, before: first.next! };
+  expect(read(page)).toEqual(log.traceQuery(page));
+  const recent = { ...query, sort: 'recent' as const };
+  expect(read(recent)).toEqual(log.traceQuery(recent));
+  expect(scan).not.toHaveBeenCalled();
+  for (const filter of [{ text: 'session-1' }, { nodeId: 'session:session-2' }, { parentSessionId: 'session-3' }]) {
+    expect(read({ ...query, ...filter })).toEqual(log.traceQuery({ ...query, ...filter }));
+  }
+  const later = { ...query, to: future };
+  expect(read(later).total).toBe(first.total + 1);
+  expect(read(query)).toEqual(first);
+  observe(event({ sessionId: 'appended' }));
+  expect(read(query)).toEqual(log.traceQuery(query));
+  expect(read(query).total).toBe(first.total + 1);
+  log.db.exec('DELETE FROM archive_attempts; DELETE FROM requests');
+  expect(read(query).nodes).toEqual([]);
+});
+
+it('includes newly in-range archive attempts and refreshes coverage bounds even without writes', () => {
+  const { log, config, observe } = setup();
+  const next = (ms: number) => ({ ...query, to: new Date(Date.parse(query.to!) + ms).toISOString() });
+  observe(event({ at: next(2).to }));
+  log.db.exec('DELETE FROM requests');
+  const reader = new ActivityLog({ ...config, readonly: true });
+  logs.unshift(reader);
+  const read = TraceStore.localReader(() => reader.db);
+  expect(read(query).nodes).toEqual([]);
+  expect(read(next(1))).toEqual(log.traceQuery(next(1)));
+  expect(read(next(2)).nodes).toHaveLength(1);
+});
+
+it('separates sources, start times and reopened connections, and never caches same-connection writes', () => {
+  const { log, config, observe } = setup();
+  observe(event());
+  log.importEvents([{ ...event({ source: 'client-log', sessionId: 'local' }), costUsd: 7, uncachedCostUsd: 8 }]);
+  const reader = new ActivityLog({ ...config, readonly: true });
+  logs.unshift(reader);
+  const read = TraceStore.localReader(() => reader.db);
+  expect(read(query).total).toBe(1);
+  expect(read({ ...query, source: 'all' }).total).toBe(2);
+  expect(read({ ...query, source: 'all', from: query.to }).total).toBe(0);
+  expect(read(query).total).toBe(1);
+  reader.close();
+  const same = TraceStore.localReader(() => log.db);
+  expect(same(query).total).toBe(1);
+  observe(event({ sessionId: 'new' }));
+  expect(same(query).total).toBe(2);
+  expect(read(query)).toEqual(log.traceQuery(query));
+});
+
+it('matches the projected trace fields for legacy, malformed, oversized and Unicode request metadata', () => {
+  const { log, config, observe } = setup();
+  const reader = new ActivityLog({ ...config, readonly: true });
+  logs.unshift(reader);
+  const read = TraceStore.localReader(() => reader.db);
+  for (const patch of [
+    { sessionId: '🧪'.repeat(512), failed: 1, stream: 'true', latencyMs: '10' },
+    { sessionId: '🧪'.repeat(513), outputTokens: false, model: ['model'] },
+    { sessionId: 'legacy', cacheWriteTokens: null, error: 'unrelated detail' },
+    { sessionId: 'oversized', error: 'unrelated detail'.repeat(1000) },
+    { sessionId: 'embedded\0null', cacheWriteTokens: '100' },
+  ]) {
+    const e = observe(event());
+    log.db.prepare("UPDATE requests SET event=json_patch(event,?) WHERE json_extract(event,'$.requestId')=?").run(JSON.stringify(patch), e.requestId);
+  }
+  expect(read(query)).toEqual(log.traceQuery(query));
+  expect(JSON.stringify(read(query))).not.toContain('unrelated detail');
+  log.db.exec('DELETE FROM requests');
+  expect(read(query)).toEqual(log.traceQuery(query));
+});
+
+it('invalidates the graph after a price change without any database writes', () => {
+  const { log, config, observe } = setup();
+  const model = 'catalog-only-trace-model';
+  observe(event({ model, effectiveModel: null }));
+  log.db.exec('DELETE FROM usage_identities');
+  const reader = new ActivityLog({ ...config, readonly: true });
+  logs.unshift(reader);
+  const read = TraceStore.localReader(() => reader.db);
+  expect(read(query).nodes[0]!.metrics.costUsd).toBeNull();
+  try {
+    installCatalogPrices({ [model]: [{ from: null, rates: { input: 1, output: 2, cacheRead: 1, cacheWrite: 1, cacheWriteLong: 1 } }] });
+    expect(read(query).nodes[0]!.metrics.costUsd).toBeGreaterThan(0);
+  } finally { installCatalogPrices({}); }
+});
 
 it('preserves streaming flags and decode metrics across Activity expiry through a read-only WAL connection', () => {
   const { config, observe, edit } = setup();

@@ -4,6 +4,7 @@ import { localTestArchive } from './archiveStore';
 import { ActivityHistory } from './activityHistory';
 import type { HistorySource } from './clickhouseHistory';
 import { ActivityLog } from './activityStore';
+import { TraceStore } from './traceStore';
 import { installCatalogPrices, type CatalogPrices } from '@shared/modelPrices';
 import type { Request, WorkerConfig, WorkerMessage } from './activityProtocol';
 
@@ -48,7 +49,7 @@ const methods = {
   health: (scope: Parameters<ActivityLog['health']>[0]) => log.health(scope),
   coverage: () => history ? history.coverage() : log.coverage(),
   thinkingTests: () => log.thinkingTests(),
-  traceQuery: (q: Parameters<ActivityLog['traceQuery']>[0]) => log.traceQuery(q),
+  traceQuery: history ? log.traceQuery.bind(log) : TraceStore.localReader(() => log.db),
   traceAttempts: (q: Parameters<ActivityLog['traceAttempts']>[0]) => log.traceAttempts(q),
   archiveStorage: () => log.archiveStorage(),
   databaseSpace: () => log.databaseSpace(),

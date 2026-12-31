@@ -206,3 +206,22 @@ it('notices a config replaced atomically and then deleted', async () => {
     await vi.waitFor(() => expect(f.warn).toHaveBeenCalledTimes(2), POLLED);
   } finally { monitor.stop(); }
 }, POLLING_TEST_MS);
+
+it('retries automatic repair when malformed Codex text becomes valid but unapplied', async () => {
+  const { applyClient, clientStatus } = await import('./clientSetup');
+  const f = fixture();
+  const file = f.options.targets[0]!.file;
+  const target = { endpoint: 'http://localhost:8317', key: '' };
+  const status = () => clientStatus('codex', file, target);
+  const apply = vi.fn(() => applyClient('codex', file, target));
+  const monitor = new ClientDrift({ ...f.options, targets: [{ id: 'codex', file, status, state: () => status().state, apply }] });
+  f.mode('reapply');
+  writeFileSync(file, '# >>> spillway\n');
+  monitor.setIntent('codex', true);
+  monitor.check();
+  expect(apply).toHaveBeenCalledTimes(1);
+  writeFileSync(file, 'model = "new"\n');
+  monitor.check();
+  expect(status().state).toBe('applied');
+  expect(apply).toHaveBeenCalledTimes(2);
+});

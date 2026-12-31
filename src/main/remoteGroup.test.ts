@@ -527,3 +527,13 @@ describe('one entry per Spillway', () => {
     expect(b.links()).toHaveLength(1);
   });
 });
+
+it('notifies online listeners once when an invite establishes a new link', async () => {
+  const a = await startSpillway('a'), b = await startSpillway('b');
+  const online = vi.fn();
+  a.session.onOnline(online);
+  const added = await a.session.accept((await b.invite())!);
+  expect(online).toHaveBeenCalledWith(added.id);
+  a.session.streamState(added.id, 'online', null);
+  expect(online).toHaveBeenCalledOnce();
+});

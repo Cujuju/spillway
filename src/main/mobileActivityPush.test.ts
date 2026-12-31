@@ -783,3 +783,22 @@ it('delivers BOTH Live Activity alert and /v1/push when a phone has both registe
   expect(restartedActivity?.body.content.earlyReset).toEqual(earlyReset);
   expect(restartedActivity?.body.alert).toBeUndefined();
 });
+
+it.each([410, 204])('ignores a stale push response (%i) after the phone replaces its token', async (status) => {
+  const pending = deferred<Response>();
+  relay.mockReturnValueOnce(pending.promise);
+  const earlyReset = {
+    title: 'Reset', body: 'Weekly reset', detectedAt: Number(start) / 1000,
+    items: [{ provider: 'claude', accountKey: 'acct', windowKey: 'seven_day', resetAt: Number(start) + activityLifetimeMs }],
+  };
+  takeSnapshot.mockResolvedValue({ ...snapshot(1), earlyReset });
+  sender.registerPushToken({ token: 'aa', sandbox: true }, phone, authorized);
+  await setImmediate();
+  expect(relay).toHaveBeenCalledOnce();
+  sender.registerPushToken({ token: 'bb', sandbox: true }, phone, authorized);
+  pending.resolve(new Response(null, { status }));
+  await setImmediate();
+  await refresh();
+  expect(stored.secrets.mobilePushTokens?.[0]?.token).toBe('bb');
+  expect(relay.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).token)).toEqual(['aa', 'bb']);
+});

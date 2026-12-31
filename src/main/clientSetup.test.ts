@@ -130,3 +130,29 @@ describe('client setup files', () => {
     expect(clientStatus('claude', files.claude, target, home).error).toMatch(/not valid JSON/);
   });
 });
+
+it('keeps the original backup when Undo cannot parse a monitored file', () => {
+  const file = files.claude;
+  const original = '{"env":{"ANTHROPIC_BASE_URL":"http://localhost:1234"}}';
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, original);
+  applyClient('claude', file, target);
+  writeFileSync(file, '{');
+  expect(() => undoClient('claude', file, target)).toThrow(/not valid JSON/);
+  expect(readFileSync(file + BACKUP_SUFFIX, 'utf8')).toBe(original);
+  expect(readFileSync(file, 'utf8')).toBe('{');
+});
+
+it('refuses to restore duplicate root keys on Codex Undo and keeps the backup', () => {
+  const file = files.codex;
+  const original = 'model_provider = "first"\n';
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, original);
+  applyClient('codex', file, target);
+  writeFileSync(file, readFileSync(file, 'utf8') + '"model_provider" = "second"\n');
+  applyClient('codex', file, target);
+  const repaired = readFileSync(file, 'utf8');
+  expect(() => undoClient('codex', file, target)).toThrow(/model_provider/);
+  expect(readFileSync(file, 'utf8')).toBe(repaired);
+  expect(readFileSync(file + BACKUP_SUFFIX, 'utf8')).toBe(original);
+});

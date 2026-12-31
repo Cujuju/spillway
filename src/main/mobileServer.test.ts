@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MOBILE_LINK_PATH, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileDesktopInfo, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
+import { MAX_DISMISSED_EARLY_RESETS } from '@shared/earlyResets';
+import { MOBILE_DISMISS_EARLY_RESETS_PATH, MOBILE_LINK_PATH, MOBILE_PATH, MOBILE_RESET_CREDIT_PATH, MOBILE_UI_HAVE_PARAM, MOBILE_UI_PATH, type MobileDesktopInfo, type MobileSnapshot, type MobileUIReply } from '@shared/mobileCompanion';
 import { startMobileServer } from './mobileServer';
 
 const versionPattern = /^[0-9a-f]{64}$/;
@@ -220,4 +221,19 @@ describe('startMobileServer desktop info', () => {
       await server.close();
     }
   });
+});
+
+it('accepts a full offline queue of in-place dismissals without raising other POST limits', async () => {
+  const dismiss = vi.fn(() => []);
+  const srv = await startMobileServer(0, access, overview, undefined, undefined, async () => ({} as never), undefined, undefined, dismiss);
+  try {
+    const items = Array.from({ length: MAX_DISMISSED_EARLY_RESETS }, (_, i) => ({
+      provider: 'claude', accountKey: 'a'.repeat(64), windowKey: 'seven_day', resetAt: Date.now() + i, detectedAt: Date.now(), inPlace: true,
+    }));
+    const post = (url: string, body: string) => fetch(srv.url + url, { headers, method: 'POST', body });
+    const body = JSON.stringify({ items });
+    expect((await post(MOBILE_DISMISS_EARLY_RESETS_PATH, body)).status).toBe(200);
+    expect(dismiss).toHaveBeenCalledWith(items);
+    expect((await post(MOBILE_RESET_CREDIT_PATH, body)).status).toBe(413);
+  } finally { await srv.close(); }
 });

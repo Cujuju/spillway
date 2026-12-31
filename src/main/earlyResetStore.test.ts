@@ -310,3 +310,23 @@ describe('earlyResetStore', () => {
     expect(store.records(sixteenDaysLater)).toEqual([]);
   });
 });
+
+it('keeps reset alerts and dismissals separate for ambiguous provider logins', () => {
+  const store = createEarlyResetStore(() => tempFile(), () => false);
+  const a = credential({ id: 'a', authIndex: 'first' });
+  const b = credential({ id: 'b', authIndex: 'second', windows: [{ ...a.windows[0]!, usedPercent: 95 }] });
+  const snap: UsageSnapshot = { fetchedAt: '2026-12-01T12:01:00Z', strategy: 'soonest-reset', credentials: [a, b] };
+  const now = Date.parse(snap.fetchedAt);
+  const end = a.windows[0]!.resetsAt!;
+  const samples = samplesFor('a', end);
+  for (const sample of samples) {
+    sample.used.b = { seven_day: 95 };
+    sample.resets!.b = { seven_day: Date.parse(end) };
+  }
+  const detected = store.detected(snap, samples, now);
+  store.record(detected, { now });
+  expect(store.active(snap, samples, now).map((r) => r.credentialId)).toEqual(['a']);
+  store.dismiss([{ provider: a.provider, credentialId: a.id, windowKey: 'seven_day', resetAt: Date.parse(end) }], snap.credentials);
+  expect(store.active(snap, samples, now)).toEqual([]);
+  expect(store.active(snap, samplesFor('b', end), now).map((r) => r.credentialId)).toEqual(['b']);
+});

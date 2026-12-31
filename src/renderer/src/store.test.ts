@@ -129,7 +129,7 @@ describe('events that arrive while startup still reads', () => {
     vi.useFakeTimers();
     const { log } = mockActivityEvents();
     const listeners: Record<string, (payload: unknown) => void> = {};
-    for (const name of ['onSnapshot', 'onUsageError', 'onProxyStatus', 'onTaskbarDark', 'onSettings']) {
+    for (const name of ['onSnapshot', 'onUsageError', 'onProxyStatus', 'onTaskbarDark', 'onSettings', 'onEarlyResetDismissals']) {
       Object.assign(api, { [name]: (cb: (payload: unknown) => void) => { listeners[name] = cb; return () => {}; } });
     }
     for (const [name, value] of Object.entries(reads)) Object.assign(api, { [name]: async () => value });
@@ -149,6 +149,15 @@ describe('events that arrive while startup still reads', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     stubWindow();
+  });
+
+  it('keeps a newer dismissal while a sibling startup read is pending', async () => {
+    const { emit, finish } = await startHeld({ earlyResetDismissals: [] });
+    const dismissals = [{ provider: 'claude', accountKey: 'c', windowKey: 'seven_day', resetAt: 100, dismissedAt: 50 }];
+    emit('onEarlyResetDismissals', dismissals);
+    await finish();
+    expect(storeStartup().status).toBe('ready');
+    expect(store.earlyResetDismissals()).toEqual(dismissals);
   });
 
   it('keeps them over the older reads, and each log line once', async () => {

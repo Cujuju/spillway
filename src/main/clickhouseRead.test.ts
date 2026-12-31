@@ -398,9 +398,10 @@ it('keeps reused keys apart, reads exported timestamps as UTC and skips a day st
     { ...fact('request', at + 1, 2, event(at + 1, 'after-clear'), 'reused'), at: wire(at + 1) },
   ]);
   expect(await reader().page(pageOf(day))).toMatchObject({ state: 'ok', events: [{ requestId: 'after-clear' }, { requestId: 'before-clear' }] });
-  // The first append prunes; the second leaves a day past retention stored until the next prune.
-  mock.log!.append(event(Date.now(), 'today'));
-  mock.log!.append(event(at + 2, 'not-yet-pruned'));
+  // Advance past retention without another write or prune.
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at + 2);
+  try { mock.log!.append(event(at + 2, 'not-yet-pruned')); }
+  finally { clock.mockRestore(); }
   const count = fake.requests.length;
   expect(await reader().page(pageOf(day))).toEqual({ state: 'ok', events: [], more: false, truncated: false });
   expect(fake.requests).toHaveLength(count);

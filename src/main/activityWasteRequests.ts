@@ -3,7 +3,6 @@ import { inScope } from '@shared/activityScope';
 import type { Db } from './activityDb';
 import { dayWindow, RETAINED_TURNS_SQL } from './retainedTurns';
 import type { HeldRequest, RetainedRequests } from './retainedRequests';
-import { pruningBefore } from './requestPrune';
 
 /** Keeps SQLite IN-clause parameter counts well below SQLITE_MAX_VARIABLE_NUMBER. */
 const SESSION_QUERY_CHUNK = 500;
@@ -62,8 +61,7 @@ export function sessionPredecessors(db: Db, sessionIds: readonly string[], to: n
 export function readWasteRows(db: Db, q: WasteQuery, to: number, requests: RetainedRequests): HeldRequest[] {
   // Bound stored day by Earth's UTC-12..UTC+14 span so timezone-shifted rows are kept.
   const window = q.from === null ? { from: '', to: dayWindow(to, to).to } : dayWindow(q.from, to);
-  const cutoff = pruningBefore(db) ?? '';
   return requests.read(db, window.from, window.to)
-    .filter((r) => r.day >= cutoff && inScope(q.scope, r.e) && Number.isFinite(r.atMs) && (q.from === null || r.atMs >= q.from) && r.atMs <= to)
+    .filter((r) => inScope(q.scope, r.e) && Number.isFinite(r.atMs) && (q.from === null || r.atMs >= q.from) && r.atMs <= to)
     .sort((a, b) => a.atMs - b.atMs || a.id - b.id);
 }

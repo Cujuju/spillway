@@ -21,7 +21,7 @@ import { maskEmails } from '@shared/privacy';
 import type { Credential, HistorySample, UsageSnapshot } from '@shared/types';
 import { earlyResetFor, earlyResetFromWatermark, isDefiniteInPlaceReset, isExtraSpendWindow, isReboundedDipInHistory, sameReset, windowObservationMs } from '@shared/usageWindows';
 import { appPaths } from './paths';
-import { credentialIdHash } from './planAccounts';
+import { ambiguousPlanAccountKeys, credentialIdHash } from './planAccounts';
 import { resetCreditLog } from './resetCreditLog';
 import { writeFileAtomic } from './settingsStore';
 
@@ -47,11 +47,20 @@ export function accountKeyForCredential(c: Pick<Credential, 'id' | 'provider' | 
   return credentialIdHash(c.id);
 }
 
+/** Duplicate active logins can represent different organizations with independent limits. */
+function keyedCredentials(credentials: readonly Credential[]): Credential[] {
+  if (credentials.every((c) => c.accountKey)) return [...credentials];
+  const ambiguous = new Set(Object.values(ambiguousPlanAccountKeys(credentials)).flat());
+  return credentials.map((c) => ({
+    ...c, accountKey: ambiguous.has(c.id) ? credentialIdHash(c.id) : accountKeyForCredential(c),
+  }));
+}
+
 /** Stamps cross-machine `accountKey` onto every credential without exposing raw emails. */
 export function stampAccountKeys(snapshot: UsageSnapshot): UsageSnapshot {
   return {
     ...snapshot,
-    credentials: snapshot.credentials.map((c) => (c.accountKey ? c : { ...c, accountKey: accountKeyForCredential(c) })),
+    credentials: keyedCredentials(snapshot.credentials),
   };
 }
 
@@ -148,7 +157,7 @@ export function createEarlyResetStore(
     if (!provider || !windowKey || !resetAt) return null;
     let accountKey = typeof input.accountKey === 'string' ? input.accountKey.trim() : '';
     if (!accountKey && typeof input.credentialId === 'string' && input.credentialId.trim()) {
-      const cred = credentials.find((c) => c.id === input.credentialId || c.authIndex === input.credentialId);
+      const cred = keyedCredentials(credentials).find((c) => c.id === input.credentialId || c.authIndex === input.credentialId);
       accountKey = cred ? accountKeyForCredential(cred) : credentialIdHash(input.credentialId.trim());
     }
     if (!accountKey) return null;
@@ -223,7 +232,7 @@ export function createEarlyResetStore(
       const current = loadRecords(now);
       if (!current.length) return;
       const byKey = new Map<string, Credential>();
-      for (const c of snapshot.credentials) {
+      for (const c of keyedCredentials(snapshot.credentials)) {
         if (!c.disabled && !c.apiKey) byKey.set(`${c.provider}\0${accountKeyForCredential(c)}`, c);
       }
       const kept = current.filter((rec) => {
@@ -239,7 +248,7 @@ export function createEarlyResetStore(
     detected(snapshot: UsageSnapshot | null, samples: readonly HistorySample[], now = Date.now()): ActiveEarlyReset[] {
       if (!snapshot) return [];
       const readAt = Date.parse(snapshot.fetchedAt);
-      const eligible = snapshot.credentials.filter((c) => !c.disabled && !c.apiKey);
+      const eligible = keyedCredentials(snapshot.credentials).filter((c) => !c.disabled && !c.apiKey);
       const providerCounts = new Map<string, number>();
       for (const c of eligible) providerCounts.set(c.provider, (providerCounts.get(c.provider) ?? 0) + 1);
       const accountLabelOf = (c: Credential) => ((providerCounts.get(c.provider) ?? 0) > 1 ? maskEmails(c.label) : undefined);

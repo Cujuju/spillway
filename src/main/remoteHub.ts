@@ -79,8 +79,8 @@ export function createRemoteHub(given: RemoteHubOptions) {
         if (replaced) viewer.show(entry.id);
         else if (viewer.streaming()) viewer.reconnect();
       }
-      if (!streamed(entry.id)) status.set(entry.id, { connection: 'online', error: null });
-      publish();
+      if (streamed(entry.id)) publish();
+      else setStatus(entry.id, 'online', null, true);
     },
     onTaken: (id, reason) => setStatus(id, status.get(id)?.connection ?? 'unknown', reason),
   });
@@ -94,9 +94,9 @@ export function createRemoteHub(given: RemoteHubOptions) {
     pairing,
   });
   const publish = () => { for (const viewer of viewers) viewer.changed(); };
-  const setStatus = (id: string, connection: RemoteConnection, error: string | null) => {
+  const setStatus = (id: string, connection: RemoteConnection, error: string | null, linkChanged = false) => {
     const previous = status.get(id);
-    if (previous?.connection === connection && previous.error === error) return;
+    if (!linkChanged && previous?.connection === connection && previous.error === error) return;
     status.set(id, { connection, error });
     publish();
     if (connection === 'online' && previous?.connection !== 'online') {

@@ -3,7 +3,7 @@ import type { ActivityEvent } from '@shared/types';
 import { ChangeCursor } from './activityChanges';
 import type { Db } from './activityDb';
 import { connectionStatements } from './connectionStatements';
-import { PRUNING_BEFORE_KEY } from './requestPrune';
+import { PRUNING_BEFORE_KEY, retainedDaySql } from './requestPrune';
 
 /** The fields reports read. Leaving out ids, traces, user agents and most of the timing detail keeps a held request small. */
 export type RequestFacts = Pick<ActivityEvent, 'at' | 'source' | 'provider' | 'model' | 'effectiveModel' | 'reasoningEffort' | 'authIndex' | 'client'
@@ -18,10 +18,10 @@ export class HeldRequest {
 interface Row { id: number; day: string; event: string }
 
 const statementsFor = connectionStatements({
-  inWindow: 'SELECT id, day, event FROM requests WHERE day BETWEEN ? AND ?',
+  inWindow: `SELECT id, day, event FROM requests WHERE day BETWEEN ? AND ? AND ${retainedDaySql()}`,
   // Named schema: the history reader's own view hides this key, and its requests view drops the days before it.
   cutoff: `SELECT value FROM main.meta WHERE key = '${PRUNING_BEFORE_KEY}'`,
-  byIds: 'SELECT id, day, event FROM requests WHERE id IN (SELECT value FROM json_each(?))',
+  byIds: `SELECT id, day, event FROM requests WHERE id IN (SELECT value FROM json_each(?)) AND ${retainedDaySql()}`,
 });
 /** V8's JSON.parse already returns one shared string for each distinct value this short. */
 const SHARED_LENGTH = 10;

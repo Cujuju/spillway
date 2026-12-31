@@ -8,7 +8,7 @@ export interface DriftTarget {
   id: string;
   file: string;
   state(): ClientSetupState;
-  status?: () => unknown;
+  status?: () => { state: ClientSetupState; error: string | null } | null;
   apply?: () => void;
 }
 interface DriftOptions {
@@ -67,12 +67,14 @@ export class ClientDrift {
   check(): void {
     let repaired = false;
     for (const target of this.options.targets) {
-      const state = target.state();
-      if (!this.intent.has(target.id) || state === 'applied') {
+      const read = () => target.status?.() ?? { state: target.state(), error: null };
+      const status = read();
+      if (!this.intent.has(target.id) || status.state === 'applied') {
         this.transitions.delete(target.id);
         continue;
       }
-      const transition = JSON.stringify([state, this.options.targetKey(), this.options.mode()]);
+      const key = ({ state, error }: ReturnType<typeof read>) => JSON.stringify([state, error, this.options.targetKey(), this.options.mode()]);
+      const transition = key(status);
       if (this.transitions.get(target.id) === transition) continue;
       this.transitions.set(target.id, transition);
       if (this.options.mode() === 'reapply' && target.apply) {
@@ -86,7 +88,7 @@ export class ClientDrift {
         } catch {
           // A failed repair warns once until the drift changes or recovers.
         }
-        this.transitions.set(target.id, JSON.stringify([target.state(), this.options.targetKey(), this.options.mode()]));
+        this.transitions.set(target.id, key(read()));
       }
       this.options.warn(target.id);
     }

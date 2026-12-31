@@ -1,5 +1,6 @@
 import { IDENTITY_BY_ROW_INDEX, PARENT_SESSION_SQL, type Db } from './activityDb';
 import { connectionStatements } from './connectionStatements';
+import { pruningBefore, retainedDaySql } from './requestPrune';
 import { identityKeySql } from './usageLedger';
 import { group, type Grouped, type Request } from './retainedTurnGroups';
 export { group, measureTurnSteps, scopedTurnRequests, type Grouped, type Request, type Turn } from './retainedTurnGroups';
@@ -35,13 +36,13 @@ const ROWS_SQL = `SELECT requests.id, requests.day, requests.event, julianday(js
   FROM requests LEFT JOIN usage_identities AS i INDEXED BY ${IDENTITY_BY_ROW_INDEX} ON i.row_id = requests.id AND i.key = ${identityKeySql('requests.event')}`;
 /** Each must search an index: a scan of `requests` or `usage_identities` grows with the whole table. */
 export const RETAINED_TURNS_SQL = {
-  inWindow: `${ROWS_SQL} WHERE requests.day BETWEEN ? AND ?`,
+  inWindow: `${ROWS_SQL} WHERE requests.day BETWEEN ? AND ? AND ${retainedDaySql('requests.day')}`,
   // Counted from the index alone, so sessions wholly inside the window cost no second read of their rows.
   sessionSizes: `SELECT value AS id, (SELECT count(*) FROM requests WHERE json_extract(event, '$.sessionId') = value) AS requests FROM json_each(?)`,
   // The session expression leads requests_by_conversation and requests_trace_session.
-  restOfSessions: `${ROWS_SQL} WHERE json_extract(requests.event, '$.sessionId') IN (SELECT value FROM json_each(?)) AND (requests.day < ? OR requests.day > ?)`,
-  childSessions: `SELECT DISTINCT json_extract(event, '$.sessionId') AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?))`,
-  changedRows: `${ROWS_SQL} WHERE requests.id IN (SELECT value FROM json_each(?))`,
+  restOfSessions: `${ROWS_SQL} WHERE json_extract(requests.event, '$.sessionId') IN (SELECT value FROM json_each(?)) AND (requests.day < ? OR requests.day > ?) AND ${retainedDaySql('requests.day')}`,
+  childSessions: `SELECT DISTINCT json_extract(event, '$.sessionId') AS id FROM requests WHERE ${PARENT_SESSION_SQL} IN (SELECT value FROM json_each(?)) AND ${retainedDaySql()}`,
+  changedRows: `${ROWS_SQL} WHERE requests.id IN (SELECT value FROM json_each(?)) AND ${retainedDaySql('requests.day')}`,
 };
 const statementsFor = connectionStatements({
   ...RETAINED_TURNS_SQL,
@@ -234,7 +235,7 @@ const IDLE_RELEASE_MS = 5 * 60_000;
 
 /** The last loaded day window's grouped turns, updated from writes on this connection. */
 export class RetainedTurns {
-  private held: { db: Db; version: number; loaded: LoadedRequests; changes: ChangedRequests; grouped: Grouped } | null = null;
+  private held: { db: Db; version: number; cutoff: string | null; loaded: LoadedRequests; changes: ChangedRequests; grouped: Grouped } | null = null;
   private release: NodeJS.Timeout | undefined;
 
   /** Every turn and excluded request that can count for a query over [from, to]; callers still filter by time. */
@@ -252,16 +253,17 @@ export class RetainedTurns {
       const result = db.transaction(() => fn((from, to, inspectWindow) => {
         const window = dayWindow(from, to);
         const version = Number(db.pragma('data_version', { simple: true }));
+        const cutoff = pruningBefore(db);
         const held = next ?? this.held;
         const changed = held?.changes.take() ?? [];
-        if (held && held.version === version && changed.length <= MAX_INCREMENTAL_ROWS &&
+        if (held && held.version === version && held.cutoff === cutoff && changed.length <= MAX_INCREMENTAL_ROWS &&
           held.loaded.window.from === window.from && held.loaded.window.to === window.to) {
           if (changed.length && held.loaded.apply(changed)) held.grouped = group(held.loaded.requests());
           next = held;
         } else {
           const loaded = new LoadedRequests(db, window);
           const grouped = group(loaded.requests());
-          next = { db, version, loaded, grouped, changes: held?.changes ?? new ChangedRequests(db) };
+          next = { db, version, cutoff, loaded, grouped, changes: held?.changes ?? new ChangedRequests(db) };
         }
         inspectWindow?.(next.loaded.windowRequests());
         return next.grouped;

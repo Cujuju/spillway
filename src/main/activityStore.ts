@@ -54,7 +54,7 @@ import { proxyCoverage, requestDay, requestDays, requestDaySummaries, requestPag
 import { ActivityRequestWriter } from './activityRequestWriter';
 import { ActivityTotalsCache } from './activityTotalsCache';
 import { requestVacuum } from './freelistVacuum';
-import { PRUNING_BEFORE_KEY } from './requestPrune';
+import { PRUNING_BEFORE_KEY, pruningBefore } from './requestPrune';
 export { scopeClause } from './activityRequestReads';
 
 /**
@@ -231,6 +231,13 @@ export class ActivityLog {
   get lastAppendBuckets(): readonly ActivityBucket[] { return this.writer.lastAppendBuckets; }
   get lastAppendWatermark(): number { return this.writer.lastAppendWatermark; }
   append(event: AccountedActivityEvent): StoredActivityEvent | null { return this.writer.append(event); }
+
+  /** Keep the row ID for reconciliation, but never forward an expired request to live views. */
+  appendForStream(event: AccountedActivityEvent): StoredActivityEvent | null {
+    const stored = this.append(event);
+    const cutoff = pruningBefore(this.db);
+    return stored && cutoff && localDay(Date.parse(stored.at)) < cutoff ? null : stored;
+  }
 
   /** Commits every append in `work` at once. Each keeps its own savepoint, so one that fails leaves the others in place. */
   appendTogether<T>(work: () => T): T {

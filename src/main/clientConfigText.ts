@@ -176,7 +176,16 @@ export function applyCodex(text: string | null, target: ClientTarget): string {
 
 export function undoCodex(text: string): string {
   const { outside } = partition(text);
-  return joinLines(outside.map((l) => (l.startsWith(DISABLED_PREFIX) ? l.slice(DISABLED_PREFIX.length) : l)), eolOf(text));
+  const restored = outside.map((line) => line.startsWith(DISABLED_PREFIX) ? line.slice(DISABLED_PREFIX.length) : line);
+  const seen = new Set<string>();
+  for (const line of restored.slice(0, firstTable(restored))) {
+    const match = ROOT_OWNED_KEY.exec(line);
+    if (!match) continue;
+    const key = match[0].replace(/["'=\s]/g, '');
+    if (seen.has(key)) throw new Error(`Undo would duplicate ${key} in config.toml. Keep one root assignment, then try again.`);
+    seen.add(key);
+  }
+  return joinLines(restored, eolOf(text));
 }
 
 /** Applied only when the blocks match what apply would write now, so any changed field shows as out of date. */

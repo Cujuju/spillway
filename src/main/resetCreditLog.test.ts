@@ -109,3 +109,21 @@ it('ignores expired credits, scopes spends to grant.clears, and covers external 
   ];
   expect(wasResetCreditSpend(grantOnlyExpiry, 'c', t('2026-12-28T10:06:00Z'), 'seven_day')).toBe(false);
 });
+
+it('recognizes a manual reset when the first lookup precedes a successful retry', async () => {
+  vi.resetModules();
+  const { resetCreditLog: log, readResetCreditLog } = await import('./resetCreditLog');
+  const account = { id: 'pending', provider: 'codex' as const };
+  const now = Date.now();
+  const observe = () => log.observe(snap(new Date(now).toISOString(), { ...account, resetCredits: credits(1) }));
+  observe();
+  storage.offline = true;
+  try {
+    log.use(account, undefined, 'reset', null);
+    observe();
+    expect.soft(log.wasManualSpend(account.id, now)).toBe(true);
+  } finally { storage.offline = false; }
+  observe();
+  expect(readResetCreditLog().filter((e) => e.credentialId === account.id && e.kind === 'use')).toHaveLength(1);
+  expect(log.wasManualSpend(account.id, now)).toBe(true);
+});

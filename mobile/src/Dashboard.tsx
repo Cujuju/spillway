@@ -14,6 +14,7 @@ import {
   type MobileDisplayOrder,
   type QuotaActivityStyle,
 } from '@shared/mobileQuotaActivity';
+import { PACE_TONE, paceText, windowPace, type WindowPace } from '@shared/pace';
 import { providerLabel } from '@shared/trayValues';
 import { EarlyResetBanner } from '@/components/EarlyResetBanner';
 import { ProviderGlyph } from '@/components/ui';
@@ -31,6 +32,17 @@ const FULL_QUOTA = 100;
 const MAX_DISMISSED_EARLY_RESETS = 50;
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
 
+/** Signed gap to even pace, as on the desktop's account rows. */
+function PaceMark(props: { pace: WindowPace }) {
+  const text = () => paceText(props.pace);
+  return <span class={`pace-mark ${PACE_TONE[props.pace.state]}`} role="img" aria-label={text().title}>{text().mark}</span>;
+}
+
+/** Even pace on a bar that shows quota left. */
+function PaceTick(props: { pace: WindowPace }) {
+  return <span class="pace-tick" style={{ left: `${FULL_QUOTA - props.pace.elapsedPercent}%` }} />;
+}
+
 function MeterBand(props: {
   label: string;
   left: number | null;
@@ -41,6 +53,7 @@ function MeterBand(props: {
   meta?: string;
   valueLabel?: string;
   compact?: boolean;
+  pace?: WindowPace | null;
 }) {
   const fillWidth = () => (props.left === null || props.exhausted || props.capped ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
   const color = () => quotaColor(props.usedPercent, !!props.exhausted);
@@ -57,6 +70,7 @@ function MeterBand(props: {
       <span class="meter-label">{props.label}</span>
       <Show when={props.scoped}><span class="scoped-tag">Scoped</span></Show>
       <Show when={props.meta}><span class="meter-meta">{props.meta}</span></Show>
+      <Show when={props.pace}>{(pace) => <PaceMark pace={pace()} />}</Show>
       <strong class="meter-pct" classList={{ critical: !!props.exhausted && !props.capped }} aria-label={props.valueLabel}>
         {reading()}
       </strong>
@@ -64,6 +78,7 @@ function MeterBand(props: {
         <Show when={fillWidth() > 0}>
           <div class="meter-bar" style={{ width: `${fillWidth()}%`, background: color() }} />
         </Show>
+        <Show when={props.pace}>{(pace) => <PaceTick pace={pace()} />}</Show>
       </div>
     </div>
   );
@@ -79,6 +94,7 @@ function CapsuleBar(props: {
   meta?: string;
   valueLabel?: string;
   compact?: boolean;
+  pace?: WindowPace | null;
 }) {
   const fillWidth = () => (props.left === null || props.exhausted || props.capped ? 0 : Math.min(FULL_QUOTA, Math.max(0, props.left)));
   const color = () => quotaColor(props.usedPercent, !!props.exhausted);
@@ -93,6 +109,7 @@ function CapsuleBar(props: {
         <span class="meter-label">{props.label}</span>
         <Show when={props.scoped}><span class="scoped-tag">Scoped</span></Show>
         <Show when={props.meta}><span class="meter-meta">{props.meta}</span></Show>
+        <Show when={props.pace}>{(pace) => <PaceMark pace={pace()} />}</Show>
         <strong class="meter-pct" classList={{ critical: !!props.exhausted && !props.capped }} aria-label={props.valueLabel}>
           {reading()}
         </strong>
@@ -101,12 +118,13 @@ function CapsuleBar(props: {
         <Show when={fillWidth() > 0}>
           <div class="capsule-fill" style={{ width: `${fillWidth()}%`, background: color() }} />
         </Show>
+        <Show when={props.pace}>{(pace) => <PaceTick pace={pace()} />}</Show>
       </div>
     </div>
   );
 }
 
-function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaActivityStyle }) {
+function Limit(props: { limit: MobileAccount['windows'][number]; at: number; style: QuotaActivityStyle }) {
   const limit = () => props.limit;
   const capped = () => !!limit().capped;
   const exhausted = () => capped() || isExhausted(limit().usedPercent, limit().status === 'rejected');
@@ -115,6 +133,7 @@ function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaAct
     const used = limit().usedPercent;
     return used === null ? null : Math.min(FULL_QUOTA, Math.max(0, FULL_QUOTA - used));
   };
+  const pace = () => (capped() ? null : windowPace({ ...limit(), durationMs: limit().durationMs ?? null }, props.at));
   const meta = () => {
     const reset = limit().resetsAt ? dateTime(limit().resetsAt!) : '';
     if (capped()) return reset ? `Resets ${reset}` : undefined;
@@ -137,6 +156,7 @@ function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaAct
         exhausted={exhausted()}
         capped={capped()}
         scoped={limit().scoped}
+        pace={pace()}
         meta={meta()}
         valueLabel={valueLabel()}
       />
@@ -148,6 +168,7 @@ function Limit(props: { limit: MobileAccount['windows'][number]; style: QuotaAct
         exhausted={exhausted()}
         capped={capped()}
         scoped={limit().scoped}
+        pace={pace()}
         meta={meta()}
         valueLabel={valueLabel()}
       />
@@ -298,7 +319,7 @@ export function Dashboard(props: {
                                     </div>
                                   </div>
                                   <div class="limit-bands" classList={{ bars: accountStyle() === 'bars' }}>
-                                    <For each={acc().windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} style={accountStyle()} />}</For>
+                                    <For each={acc().windows} fallback={<p class="secondary">No quota limits available.</p>}>{(limit) => <Limit limit={limit} at={props.snapshot.fetchedAt} style={accountStyle()} />}</For>
                                   </div>
                                 </div>
                               )}

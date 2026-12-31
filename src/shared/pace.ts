@@ -15,8 +15,18 @@ export interface WindowPace {
   state: PaceState;
 }
 
+/** Text colour per pace. */
+export const PACE_TONE = { over: 'amber', on: 'muted', under: 'green' } as const satisfies Record<PaceState, string>;
+
+/** Signed gap to even pace in points, "On" inside the band, and its meaning in words. */
+export function paceText(pace: WindowPace): { mark: string; title: string } {
+  if (pace.state === 'on') return { mark: 'On', title: 'On pace' };
+  const gap = Math.round(Math.abs(pace.deltaPercent));
+  return { mark: `${pace.state === 'over' ? '▲' : '▼'}${gap}`, title: `${gap} points ${pace.state} pace` };
+}
+
 /** Pace of one window at `now` (epoch ms); null when it cannot be judged. */
-export function windowPace(window: LimitWindow, now: number): WindowPace | null {
+export function windowPace(window: Pick<LimitWindow, 'durationMs' | 'resetsAt' | 'usedPercent' | 'status'>, now: number): WindowPace | null {
   const { durationMs, resetsAt, usedPercent, status } = window;
   if (durationMs === null || durationMs <= 0 || resetsAt === null || usedPercent === null
     || status === 'rejected' || usedPercent >= FULL) return null;

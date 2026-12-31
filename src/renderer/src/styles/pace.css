@@ -1,0 +1,21 @@
+/* Pace indicators on quota bars, shared by the desktop and phone UIs. */
+/* Even pace: where the fill would sit if usage were spread evenly over the window. */
+.pace-tick {
+  --pace-tick-overhang: var(--spacing-0_5);
+  position: absolute;
+  top: calc(-1 * var(--pace-tick-overhang));
+  bottom: calc(-1 * var(--pace-tick-overhang));
+  width: var(--border-width-strong);
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--color-text);
+}
+/* Signed gap to even pace; tones from PACE_TONE. */
+.pace-mark {
+  font-size: var(--text-xxs);
+  font-weight: 600;
+}
+.pace-mark.green { color: var(--color-green); }
+.pace-mark.amber { color: var(--color-amber); }
+.pace-mark.red { color: var(--color-red-light); }
+.pace-mark.muted { color: var(--color-text-secondary); }

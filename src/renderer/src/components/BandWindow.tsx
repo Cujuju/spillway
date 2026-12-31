@@ -1,7 +1,7 @@
 import Hourglass from 'lucide-solid/icons/hourglass';
 import Lock from 'lucide-solid/icons/lock';
 import { Show } from 'solid-js';
-import { windowPace, type WindowPace } from '@shared/pace';
+import { PACE_TONE, paceText, windowPace, type WindowPace } from '@shared/pace';
 import type { LimitWindow } from '@shared/types';
 import { shownPercent } from '@shared/trayValues';
 import { compactDuration, dateTime, pct, quotaPercent } from '../lib/format';
@@ -13,8 +13,7 @@ import { HoverTip } from './ChartTip';
 
 /** Bar width at 100% shown. */
 const BAR_FULL = 100;
-/** Text colour per pace; a window forecast to run out before reset is red whatever its pace. */
-const PACE_TONE = { over: 'amber', on: 'muted', under: 'green' } as const;
+/** A window forecast to run out before reset is red whatever its pace. */
 const RUNS_OUT_TONE = 'red';
 
 export interface WindowReading {
@@ -119,18 +118,15 @@ export function ResetIn(props: { at: string | number | null }) {
 
 /** Signed gap to even pace in points; "On" inside the band. */
 export function PaceMark(props: { pace: WindowPace; runsOut: boolean }) {
-  const gap = () => Math.round(Math.abs(props.pace.deltaPercent));
   const tone = () => (props.runsOut ? RUNS_OUT_TONE : PACE_TONE[props.pace.state]);
-  const title = () => (props.pace.state === 'on' ? 'On pace' : `${gap()} points ${props.pace.state} pace`);
+  const text = () => paceText(props.pace);
   const rows = () => [
     { label: 'Used', value: `${Math.round(props.pace.elapsedPercent + props.pace.deltaPercent)}%` },
     { label: 'Time passed', value: `${Math.round(props.pace.elapsedPercent)}%` },
   ];
   return (
-    <HoverTip title={title()} rows={rows()}>
-      <span class={`pace-mark ${tone()}`}>
-        {props.pace.state === 'over' ? `▲${gap()}` : props.pace.state === 'under' ? `▼${gap()}` : 'On'}
-      </span>
+    <HoverTip title={text().title} rows={rows()}>
+      <span class={`pace-mark ${tone()}`}>{text().mark}</span>
     </HoverTip>
   );
 }

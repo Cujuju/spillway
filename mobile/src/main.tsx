@@ -16,6 +16,7 @@ import { ResetSettingsEntry, ResetSettingsScreen } from './ResetSettings';
 import { desktop, type MobileDesktop, type MobileDesktops, type MobilePendingPairing, type MobileResume, type MobileTab } from './desktop';
 import { useSwipeBack } from './swipeBack';
 import '@/styles/tokens.css';
+import '@/styles/pace.css';
 import './mobile.css';
 
 const REFRESH_MS = 30_000;

@@ -31,13 +31,13 @@ export function mobileAccounts(snapshot: UsageSnapshot | null, showEmails: boole
     plan: c.plan && maskEmails(c.plan.label),
     resetCredits: showEmails ? c.resetCredits : maskCredential(c).resetCredits,
     windows: c.windows.map((w) => {
-      const { key, label, usedPercent, resetsAt, status, scoped } = w;
+      const { key, label, usedPercent, resetsAt, status, scoped, durationMs } = w;
       const capped = exhaustedBlocker(w, c.windows, c.provider) !== null;
       return {
         key,
         label: c.provider === 'antigravity' && (key === 'ag_summary:gemini-weekly' || key === 'ag_summary:gemini-5h')
           ? `Gemini · ${maskEmails(label)}` : maskEmails(label),
-        usedPercent, resetsAt, status, scoped,
+        usedPercent, resetsAt, status, scoped, durationMs,
         ...(capped ? { capped: true } : {}),
       };
     }),

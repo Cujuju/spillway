@@ -288,14 +288,6 @@
 .band-window.capped .limit-fill {
   background: var(--color-text-muted);
 }
-.pace-mark {
-  font-size: var(--text-xxs);
-  font-weight: 600;
-}
-.pace-mark.green { color: var(--color-green); }
-.pace-mark.amber { color: var(--color-amber); }
-.pace-mark.red { color: var(--color-red-light); }
-.pace-mark.muted { color: var(--color-text-secondary); }
 /* Lockout column: red when the window runs out before its reset, green when it ends with quota left. Tones match `.badge`.
    Pills fill the column, so all share the widest one's width: icon left, text right. */
 .forecast-pill {

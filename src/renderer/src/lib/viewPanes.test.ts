@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createSignal } from 'solid-js';
+import { createComputed, createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Figure } from './viewFigures';
 
@@ -64,6 +64,41 @@ it('shows a kept view at once and lets it catch up only after that paint', async
   await settle(FRAME_MS + 1);
   expect([t.panes.live('waste'), t.seen()]).toEqual([true, 'b']);
   t.dispose();
+});
+
+it.each(['open', 'background'])('supplies the latest input during synchronous mount (%s)', async (mode) => {
+  const t = setup();
+  const inputs: string[] = [];
+  const stop = createRoot((dispose) => {
+    createComputed(() => { if (t.panes.mounted('waste')) inputs.push(untrack(t.seen)); });
+    return dispose;
+  });
+  t.setKey('before mount');
+  if (mode === 'open') t.setView('waste');
+  else await settle(PANE_DELAY_MS);
+  expect(inputs).toEqual(['before mount']);
+  stop();
+  t.dispose();
+});
+
+it('takes one lazy snapshot before first live and holds even an undefined live value', () => {
+  createRoot((dispose) => {
+    const [live, setLive] = createSignal(false);
+    const [input, setInput] = createSignal<string | undefined>('initial');
+    const reads = vi.fn();
+    const held = createHeld(live, () => { reads(); return input(); });
+    expect(reads).not.toHaveBeenCalled();
+    expect(held()).toBe('initial');
+    setInput(undefined);
+    expect(held()).toBe('initial');
+    setLive(true);
+    expect(held()).toBeUndefined();
+    setLive(false);
+    setInput('parked');
+    expect(held()).toBeUndefined();
+    expect(reads).toHaveBeenCalledTimes(2);
+    dispose();
+  });
 });
 
 it('loads a view opened before it was built without waiting', () => {

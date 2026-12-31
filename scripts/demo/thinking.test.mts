@@ -1,16 +1,32 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { generate } from './fixtures.mts';
-import { startDemoProxy } from './server.mts';
+import { startDemoProxy, thinkingDemoEvents } from './server.mts';
 import { ActivityLog } from '../../src/main/activityStore';
 import { parseActivityEvent } from '../../src/main/sse';
 import { ThinkingTestRunner } from '../../src/main/thinkingTestRunner';
 import type { CapturePage } from '../../src/shared/archive';
 
+const demoTime = (time: string) => Date.parse(`2026-12-29T${time}:00Z`);
+const DEMO_NOW = demoTime('03:35');
+afterEach(() => { vi.useRealTimers(); });
+
+const hourly = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`);
+const reportedFailures = ['03:32', '03:35', '03:39', '03:46', '03:52', '04:22', '04:38', '06:55', '07:01'];
+it.each([...hourly, ...reportedFailures])('captures only standalone demo turns at %s UTC', time => {
+  const { events } = generate(demoTime(time));
+  const selected = thinkingDemoEvents(events);
+  expect(selected.length).toBeGreaterThan(0);
+  expect(selected).not.toContain(events.at(-1));
+  const keys = new Set(selected.map(e => e.turn_key));
+  expect(events.filter(e => keys.has(e.turn_key))).toHaveLength(keys.size);
+});
+
 it.each(['reply', 'completion', 'contextual'] as const)('runs a captured demo turn through %s grading and persistence without real providers', async assessment => {
-  const data = generate(Date.now()), server = await startDemoProxy(data);
+  vi.setSystemTime(DEMO_NOW);
+  const data = generate(DEMO_NOW), server = await startDemoProxy(data);
   const dir = mkdtempSync(path.join(tmpdir(), 'thinking-demo-'));
   const log = new ActivityLog({ activityDb: path.join(dir, 'activity.db'), legacyActivityDir: path.join(dir, 'absent'), databaseKey: 'ab'.repeat(32), retentionDays: 30 });
   try {
@@ -27,7 +43,7 @@ it.each(['reply', 'completion', 'contextual'] as const)('runs a captured demo tu
     for (const e of events) { log.append(e); log.archiveObserve(e); }
     log.archivePolicy({ captureBodies: true, retentionDays: 7, maxBytes: 1024 * 1024 }); for (const record of captures.records) log.archiveIngest({ ...captures, records: [record] });
     const first = events.find(e => e.reasoningEffort === 'high')!, setting = { provider: first.provider, model: first.effectiveModel ?? first.model, effort: first.reasoningEffort! };
-    const prepared = await log.thinkingTestPrepare({ assessment, query: { from: 0, to: Date.now(), scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }, { ...setting, model: 'claude-haiku-5-5' }], turns: 10 });
+    const prepared = await log.thinkingTestPrepare({ assessment, query: { from: 0, to: DEMO_NOW, scope: { accounts: null, clients: null } }, setting, alternatives: [{ ...setting, effort: 'low' }, { ...setting, model: 'claude-haiku-5-5' }], turns: 10 });
     expect(prepared.samples.length).toBeGreaterThan(0);
     // The runner saves once, when the test ends: wait on that, not a poll.
     let saved!: () => void;
